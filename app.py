@@ -2057,6 +2057,10 @@ class Handler(BaseHTTPRequestHandler):
 
     def _send(self, status, body, content_type):
         self.send_response(status)
+        # Unified guest documents have a separate handler. Everything else
+        # served by _send on this host is not a public indexing destination.
+        if getattr(self.server, "oxygen_unified", None) and content_type.startswith("text/html"):
+            self.send_header("X-Robots-Tag", "noindex, nofollow")
         if getattr(self, "session_cookie", None):
             self.send_header("Set-Cookie", self.session_cookie)
         if getattr(self, "workspace_sign_in", None):

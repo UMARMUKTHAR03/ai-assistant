@@ -79,7 +79,7 @@ writeFileSync(entryPage,markup
   .replaceAll("Learn more about preview data","Data use")
   .replaceAll("Make ChatTPG yours","Keep your conversations")
   .replaceAll("Try a sample workspace without creating an account.","Log in to save and revisit chats in your ChatTPG workspace.")
-  .replace("Public ChatTPG Chat and dictation preview. Accounts and search are off.","Public ChatTPG guest chat, dictation and account sign-in.")
+  .replace("Public ChatTPG Chat and dictation preview. Accounts and search are off.","ChatTPG is an independent AI assistant project, not an OpenAI service. Explore public guest chat.")
   .replace("Limited public Chat and dictation. Voice calls, web search and accounts are off.",'<a href="https://github.com/UMARMUKTHAR03/bot-assistant" target="_blank" rel="noopener noreferrer" referrerpolicy="no-referrer">ChatTPG</a> · <span data-oxygen-text="Independent, not an OpenAI service.">Independent, not an OpenAI service.</span>'));
 
 

@@ -32,6 +32,16 @@ class UnifiedEntry:
             guest.enable_signup()
 
     def handle(self, h):
+        # Serve this exact public document before account/session gates. The
+        # policy is advisory only: authentication remains enforced separately.
+        if h.path == "/robots.txt" and h.command in ("GET", "HEAD"):
+            if h.headers.get_all("Host") != [self.host]:
+                h._json(403, {"error": "Open ChatTPG at its own address."})
+                return True
+            body = (b"User-agent: *\nAllow: /$\nAllow: /oxygen-app$\n"
+                    b"Allow: /oxygen-app/\nDisallow: /\n")
+            h._send(200, body, "text/plain; charset=utf-8")
+            return True
         if h.path.partition("?")[0].startswith("/__/auth/"):
             if self.google_helpers is None:
                 h._json(404,{"error":"Not found."})
@@ -141,6 +151,8 @@ class UnifiedEntry:
              "frame-ancestors 'none'; form-action 'none'; base-uri 'none'"),
         ):
             h.send_header(label, value)
+        if mime.startswith("text/html"):
+            h.send_header("X-Robots-Tag", "noindex, nofollow")
         h.end_headers()
         if h.command != "HEAD":
             h.wfile.write(data)

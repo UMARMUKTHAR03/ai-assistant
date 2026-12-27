@@ -30,7 +30,7 @@ class UnifiedEntryTest(unittest.TestCase):
             self.addCleanup(server.shutdown)
 
             def req(method, route, data=None, *, cookie=None, source=origin, csrf=True, headers=None):
-                h = {"Host": hostname, "Origin": source, **(headers or {})}
+                h = {"Host": hostname, **({"Origin": source} if source is not None else {}), **(headers or {})}
                 if csrf:
                     h["X-Oxygen-Auth"] = "1"
                 if cookie:
@@ -61,10 +61,32 @@ class UnifiedEntryTest(unittest.TestCase):
             exchange.initialize(accounts.db)
             exchange.prelink()
             guest = GuestStatic(Path(__file__).resolve().parents[1] / "public-preview-dist")
-            server.oxygen_unified = UnifiedEntry(guest=guest, exchange=exchange, origin=origin)
+            server.oxygen_unified = UnifiedEntry(
+                guest=guest, exchange=exchange, origin=origin,
+                pages={"/auth/firebase/login": ("text/html; charset=utf-8", b"<!doctype html><title>Fixture auth</title>"),
+                       "/auth/qr/approve": ("text/html; charset=utf-8", b"<!doctype html><title>Fixture QR</title>")},
+            )
+            status, headers, body = req("GET", "/robots.txt", csrf=False, source=None)
+            self.assertEqual(status, 200)
+            self.assertEqual(headers["Content-Type"], "text/plain; charset=utf-8")
+            self.assertEqual(body, b"User-agent: *\nAllow: /$\nAllow: /oxygen-app$\nAllow: /oxygen-app/\nDisallow: /\n")
+            self.assertIsNone(headers.get("Set-Cookie"))
+            status, headers, head_body = req("HEAD", "/robots.txt", csrf=False, source=None)
+            self.assertEqual((status, int(headers["Content-Length"]), head_body), (200, len(body), b""))
+            self.assertEqual(req("GET", "/robots.txt", headers={"Host": "other.test"}, csrf=False)[0], 403)
+            self.assertEqual(req("POST", "/robots.txt", {}, csrf=False)[0], 401)
+            for path in ("/auth/firebase/login", "/auth/qr/approve"):
+                status, headers, _ = req("GET", path, csrf=False)
+                self.assertEqual((status, headers["X-Robots-Tag"]), (200, "noindex, nofollow"))
+                self.assertEqual(req("GET", path+"?token=fixture", csrf=False)[0], 403)
             status, hdr, _ = req("GET", "/")
             self.assertEqual((status, hdr["Location"]), (303, "/oxygen-app/"))
-            self.assertIn(b"ChatTPG", req("GET", "/oxygen-app/")[2])
+            status, headers, body = req("GET", "/oxygen-app/")
+            self.assertEqual(status, 200)
+            self.assertIsNone(headers.get("X-Robots-Tag"))
+            self.assertIn(b"ChatTPG is an independent AI assistant project, not an OpenAI service.", body)
+            self.assertEqual(req("GET", "/api/session")[0], 401)
+            self.assertEqual(req("GET", "/account.js")[0], 401)
             self.assertEqual(req("GET", "/api/history")[0], 401)
             doc={"Accept":"text/html,application/xhtml+xml","Sec-Fetch-Dest":"document","Sec-Fetch-Mode":"navigate"}
             status,hdr,body=req("GET","/nonexistent",headers=doc,csrf=False)
@@ -95,7 +117,8 @@ class UnifiedEntryTest(unittest.TestCase):
             self.assertIn("HttpOnly", hdr["Set-Cookie"])
             self.assertIn("Secure", hdr["Set-Cookie"])
             cookie = hdr["Set-Cookie"].split(";", 1)[0]
-            self.assertEqual(req("GET", "/", cookie=cookie)[0], 200)
+            status, headers, _ = req("GET", "/", cookie=cookie)
+            self.assertEqual((status, headers["X-Robots-Tag"]), (200, "noindex, nofollow"))
             self.assertIn(b"Existing workspace fixture", req("GET", "/account.js", cookie=cookie)[2])
             self.assertIn(b'"passwordManagement": "sign-in-provider"', req("GET", "/account.js", cookie=cookie)[2])
             self.assertIn(b'"referenceCatalog": true', req("GET", "/account.js", cookie=cookie)[2])
