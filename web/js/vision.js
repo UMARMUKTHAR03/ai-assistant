@@ -26,7 +26,7 @@
             return ({user:"Front camera", environment:"Rear camera", left:"Left-facing camera", right:"Right-facing camera"})[this.facing]
                 || "Camera · direction not reported";
         }
-        stop() {
+        stop(reason) {
             this.version++;
             this.facing = "";
             this.video.srcObject?.getTracks().forEach((track) => track.stop());
@@ -39,9 +39,9 @@
             this.url = null;
             this.image = null;
             this.mode = null;
-            this.changed();
+            this.changed(reason);
         }
-        async open(kind, file) {
+        async open(kind, file, { keepScreenFocus = false } = {}) {
             this.stop();
             const version = this.version;
             try {
@@ -64,9 +64,21 @@
                     }
                 } else {
                     this.video.controls = false;
+                    const displayOptions = { video: true, audio: false };
+                    // Chromium can keep the capturing tab focused while a user
+                    // selects another tab. Do not remove visibility cleanup or
+                    // silently relax permission checks on unsupported browsers.
+                    if (kind === "screen" && keepScreenFocus &&
+                        typeof window.CaptureController === "function") {
+                        try {
+                            const controller = new window.CaptureController();
+                            controller.setFocusBehavior("no-focus-change");
+                            displayOptions.controller = controller;
+                        } catch { /* Browser lacks conditional focus. */ }
+                    }
                     const stream =
                         kind === "screen"
-                            ? await navigator.mediaDevices.getDisplayMedia({ video: true, audio: false })
+                            ? await navigator.mediaDevices.getDisplayMedia(displayOptions)
                             : await navigator.mediaDevices.getUserMedia({
                                   video: { facingMode: { ideal: kind === "self" ? "user" : "environment" } },
                                   audio: false,
@@ -88,7 +100,7 @@
                         }
                     }
                     track.onended = () => {
-                        if (this.version === version) this.stop();
+                        if (this.version === version) this.stop("ended");
                     };
                     await this.video.play();
                 }

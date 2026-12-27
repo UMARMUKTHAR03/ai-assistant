@@ -16,11 +16,13 @@ jobs:
       - run: python -m playwright install --with-deps chromium
       - run: node scripts/build_unified_guest.mjs .
       - run: python -m unittest discover -s tests -v
-      - run: node --test tests/test_email_action_return.mjs tests/test_google_redirect_guard.mjs tests/test_drive_picker.mjs
+      - run: node --test tests/test_email_action_return.mjs tests/test_google_redirect_guard.mjs tests/test_drive_picker.mjs tests/test_skydive_bridge_extension.mjs
       - name: Check expired workspace session and replacement-cookie isolation
         run: python -m tests.browser_workspace_session
       - name: Preserve explicit navigation during signed-in boot
         run: python -m tests.browser_workspace_boot_navigation
+      - name: Verify signed-in dynamic titles and TOD history loading
+        run: python -m tests.browser_workspace_title_and_tod_history
       - name: Check native-inspired web navigation, profile and voice modes
         run: |
           python -m tests.browser_native_navigation
@@ -30,6 +32,9 @@ jobs:
           python -m tests.browser_space_scheduled_refine
           python -m tests.browser_native_profile
           python -m tests.browser_settings_refine
+          python -m tests.browser_settings_reference_geometry
+          python -m tests.browser_workspace_surface_geometry
+          python -m tests.browser_rail_account_focus
           python -m tests.browser_settings_search
           python -m tests.browser_dot_profile_hierarchy
           python -m tests.browser_native_voice
@@ -41,6 +46,8 @@ jobs:
           python -m tests.browser_tod_visual_reference
           python -m tests.browser_tod_more_a11y
           python -m tests.browser_browser_skydive_surface
+          python -m tests.browser_skydive_lifecycle
+          python -m tests.browser_skydive_real_ocr
       - run: for script in web/js/*.js; do node --check "$script"; done
       - name: Check compact sign-in, signup, QR and provider gates
         run: |
@@ -96,13 +103,50 @@ jobs:
           python-version: "3.12"
       - name: Build the production image
         run: docker build --file Dockerfile.render --tag oxygen:check .
+      - name: Verify the production image includes Chromium and its sandbox
+        run: |
+          docker run --rm --entrypoint python oxygen:check -c 'import pathlib, shutil, subprocess; executable = shutil.which("chromium"); assert executable, "Missing server Chromium"; assert pathlib.Path("/usr/lib/chromium/chrome-sandbox").is_file(), "Missing Chromium sandbox"; subprocess.run([executable, "--version"], check=True)'
       - name: Start an isolated account server
         run: |
-          docker run --detach --name oxygen-qa \
+          # CI runtime only: use the official reviewed namespace profile so
+          # Chromium can create its own sandbox. Render does not use this
+          # argument or profile; hosted browser control remains disabled there.
+          profile="$PWD/scripts/ci/playwright-seccomp-v1.66.0.json"
+          printf '%s  %s\n' cc3e61cabda6bbc1e53e54d27ba4d55a9d3be829b6dd1a596f4a7b31b1cc7849 "$profile" | sha256sum --check --status
+          docker run --detach --name oxygen-qa --memory=512m --memory-swap=512m \
+            --security-opt "seccomp=$profile" \
             --publish 127.0.0.1:3012:3012 --env PORT=3012 \
             --env BOT_ORIGIN=http://127.0.0.1:3012 oxygen:check
           curl --fail --silent --show-error --retry 25 --retry-delay 2 --retry-all-errors \
             --max-time 5 "${QA_URL}api/health"
+      - name: Inspect hosted browser sandbox prerequisites
+        timeout-minutes: 2
+        run: |
+          docker exec -i oxygen-qa python - < scripts/hosted_browser_diagnostics.py
+      - name: Check production-disabled hosted browser guard
+        run: |
+          docker exec oxygen-qa python -c 'from backend.browser_agent import DotBrowserManager as M; m=M(); assert m.hosted and not m.enabled and not m.status()["managedAvailable"]; assert m._thread is None; assert not m.screenshot()'
+      - name: Launch and close the sandboxed browser from the running image
+        timeout-minutes: 3
+        run: |
+          set -o pipefail
+          docker stats --no-stream oxygen-qa
+          # Fixed inline fixture only; debug output is classified using an
+          # allowlist of safe labels and never printed verbatim.
+          (docker exec -i -e DEBUG=pw:browser -e BOT_HOSTED_BROWSER_ENABLED=1 oxygen-qa python - < scripts/hosted_browser_check.py 2>&1 |
+            python scripts/hosted_browser_diagnostics.py --classify-log) &
+          worker=$!
+          while kill -0 "$worker" 2>/dev/null; do
+            docker stats --no-stream oxygen-qa || true
+            sleep 1
+          done
+          if wait "$worker"; then launch_status=0; else launch_status=$?; fi
+          docker stats --no-stream oxygen-qa || true
+          docker exec -i oxygen-qa python - --memory-only < scripts/hosted_browser_diagnostics.py || true
+          echo "Sandboxed hosted browser gate exit status: $launch_status"
+          # Never mask the actual non-root sandboxed launch/fixture failure.
+          if [ "$launch_status" -ne 0 ]; then exit "$launch_status"; fi
+          curl --fail --silent --show-error --max-time 5 "${QA_URL}api/health"
       - name: Prepare the browser and test microphone
         run: |
           sudo apt-get update

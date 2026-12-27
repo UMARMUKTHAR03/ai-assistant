@@ -1,10 +1,19 @@
 """Explicit opt-in verified-password provisioning. Existing account ownership unchanged."""
 from contextlib import closing
 from datetime import date,datetime,timezone
-import re,secrets,sqlite3,time,unicodedata
+import re,secrets,sqlite3,time,unicodedata,threading
 from backend import storage
 from backend.accounts import digest
 from backend.firebase_native import NativeFirebaseExchange,FirebaseExchangeDenied,FirebaseExchangeUnavailable,FRESHNESS,TTL
+
+# Extended browser sessions retain only an opaque server session cookie, never
+# a Firebase token. They may live until the signed ID token's real expiration.
+# The distinct prefix is outside token_urlsafe's alphabet and prevents an
+# extended cookie from falling back to the pre-existing short-session path.
+VERIFIED_SESSION_PREFIX = "v2."
+VERIFIED_SESSION_TTL = 3600
+VERIFIED_STATUS_SECONDS = 30
+
 
 class NeedsOnboarding(Exception):pass
 class InvalidOnboarding(ValueError):pass
@@ -28,7 +37,7 @@ def profile(payload, now, minimum_age):
 
 
 class SignupProvisioning:
-    def __init__(self,*,db,project,verifier,get_user,limit,minimum_age,clock=time.time,google_enabled=False,apple_enabled=False,phone_enabled=False,qr_enabled=False):
+    def __init__(self,*,db,project,verifier,get_user,limit,minimum_age,clock=time.time,google_enabled=False,apple_enabled=False,phone_enabled=False,qr_enabled=False,extended_sessions=False):
         if (not re.fullmatch(r"[a-z][a-z0-9-]{4,28}[a-z0-9]",project) or not callable(verifier) or not callable(get_user)
             or type(limit) is not int or limit<1 or type(minimum_age) is not int or not 13<=minimum_age<=110):
             raise ValueError("Invalid signup configuration.")
@@ -38,6 +47,9 @@ class SignupProvisioning:
         self.apple_enabled = apple_enabled is True
         self.phone_enabled = phone_enabled is True
         self.qr_enabled = qr_enabled is True
+        self.extended_sessions = extended_sessions is True
+        self._verified_sessions = {}
+        self._verified_sessions_lock = threading.Lock()
         if self.qr_enabled:
             from backend.qr_signin import QRSignIn
             QRSignIn.initialize(db)
@@ -53,6 +65,68 @@ class SignupProvisioning:
                 project TEXT NOT NULL, uid TEXT NOT NULL, subject TEXT NOT NULL,
                 PRIMARY KEY(project,uid), UNIQUE(project,subject),
                 FOREIGN KEY(project,uid) REFERENCES oxygen_firebase_native_identity(project,uid) ON DELETE CASCADE)""")
+            if self.extended_sessions:
+                cn.execute("""CREATE TABLE IF NOT EXISTS oxygen_verified_workspace_session (
+                    digest TEXT PRIMARY KEY REFERENCES sessions(digest) ON DELETE CASCADE,
+                    project TEXT NOT NULL,
+                    uid TEXT NOT NULL,
+                    issued INTEGER NOT NULL,
+                    qr_until INTEGER NOT NULL)""")
+
+    @staticmethod
+    def _verify_current_user(user, uid, email, issued):
+        if (getattr(user,"uid",None)!=uid or getattr(user,"disabled",None) is not False
+                or email is None or not isinstance(getattr(user,"email",None),str) or user.email.casefold()!=email.casefold()
+                or getattr(user,"email_verified",None) is not True):
+            raise FirebaseExchangeDenied()
+        cutoff = getattr(user,"tokens_valid_after_timestamp",None)
+        if type(cutoff) is not int or cutoff < 0:
+            raise FirebaseExchangeUnavailable()
+        # Match Firebase Admin's check_revoked comparison to its verified iat.
+        if issued * 1000 < cutoff:
+            raise FirebaseExchangeDenied()
+
+    def _remember_status(self, key, now):
+        with self._verified_sessions_lock:
+            self._verified_sessions = {k:v for k,v in self._verified_sessions.items() if v>now}
+            # Bounded and never stored in the browser or durable database.
+            if len(self._verified_sessions)>=512:
+                self._verified_sessions.clear()
+            self._verified_sessions[key] = now + VERIFIED_STATUS_SECONDS
+
+    def verify_workspace_session(self, session, owner, email):
+        """Recheck a long session on top of the live native session registry.
+        A failure to contact Firebase is not a logout or permission to continue."""
+        if not self.extended_sessions:
+            raise FirebaseExchangeDenied()
+        now = int(self.clock())
+        key = (session,owner,email)
+        with self._verified_sessions_lock:
+            if self._verified_sessions.get(key,0)>now:
+                return
+        try:
+            with closing(storage.connect(self.db)) as cn:
+                row = cn.execute("""SELECT v.uid,v.issued,a.email FROM oxygen_verified_workspace_session v
+                    JOIN sessions s ON s.digest=v.digest
+                    JOIN oxygen_firebase_native_identity i ON i.project=v.project AND i.uid=v.uid AND i.owner=s.owner
+                    JOIN accounts a ON a.id=s.owner
+                    WHERE v.digest=? AND v.project=? AND s.owner=? AND s.expires>?""",
+                    (session,self.project,owner,now)).fetchone()
+            if not row or row[2]!=email or type(row[1]) is not int or row[1]>now:
+                raise FirebaseExchangeDenied()
+            uid,issued,_ = row
+            user = self.get_user(uid)
+            self._verify_current_user(user,uid,email,issued)
+            # Do not cache a check made after the registry session expired.
+            with closing(storage.connect(self.db)) as cn:
+                if not cn.execute("SELECT 1 FROM sessions WHERE digest=? AND owner=? AND expires>?",
+                    (session,owner,int(self.clock()))).fetchone():
+                    raise FirebaseExchangeDenied()
+            self._remember_status(key,now)
+        except (FirebaseExchangeDenied,FirebaseExchangeUnavailable):
+            raise
+        except Exception:
+            raise FirebaseExchangeUnavailable() from None
 
     def exchange(self,*,id_token,prior_token="",onboarding=None):
         if not isinstance(id_token,str) or not 1<=len(id_token)<=8192:raise FirebaseExchangeDenied()
@@ -154,12 +228,27 @@ class SignupProvisioning:
                     if phone is not None:
                         db.execute("INSERT INTO oxygen_phone_identity VALUES(?,?,?)",(self.project,uid,phone))
                 token=secrets.token_urlsafe(32);age=min(TTL,claims["exp"]-now)
+                if self.extended_sessions:
+                    issued = claims.get("iat")
+                    if type(issued) is not int or not claims["auth_time"]<=issued<=now:
+                        raise FirebaseExchangeDenied()
+                    self._verify_current_user(user,uid,email,issued)
+                    token = VERIFIED_SESSION_PREFIX + token
+                    age=min(VERIFIED_SESSION_TTL,claims["exp"]-now)
                 if isinstance(prior_token,str) and 1<=len(prior_token)<=128:
                     db.execute("DELETE FROM sessions WHERE digest=?",(digest(prior_token),))
                 db.execute("INSERT INTO sessions VALUES(?,?,?)",(digest(token),owner,now+age))
+                if self.extended_sessions:
+                    # Keep the previous QR approval window; a longer direct
+                    # workspace session must never silently widen it.
+                    db.execute("DELETE FROM oxygen_verified_workspace_session WHERE digest NOT IN (SELECT digest FROM sessions WHERE expires>?)",(now,))
+                    db.execute("INSERT INTO oxygen_verified_workspace_session VALUES(?,?,?,?,?)",
+                               (digest(token),self.project,uid,issued,now+min(TTL,age)))
                 if self.qr_enabled:
                     db.execute("DELETE FROM oxygen_qr_direct_session WHERE digest NOT IN (SELECT digest FROM sessions WHERE expires>?)",(now,))
                     db.execute("INSERT INTO oxygen_qr_direct_session VALUES(?,?,?,?)",(digest(token),self.project,uid,provider))
+            if self.extended_sessions:
+                self._remember_status((digest(token),owner,normalized),now)
             return f"bot_session={token}; Max-Age={age}; HttpOnly; SameSite=Lax; Path=/; Secure"
         except (NeedsOnboarding,InvalidOnboarding,FirebaseExchangeDenied,FirebaseExchangeUnavailable):raise
         except Exception:raise FirebaseExchangeUnavailable() from None

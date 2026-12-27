@@ -10,7 +10,7 @@
     };
     const shapes = {
         home:'<path d="M3 10 12 3l9 7v9a2 2 0 0 1-2 2h-4v-7H9v7H5a2 2 0 0 1-2-2Z"/>',
-        dot:'<path d="M7 4a6 6 0 0 1 10 0q5 0 4 6 3 5-2 8-2 5-7 3-5 2-7-3-5-2-3-8Q1 4 7 4Z"/><path d="M10 10v1m4-1v1"/>',
+        dot:'<use href="#icon-dod-launcher"/>',
         more:'<circle cx="7" cy="7" r="3.3"/><circle cx="17" cy="7" r="3.3"/><circle cx="7" cy="17" r="3.3"/><circle cx="17" cy="17" r="3.3"/>',
         folder:'<path d="M3 5q0-1 2-1h5l2 3h8q1 0 1 2v9q0 2-2 2H5q-2 0-2-2ZM3 10h18"/>',
         photo:'<rect x="3" y="3" width="18" height="18" rx="5"/><circle cx="9" cy="9" r="2"/><path d="m4 18 6-5 3 3 4-5 4 4"/>',
@@ -325,6 +325,6 @@
     }
     phone.addEventListener("change",adapt);
     window.addEventListener("threadchange",leave);
-    document.addEventListener("keydown",e=>{if(e.key==="Escape"&&!$("dialog[open]")) leave();});
+    document.addEventListener("keydown",e=>{if(e.key==="Escape"&&!e.defaultPrevented&&!more.hidden&&!$("dialog[open]")) {e.preventDefault();leave();}});
     window.addEventListener("DOMContentLoaded",adapt);
 })();

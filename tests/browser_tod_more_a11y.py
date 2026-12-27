@@ -32,7 +32,8 @@ def run():
                 ctx.route("**/*",route);ctx.add_init_script(MEDIA)
                 assert ctx.request.post(origin+"/auth/register",headers={"Origin":origin},data={"name":"TOD AX fixture","email":secrets.token_hex(8)+"@example.test","password":secrets.token_urlsafe(20)}).ok
                 page=ctx.new_page();page.on("pageerror",lambda e:errors.append(str(e)))
-                page.on("dialog",lambda d:d.accept() if d.message.startswith("Keep this TOD call") else d.dismiss())
+                dialogs=[]
+                page.on("dialog",lambda d:(dialogs.append(d.message),d.dismiss()))
                 page.goto(origin,wait_until="domcontentloaded")
                 ready(page,"window.account && !input.disabled && micConfig?.ready && profile?.name")
                 page.evaluate(CAPTURE);l=page.locator
@@ -132,7 +133,8 @@ def run():
                 assert page.evaluate("!assistantPaused && profile.name==='TOD'")
                 # Active call keeps the same three primary controls, semantic
                 # submenu buttons, and actual owner-scoped session.
-                act(call);ready(page,"activeCall?.connected && activeCall.background")
+                act(call);ready(page,"activeCall?.connected && !activeCall.background")
+                assert not dialogs
                 session=page.evaluate("activeCall.id")
                 expect(l(".header-actions > :visible")).to_have_count(3)
                 trigger.focus();trigger.press("Enter");expect(panel).to_be_visible()
@@ -141,7 +143,7 @@ def run():
                 opt.focus();opt.press("Enter");expect(controls).to_be_visible()
                 exposed("#call-options-toggle","Call options",expanded=True)
                 exposed("#dot-call-secondary-menu","Call options","group")
-                for selector,name in [("#call-video","Share camera or screen"),("#call-cc","Live captions"),("#live-transcript","Call transcript"),("#call-minimize","Minimize call"),("[data-audio=call-output]","Audio output")]:
+                for selector,name in [("#call-video","Share camera or screen"),("#call-cc","Live captions"),("#live-transcript","Call transcript"),("#call-minimize","Minimize call"),("[data-audio=call-output]","Audio output"),("#call-background","Allow background audio for this call")]:
                     exposed(selector,name)
                     inside(l(selector))
                 if not touch:

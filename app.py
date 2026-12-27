@@ -105,7 +105,7 @@ PLUGIN_REFERENCE_ASSETS = {
 # Keep public URLs stable. Only serve these bundled scripts and styles.
 for folder, assets in {
     "js": ("appearance-bootstrap", "drive-picker", "account", "chat", "mic", "mic-capture", "call", "profile", "memory",
-           "space", "browser", "shell", "login", "runner", "mobile", "providers", "platform", "vision", "skydive", "media-diagnostics", "dot", "study", "reply-tools"),
+           "space", "browser", "shell", "login", "runner", "mobile", "providers", "platform", "vision", "sky-companion", "skydive", "media-diagnostics", "dot", "study", "reply-tools"),
     "css": ("styles", "profile", "voice", "space", "browser", "shell", "login", "mobile", "platform", "skydive"),
 }.items():
     for asset in assets:
@@ -1172,6 +1172,7 @@ class Handler(BaseHTTPRequestHandler):
                         raw_cfg,
                         scheduler_count=len(tasks),
                         browser_active=self.chat.browser.status()["active"],
+                        browser_available=self.chat.browser.enabled,
                         tts_caps=tts,
                     ),
                     "modelStatus": self._model_status(),
@@ -1552,7 +1553,15 @@ class Handler(BaseHTTPRequestHandler):
         except (ValueError, RecursionError) as exc:
             self._json(HTTPStatus.BAD_REQUEST, {"error": str(exc)})
         except sqlite3.Error as exc:
-            self._database_error(exc)
+            if data.get("action") == "delete":
+                # A remote connection failure can also leave the result of
+                # COMMIT uncertain. Do not claim either deletion or recovery.
+                self.log_error("Assistant data deletion not confirmed: %s", type(exc).__name__)
+                self._json(HTTPStatus.INTERNAL_SERVER_ERROR, {
+                    "error": "Could not confirm deletion of saved assistant data. Reload to check your data before retrying."
+                })
+            else:
+                self._database_error(exc)
         else:
             if data["action"] == "resume":
                 self.chat.recap_ready.set()
@@ -1871,6 +1880,7 @@ class Handler(BaseHTTPRequestHandler):
                     raw_cfg,
                     scheduler_count=len(self.chat.scheduler.list_tasks()),
                     browser_active=self.chat.browser.status()["active"],
+                    browser_available=self.chat.browser.enabled,
                     tts_caps=tts,
                 ),
                 "modelStatus": self._model_status(),
@@ -1958,7 +1968,7 @@ class Handler(BaseHTTPRequestHandler):
                 else:
                     results, source = search_browser_web(query,config)
                 self.chat.browser.require_search(actor)
-                st = {**self.chat.browser.status(), "search":{"query":query.strip(),"results":visible_search_results(results),
+                st = {**self.chat.browser.status(), "search":{"query":query.strip(),"results":visible_search_results(results, query=query.strip(), managed_available=self.chat.browser.enabled),
                        "source":source}}
             elif action == "control":
                 st = self.chat.browser.set_control(data.get("control"))

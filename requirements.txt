@@ -10,6 +10,7 @@ pypdfium2
 weasyprint
 defusedxml
 pywhispercpp==1.5.1
+webrtcvad-wheels==2.0.14
 espeakng-loader==0.2.4
 playwright
 cryptography>=42

@@ -16,6 +16,9 @@ const LIVE_PHRASE_FRAMES = Math.round(1.25 * MIC_SAMPLE_RATE);
 const LIVE_SILENCE_FRAMES = Math.round(0.65 * MIC_SAMPLE_RATE);
 const PREVIEW_WINDOW_FRAMES = Math.round(6.5 * MIC_SAMPLE_RATE);
 const PREVIEW_INTERVAL_MS = 1600;
+const DICTATION_PREVIEW_TIMEOUT_MS = 18000;
+const DICTATION_CHUNK_TIMEOUT_MS = 45000;
+const DICTATION_FINISH_TIMEOUT_MS = 60000;
 const MIN_DICTATION_PEAK = 64 / 32768;
 const WAVE_BARS = 48;
 const AudioContextClass = window.AudioContext || window.webkitAudioContext;
@@ -36,6 +39,7 @@ function consentSharedDictation() {
     return window.confirm("Use shared free Groq dictation for this recording? Audio is sent to Groq, including short rolling live drafts when enabled. Recording stops and transcribes at 60 seconds; you can also stop earlier, edit or cancel. Shared free limits apply. Cancel uses server-local Whisper only if available.");
 }
 const callOwnsMicrophone = () => Boolean(handleCallText || (typeof activeCall !== "undefined" && activeCall && !activeCall.suspended));
+const otherCaptureOwnsMicrophone = () => callOwnsMicrophone() || Boolean(window.skydiveMicActive?.());
 const voiceClips = [];
 
 function voiceHeaders() {
@@ -153,29 +157,29 @@ function syncDictationUI() {
     const ready = Boolean((micConfig?.ready || sharedDictationAvailable()) && micSupported);
     dictationBar.hidden = !active;
     mic.hidden = active || window.prefs?.dictation === false;
-    dictationBar.classList.toggle("has-live-preview", Boolean(capture?.liveEnabled));
-    dictationWave?.setAttribute("aria-pressed", String(Boolean(capture?.liveEnabled)));
-    dictationWave?.setAttribute("aria-disabled", String(capture?.phase !== "recording" || !liveDictationAvailable()));
-    if (dictationPreviewState) dictationPreviewState.textContent = capture?.phase === "starting" ? "Starting"
-        : transcribing ? "Transcribing" : !liveDictationAvailable() ? "Stop to read"
-        : capture?.liveEnabled ? (capture.previewIssue ? "Draft delayed" : "Live draft on") : "Live draft off";
-    if (dictationWave) {
-        const hint = capture?.phase === "starting" ? "Waiting for microphone permission"
-            : transcribing ? "Transcribing dictation"
-            : !liveDictationAvailable() ? "Live preview unavailable for this transcription provider. Stop to transcribe."
-            : capture?.liveEnabled ? "Live transcript preview on. Toggle to pause preview"
-            : "Live transcript preview off. Toggle to enable preview";
-        dictationWave.setAttribute("aria-label", hint);
-        dictationWave.title = hint;
+    // A stopped recording no longer has a waveform. Keep one genuine
+    // processing status and Cancel available until the bounded final arrives.
+    dictationBar.classList.toggle("has-live-preview", Boolean(capture?.liveEnabled || transcribing));
+    dictationWave.hidden = !active || transcribing;
+    dictationWave.setAttribute("aria-pressed", String(Boolean(capture?.liveEnabled && !transcribing)));
+    dictationWave.setAttribute("aria-disabled", String(capture?.phase !== "recording" || !liveDictationAvailable()));
+    if (dictationPreviewState) {
+        dictationPreviewState.hidden = !transcribing && capture?.phase !== "starting";
+        dictationPreviewState.textContent = transcribing ? "Transcribing…" : capture?.phase === "starting" ? "Starting…" : "";
     }
-    dictationConfirm.setAttribute("aria-label", transcribing ? "Transcribing dictation" : "Stop recording and transcribe");
-    mic.disabled = !ready || active || callOwnsMicrophone();
+    const hint = capture?.phase === "starting" ? "Waiting for microphone permission"
+        : !liveDictationAvailable() ? "Live preview unavailable for this transcription provider. Stop to transcribe."
+        : capture?.liveEnabled ? "Hide live transcript preview"
+        : "Show live transcript preview";
+    dictationWave.setAttribute("aria-label", hint);
+    dictationWave.title = hint;
+    dictationConfirm.setAttribute("aria-label", "Stop recording and transcribe");
+    dictationConfirm.hidden = !active || transcribing;
+    mic.disabled = !ready || active || otherCaptureOwnsMicrophone();
     dictationCancel.disabled = !active;
     dictationConfirm.disabled = capture?.phase !== "recording";
-    dictationConfirm.classList.toggle("is-busy", transcribing);
-    if (typeof syncSendButton === "function") {
-        syncSendButton();
-    }
+    if (typeof resizeComposer === "function") resizeComposer();
+    if (typeof syncSendButton === "function") syncSendButton();
 }
 
 function setCapture(session) {
@@ -294,7 +298,7 @@ async function openMicrophone(session, current, onSamples, onEnded) {
     return track;
 }
 
-function encodeWav(session, frames = session.frames) {
+function encodeWav(session, frames = session.frames, startFrame = session.frames - frames) {
     const data = new DataView(new ArrayBuffer(44 + frames * 2));
     for (const [offset, text] of [[0, "RIFF"], [8, "WAVEfmt "], [36, "data"]]) {
         for (let i = 0; i < text.length; i++) {
@@ -311,18 +315,20 @@ function encodeWav(session, frames = session.frames) {
     data.setUint16(34, 16, true);
     data.setUint32(40, frames * 2, true);
     let offset = 44;
-    let skip = session.frames - frames;
+    let skip = startFrame;
     for (const chunk of session.chunks) {
         if (skip >= chunk.length) {
             skip -= chunk.length;
             continue;
         }
-        for (const sample of skip ? chunk.subarray(skip) : chunk) {
+        const take = Math.min(chunk.length, skip + (data.byteLength - offset) / 2);
+        for (const sample of chunk.subarray(skip, take)) {
             const value = Math.max(-1, Math.min(1, sample));
             data.setInt16(offset, value < 0 ? value * 32768 : value * 32767, true);
             offset += 2;
         }
         skip = 0;
+        if (offset === data.byteLength) break;
     }
     return data.buffer;
 }
@@ -332,7 +338,8 @@ function transcribeRecording(recording, signal) {
     recording.chunks = [];
     return request("/api/transcribe", {
         method: "POST",
-        headers: voiceHeaders(),
+        headers: {...voiceHeaders(),
+            "X-Speech-Language": recording.language ?? (window.prefs?.speechLanguage || "").split("-")[0]},
         body,
         signal,
     });
@@ -370,7 +377,7 @@ function renderDictationDraft(session) {
     if (capture !== session || !session.liveEnabled || dictationDraftChanged(session)) {
         return;
     }
-    const draft = joinDraftParts(session.baseDraft, [...session.segments, session.livePreview]);
+    const draft = joinDraftParts(session.baseDraft, [...session.segments, ...session.previewParts, session.livePreview]);
     if (draft.length <= input.maxLength) {
         writeDictationDraft(session, draft);
     }
@@ -383,16 +390,45 @@ function abortLivePreview(session) {
     session.previewRevision++;
 }
 
+// Guard both the actual network fetch and the waiting UI. An interrupted
+// response cannot keep a stopped recording stuck forever, and late replies
+// belong only to their original recording.
+function boundedDictationRequest(path, options, timeout, parentSignal, label) {
+    const controller = new AbortController();
+    let timer, onAbort;
+    const bounded = new Promise((resolve, reject) => {
+        const abort = () => {
+            controller.abort();
+            reject(new DOMException("Dictation cancelled.", "AbortError"));
+        };
+        onAbort = abort;
+        if (parentSignal.aborted) return abort();
+        parentSignal.addEventListener("abort", onAbort, {once:true});
+        timer = setTimeout(() => {
+            controller.abort();
+            reject(new Error(label));
+        }, timeout);
+        Promise.resolve().then(() => request(path, {...options, signal:controller.signal})).then(resolve, reject);
+    });
+    return bounded.finally(() => {
+        clearTimeout(timer);
+        parentSignal.removeEventListener("abort", onAbort);
+    });
+}
+
 async function enqueueLivePreview(session) {
     if (capture !== session || session.phase !== "recording" || !session.liveEnabled || session.previewPending ||
         session.pendingChunks || dictationDraftChanged(session) || (session.previewRetryAt || 0)>performance.now()) {
         return;
     }
-    if (session.frames < MIC_SAMPLE_RATE * 0.5 || session.chunkPeak < MIN_DICTATION_PEAK) {
-        return;
-    }
-    const sliceFrames = Math.min(session.frames, session.sharedFree ? 6*MIC_SAMPLE_RATE : PREVIEW_WINDOW_FRAMES);
-    const wav = encodeWav(session, sliceFrames);
+    const startFrame = session.previewOffset;
+    const windowFrames = session.sharedFree ? 6*MIC_SAMPLE_RATE : PREVIEW_WINDOW_FRAMES;
+    const sliceFrames = Math.min(session.frames-startFrame, windowFrames);
+    if (sliceFrames < MIC_SAMPLE_RATE * 0.5 || session.chunkPeak < MIN_DICTATION_PEAK) return;
+    // Each full preview window is retained as provisional text; later
+    // previews revise only the current window, not the entire transcript.
+    // Final transcription still consumes the original recording exactly once.
+    const wav = encodeWav(session, sliceFrames, startFrame);
     const index = session.chunkIndex;
     session.previewPending = true;
     session.lastPreviewAt = performance.now();
@@ -400,18 +436,22 @@ async function enqueueLivePreview(session) {
     const controller = new AbortController();
     session.previewAbort = controller;
     try {
-        const data = await request("/api/transcribe/preview", {
+        const data = await boundedDictationRequest("/api/transcribe/preview", {
             method: "POST",
             headers: dictationProviderHeaders(session),
             body: wav,
-            signal: controller.signal,
-        });
+        }, DICTATION_PREVIEW_TIMEOUT_MS, controller.signal, "Live transcription timed out.");
         if (capture === session && session.phase === "recording" && session.liveEnabled && revision === session.previewRevision && index === session.chunkIndex &&
-            data.outcome === "transcript" && typeof data.text === "string" && data.text.trim()) {
-            session.livePreview = data.text.trim();
+            ["transcript","no-speech","no-signal"].includes(data.outcome)) {
+            const text = data.outcome === "transcript" && typeof data.text === "string" ? data.text.trim() : "";
+            session.livePreview = text;
+            if (sliceFrames === windowFrames) {
+                if (text) session.previewParts.push(text);
+                session.previewOffset += sliceFrames;
+                session.livePreview = "";
+            }
             session.previewIssue = "";
-            showMicNotice(session.sharedFree ? "Live draft · Groq shared free; Stop to finalize." : "");
-            syncDictationUI();
+            showMicNotice("");
             renderDictationDraft(session);
         } else if (capture === session && session.liveEnabled && revision===session.previewRevision &&
                 ["preview-slow","preview-skipped","preview-unavailable"].includes(data.outcome)) {
@@ -451,6 +491,8 @@ function enqueueDictationChunk(session, finalFlush = false) {
     session.chunkIndex++;
     abortLivePreview(session);
     session.livePreview = "";
+    session.previewParts = [];
+    session.previewOffset = 0;
     session.pendingChunks++;
     const wav = encodeWav(chunkSession, chunkSession.frames);
     chunkSession.chunks = [];
@@ -460,12 +502,11 @@ function enqueueDictationChunk(session, finalFlush = false) {
         if (capture !== session) {
             return;
         }
-        const data = await request("/api/transcribe", {
+        const data = await boundedDictationRequest("/api/transcribe", {
             method: "POST",
             headers: dictationProviderHeaders(session),
             body: wav,
-            signal: session.abort.signal,
-        });
+        }, DICTATION_CHUNK_TIMEOUT_MS, session.abort.signal, "Transcription timed out. Try a shorter recording.");
         if (capture !== session) {
             return;
         }
@@ -495,6 +536,8 @@ function cancelMic(errorMessage = "", focus = true) {
     session.chunks = [];
     session.segments = [];
     session.livePreview = "";
+    session.previewParts = [];
+    clearTimeout(session.finishTimer);
     // Cancel discards this recording's temporary history, including chunks
     // committed while live preview was active.
     for (const clip of session.clips) {
@@ -514,7 +557,7 @@ function cancelMic(errorMessage = "", focus = true) {
 }
 
 async function startMic() {
-    if (capture || mic.disabled || document.querySelector(".chat")?.hidden || callOwnsMicrophone()) {
+    if (capture || mic.disabled || document.querySelector(".chat")?.hidden || otherCaptureOwnsMicrophone()) {
         return;
     }
     if (assistantPaused) {
@@ -541,7 +584,9 @@ async function startMic() {
         edited: false,
         sharedFree,
         language: (window.prefs?.speechLanguage || "").split("-")[0],
-        liveEnabled: (sharedFree || (micConfig?.ready && !micConfig.cloud)) && window.prefs?.liveTranscript !== false,
+        // Start with the compact waveform; a deliberate waveform click
+        // expands the composer into the optional rolling transcript.
+        liveEnabled: false,
         previewIssue: "",
         previewRetryAt: 0,
         chunkIndex: 0,
@@ -550,6 +595,8 @@ async function startMic() {
         pendingChunks: 0,
         clips: [],
         livePreview: "",
+        previewParts: [],
+        previewOffset: 0,
         previewPending: false,
         lastPreviewAt: performance.now(),
         chunks: [],
@@ -624,8 +671,6 @@ async function startMic() {
             return;
         }
         session.phase = "recording";
-        if (session.sharedFree) showMicNotice(session.liveEnabled
-            ? "Live draft · Groq shared free; Stop to finalize." : "Groq shared free · recording, Stop to transcribe.");
         syncDictationUI();
     } catch (error) {
         if (capture !== session) {
@@ -647,7 +692,14 @@ async function finishMic(session) {
     session.phase = "transcribing";
     abortLivePreview(session);
     releaseMic(session);
+    showMicNotice("");
     syncDictationUI();
+    // Multiple queued chunks can otherwise outlast their individual
+    // deadlines. Cancel the unfinished recording and restore the base draft
+    // after a bounded final window; no speculative/late text is submitted.
+    session.finishTimer = setTimeout(() => {
+        if (capture === session) cancelMic("Transcription timed out. Try a shorter recording.");
+    }, DICTATION_FINISH_TIMEOUT_MS);
     try {
         enqueueDictationChunk(session, true);
         await session.queue;
@@ -692,6 +744,8 @@ async function finishMic(session) {
             setCapture(null);
             showMicError(error.message || "Transcription failed. Try again.");
         }
+    } finally {
+        clearTimeout(session.finishTimer);
     }
 }
 
@@ -753,16 +807,14 @@ function toggleLiveTranscribe() {
     }
     capture.liveEnabled = !capture.liveEnabled;
     syncDictationUI();
-    dictationBar.classList.toggle("has-live-preview", capture.liveEnabled);
     if (capture.liveEnabled) {
-        if (!capture.previewIssue && capture.sharedFree) showMicNotice("Live draft · Groq shared free; Stop to finalize.");
         renderDictationDraft(capture);
         void enqueueLivePreview(capture);
     } else {
         abortLivePreview(capture);
         capture.livePreview = "";
         capture.previewIssue = "";
-        showMicNotice(capture.sharedFree ? "Groq shared free · recording, Stop to transcribe." : "");
+        showMicNotice("");
         revertDictationDraft(capture);
     }
 }
@@ -774,13 +826,11 @@ dictationWave?.addEventListener("keydown", (event) => {
     }
 });
 dictationConfirm.addEventListener("click", () => {
-    dictationBar.classList.remove("has-live-preview");
     if (capture?.phase === "recording") {
         void finishMic(capture);
     }
 });
 dictationCancel.addEventListener("click", () => {
-    dictationBar.classList.remove("has-live-preview");
     cancelMic();
 });
 document.addEventListener("keydown", (event) => {

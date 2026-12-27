@@ -1,4 +1,5 @@
 """One isolated Chromium session per assistant. Browser automation is read-only."""
+from collections import Counter
 from concurrent.futures import Future
 from datetime import datetime, timezone
 from http.client import HTTPSConnection
@@ -8,6 +9,7 @@ import queue
 import re
 import shutil
 import socket
+import unicodedata
 from threading import BoundedSemaphore, Lock, Thread
 from urllib.parse import quote_plus, urljoin, urlsplit
 from urllib.request import build_opener, HTTPRedirectHandler, HTTPSHandler, Request
@@ -22,6 +24,9 @@ docs.github.com python.org www.python.org docs.python.org pypi.org
 developer.mozilla.org www.w3.org www.rfc-editor.org www.nasa.gov
 """.split())
 _SLOTS = BoundedSemaphore(3)
+# The free hosted instance shares 512 MiB with inference and request workers.
+_HOSTED_SLOTS = BoundedSemaphore(1)
+_HOSTED_IDLE_SECONDS = 120
 
 
 def validate_http_url(raw):
@@ -48,26 +53,107 @@ def check_public(url):
     return url
 
 
-def visible_search_results(results):
-    """Return safe display-only URLs. Opening in managed Chromium remains allowlisted."""
+def _letter_scripts(text):
+    """Conservative script counts, not language identification or translation."""
+    counts = Counter()
+    for character in text:
+        if not character.isalpha():
+            continue
+        name = unicodedata.name(character, "")
+        # Treat the scripts used together in Chinese/Japanese/Korean search as
+        # compatible; a short brand name can otherwise distort the signal.
+        script = name.split(" ", 1)[0]
+        if script in {"CJK", "HIRAGANA", "KATAKANA", "HANGUL", "IDEOGRAPHIC", "BOPOMOFO"}:
+            script = "EAST_ASIAN"
+        if script and script != "MODIFIER":
+            counts[script] += 1
+    return counts
+
+
+def _query_result_rank(query, item):
+    """Return a deterministic relevance rank, or None for a clear script mismatch.
+
+    Keep exact provider text and URL. English technical references are still
+    useful for multilingual queries; matching-script results rank first.
+    Short or ambiguous snippets are not treated as reliable language signals.
+    """
+    scripts = _letter_scripts(query)
+    title, detail = item["title"], item["detail"]
+    if scripts:
+        compatible = set(scripts) | {"LATIN"}
+        # Language names in a Latin-script query may explicitly request
+        # non-Latin content (e.g. "Japanese subtitles" or "Tamil news").
+        explicit_scripts = {
+            "tamil":"TAMIL", "chinese":"EAST_ASIAN", "mandarin":"EAST_ASIAN",
+            "japanese":"EAST_ASIAN", "korean":"EAST_ASIAN",
+            "hindi":"DEVANAGARI", "arabic":"ARABIC", "russian":"CYRILLIC",
+            "hebrew":"HEBREW", "thai":"THAI", "greek":"GREEK",
+        }
+        requested = {script for language, script in explicit_scripts.items()
+                     if re.search(r"\b" + language + r"\b", query, re.I)}
+        compatible |= requested
+        for text in (title, detail):
+            counts = _letter_scripts(text)
+            total = sum(counts.values())
+            foreign = sum(count for script, count in counts.items() if script not in compatible)
+            if foreign >= 4 and total and foreign / total >= .6:
+                return None
+        combined = _letter_scripts(title + " " + detail)
+        nonlatin_query = (set(scripts) | requested) - {"LATIN"}
+        language_match = int(bool(nonlatin_query & set(combined))) if nonlatin_query else 0
+    else:
+        language_match = 0
+    # Do not demand literal keywords for every valid hit; related synonyms can
+    # be useful. Give an exact title, phrase, domain label and token overlap
+    # precedence over unrelated items while retaining provider order for ties.
+    normalized = " ".join(query.casefold().split())
+    words = set(re.findall(r"[^\W_]+", normalized, re.UNICODE))
+    title_words = set(re.findall(r"[^\W_]+", title.casefold(), re.UNICODE))
+    detail_words = set(re.findall(r"[^\W_]+", detail.casefold(), re.UNICODE))
+    parsed = urlsplit(item["url"])
+    host_labels = set((parsed.hostname or "").casefold().split("."))
+    title_normalized = " ".join(title.casefold().split())
+    return (language_match,
+            int(bool(normalized) and normalized in host_labels),
+            int(bool(normalized) and normalized == title_normalized),
+            int(bool(normalized) and normalized in title_normalized),
+            len(words & title_words), len(words & detail_words))
+
+
+def visible_search_results(results, query="", *, managed_available=True):
+    """Return vetted public HTTPS URLs with independent managed-browser scope.
+
+    A result being displayable or externally openable never authorizes the
+    server to navigate there. Managed Chromium keeps its existing strict
+    allowlist and private-network/redirect protection.
+    """
     items, seen = [], set()
     for result in results:
+        if not isinstance(result, dict):
+            continue
         raw = result.get("url", "")
-        if not isinstance(raw,str) or len(raw)>2048 or raw!=raw.strip() or "\\" in raw or any(ord(c)<32 or 127<=ord(c)<=159 or c.isspace() for c in raw):
+        if not isinstance(raw,str) or len(raw)>2048 or raw!=raw.strip() or "\\" in raw or any(c.isspace() or unicodedata.category(c)[0]=="C" for c in raw):
             continue
         try:
             parsed=urlsplit(raw)
             host=parsed.hostname
-            if (parsed.scheme!="https" or not host or parsed.username is not None or parsed.password is not None
-                or parsed.port not in (None,443) or "." not in host or host.endswith((".localhost",".local",".internal",".test",".invalid"))
-                or any(not label or label.startswith("-") or label.endswith("-") for label in host.split("."))
-                or not re.fullmatch(r"[a-zA-Z0-9.-]+", host) or re.fullmatch(r"[0-9.]+",host)):
+            authority=re.match(r"https://([a-z0-9.-]+)(?::443)?(?:[/?#]|$)", raw, re.I)
+            if (not authority or authority.group(1).lower()!=host or parsed.scheme!="https" or not host or parsed.username is not None or parsed.password is not None
+                or parsed.port not in (None,443) or "." not in host or host.endswith((".localhost",".local",".internal",".test",".invalid",".onion",".home.arpa"))
+                or len(host)>253 or any(not label or len(label)>63 or label.startswith("-") or label.endswith("-") for label in host.split("."))
+                or not re.fullmatch(r"[a-zA-Z0-9.-]+", host)
+                # Refuse numeric/ambiguous terminal labels that WHATWG URL
+                # parsers may interpret as alternate IPv4 notation.
+                or not re.match(r"[a-z]", host.rsplit(".",1)[-1], re.I)
+                or re.fullmatch(r"0x[0-9a-f]+", host.rsplit(".",1)[-1], re.I)):
                 continue
             try:
                 ipaddress.ip_address(host)
                 continue
             except ValueError:
                 pass
+            if any(not isinstance(result.get(field), str) for field in ("title","detail","publisher")):
+                continue
             try:
                 check_public(raw)
                 allowed=True
@@ -75,12 +161,17 @@ def visible_search_results(results):
                 allowed=False
             if raw in seen:
                 continue
+            item={"title":result["title"][:240], "url":raw, "detail":result["detail"][:500],
+                  "publisher":result["publisher"][:80], "browserAllowed":allowed and managed_available}
+            rank = _query_result_rank(query, item) if query else ()
+            if rank is None:
+                continue
             seen.add(raw)
-            items.append({"title":result["title"][:240], "url":raw, "detail":result["detail"][:500],
-                          "publisher":result["publisher"][:80], "browserAllowed":allowed})
+            items.append((rank,item))
         except (ValueError, KeyError, TypeError):
             continue
-    return items
+    items.sort(key=lambda pair:pair[0], reverse=True)
+    return [item for _,item in items]
 
 def public_ipv4(hostname):
     if hostname not in PUBLIC_SITES:
@@ -159,6 +250,10 @@ class PublicReader:
 class DotBrowserManager:
     def __init__(self):
         self.hosted = os.getenv("BOT_HOSTED") == "1"
+        # Render's partial release explicitly disables hosted Chromium until
+        # its real sandbox runtime is verified. Local installs retain their
+        # pre-existing behavior; CI can exercise the sandboxed worker itself.
+        self.enabled = not self.hosted or os.getenv("BOT_HOSTED_BROWSER_ENABLED", "1") == "1"
         self._lock = Lock()
         self._tasks = queue.Queue(24)
         self._thread = None
@@ -174,9 +269,14 @@ class DotBrowserManager:
 
     def status(self):
         return {"active": self._active, "control": self._control, "url": self._last_url,
-                "title": self._last_title, "restricted": self.hosted, **VIEWPORT}
+                "title": self._last_title, "restricted": self.hosted, "managedAvailable": self.enabled, **VIEWPORT}
+
+    def _require_enabled(self):
+        if not self.enabled:
+            raise ValueError("Hosted browser control is temporarily unavailable. Use public search or open a result in your browser.")
 
     def _submit(self, fn, timeout=28):
+        self._require_enabled()
         fut = Future()
         with self._lock:
             if self._tasks.full():
@@ -192,9 +292,12 @@ class DotBrowserManager:
             raise ValueError("Browser timed out. Try refreshing the page.") from None
 
     def _worker_loop(self):
-        acquired = _SLOTS.acquire(blocking=False)
+        slots = _HOSTED_SLOTS if self.hosted else _SLOTS
+        acquired = slots.acquire(blocking=False)
+        startup_error = "Chromium is unavailable. Check installation or retry later."
         try:
             if not acquired:
+                startup_error = "The hosted browser is busy. Close another browser session or retry shortly."
                 return
             from playwright.sync_api import sync_playwright
             with sync_playwright() as pw:
@@ -218,7 +321,7 @@ class DotBrowserManager:
                 self._active = True
                 while True:
                     try:
-                        item = self._tasks.get(timeout=600)
+                        item = self._tasks.get(timeout=_HOSTED_IDLE_SECONDS if self.hosted else 600)
                     except queue.Empty:
                         break
                     if item is None:
@@ -241,14 +344,14 @@ class DotBrowserManager:
             logging.getLogger(__name__).warning("Browser worker stopped (%s)", type(exc).__name__)
         finally:
             if acquired:
-                _SLOTS.release()
+                slots.release()
             with self._lock:
                 self._reset()
                 self._thread = None
                 while not self._tasks.empty():
                     item = self._tasks.get_nowait()
                     if item and not item[1].done():
-                        item[1].set_exception(ValueError("Chromium is unavailable. Check installation or retry later."))
+                        item[1].set_exception(ValueError(startup_error))
 
     def _refresh_meta(self, page):
         self._last_url = page.url if page.url.startswith(("https://", "http://")) else "about:blank"
@@ -263,6 +366,7 @@ class DotBrowserManager:
         self._require(actor)
 
     def navigate(self, url_or_query, actor="dot"):
+        self._require_enabled()
         target = validate_http_url(url_or_query)
         if self.hosted:
             check_public(target)
@@ -280,7 +384,7 @@ class DotBrowserManager:
         return self._submit(go)
 
     def screenshot(self):
-        if not self._active:
+        if not self.enabled or not self._active:
             return None
 
         def snap(page):
@@ -290,9 +394,10 @@ class DotBrowserManager:
         return self._submit(snap)
 
     def cached_screenshot(self):
-        return self._last_jpeg
+        return self._last_jpeg if self.enabled else b""
 
     def set_control(self, control):
+        self._require_enabled()
         if control not in ("dot", "user"):
             raise ValueError("Control must be 'dot' or 'user'.")
 
@@ -307,6 +412,7 @@ class DotBrowserManager:
         return self._submit(transfer)
 
     def interact(self, action, payload):
+        self._require_enabled()
         self._require("user")
         if self.hosted and (action == "type" or (action == "key" and payload.get("key") not in (
                 "Enter", "Tab", "Shift+Tab", "Escape", "ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight",
@@ -340,6 +446,7 @@ class DotBrowserManager:
         return self._submit(act)
 
     def read_text(self, limit=3000, *, actor=None):
+        self._require_enabled()
         if actor:
             self._require(actor)
         if not self._active:

@@ -159,6 +159,29 @@ class Accounts:
                 return sign_in_required()
             return False
         uid, name, email, legacy_password = account
+        # Extended verified Firebase sessions have a distinct token format.
+        # Always check their current provider status, in addition to the
+        # unexpired server session and matching workspace-context gate above.
+        # A provider outage returns 503, never falsely tells the user to log in.
+        from backend.signup_provisioning import VERIFIED_SESSION_PREFIX
+        if token.startswith(VERIFIED_SESSION_PREFIX):
+            from backend.firebase_native import FirebaseExchangeDenied, FirebaseExchangeUnavailable
+            validator = getattr(unified, "signup_exchange", None)
+            try:
+                if legacy_password or not getattr(validator,"extended_sessions",False):
+                    raise FirebaseExchangeDenied()
+                validator.verify_workspace_session(digest(token),uid,email)
+            except FirebaseExchangeDenied:
+                try:
+                    with closing(storage.connect(self.db)) as db, db:
+                        db.execute("DELETE FROM sessions WHERE digest=?",(digest(token),))
+                except sqlite3.Error:
+                    pass
+                self.revoke_session_connections(h.server,digest(token))
+                return sign_in_required()
+            except FirebaseExchangeUnavailable:
+                h._json(503, {"error":"Account access is temporarily unavailable. Try again shortly."})
+                return False
         oauth = getattr(h.server, "hosted_oauth", None)
         # The provider test cohort is limited to verified email principals
         # already provisioned in the current unified Firebase registry.
@@ -226,6 +249,7 @@ class Accounts:
         flags = "; HttpOnly; SameSite=Lax; Path=/" + secure
         if path == "/auth/logout":
             db.execute("DELETE FROM sessions WHERE digest=?", (digest(token),))
+            db.commit()
             self.revoke_session_connections(h.server,digest(token))
             h.session_cookie = "bot_session=; Max-Age=0" + flags
             h._json(200, {"ok": True})

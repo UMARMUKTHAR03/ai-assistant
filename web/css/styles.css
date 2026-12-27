@@ -1790,7 +1790,7 @@ button:disabled {
     border: 1px solid var(--border);
 }
 
-.dictation-preview-state {flex:none;white-space:nowrap;font-size:10px;color:var(--muted);max-width:5rem;overflow:hidden;text-overflow:ellipsis}
+.dictation-preview-state {flex:1;white-space:nowrap;font-size:.75rem;color:var(--muted);min-width:0;overflow:hidden;text-overflow:ellipsis}
 #dictation-wave {
     flex: 1;
     min-width: 0;
@@ -2770,8 +2770,15 @@ dialog::backdrop {
         transition: transform 180ms ease;
     }
 
+    /* A closed drawer must not leave a painted sliver, keyboard targets, or
+       pointer interception over the active workspace. */
+    body:not(.mobile-sidebar-open) .sidebar {
+        visibility: hidden;
+        pointer-events: none;
+    }
     body.mobile-sidebar-open .sidebar {
         transform: translateX(0);
+        visibility: visible;
     }
 
     .workspace,

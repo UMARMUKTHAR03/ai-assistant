@@ -116,12 +116,14 @@
 #browser-search-results h3,#browser-search-results h4 {font-size:.9rem;margin:0}
 #browser-search-results p {font-size:.8rem;margin:.15rem 0;color:var(--muted)}
 #browser-search-results article {padding:.7rem 0;border-top:1px solid var(--line);min-width:0}
-#browser-search-results button {min-height:36px;justify-self:start;border-radius:1rem;padding:.4rem .75rem;background:var(--subtle);color:var(--ink)}
+.browser-result-actions {display:flex;flex-wrap:wrap;gap:.35rem;align-items:center;margin-top:.35rem}
+#browser-search-results button,#browser-search-results .browser-result-actions a {min-height:36px;justify-self:start;border-radius:1rem;padding:.4rem .75rem;background:var(--subtle);color:var(--ink)}
+#browser-search-results .browser-result-actions a {display:inline-flex;align-items:center;box-sizing:border-box;font-size:.8rem;text-decoration:underline}
 .browser-result-url {font-size:.72rem!important;word-break:break-word}
 #browser-search-submit {flex:none;color:#124f94;background:transparent}
 @media(max-width:42rem){
   #browser-form {flex-wrap:wrap}
   #browser-form input {flex:1 1 48%;min-width:0}
   #browser-search-submit {min-height:36px}
-  #browser-search-results button {min-height:44px}
+  #browser-search-results button,#browser-search-results .browser-result-actions a {min-height:44px}
 }

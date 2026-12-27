@@ -75,8 +75,9 @@ def inspect(args, env):
                                              if args.probe_ollama else 'Use --probe-ollama for a loopback model-list check.'))
     path = Path(args.whisper_model)
     installed = find_spec('pywhispercpp') is not None or bool(shutil.which('whisper-cli')) or (ROOT/'whisper'/'whisper-cli.exe').is_file()
-    valid = env.get('TRANSCRIPTION_PROVIDER') != 'openai' and installed and path.is_file() and path.stat().st_size > 0
-    add('Local dictation', 'configured' if valid else 'unavailable', 'Needs a local Whisper backend and multilingual weights. No microphone is accessed.')
+    valid = (env.get('TRANSCRIPTION_PROVIDER') != 'openai' and installed and
+             find_spec('webrtcvad') is not None and path.is_file() and path.stat().st_size > 0)
+    add('Local dictation', 'configured' if valid else 'unavailable', 'Needs a local Whisper backend, language-independent voice activity detection, and multilingual weights. No microphone is accessed.')
     state, note = local_images.status(env)
     add('Local diffusion', state, note)
     return rows

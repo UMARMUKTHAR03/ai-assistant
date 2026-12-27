@@ -31,6 +31,28 @@ caption.id = "call-caption";
 callDetail.after(caption);
 const VOICE_ONSET = 0.2 * MIC_SAMPLE_RATE;
 const MANUAL_FALLBACK = 8 * MIC_SAMPLE_RATE;
+const newCallRecording = () => ({
+    chunks: [], frames: 0, voiced: 0, heardSpeech: false, lastVoice: 0, noise: 0.0025,
+    // Keep the actual selection for this captured audio, including Auto.
+    language: (window.prefs?.speechLanguage || "").split("-")[0],
+});
+function trimSilentCallPreroll(recording, keepFrames) {
+    const drop = Math.max(0, recording.frames - keepFrames);
+    let remaining = drop;
+    while (remaining > 0 && recording.chunks.length) {
+        const first = recording.chunks[0];
+        if (first.length <= remaining) {
+            remaining -= first.length;
+            recording.chunks.shift();
+        } else {
+            recording.chunks[0] = first.subarray(remaining);
+            remaining = 0;
+        }
+    }
+    recording.frames -= drop;
+    recording.lastVoice = Math.max(0, recording.lastVoice - drop);
+    recording.voiced = Math.min(recording.voiced, recording.frames);
+}
 let activeCall = null;
 let profileOpen = false;
 let browserOpen = false;
@@ -77,6 +99,31 @@ callOptions.append(callOptionsToggle,captionToggle);
 const callIdentity = callPanel.querySelector(".call-identity");
 const callContent = callPanel.querySelector(".call-panel-content");
 const callControls = callPanel.querySelector(".call-controls");
+const callActions = callPanel.querySelector(".call-actions");
+const callBackground = document.createElement("button");
+callBackground.id = "call-background";
+callBackground.type = "button";
+callBackground.setAttribute("aria-label", "Allow background audio for this call");
+callBackground.setAttribute("aria-pressed", "false");
+callBackground.setAttribute("aria-describedby", "call-background-detail");
+callBackground.innerHTML = '<span class="call-background-title">Allow background audio <span id="call-background-state">Off</span></span><span id="call-background-detail" class="call-background-detail">Listen and reply outside TOD when you switch chats or tabs, for this call only.</span>';
+const callBackgroundState = callBackground.querySelector("#call-background-state");
+function syncBackgroundControl(call) {
+    const enabled = Boolean(backgroundTOD(call));
+    callBackground.setAttribute("aria-pressed", String(enabled));
+    callBackgroundState.textContent = enabled ? "On" : "Off";
+    callBackground.disabled = !(call?.mode === "dot" && call.connected && callMediaAllowed(call));
+}
+callBackground.addEventListener("click", () => {
+    const call = activeCall;
+    // Foreground-only permission change, scoped to this connected call.
+    // Never infer consent from navigation, a preference, or a stale control.
+    if (call?.mode !== "dot" || !call.connected || !callMediaAllowed(call) ||
+        !callViewVisible(call) || document.hidden) return;
+    call.background = !call.background;
+    syncBackgroundControl(call);
+    syncCallBadge();
+});
 const callMinimize = document.querySelector("#call-minimize");
 const callAudio = callControls.querySelector("[data-audio]");
 callAudio.setAttribute("aria-label", "Audio output");
@@ -104,7 +151,7 @@ callActionsMenu.addEventListener("toggle", () => {
 });
 secondaryMenu.addEventListener("click", event => {
     const button = event.target.closest("button");
-    if (!button || button.disabled) return;
+    if (!button || button.disabled || button === callBackground) return;
     // Close the contextual menu after activation. The actual controls and
     // consent dialogs retain their original event handlers and ownership.
     const focusWasInMenu = secondary.contains(document.activeElement);
@@ -124,7 +171,11 @@ function syncCallControls(dotMode) {
         if (callOptions.parentElement !== secondary) secondary.append(callOptions);
         if (secondaryMenu.parentElement !== callOptions) callOptions.append(secondaryMenu);
         const video = document.querySelector("#call-video");
-        if (liveTranscriptButton.parentElement !== secondaryMenu) secondaryMenu.append(...[video,captionToggle,liveTranscriptButton,callMinimize,callAudio].filter(Boolean));
+        if (liveTranscriptButton.parentElement !== secondaryMenu) {
+            secondaryMenu.append(...[video,captionToggle,liveTranscriptButton,callMinimize,callAudio,callBackground,callManual].filter(Boolean));
+        }
+        callManual.textContent = "Transcribe current recording";
+        callManual.setAttribute("aria-label", "Transcribe current recording");
         callOptionsToggle.setAttribute("aria-controls",secondaryMenu.id);
     } else {
         setCallOptionsExpanded(false);
@@ -137,6 +188,9 @@ function syncCallControls(dotMode) {
         callOptionsToggle.removeAttribute("aria-controls");
         if (callMinimize.parentElement !== callContent) callContent.prepend(callMinimize);
         if (callAudio.parentElement !== callControls) callControls.prepend(callAudio);
+        if (callManual.parentElement !== callActions) callActions.prepend(callManual);
+        callManual.textContent = "Send recording";
+        callManual.removeAttribute("aria-label");
     }
 }
 secondary.addEventListener("keydown", e => {
@@ -263,9 +317,9 @@ const callOwnerCurrent = call => !workspaceSessionBlocked && call.owner === wind
 const callMediaAllowed = call => Boolean(call && activeCall === call && callOwnerCurrent(call) && !call.suspended &&
     (backgroundTOD(call) || (callViewVisible(call) && (call.mode !== "dot" || !document.hidden))));
 function syncCallTitle() {
-    if (workspaceSessionBlocked) return;
-    document.title = (backgroundTOD(activeCall) ? (activeCall.muted ? "TOD call muted | " : "TOD call active | ") : "") +
-        "ChatTPG · " + assistantName;
+    // The page title belongs to the visible workspace, not the call lifecycle.
+    // The shared title renderer keeps the background-call indicator intact.
+    window.syncWorkspaceTitle?.();
 }
 function syncCallBadge() {
     const indicator = document.querySelector("#sidebar-call-dot");
@@ -311,6 +365,8 @@ function syncCallSurface() {
     const voiceMode = visibleCall?.mode === "voice";
     callOpen.setAttribute("aria-pressed", String(Boolean(visibleCall?.mode === "dot" && visibleCall.connected)));
     syncCallControls(dotMode);
+    syncBackgroundControl(visibleCall);
+    if (!visibleCall) { callManual.hidden = true; callRetry.hidden = true; }
     if (dotMode) {
         if (interruptButton.parentElement !== secondaryMenu) secondaryMenu.append(interruptButton);
     } else if (interruptButton.parentElement !== callManual.parentElement) callManual.after(interruptButton);
@@ -464,6 +520,7 @@ function showCall(call, phase, detail = "") {
     call.phase = phase;
     call.phaseDetail = detail;
     if (call.mode === "dot" && phase === "Listening") call.connected = true;
+    syncBackgroundControl(call);
     syncVoiceMonitor(call);
     if (!callViewVisible(call)) return; // A background callback never paints another view.
     callPanel.style.setProperty("--level", "0");
@@ -518,7 +575,7 @@ function syncVoiceMonitor(call) {
     if (call.monitor || call.device) return;
     const monitor = call.monitor = {};
     const current = () => callMediaAllowed(call) && (call.monitor === monitor || call.device === monitor);
-    const recording = {chunks:[], frames:0, voiced:0, lastVoice:0, noise:.0025, heardSpeech:false};
+    const recording = newCallRecording();
     openMicrophone(monitor, current, samples => {
         if (call.device === monitor) return callSamples(call, recording, samples);
         let energy = 0;
@@ -581,10 +638,12 @@ async function listenToCall(call) {
     const device = {};
     call.device = device;
     const current = () => callMediaAllowed(call) && call.device === device;
-    const recording = call.recording ??= {
-        chunks: [], frames: 0, voiced: 0, heardSpeech: false, lastVoice: 0, noise: 0.0025,
-    };
-    showCall(call, call.retries ? "Reconnecting" : "Connecting", call.mode === "dot" ? "Allow microphone access to start." : "Waiting for microphone access. You can end the call to cancel.");
+    const recording = call.recording ??= newCallRecording();
+    // Starting a mic is not a permission failure. In TOD, keep the compact
+    // status visually quiet while the native device grant or reconnect runs.
+    // Only a real device/permission failure should show an actionable message.
+    const phase = call.retries ? "Reconnecting" : "Connecting";
+    showCall(call, phase, call.mode === "dot" ? "" : "Waiting for microphone access. You can end the call to cancel.");
     try {
         await openMicrophone(device, current, (samples) => callSamples(call, recording, samples),
             () => {
@@ -623,24 +682,9 @@ function callSamples(call, recording, samples) {
     }
     const limit = micConfig.maxSeconds * MIC_SAMPLE_RATE;
     const chunk = samples.subarray(0, limit - recording.frames);
+    if (!chunk.length) return;
     recording.chunks.push(chunk);
     recording.frames += chunk.length;
-    if (!recording.heardSpeech && recording.frames > 20 * MIC_SAMPLE_RATE) {
-        // Trim older silent pre-roll so an idle call keeps bounded memory indefinitely.
-        const keepFrames = 2 * MIC_SAMPLE_RATE;
-        while (recording.chunks.length > 1 && recording.frames - recording.chunks[0].length >= keepFrames) {
-            const dropped = recording.chunks.shift();
-            recording.frames -= dropped.length;
-            recording.lastVoice = Math.max(0, recording.lastVoice - dropped.length);
-        }
-    }
-    if (recording.frames >= limit) {
-        recording.full = true;
-        stopCallMic(call);
-        nextCallStep(call);
-        return;
-    }
-
     let energy = 0;
     for (const sample of chunk) {
         energy += sample * sample;
@@ -654,6 +698,17 @@ function callSamples(call, recording, samples) {
     } else {
         recording.voiced = Math.max(0, recording.voiced - chunk.length / 2);
         recording.noise += 0.02 * (rms - recording.noise);
+    }
+    if (!recording.heardSpeech && (recording.frames > 20 * MIC_SAMPLE_RATE || recording.frames >= limit)) {
+        // Never automatically transcribe an idle recording at the capture
+        // boundary. Keep a short pre-roll and continue listening; no model
+        // turn, transcript or summary should be invented from mere silence.
+        trimSilentCallPreroll(recording, Math.max(1, Math.min(2 * MIC_SAMPLE_RATE, Math.floor(limit / 2))));
+    } else if (recording.frames >= limit) {
+        recording.full = true;
+        stopCallMic(call);
+        nextCallStep(call);
+        return;
     }
     if (callViewVisible(call) && recording.frames % 512 < chunk.length) {
         callPanel.style.setProperty("--level", Math.min(1, rms * 10).toFixed(2));
@@ -901,7 +956,7 @@ async function speakCallSentence(text, voice, signal, onStart, prefetchedPromise
 }
 
 async function completeCallRecording(call, automatic = false) {
-    const recording = call.recording;
+    const recording = call?.recording;
     if (!callMediaAllowed(call) || call.work || !recording?.frames) {
         return;
     }
@@ -925,7 +980,7 @@ async function completeCallRecording(call, automatic = false) {
         showCallTiming(timing);
         const transcript = result.outcome === "transcript" ? result.text.trim() : "";
         if (!transcript || transcript.length > input.maxLength) {
-            call.notice = transcript ? "The transcript was too long. Try a shorter turn." : "No words were recognized.";
+            call.notice = transcript ? "The transcript was too long. Try a shorter turn." : "No words were recognized. Try speaking again.";
             return;
         }
         recordSpeech(call, "user", transcript);
@@ -1212,13 +1267,9 @@ callOpen.addEventListener("click", async () => {
             showTurnStatus("Calls save a transcript. Leave temporary chat to start a call.", true);
             return;
         }
-        // Explicit for each new TOD call, never stored or enabled silently.
-        const background = startThread === "dot" && window.confirm(
-            "Keep this TOD call listening and speaking when you switch chats or browser tabs? " +
-            "Transcripts and replies belong only to TOD. Open TOD from the sidebar to mute or end. " +
-            "In this tab, Alt+Shift+M mutes and Alt+Shift+E ends. " +
-            "OK allows background audio for this call. Cancel keeps audio in TOD only."
-        );
+        // Foreground is the default for every new call. Background audio can
+        // only be explicitly enabled from the connected TOD call's More menu.
+        const background = false;
         if (!sameStart()) return;
         // Unlock one reusable output element during the tap, before any network wait.
         const player = new Audio();

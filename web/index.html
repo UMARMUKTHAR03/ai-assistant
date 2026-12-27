@@ -6,7 +6,7 @@
     <meta name="color-scheme" content="light dark">
     <meta name="theme-color" content="#ffffff">
     <link rel="icon" type="image/svg+xml" href="/favicon.ico">
-    <title>ChatTPG · TOD</title>
+    <title>ChatTPG</title>
     <link rel="manifest" href="/manifest.webmanifest">
     <script src="/appearance-bootstrap.js"></script>
     <link rel="stylesheet" href="/styles.css">
@@ -32,6 +32,7 @@
     <script src="/providers.js" defer></script>
     <script src="/platform.js" defer></script>
     <script src="/vision.js" defer></script>
+    <script src="/sky-companion.js" defer></script>
     <script src="/skydive.js" defer></script>
     <script src="/media-diagnostics.js" defer></script>
     <script src="/dot.js" defer></script>
@@ -143,7 +144,7 @@
         <symbol id="icon-newchat" viewBox="0 0 24 24"><path d="M12 4H6a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-6"/><path d="M18.5 2.5a2.1 2.1 0 0 1 3 3L12 15l-4 1 1-4Z"/></symbol>
         <symbol id="icon-space" viewBox="0 0 24 24"><rect x="5" y="4" width="12" height="14" rx="2"/><path d="M9 8h8a2 2 0 0 1 2 2v10H9a2 2 0 0 1-2-2V10a2 2 0 0 1 2-2Z"/></symbol>
         <symbol id="icon-plugins" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M16 12v1.5a2.5 2.5 0 0 0 5 0V12a9 9 0 1 0-4.5 7.8"/></symbol>
-        <symbol id="icon-dod-launcher" viewBox="0 0 24 24"><rect x="3.5" y="4.5" width="17" height="15" rx="5"/><path d="M8 11v2m8-2v2M9 16q3 1.6 6 0M12 2v2.5"/><circle cx="12" cy="2" r=".7" fill="currentColor" stroke="none"/></symbol>
+        <symbol id="icon-dod-launcher" viewBox="0 0 24 24"><path d="M7 4a6 6 0 0 1 10 0q5 0 4 6 3 5-2 8-2 5-7 3-5 2-7-3-5-2-3-8Q1 4 7 4Z"/><path d="M10 10v1m4-1v1"/></symbol>
         <symbol id="icon-more" viewBox="0 0 24 24"><rect x="4" y="4" width="6" height="6" rx="1.5"/><rect x="14" y="4" width="6" height="6" rx="1.5"/><rect x="4" y="14" width="6" height="6" rx="1.5"/><rect x="14" y="14" width="6" height="6" rx="1.5"/></symbol>
         <symbol id="icon-trash" viewBox="0 0 24 24"><path d="M4 7h16M9 7V4h6v3m3 0-1 13H7L6 7m4 3v7m4-7v7"/></symbol>
         <symbol id="icon-archive" viewBox="0 0 24 24"><path d="M4 5h16v4H4zm1 4h14v11H5zm5 4h4"/></symbol>
@@ -283,14 +284,14 @@
             <div id="thread-context-menu" class="thread-context-menu" hidden>
                 <button type="button" data-ctx="pin"><svg class="ui-icon" aria-hidden="true"><use href="#icon-pin"/></svg><span data-ctx-pin-label>Pin</span><kbd>P</kbd></button>
                 <button type="button" data-ctx="rename"><svg class="ui-icon" aria-hidden="true"><use href="#icon-edit"/></svg><span>Rename</span><kbd>R</kbd></button>
+                <button type="button" data-ctx="share" title="Share or export the conversation text"><svg class="ui-icon" aria-hidden="true"><use href="#icon-share"/></svg><span>Share text</span></button>
                 <button type="button" data-ctx="link" title="Private link accessible only to this account"><svg class="ui-icon" aria-hidden="true"><use href="#icon-chat-link"/></svg><span>Copy link</span></button>
                 <hr class="menu-divider">
                 <button type="button" data-ctx="lock" title="Make this chat read-only; not PIN protection"><svg class="ui-icon" aria-hidden="true"><use href="#icon-lock"/></svg><span data-ctx-lock-label>Lock</span></button>
                 <hr class="menu-divider">
                 <button type="button" data-ctx="space"><svg class="ui-icon" aria-hidden="true"><use href="#icon-space"/></svg><span>Move to project</span></button>
-                <button type="button" data-ctx="archive"><svg class="ui-icon" aria-hidden="true"><use href="#icon-archive"/></svg><span>Archive</span></button>
-                <button type="button" data-ctx="share" title="Share or export the conversation text"><svg class="ui-icon" aria-hidden="true"><use href="#icon-share"/></svg><span>Share text</span></button>
                 <hr class="menu-divider">
+                <button type="button" data-ctx="archive"><svg class="ui-icon" aria-hidden="true"><use href="#icon-archive"/></svg><span>Archive</span></button>
                 <button type="button" class="danger-text" data-ctx="delete"><svg class="ui-icon" aria-hidden="true"><use href="#icon-trash"/></svg><span>Delete</span></button>
             </div>
 
@@ -316,7 +317,7 @@
         <div id="sidebar-backdrop" class="sidebar-backdrop" hidden></div>
 
         <main class="workspace">
-            <section class="chat" aria-label="TOD chat">
+            <section class="chat" aria-label="ChatTPG chat">
                 <div id="call-bar" class="call-bar" hidden>
                     <button id="call-restore" type="button" aria-label="Expand call">
                         <svg class="cloud-avatar" aria-hidden="true"><use data-assistant-avatar href="#icon-cloud"/></svg>
@@ -387,6 +388,7 @@
                         <p id="home-hero-sub" class="profile-meta" hidden></p>
                     </div>
                     <p class="empty" id="empty">Your conversation with TOD will appear here.</p>
+                    <p class="empty" id="dot-history-message" role="status" hidden></p>
                     <section id="dot-intro" hidden>
                         <h1>Meet <span data-assistant-name>TOD</span></h1>
                         <p>Start a conversation or tell me how you like to work.</p>
@@ -422,7 +424,7 @@
                             <textarea id="message" name="message" rows="1" maxlength="20000" placeholder="Send a message" disabled></textarea>
                             <div class="composer-controls-row">
                                 <div id="attachment-control">
-                                    <button id="attach" class="composer-icon" type="button" aria-label="Attachment options" aria-controls="attachment-menu" aria-expanded="false" title="Add files or tools">
+                                    <button id="attach" class="composer-icon" type="button" aria-label="Add files and more" aria-controls="attachment-menu" aria-expanded="false" title="Add files and more">
                                         <svg class="ui-icon" aria-hidden="true"><use href="#icon-plus"/></svg>
                                     </button>
                                     <div id="attachment-menu" role="group" aria-label="Composer creation options" hidden>
@@ -436,7 +438,7 @@
                                     <button id="dictation-cancel" class="composer-icon dictation-control" type="button" aria-label="Cancel dictation" title="Cancel dictation">
                                         <svg class="ui-icon" aria-hidden="true"><use href="#icon-close"/></svg>
                                     </button>
-                                    <span id="dictation-preview-state" class="dictation-preview-state" aria-hidden="true">Live draft</span>
+                                    <span id="dictation-preview-state" class="dictation-preview-state" role="status" hidden></span>
                                     <canvas id="dictation-wave" width="320" height="32" role="button" tabindex="0" aria-label="Live dictation waveform. Click to toggle live transcription" title="Click waveform to toggle live transcription"></canvas>
                                     <button id="dictation-confirm" class="composer-icon dictation-control" type="button" aria-label="Stop recording and transcribe" title="Stop recording and transcribe">
                                         <svg class="ui-icon" aria-hidden="true"><use href="#icon-stop"/></svg>

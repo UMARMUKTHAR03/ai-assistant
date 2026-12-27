@@ -332,7 +332,9 @@
             if (tasks.some((t) => Date.parse(t.lastRunAt) >= lastCheck)) {
                 const data = await request("/api/history?thread=dot");
                 if (!ready() || threadEpoch !== epoch) return;
-                if (data.messages.at(-1)?.id !== visibleMessages.at(-1)?.id) {
+                if (!Array.isArray(data.messages)) return;
+                if (dotHistoryState !== "confirmed" || data.messages.at(-1)?.id !== visibleMessages.at(-1)?.id) {
+                    dotHistoryState = "confirmed";
                     savedCallCards = data.calls || [];
                     showHistory(data.messages);
                 }

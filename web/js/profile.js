@@ -77,7 +77,7 @@ function applyProfile(data, recordCall = true) {
         interruptTextSends(!recordCall);
     }
     syncCallTitle();
-    chatSurface.setAttribute("aria-label", data.name + " chat");
+    syncChatRegionLabel();
     document.querySelectorAll("[data-mobile-profile-open]").forEach((button) => {
         button.setAttribute("aria-label", `Open ${data.name}’s profile`);
     });
@@ -169,6 +169,7 @@ async function saveProfile(action, values = {}) {
             callCardNodes.clear();
             activeThreadId = "dot";
             document.body.classList.remove("chat-thread-mode");
+            if (typeof dotHistoryState !== "undefined") dotHistoryState = "confirmed";
             showHistory([]);
             if (typeof loadConversations === "function") {
                 void loadConversations();
@@ -1556,7 +1557,10 @@ function closeAccountSubmenu(restore=false) {
     accountSubmenu.hidden=true;
     if(old) old.setAttribute("aria-expanded","false");
     accountSubmenuOpener=null;
-    if(restore&&old?.isConnected)old.focus({preventScroll:true});
+    if(restore&&old?.isConnected){
+        old.focus({preventScroll:true});
+        old.scrollIntoView({block:"nearest",inline:"nearest"});
+    }
 }
 function setAccountMenu(open,restore=false) {
     closeAccountSubmenu();
@@ -1603,9 +1607,13 @@ function accountMenuItem(label, icon, action, detail="") {
     button.append(accountMenuIcon(icon),text);
     return button;
 }
+function focusAccountSubmenuFirst() {
+    const first=accountSubmenu.querySelector("button:not(:disabled)");
+    if(first){first.focus({preventScroll:true});first.scrollIntoView({block:"nearest",inline:"nearest"});}
+}
 function showAccountSubmenu(opener, entries, keyboard=false) {
     if(accountSubmenuOpener===opener && !accountSubmenu.hidden) {
-        if(keyboard)accountSubmenu.querySelector("button:not(:disabled)")?.focus({preventScroll:true});
+        if(keyboard)focusAccountSubmenuFirst();
         return;
     }
     closeAccountSubmenu();
@@ -1626,7 +1634,7 @@ function showAccountSubmenu(opener, entries, keyboard=false) {
         document.body.append(accountSubmenu);
     }
     accountSubmenu.hidden=false;positionAccountMenu();
-    if(keyboard)accountSubmenu.querySelector("button:not(:disabled)")?.focus({preventScroll:true});
+    if(keyboard)focusAccountSubmenuFirst();
 }
 function accountSubmenuItem(label,icon,entries) {
     const button=accountMenuItem(label,icon,()=>{});
@@ -1764,10 +1772,15 @@ for(const menu of [prefMenu,accountSubmenu]){
         rows[n].focus({preventScroll:true});rows[n].scrollIntoView({block:"nearest"});
     });
 }
-window.addEventListener("resize",()=>{closeAccountSubmenu();positionAccountMenu();});
+window.addEventListener("resize",()=>{
+    // Closing an anchored submenu on resize must not strand keyboard focus
+    // inside its now-hidden rows. Restore only when it actually held focus.
+    closeAccountSubmenu(accountSubmenu.contains(document.activeElement));
+    positionAccountMenu();
+});
 window.visualViewport?.addEventListener("resize",positionAccountMenu);
 document.addEventListener("keydown", e => {
-    if (e.key !== "Escape" || document.querySelector("dialog[open]")) return;
+    if (e.key !== "Escape" || e.defaultPrevented || document.querySelector("dialog[open]")) return;
     if(!accountSubmenu.hidden){e.preventDefault();closeAccountSubmenu(true);positionAccountMenu();return;}
     if(!prefMenu.hidden){e.preventDefault();setAccountMenu(false,true);return;}
     if (!fullSettingsViewEl.hidden) {
@@ -2303,7 +2316,7 @@ async function renderFullSettings(cat = activeSettingsCat) {
             page.append(prefNode("p","Availability below describes this installation, not a connected external account.","settings-group-description"));
             for (const p of (await request("/api/settings")).plugins) {
                 const title=p.id==="browser"?"TOD browser":p.name;
-                const description=p.id==="browser"?"Open public web search in the assistant browser. Hosted mode does not sign into websites or control your computer.":p.id==="slack"?"Send TOD summaries or alerts through a configured Slack channel.":p.description;
+                const description=p.id==="browser"?(p.connected?"Open public web search in the assistant browser. Hosted mode does not sign into websites or control your computer.":p.description):p.id==="slack"?"Send TOD summaries or alerts through a configured Slack channel.":p.description;
                 const status=prefNode("span",p.connected?"Available":"Not configured","settings-tool-status");
                 status.dataset.available=String(Boolean(p.connected));
                 row(title,status,description);
@@ -3046,12 +3059,11 @@ const identityOptions = profileGroup("Personalize",
     profileOption(document.querySelector("#prof-edit-avatar"),"settings-person","Character","Avatar and name"),
     profileOption(document.querySelector("#prof-edit-instructions"),"edit","Instructions","Custom instructions"),
     profileOption(prefButton("Devices",openProfileDevices),"site","Devices","This web browser"));
-const toolOptions = profileGroup("Tools & connections",
-    profileOption(prefButton("Plugins",()=>openPluginsView()),"plugins","Plugins","Review availability"));
-// Browser and safety actions belong to the main More menu; workspace-wide
-// memory, appearance and voice settings already have their own routed pages.
+// Browser and safety actions belong to the main More menu. The workspace's
+// existing Plugins directory/settings retain that feature; Summary keeps only
+// the assistant-specific character, instructions, and devices controls.
 const browserEntry=document.querySelector("#browser-entry");
-customization.replaceChildren(browserEntry, toolOptions,identityOptions);
+customization.replaceChildren(browserEntry,identityOptions);
 
 // The docked profile has its own non-interactive identity while the active
 // call avatar and controls remain in the draggable call card.

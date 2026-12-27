@@ -393,7 +393,9 @@ def search_configured_web(message, config, *, strict=False):
         if not isinstance(items, list):
             raise ValueError("Search provider response was invalid.")
         results = []
-        for item in items[:3]:
+        # Browser ranking needs the full bounded set we asked the provider
+        # for; ordinary research retains its prior three-source limit.
+        for item in items[:4 if strict else 3]:
             if not isinstance(item, dict):
                 if strict:
                     raise ValueError("Search provider response was invalid.")

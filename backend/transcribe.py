@@ -9,7 +9,7 @@ import subprocess
 import wave
 from array import array
 from concurrent.futures import ThreadPoolExecutor
-from math import sqrt
+from math import isfinite, sqrt
 from threading import BoundedSemaphore, Condition
 from time import monotonic
 
@@ -21,6 +21,12 @@ PREVIEW_SECONDS = 8
 PREVIEW_TIMEOUT = 12
 MAX_PREVIEW_BYTES = 44 + SAMPLE_RATE * 2 * PREVIEW_SECONDS
 MIN_SIGNAL_PEAK = 64 / 32768
+# VAD is language independent, and runs before invoking the much heavier model.
+VAD_FRAME_MS = 20
+VAD_FRAME_BYTES = SAMPLE_RATE * VAD_FRAME_MS // 1000 * 2
+MIN_VOICE_FRAMES = 5  # 100ms of speech, not just a click or an isolated transient
+VAD_PADDING_FRAMES = 12  # 240ms protects leading/trailing consonants
+MIN_SEGMENT_PROBABILITY = 0.60
 TEST_TRANSCRIPT = "This is a simulated transcription."
 
 
@@ -109,6 +115,68 @@ def validate_audio(audio):
     }
 
 
+def speech_audio(audio):
+    """Return a speech-bearing PCM WAV, or None for non-speech recordings.
+
+    Preserve continuous audio between the first and last speech-bearing frames,
+    including natural pauses. Never use a recognized word as an energy detector.
+    """
+    import webrtcvad
+
+    signal = validate_audio(audio)
+    if signal["peak"] < MIN_SIGNAL_PEAK:
+        return None
+    with wave.open(io.BytesIO(audio), "rb") as wav:
+        pcm = wav.readframes(wav.getnframes())
+    vad = webrtcvad.Vad(2)
+    frame_count = len(pcm) // VAD_FRAME_BYTES
+    speech = [
+        i for i in range(frame_count)
+        if vad.is_speech(pcm[i * VAD_FRAME_BYTES:(i + 1) * VAD_FRAME_BYTES], SAMPLE_RATE)
+    ]
+    if len(speech) < MIN_VOICE_FRAMES:
+        return None
+    # A contiguous onset is required: sparse impulsive noise must not become a turn.
+    if not any(speech[j + MIN_VOICE_FRAMES - 1] - speech[j] <= MIN_VOICE_FRAMES + 1
+               for j in range(len(speech) - MIN_VOICE_FRAMES + 1)):
+        return None
+    start = max(0, speech[0] - VAD_PADDING_FRAMES) * VAD_FRAME_BYTES
+    stop_frame = speech[-1] + 1 + VAD_PADDING_FRAMES
+    stop = len(pcm) if stop_frame >= frame_count else stop_frame * VAD_FRAME_BYTES
+    if start == 0 and stop >= len(pcm):
+        return audio
+    out = io.BytesIO()
+    with wave.open(out, "wb") as wav:
+        wav.setparams((1, 2, SAMPLE_RATE, 0, "NONE", "not compressed"))
+        wav.writeframes(pcm[start:stop])
+    return out.getvalue()
+
+
+def clean_transcript(text):
+    """Reject blank/acoustic-only output and decoder repetition, not real phrases."""
+    text = " ".join(text.split())
+    if (not any(ch.isalnum() for ch in text) or
+            re.search(r"(.{1,32})\1{9,}", text) or
+            re.fullmatch(r"(?:\s*(?:\[[^\]]{1,60}\]|\([^)]{1,60}\))\s*)+", text)):
+        return ""
+    return text
+
+
+def confident_transcript(segments):
+    # A partial confident fragment could change the meaning of a spoken request.
+    # Reject the uncertain take rather than silently fill in or omit words.
+    accepted = []
+    for segment in segments:
+        text = clean_transcript(segment.text)
+        if not text:
+            continue
+        confidence = segment.probability
+        if not isfinite(confidence) or confidence < MIN_SEGMENT_PROBABILITY:
+            return ""
+        accepted.append(text)
+    return clean_transcript(" ".join(accepted))
+
+
 class WhisperAdapter:
     def __init__(self, executable, model):
         self.executable = executable
@@ -121,7 +189,7 @@ class WhisperAdapter:
     def _backend(self):
         if os.environ.get("TRANSCRIPTION_PROVIDER") == "openai":
             return "openai" if os.environ.get("TRANSCRIPTION_API_KEY") else None
-        if self.model.is_file():
+        if self.model.is_file() and importlib.util.find_spec("webrtcvad"):
             if self.executable.is_file():
                 return "cli"
             if importlib.util.find_spec("pywhispercpp"):
@@ -133,7 +201,7 @@ class WhisperAdapter:
         if not backend:
             return {
                 "ready": False,
-                "message": "Configure multilingual Whisper with pywhispercpp or whisper-cli and a model file, or configure cloud transcription.",
+                "message": "Configure multilingual Whisper, webrtcvad-wheels and a model file, or configure cloud transcription.",
             }
         cloud = backend == "openai"
         return {
@@ -143,9 +211,12 @@ class WhisperAdapter:
         }
 
     def transcribe(self, audio, cancelled, *, language=""):
+        deadline = monotonic() + 12
         while not self._slots.acquire(timeout=0.2):
             if cancelled():
                 raise TranscriptionCancelled
+            if monotonic() >= deadline:
+                raise TranscriptionError("Transcription is busy. Please try a short recording again.")
         try:
             return self._run(audio, cancelled, language)
         finally:
@@ -157,6 +228,13 @@ class WhisperAdapter:
         backend = self._backend()
         if not backend:
             raise TranscriptionError(self.status()["message"])
+        if backend != "openai":
+            try:
+                audio = speech_audio(audio)
+            except ImportError as exc:
+                raise TranscriptionError("Local voice activity detection is unavailable. Install the microphone dependencies.") from exc
+            if audio is None:
+                return ""
         if backend == "cli":
             command = [
                 str(self.executable), "-m", str(self.model), "-f", "-",
@@ -173,7 +251,10 @@ class WhisperAdapter:
                 creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
             ) as process, ThreadPoolExecutor(max_workers=1) as worker:
                 result = worker.submit(process.communicate, audio)
-                deadline = monotonic() + 120
+                duration = validate_audio(audio)["duration"]
+                # Bound one short call turn without imposing the same time limit
+                # on a much longer intentional dictation or audio attachment.
+                deadline = monotonic() + (120 if backend == "openai" else min(120, max(30, duration * 2.5 + 8)))
                 try:
                     while not cancelled():
                         remaining = deadline - monotonic()
@@ -202,9 +283,7 @@ class WhisperAdapter:
             text = " ".join(output.decode("utf-8").split())
         except UnicodeError as exc:
             raise TranscriptionError("Local Whisper returned unreadable text.") from exc
-        if text == "[BLANK_AUDIO]" or re.search(r"(.{1,32})\1{9,}", text):
-            return ""
-        return text
+        return clean_transcript(text)
 
 
 class TestTranscriptionAdapter:
@@ -241,21 +320,16 @@ def _worker():
 
         with wave.open(io.BytesIO(audio), "rb") as wav:
             samples = np.frombuffer(wav.readframes(wav.getnframes()), dtype="<i2").astype(np.float32) / 32768
-        # Avoid encoding 30 seconds of padding for a brief utterance.
+        # Decode in the requested spoken language, not English translation.
+        # Never prime with unrelated generic topics: short/noisy recordings can
+        # cause a tiny decoder to repeat an initial prompt or similar phrases.
         context = min(1500, max(320, int(len(samples) / SAMPLE_RATE * 50) + 128))
-        # A short vocabulary hint helps the tiny English decoder distinguish current
-        # topics from similar-sounding words. Never include private conversation data.
-        options = {}
-        if language == "en" and "tiny" in os.path.basename(sys.argv[2]).casefold():
-            options["initial_prompt"] = (
-                "Questions about science, technology, business, health, travel, weather, sports and the latest news."
-            )
-        model = Model(sys.argv[2], language=language or "auto", no_context=True, n_threads=2, **options,
-                      audio_ctx=context, print_progress=False, print_realtime=False,
+        model = Model(sys.argv[2], language=language or "auto", translate=False,
+                      no_context=True, n_threads=1, audio_ctx=context,
+                      suppress_blank=True, suppress_nst=True, no_speech_thold=0.6,
+                      print_progress=False, print_realtime=False,
                       no_timestamps=True, temperature_inc=0.0)
-        text = " ".join(segment.text for segment in model.transcribe(samples)).strip()
-        if options and text.casefold() == options["initial_prompt"].casefold():
-            text = ""
+        text = confident_transcript(model.transcribe(samples, extract_probability=True))
     sys.stdout.buffer.write(text.encode("utf-8"))
 
 

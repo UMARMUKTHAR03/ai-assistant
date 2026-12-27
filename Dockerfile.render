@@ -17,9 +17,10 @@ RUN OXYGEN_GUEST_RESEARCH="$OXYGEN_GUEST_RESEARCH" OXYGEN_GUEST_RESEARCH_SYNTHES
   --bundle --minify --legal-comments=external --format=esm --outfile=public-preview-dist/native-firebase.bundle.mjs
 
 FROM python:3.12-slim-trixie
-ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1 BOT_HOSTED=1 BOT_DATA=/data BOT_PROVIDER=embedded BOT_EPHEMERAL=1 BOT_ACCOUNT_LIMIT=30 OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1
+ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1 BOT_HOSTED=1 BOT_HOSTED_BROWSER_ENABLED=0 BOT_DATA=/data BOT_PROVIDER=embedded BOT_EPHEMERAL=1 BOT_ACCOUNT_LIMIT=30 OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1
 WORKDIR /srv/oxygen
-RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates curl unzip libcurl4t64 libgomp1 libpangoft2-1.0-0 git fonts-dejavu-core tesseract-ocr ffmpeg && rm -rf /var/lib/apt/lists/*
+RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates curl unzip libcurl4t64 libgomp1 libpangoft2-1.0-0 git fonts-dejavu-core tesseract-ocr ffmpeg chromium chromium-sandbox && rm -rf /var/lib/apt/lists/* \
+ && chromium --version
 ARG OXYGEN_DURABLE_DRIVER=
 COPY requirements.txt requirements-durable.txt ./
 RUN pip install --no-cache-dir -r requirements.txt \

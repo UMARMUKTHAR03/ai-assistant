@@ -30,8 +30,15 @@ def exercise(p,w,h,touch):
     b=menu.bounding_box();assert b["x"]>=0 and b["y"]>=0 and b["x"]+b["width"]<=w+1
     p.keyboard.press("Escape");expect(menu).to_be_hidden()
     expect(p.locator("#account-menu-trigger")).to_be_focused()
-    if touch and p.locator("#sidebar-backdrop").is_visible():
-        p.locator("#sidebar-backdrop").click(position={"x":w-8,"y":h/2})
+    if touch:
+        # First Escape belongs to the inner menu. The owning mobile drawer is
+        # still visible and the restored account trigger is a real target.
+        expect(p.locator("#sidebar-backdrop")).to_be_visible()
+        expect(p.locator("#sidebar")).to_be_visible()
+        expect(p.locator("#account-menu-trigger")).to_be_visible()
+        p.keyboard.press("Escape")
+        expect(p.locator("#sidebar")).to_be_hidden()
+        expect(p.locator("#sidebar-toggle")).to_be_focused()
     expect(p.locator("#sidebar-backdrop")).to_be_hidden()
     out=Path("/tmp/oxygen-task11-settings");out.mkdir(exist_ok=True)
     content=p.locator("#full-settings-content")

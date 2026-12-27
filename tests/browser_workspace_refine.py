@@ -31,6 +31,24 @@ def exercise(p,w,h,touch):
     restore=p.locator(".phone-tips .suggestion-restore" if touch else "#home-suggestions .suggestion-restore")
     expect(choice).to_have_count(3)
     save("home")
+    # Real profile refresh must not relabel normal Chat as TOD.
+    expect(p.locator(".chat")).to_have_attribute("aria-label","ChatTPG chat")
+    p.evaluate("async()=>await refreshProfile()")
+    expect(p.locator(".chat")).to_have_attribute("aria-label","ChatTPG chat")
+    expect(p.locator("#attach")).to_have_accessible_name("Add files and more")
+    if w==1363 and h==936 and not touch:
+        targets={
+            "#attach":(436,450,36,36),"#message":(480,455,531,26),
+            "#mic":(1108,450,36,36),"#voice-shortcut":(1152,450,36,36),
+            "#temp-chat-btn":(1319,8,36,36)}
+        for selector,reference in targets.items():
+            b=p.locator(selector).bounding_box()
+            assert all(abs(b[key]-expected)<=2 for key,expected in zip(("x","y","width","height"),reference)),(selector,b,reference)
+        expect(p.locator("#message")).to_have_css("font-size","16px")
+        expect(p.locator("#message")).to_have_css("line-height","26px")
+    if touch:
+        for selector in ("#attach","#mic","#voice-shortcut","#temp-chat-btn"):
+            assert min(entry.dim(p,selector))>=44,(selector,entry.dim(p,selector))
     # Dismissing an example does not submit, and is reversible and account-local.
     if choice.first.is_visible():
         dismiss.first.click()
@@ -51,6 +69,22 @@ def exercise(p,w,h,touch):
     ordered=menu.locator(".tool-name").all_text_contents()
     assert ordered.index("Add Space files")<ordered.index("Create image")<ordered.index("Web search")<ordered.index("Deep research")<ordered.index("Skydive"),ordered
     save("primary-tools")
+    # A scrollable menu has a visible affordance and its final row is fully
+    # reachable, not clipped beyond the popup boundary.
+    expect(menu).to_have_css("scrollbar-gutter","stable")
+    if w==1363 and h==936:
+        rows=menu.locator(":scope > button:not([hidden])")
+        for index in range(7):
+            box=rows.nth(index).bounding_box()
+            expected=(437,507+index*36,740,36)
+            assert all(abs(box[key]-coordinate)<=2 for key,coordinate in zip(("x","y","width","height"),expected)),(index,box,expected)
+        assert abs(menu.evaluate("el=>el.clientHeight-parseFloat(getComputedStyle(el).paddingTop)-parseFloat(getComputedStyle(el).paddingBottom)")-252)<=2
+    p.keyboard.press("End")
+    endrow=menu.get_by_role("button",name="Plugins and integrations",exact=False)
+    expect(endrow).to_be_focused()
+    assert menu.evaluate("el => {const row=document.activeElement;const r=row.getBoundingClientRect(), m=el.getBoundingClientRect();return el.scrollTop>0&&r.top>=m.top-1&&r.bottom<=m.bottom+1}")
+    p.keyboard.press("Home")
+    expect(menu.get_by_role("button",name="Add photos & files",exact=False)).to_be_focused()
     p.locator("#more-composer-tools").click()
     expect(p.locator("#secondary-composer-tools")).to_be_visible()
     expect(menu.get_by_role("button",name="Study and learn",exact=False)).to_be_visible()
@@ -92,13 +126,18 @@ def exercise(p,w,h,touch):
     expect(p.locator(".model-effort-scale")).to_contain_text("Instant")
     save("model")
     p.keyboard.press("Escape")
-    temp=p.locator("#temp-chat-btn");temp.click();p.locator(".temp-options").filter(has_text="Unpersonalized").click()
+    temp=p.locator("#temp-chat-btn");temp.click()
+    expect(p.locator(".chat")).to_have_attribute("aria-label","Temporary chat")
+    p.evaluate("async()=>await refreshProfile()")
+    expect(p.locator(".chat")).to_have_attribute("aria-label","Temporary chat")
+    p.locator(".temp-options").filter(has_text="Unpersonalized").click()
     dialog=p.get_by_role("dialog",name="Temporary chat settings")
     expect(dialog).to_be_visible()
     box=dialog.bounding_box()
     assert box["x"]>=0 and box["x"]+box["width"]<=w+1 and box["y"]>=0 and box["y"]+box["height"]<=h+1,box
     expect(dialog.get_by_role("button",name="Unpersonalized",exact=False)).to_have_attribute("aria-pressed","true")
     save("temporary-options");dialog.get_by_role("button",name="Done").click();temp.click()
+    expect(p.locator(".chat")).to_have_attribute("aria-label","ChatTPG chat")
     def sidebar():
         if touch and not p.evaluate("document.body.classList.contains('mobile-sidebar-open')"):p.locator("#sidebar-toggle").click()
     sidebar()

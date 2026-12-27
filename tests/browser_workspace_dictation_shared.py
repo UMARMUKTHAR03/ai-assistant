@@ -33,26 +33,34 @@ def exercise(page, calls, mode, touch, width, height):
     # Declining external audio keeps server-local route, no Groq request.
     page.once("dialog",lambda d:d.dismiss())
     act(mic);page.wait_for_function("() => (capture?.phase==='recording' && !capture.sharedFree)")
-    page.evaluate("fx.phrase()");expect(field).to_have_value(TEST_TRANSCRIPT)
+    act(wave);page.evaluate("fx.phrase()");expect(field).to_have_value(TEST_TRANSCRIPT)
     act(cancel);expect(field).to_have_value("");assert not calls
     # Opt in for exactly this recording, multilingual actual endpoint, one final.
     page.evaluate("window.prefs.speechLanguage='ta-IN';void 0")
     page.once("dialog",lambda d:d.accept())
     field.fill("Typed")
     act(mic);page.wait_for_function("() => (capture?.phase==='recording' && capture.sharedFree)")
-    expect(loc("#dictation-preview-state")).to_have_text("Live draft on")
-    page.evaluate("capture.lastPreviewAt=performance.now()-3000;fx.samples(fx.rate,.12)")
+    expect(loc("#dictation-preview-state")).to_be_hidden()
+    expect(wave).to_have_attribute("aria-pressed","false")
+    act(wave);expect(wave).to_have_attribute("aria-pressed","true")
+    page.evaluate("capture.lastPreviewAt=performance.now()-3000;fx.samples(fx.rate*6,.12)")
     expect(field).to_have_value("Typed தமிழ் உரை")
+    assert calls[-1][1:]==(True,"ta")
+    page.evaluate("capture.lastPreviewAt=performance.now()-3000;fx.samples(fx.rate*2,.2)")
+    expect(field).to_have_value("Typed தமிழ் உரை தமிழ் உரை")
     assert calls[-1][1:]==(True,"ta")
     expect(loc("#send")).to_be_disabled()
     act(stop);expect(loc("#dictation-bar")).to_be_hidden();expect(field).to_have_value("Typed தமிழ் உரை")
-    assert [c[1] for c in calls]==[True,False]
+    # Two bounded preview windows, a full authoritative final, no duplicate.
+    assert [c[1] for c in calls]==[True,True,False]
+    assert [c[0] for c in calls]==[192000,64000,256000]
     assert not page.evaluate("visibleMessages.length")
     # An actual quota response is visible; no fallback or duplicate finals.
     field.fill("Keep")
     mode[0]="quota";page.evaluate("window.prefs.speechLanguage='en-US';void 0")
     page.once("dialog",lambda d:d.accept());act(mic)
     page.wait_for_function("() => (capture?.phase==='recording')")
+    act(wave)
     page.evaluate("capture.lastPreviewAt=performance.now()-3000;fx.samples(fx.rate,.12)")
     expect(loc("#mic-status")).to_contain_text("quota")
     expect(field).to_have_value("Keep")
@@ -69,6 +77,7 @@ def exercise(page, calls, mode, touch, width, height):
     # No autosend; edits and hidden workspace cancel preserve typed text.
     page.once("dialog",lambda d:d.accept());act(mic)
     page.wait_for_function("() => (capture?.phase==='recording')")
+    act(wave)
     page.evaluate("capture.lastPreviewAt=performance.now()-3000;fx.samples(fx.rate,.12)")
     expect(field).to_have_value("Keep English transcript")
     field.fill("My edits")

@@ -174,6 +174,8 @@ function sidebarToggle(open) {
   if (!mobile.matches) {
     chosenDesktopOpen = open;
     if (publicHome) {
+      // The first preference restore is instant; user toggles still slide.
+      document.body.classList.add("guest-sidebar-animate");
       try { localStorage.setItem(sidebarKey,open ? "open" : "closed"); } catch {}
     }
   }

@@ -1,0 +1,78 @@
+"""Responsive workspace surfaces: no provider or account changes."""
+from playwright.sync_api import expect
+from tests import browser_workspace_entry as entry
+
+
+def exercise(page, width, height, touch):
+    page.set_default_timeout(20000)
+    page.wait_for_function("() => window.account && !document.querySelector('#message').disabled")
+    page.evaluate("window.prefsReady")
+    def rail():
+        if touch and not page.evaluate("document.body.classList.contains('mobile-sidebar-open')"):
+            page.locator("#sidebar-toggle").click()
+    def measure(selector):
+        return page.locator(selector).evaluate("""e=>{const r=e.getBoundingClientRect(),c=getComputedStyle(e);return {x:r.x,y:r.y,w:r.width,h:r.height,font:c.fontSize,line:c.lineHeight,weight:c.fontWeight}}""")
+    def near(item,target,keys="xywh",tol=1):
+        for key,value in zip(keys,target):assert abs(item[key]-value)<=tol,(key,item,target)
+    rail()
+    if not touch:
+        for selector,x in (("#sidebar-search-btn",182),("#sidebar-close-btn",218)):
+            near(measure(selector),(x,8,36,36))
+        for selector,y in (("#new-chat-btn",60),("#dot-mode-btn",96),("#sidebar-space-btn",132),("#sidebar-plugins-btn",168),("#sidebar-more-btn",204)):
+            box=measure(selector)
+            near(box,(6,y,230 if selector=="#sidebar-space-btn" else 238,35))
+            assert (box["font"],box["line"],box["weight"])==("14px","20px","400")
+    page.locator("#sidebar-more-btn").click()
+    more=page.locator("#sidebar-more-menu")
+    expect(more).to_be_visible()
+    assert more.get_by_role("button",name="Maps").count()==1
+    if not touch:
+        box=measure("#sidebar-more-menu")
+        print("More",box,flush=True)
+        near(box,(249,194,188,253),tol=2)
+        for i,button in enumerate(more.locator("button:visible").all()):
+            rect=button.bounding_box()
+            near({"x":rect["x"],"y":rect["y"],"w":rect["width"],"h":rect["height"]},(259,[204,240,276,312,348,401][i],168,36),tol=2)
+    else:
+        assert more.locator("button:visible").first.bounding_box()["height"]>=44
+    page.keyboard.press("Escape")
+    expect(more).to_be_hidden()
+    rail()
+    page.locator("#sidebar-space-btn").click()
+    space=page.locator("#space-view")
+    expect(space).to_be_visible()
+    if not touch:
+        print("Space",measure("#space-view header h2"),flush=True)
+        near(measure("#space-view header h2"),(309,60),keys="xy",tol=2)
+        for label,x in (("Suggested",309),("All",417),("Spaces",471),("Pages",571),("Slides",649),("Sheets",725),("Images",807),("Sites",894)):
+            button=space.get_by_role("button",name=label,exact=True)
+            b=button.bounding_box()
+            assert abs(b["x"]-x)<=2 and abs(b["y"]-112)<=2 and abs(b["height"]-36)<=2,(label,b)
+    else:
+        assert space.get_by_role("button",name="Suggested",exact=True).bounding_box()["height"]>=44
+    space.get_by_role("button",name="All",exact=True).click()
+    assert space.get_by_role("button",name="All",exact=True).get_attribute("aria-pressed")=="true"
+    assert page.evaluate("document.documentElement.scrollWidth<=innerWidth")
+    space.get_by_role("button",name="Back to chat").click()
+    rail()
+    page.locator("#sidebar-plugins-btn").click()
+    plugins=page.locator("#plugins-view")
+    expect(plugins).to_be_visible()
+    if not touch:
+        heading=measure("#plugins-view .space-header h2")
+        print("Plugins heading",heading,flush=True)
+        near(heading,(428,60),keys="xy",tol=2)
+        assert heading["font"]=="24px" and abs(heading["h"]-36)<=1
+        for label,expected in (("Plugins",82),("Skills",67)):
+            b=plugins.get_by_role("tab",name=label,exact=True).bounding_box()
+            assert abs(b["width"]-expected)<=1 and abs(b["height"]-36)<=1,b
+    expect(plugins).to_contain_text("Only enabled workspace features")
+    plugins.get_by_role("tab",name="Skills",exact=True).click()
+    expect(plugins.get_by_role("searchbox",name="Search skills")).to_be_visible()
+    assert page.evaluate("document.documentElement.scrollWidth<=innerWidth")
+    print(f"PASS {width}x{height}: measured shared surfaces, local navigation, truthful directory",flush=True)
+
+
+if __name__ == "__main__":
+    entry.exercise=exercise
+    entry.run(((1363,936,False),(390,844,True),(320,568,True)))

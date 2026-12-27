@@ -35,7 +35,9 @@ body {
 .thread-context-menu {position: fixed; z-index: 50; min-width: 13rem; max-height: min(300px,92dvh)}
 .sidebar-popover button:hover, .thread-context-menu button:hover {background: var(--hover-bg)}
 @media(min-width:42.01rem) {
-  body:not(.sidebar-collapsed) #sidebar-toggle {display:none}
+  /* Desktop retains its single collapsed navigation rail; do not draw a
+     second sidebar toggle in the chat header beside that rail. */
+  #sidebar-toggle {display:none}
   .project-row:not(:hover,:focus-within) .icon-btn,
   .recents-header:not(:hover,:focus-within) :is(.icon-btn, small) {opacity: 0}
 }
@@ -417,7 +419,7 @@ body.chat-thread-mode #message:focus-visible {outline:2px solid var(--muted);out
 #home-suggestions button .ui-icon {flex:none;width:1.15rem;height:1.15rem;color:var(--muted)}
 #home-suggestions button {color:var(--ink);line-height:1.45}
 #home-suggestions button:hover {background:var(--hover-bg)}
-#attachment-menu {overscroll-behavior:contain;scrollbar-width:thin;border:1px solid var(--border);box-shadow:0 10px 30px #0002}
+#attachment-menu {overscroll-behavior:contain;scrollbar-width:thin;scrollbar-gutter:stable;scrollbar-color:color-mix(in srgb,var(--muted) 65%,transparent) transparent;border:1px solid var(--border);box-shadow:0 10px 30px #0002}
 #attachment-menu button {gap:.75rem;text-align:start;align-items:center}
 #attachment-menu button .tool-label {display:flex;flex-wrap:wrap;align-items:baseline;gap:.25rem .65rem;min-width:0;flex:1;white-space:normal}
 #attachment-menu button .tool-name {white-space:normal;font-weight:500;overflow-wrap:anywhere}
@@ -461,6 +463,22 @@ body.chat-thread-mode #message:focus-visible {outline:2px solid var(--muted);out
     min-height:26px;line-height:24px;padding-block:1px
   }
   body.phone-home.is-empty-home #composer-model-pill {min-width:88px;text-align:center}
+  body.chat-thread-mode.phone-home.is-empty-home:not(.work-home,.temp-home) .chat-header {padding-inline-end:8px}
+  body.chat-thread-mode.phone-home.is-empty-home:not(.work-home,.temp-home) .header-actions {padding-top:3.2px}
+  /* Measured desktop Chat home: 36px controls at y450, a 26px editor,
+     and an 8px gap before the editor/Voice. Expanded drafts, TOD, Work,
+     temporary chat and recording use their own layouts unchanged. */
+  body.chat-thread-mode.phone-home.is-empty-home:not(.work-home,.temp-home) .composer-stack:not(.expanded,.phone-expanded):not(:has(#dictation-bar:not([hidden]),#reply-preview:not([hidden]))) {
+    padding-inline:7.5px 6.5px;column-gap:1px;row-gap:0
+  }
+  body.chat-thread-mode.phone-home.is-empty-home:not(.work-home,.temp-home) .composer-stack:not(.expanded,.phone-expanded):not(:has(#dictation-bar:not([hidden]),#reply-preview:not([hidden]))) #attachment-control {margin-inline-end:7px}
+  body.chat-thread-mode.phone-home.is-empty-home:not(.work-home,.temp-home) .composer-stack:not(.expanded,.phone-expanded):not(:has(#dictation-bar:not([hidden]),#reply-preview:not([hidden]))) .composer-right {gap:8px}
+  body.chat-thread-mode.phone-home.is-empty-home:not(.work-home,.temp-home) .composer-stack:not(.expanded,.phone-expanded):not(:has(#dictation-bar:not([hidden]),#reply-preview:not([hidden]))) #message {line-height:26px;padding-block:0}
+}
+@media(min-width:65rem) and (hover:hover) and (pointer:fine) {
+  body.chat-thread-mode.phone-home.is-empty-home:not(.work-home,.temp-home) #attachment-menu {
+    padding:10px 8.5px 6px 7.5px;row-gap:0
+  }
 }
 body.chat-thread-mode .composer-stack:focus-within {
   box-shadow:0 0 0 1px color-mix(in srgb,var(--ink) 14%,transparent)
@@ -645,4 +663,44 @@ body.sidebar-collapsed .sidebar-space-wrap #sidebar-space-btn {padding:0}
   .sidebar .recents-header {margin-top:.1rem;padding-block:0}
   .sidebar .project-list {max-height:8dvh}
   .sidebar-footer {padding-block-start:.2rem}
+}
+
+/* Keep the measured fine-pointer navigation row geometry consistent. */
+@media(min-width:42.01rem) and (pointer:fine) {
+  body:not(.sidebar-collapsed) .sidebar-nav {margin-inline:3.3px}
+  #dot-mode-btn .sidebar-dot-icon {width:20px;height:20px}
+}
+
+/* Desktop shared workspace geometry; retain native touch targets and the
+   single collapsed rail. Extra workspace capabilities stay accessible. */
+@media(min-width:65rem) and (pointer:fine) {
+  /* The measured collapsed desktop rail is 52px with a centered 36px
+     opener at (8,8). Leave other rail controls' usable hit targets intact. */
+  body.sidebar-collapsed .app-shell {grid-template-columns:52px minmax(0,1fr)}
+  body.sidebar-collapsed .sidebar {padding-block-start:8px}
+  body.sidebar-collapsed .sidebar-top {padding:0;width:36px;height:36px;justify-content:center}
+  body.sidebar-collapsed .sidebar-top-icons {gap:0}
+  body.sidebar-collapsed #sidebar-close-btn {width:36px;height:36px}
+  body:not(.sidebar-collapsed) .sidebar {padding:8px 6px .35rem}
+  body:not(.sidebar-collapsed) .sidebar-top {padding:0;height:36px}
+  body:not(.sidebar-collapsed) .sidebar-top-icons {gap:0;margin-inline-end:-1px}
+  body:not(.sidebar-collapsed) .sidebar-top-icons .icon-btn {width:36px;height:36px}
+  body:not(.sidebar-collapsed) .sidebar-nav {margin:10px 9px 0 0;gap:1px}
+  body:not(.sidebar-collapsed) .sidebar-nav .sidebar-item {
+    min-height:35px;height:35px;font-size:14px;line-height:20px;font-weight:400;
+  }
+  body:not(.sidebar-collapsed) .sidebar-space-wrap #sidebar-space-btn {flex:0 1 230px}
+  #sidebar-more-menu {padding:9px;width:188px;gap:0}
+  #sidebar-more-menu button {height:36px;min-height:36px;font-size:14px;line-height:20px;font-weight:400}
+  #sidebar-more-menu .customize-sidebar {margin-top:17px}
+}
+
+/* Desktop recent chat actions: align common menu grouping with measured
+   reference, preserving private link and explicit text-export semantics. */
+@media(min-width:65rem) and (pointer:fine) {
+  .thread-context-menu {width:240px;padding:9px;gap:0}
+  .thread-context-menu button {height:36px;min-height:36px;font-size:14px;line-height:20px;font-weight:400}
+  .thread-context-menu .menu-divider {margin:8px 3px;border-top-width:1px}
+  #project-sort-menu {width:180px;padding:9px;gap:0}
+  #project-sort-menu > .organize-group-trigger {height:36px;min-height:36px;font-size:14px;line-height:20px;font-weight:400}
 }

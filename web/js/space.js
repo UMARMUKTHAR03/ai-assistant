@@ -34,7 +34,7 @@ function modal(title){
     d.showModal();
     return d;
 }
-const categories=['Suggested','Favorites','Images','All','Spaces','Pages','Slides','Sheets','Sites','Audio','Videos','Trash'];
+const categories=['Suggested','All','Spaces','Pages','Slides','Sheets','Images','Sites','Favorites','Audio','Videos','Trash'];
 let state={files:[],folders:[]},trash={files:[],retentionDays:30},category='Suggested',folder='',grid=false,order='Recently modified',q='',imageOrigin='all',fileOrigin='all';
 let listSerial=0,loadState='idle';
 const ext=f=>f.name.split('.').pop().toLowerCase();

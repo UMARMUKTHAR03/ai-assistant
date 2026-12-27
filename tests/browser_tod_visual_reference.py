@@ -33,7 +33,8 @@ def main():
                 ctx.route("**/*",route);ctx.add_init_script(MEDIA)
                 assert ctx.request.post(origin+"/auth/register",headers={"Origin":origin},data={"name":"TOD fixture","email":secrets.token_hex(8)+"@example.test","password":secrets.token_urlsafe(20)}).ok
                 p=ctx.new_page();p.on("pageerror",lambda e:errors.append(str(e)))
-                p.on("dialog",lambda d:d.accept() if d.message.startswith("Keep this TOD call") else d.dismiss())
+                dialogs=[]
+                p.on("dialog",lambda d:(dialogs.append(d.message),d.dismiss()))
                 p.goto(origin,wait_until="domcontentloaded")
                 ready(p,"window.account && !input.disabled && micConfig?.ready && profile?.name")
                 p.evaluate(CAPTURE);p.evaluate("theme=>applyTheme(theme)",theme)
@@ -60,7 +61,8 @@ def main():
                 if not mobile:
                     act(summary);expect(summary).to_have_attribute("aria-expanded","true")
                     expect(l("#profile-identity")).to_be_hidden()
-                act(l("#call-open"));ready(p,"activeCall?.connected && activeCall.background")
+                act(l("#call-open"));ready(p,"activeCall?.connected && !activeCall.background")
+                assert not dialogs
                 expect(l("#call-open")).to_have_attribute("aria-pressed","true")
                 expect(l("#call-open")).to_have_attribute("aria-label","Active call")
                 expect(l("#dot-mode-btn")).to_have_attribute("aria-label","TOD, call in progress")
@@ -122,7 +124,7 @@ def main():
                 act(more.locator("summary"));expect(l("#call-options-toggle")).to_be_visible()
                 act(l("#call-options-toggle"))
                 inside(more.locator(".theme-options"))
-                for control in ("#call-video","#call-cc","#live-transcript","#call-minimize","[data-audio=call-output]"):
+                for control in ("#call-video","#call-cc","#live-transcript","#call-minimize","[data-audio=call-output]","#call-background"):
                     expect(more.locator(control)).to_be_visible();inside(more.locator(control))
                 screenshot("more-call-options")
                 l("#call-cc").press("Escape")

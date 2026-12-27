@@ -208,3 +208,5 @@ The generated `public-preview-dist/` directory stays at the root for packaging; 
 This project explores an independent assistant across hosted and self-hosted environments, with a focus on responsive interaction, transparent provider limits and account privacy. It is not affiliated with OpenAI or other listed providers.
 
 **License:** [MIT](LICENSE) for the application code. Model weights, provider terms and third-party artwork have separate licenses or restrictions.
+
+**Optional Windows Sky Dive document pilot:** [scope, setup, Stop and removal](docs/SKYDIVE-WINDOWS-COMPANION.md). Browser sharing never grants operating-system control.

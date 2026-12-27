@@ -83,7 +83,12 @@ def run():
                     opener=more.bounding_box()
                     assert box["y"]+box["height"]<=opener["y"] or box["y"]>=opener["y"]+opener["height"],(box,opener)
                 if not touch:
-                    assert box["x"]>=s["x"]+s["width"]-1,(box,s)
+                    if w>=1040 and page.evaluate("matchMedia('(pointer:fine)').matches"):
+                        opener=more.bounding_box()
+                        right=opener["x"]+opener["width"]
+                        assert box["x"]>=right and abs(box["x"]-(right+5))<=1,(box,opener)
+                    else:
+                        assert box["x"]>=s["x"]+s["width"]-1,(box,s)
                     assert abs(box["width"]-188)<=1,box
                 assert box["x"]>=0 and box["x"]+box["width"]<=w+1 and box["y"]>=0 and box["y"]+box["height"]<=h+1,box
                 if not touch:
@@ -119,6 +124,11 @@ def run():
                 act(row.locator(".thread-pin-btn"));expect(row.locator(".thread-pin-btn")).to_have_attribute("aria-pressed","false")
                 act(row.locator(".thread-more-btn"));threadmenu=page.locator("#thread-context-menu")
                 expect(threadmenu).to_be_visible()
+                action_names=threadmenu.locator('button[data-ctx]:not([data-current-chat])').evaluate_all("els=>els.map(e=>e.dataset.ctx)")
+                assert action_names==['pin','rename','share','link','lock','space','archive','delete'],action_names
+                if w>=1040 and not touch:
+                    box=threadmenu.bounding_box();rowbox=threadmenu.locator('[data-ctx="pin"]').bounding_box()
+                    assert abs(box['width']-240)<1 and abs(rowbox['width']-220)<1 and abs(rowbox['height']-36)<1,(box,rowbox)
                 if not touch:
                     first_action=threadmenu.locator("button:visible:enabled").first
                     expect(first_action).to_be_focused()

@@ -314,6 +314,17 @@ html.oxygen-soft-keyboard #chat #composer #prompt {
   .images-page .image-composer:has(.attachment[hidden]):has(#image-tools[hidden]) {grid-template-columns:0 minmax(0,1fr) auto}
 }
 
+/* Boot applies the correct saved/default desktop sidebar state immediately.
+   Only an explicit desktop toggle should start the sliding transition: the
+   initial closed HTML may otherwise animate into the tablet's default
+   expanded rail and shift the entire guest landing page during startup. */
+@media (min-width:768px) {
+  body[data-guest-auth]:not(.guest-sidebar-animate) .sidebar-frame,
+  body[data-guest-auth]:not(.guest-sidebar-animate) .sidebar-frame .sidebar {
+    transition:none;
+  }
+}
+
 /* The wide collapsed rail owns the guest identity. Do not duplicate its wordmark in the header. Tablets retain their layout. */
 @media (min-width:1025px) and (pointer:fine) {
   body[data-guest-auth].sidebar-closed #demo-layout .top-start .compact-brand {display:none}

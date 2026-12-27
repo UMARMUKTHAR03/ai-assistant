@@ -56,7 +56,11 @@ def exercise(page, width, height, touch):
     field.fill("Keep this")
     act(mic)
     page.wait_for_function("capture?.phase==='recording'")
-    expect(wave).to_have_attribute("aria-pressed","true")
+    expect(wave).to_have_attribute("aria-pressed","false")
+    expect(loc("#dictation-preview-state")).to_be_hidden()
+    expect(field).to_be_hidden()
+    act(wave);expect(wave).to_have_attribute("aria-pressed","true")
+    expect(field).to_be_visible()
     page.evaluate("fx.phrase()")
     expect(field).to_have_value("Keep this "+TEST_TRANSCRIPT,timeout=25000)
     assert page.evaluate("capture?.phase==='recording' && !fx.streams.at(-1).stopped")
@@ -78,6 +82,7 @@ def exercise(page, width, height, touch):
       return fx.realReq(path,o);
     };void 0""")
     act(mic);page.wait_for_function("capture?.phase==='recording'")
+    act(wave)
     page.evaluate("capture.lastPreviewAt=performance.now()-2000;fx.samples(fx.rate,.2)")
     page.wait_for_function("typeof fx.resolve==='function'")
     page.evaluate("fx.staleResolve=fx.resolve;fx.staleSignal=fx.signal;void 0")
@@ -95,6 +100,7 @@ def exercise(page, width, height, touch):
     field.fill("Base")
     page.evaluate("fx.rate=44100")
     act(mic);page.wait_for_function("capture?.phase==='recording'")
+    act(wave)
     # Fractional resampling remainder survives split packets.
     page.evaluate("fx.samples(20001,.1);fx.samples(24099,.1);fx.samples(30870,0)")
     expect(field).to_have_value("Base "+TEST_TRANSCRIPT,timeout=25000)
@@ -109,11 +115,63 @@ def exercise(page, width, height, touch):
     assert page.evaluate("!visibleMessages.length")
     field.fill("Typed before cancel")
     act(mic);page.wait_for_function("capture?.phase==='recording'")
+    act(wave)
     page.evaluate("fx.phrase()")
     expect(field).to_have_value("Typed before cancel "+TEST_TRANSCRIPT,timeout=25000)
     field.fill("Typed during dictation")
     act(cancel)
     expect(field).to_have_value("Typed during dictation")
+
+    # Full, disjoint preview windows retain earlier provisional words.
+    # Actual final WAV is still sent exactly once and replaces partials.
+    field.fill("Original")
+    page.evaluate("""fx.realReq=request;fx.windows=[];
+      request=async(path,o)=>{
+        if(path==='/api/transcribe/preview'){
+          fx.windows.push(new DataView(o.body).getInt16(44,true));
+          return {outcome:'transcript',text:'Window '+fx.windows.length};
+        }
+        return fx.realReq(path,o);
+      };void 0""")
+    act(mic);page.wait_for_function("capture?.phase==='recording'");act(wave)
+    page.evaluate("capture.lastPreviewAt=performance.now()-2000;fx.samples(fx.rate*6.5,.10)")
+    expect(field).to_have_value("Original Window 1")
+    page.evaluate("capture.lastPreviewAt=performance.now()-2000;fx.samples(fx.rate*2,.20)")
+    expect(field).to_have_value("Original Window 1 Window 2")
+    assert page.evaluate("fx.windows[0]!==fx.windows[1]"),"Preview reused the original instead of the next audio window"
+    before=len(observed)
+    act(stop);expect(loc("#dictation-bar")).to_be_hidden()
+    expect(field).to_have_value("Original "+TEST_TRANSCRIPT)
+    assert len(observed)==before+1, "Provisional windows must never produce duplicate final requests"
+    page.evaluate("void(request=fx.realReq)")
+
+    # Stopping immediately releases stream and removes waveform even when a
+    # final request hangs. Cancel restores the draft; a late final is ignored.
+    field.fill("Keep during slow final")
+    page.evaluate("""fx.realReq=request;
+       request=(path,o)=>path==='/api/transcribe'? new Promise(r=>{fx.slowResolve=r;fx.finalSignal=o.signal;}):fx.realReq(path,o);void 0""")
+    act(mic);page.wait_for_function("capture?.phase==='recording'")
+    page.evaluate("fx.samples(fx.rate,.20)")
+    act(stop)
+    expect(wave).to_be_hidden()
+    expect(field).to_be_visible()
+    expect(loc("#dictation-preview-state")).to_have_text("Transcribing…")
+    assert page.evaluate("fx.streams.at(-1).stopped")
+    page.wait_for_function("typeof fx.slowResolve==='function'")
+    act(cancel)
+    expect(loc("#dictation-bar")).to_be_hidden()
+    expect(field).to_have_value("Keep during slow final")
+    assert page.evaluate("fx.finalSignal.aborted")
+    page.evaluate("fx.slowResolve({outcome:'transcript',text:'stale final'});void 0")
+    expect(field).to_have_value("Keep during slow final")
+    # Exercise the exact production deadline helper with a short configured
+    # timeout and a transport that ignores cancellation.
+    result=page.evaluate("""async()=>{const parent=new AbortController();
+      try {await boundedDictationRequest('/api/transcribe',{method:'POST'},80,parent.signal,'deadline');return 'unexpected';}
+      catch(error){return error.message+':'+fx.finalSignal.aborted;}
+    }""")
+    assert result=="deadline:true",result
+    page.evaluate("request=fx.realReq;void 0")
 
     # Cloud-provider previews are unsupported, not deceptively marked live.
     field.fill("")

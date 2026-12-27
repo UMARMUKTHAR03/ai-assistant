@@ -51,6 +51,8 @@ let editingKey = null;
 let lastTextTiming = null;
 let activeThreadId = "__draft__";
 let threadEpoch = 0;
+// A cleared message list is not evidence of an empty TOD history.
+let dotHistoryState = "unconfirmed";
 // Full-page navigation is independent of the selected conversation. A view
 // chosen while the initial requests load must win over startup preferences.
 let workspaceViewEpoch = 0;
@@ -129,6 +131,13 @@ function syncSendButton() {
 
 const composerWrapEl = document.querySelector(".composer-wrap");
 const chatRootEl = document.querySelector(".chat");
+function syncChatRegionLabel() {
+    // The profile can refresh while the user is in a normal/temporary chat.
+    // Changing the assistant name must not mislabel those unrelated regions.
+    chatRootEl?.setAttribute("aria-label", activeThreadId === "dot" ? `${assistantName} chat`
+        : activeThreadId === "__temp__" ? "Temporary chat" : "ChatTPG chat");
+}
+
 const replyPreviewEl = document.querySelector("#reply-preview");
 const replyPreviewText = document.querySelector("#reply-preview-text");
 const replyPreviewClose = document.querySelector("#reply-preview-close");
@@ -1809,8 +1818,14 @@ function showHistory(messages) {
         }
     }
     const dotIntro = document.querySelector("#dot-intro");
-    dotIntro.hidden = items.length > 0 || activeThreadId !== "dot";
-    empty.hidden = items.length > 0 || isEmptyOxygenHome || !dotIntro.hidden;
+    const isDot = activeThreadId === "dot";
+    const dotHistoryMessage = document.querySelector("#dot-history-message");
+    const awaitingDotHistory = isDot && items.length === 0 && dotHistoryState !== "confirmed";
+    dotHistoryMessage.hidden = !awaitingDotHistory;
+    dotHistoryMessage.textContent = dotHistoryMessage.hidden ? "" : dotHistoryState === "unavailable"
+        ? "Could not load your TOD conversation. Reopen TOD to try again." : "Loading conversation…";
+    dotIntro.hidden = items.length > 0 || !isDot || dotHistoryState !== "confirmed";
+    empty.hidden = items.length > 0 || isEmptyOxygenHome || isDot;
     window.syncShell?.();
     conversation.scrollTop = conversation.scrollHeight;
     syncScrollBottom();
@@ -2735,6 +2750,8 @@ async function switchThread(threadId, {preserveView = false} = {}) {
         window.tempPersonalized = threadId === "__temp__" && window.prefs?.temporaryPersonalized === true;
     }
     activeThreadId = threadId || "dot";
+    syncChatRegionLabel();
+    dotHistoryState = activeThreadId === "dot" ? "loading" : "unconfirmed";
     window.dispatchEvent(new Event("threadchange"));
     const isDot = activeThreadId === "dot";
     const isDraft = activeThreadId === "__draft__";
@@ -2781,11 +2798,19 @@ async function switchThread(threadId, {preserveView = false} = {}) {
     try {
         const data = await request(`/api/history?thread=${encodeURIComponent(activeThreadId)}`);
         if (epoch !== threadEpoch) return;
+        if (isDot && !Array.isArray(data.messages)) throw new Error("Invalid TOD history response.");
         savedCallCards = data.calls || [];
+        if (isDot) dotHistoryState = "confirmed";
         showHistory(data.messages || []);
         scheduleRecapPoll();
     } catch {
-        if (epoch === threadEpoch && !workspaceSessionBlocked) showTurnStatus("Could not switch conversation.", true);
+        if (epoch === threadEpoch && !workspaceSessionBlocked) {
+            if (isDot) {
+                dotHistoryState = "unavailable";
+                showHistory(visibleMessages);
+            }
+            showTurnStatus("Could not switch conversation.", true);
+        }
     }
     if (epoch !== threadEpoch || workspaceSessionBlocked) return;
     await loadConversations();
@@ -2818,6 +2843,8 @@ function toggleSidebar() {
 sidebarToggle?.addEventListener("click", toggleSidebar);
 sidebarCloseBtn?.addEventListener("click", toggleSidebar);
 sidebarBackdrop?.addEventListener("click", closeMobileSidebar);
+// Never let a mobile drawer/backdrop remain over the desktop rail on resize.
+matchMedia("(max-width: 42rem)").addEventListener("change", closeMobileSidebar);
 
 sidebarSearchBtn?.addEventListener("click", () => {
     if (!sidebarSearchWrap) {

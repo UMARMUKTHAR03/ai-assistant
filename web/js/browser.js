@@ -73,19 +73,42 @@ function closeBrowserPane() {
     wrap.append(resultsPanel);
     form.after(searchHelp);
     function clearSearch() {searchView=null;resultsPanel.replaceChildren();}
+    // External links are an explicit browser-tab action, not managed
+    // navigation, and never prefetch. Revalidate the URL even though the
+    // server vets the provider results: browser parsing can normalize
+    // malformed addresses (including alternate IP notations).
+    function externalResultURL(raw) {
+        if (typeof raw !== "string" || raw.length > 2048 || raw.trim() !== raw ||
+            /[\s\\\p{C}]/u.test(raw)) return null;
+        try {
+            const authority = /^https:\/\/([a-z0-9.-]+)(?::443)?(?:[/?#]|$)/i.exec(raw);
+            if (!authority) return null;
+            const parsed = new URL(raw);
+            const host = parsed.hostname;
+            if (authority[1].toLowerCase() !== host) return null;
+            const labels = host.split(".");
+            if (parsed.protocol !== "https:" || parsed.username || parsed.password || parsed.port ||
+                host.length > 253 || labels.length < 2 ||
+                !/^[a-z][a-z0-9-]*$/i.test(labels.at(-1)) ||
+                /^0x[0-9a-f]+$/i.test(labels.at(-1)) ||
+                labels.some(label => !/^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?$/i.test(label) || label.length > 63) ||
+                /\.(?:local|localhost|internal|test|invalid|onion|home\.arpa)$/i.test(host)) return null;
+            return parsed.href;
+        } catch (_) { return null; }
+    }
     function showResults(view) {
         const heading=document.createElement("h3");
         heading.textContent="Search results for "+view.query;
         heading.tabIndex=-1;
         const source=document.createElement("p");
-        source.textContent=(typeof view.source==="string"?view.source:"Configured web search")+" · Public results are not independently verified.";
+        source.textContent=(typeof view.source==="string"?view.source:"Configured web search")+" · Ranked for your query; clearly mismatched writing scripts are omitted. Public results are not independently verified.";
         const back=document.createElement("button");
         back.type="button";back.textContent="Return to browser page";
         back.onclick=()=>{clearSearch();addressDirty=false;address.value=state.active?state.url:"";render();address.focus();void refreshFrame();};
         resultsPanel.replaceChildren(heading,source,back);
         if(!view.results.length) {
             const empty=document.createElement("p");
-            empty.textContent="No displayable matches from this provider.";
+            empty.textContent="No displayable matches from this provider. Try more specific keywords.";
             resultsPanel.append(empty);
         }
         for (const result of view.results) {
@@ -99,17 +122,32 @@ function closeBrowserPane() {
                 publisher.textContent=result.publisher;
                 row.append(title,publisher,url,detail);
             } else row.append(title,url,detail);
-            if(result.browserAllowed) {
+            const externalURL=externalResultURL(result.url);
+            url.id="browser-result-url-"+resultsPanel.childElementCount;
+            const actions=document.createElement("div");
+            actions.className="browser-result-actions";
+            if(!managedUnavailable() && view.managedAvailable !== false && result.browserAllowed === true && externalURL) {
                 const open=document.createElement("button");
                 open.type="button";open.textContent="Open in TOD browser";
-                open.setAttribute("aria-describedby", url.id="browser-result-url-"+resultsPanel.childElementCount);
+                open.setAttribute("aria-describedby",url.id);
                 open.onclick=()=>{address.value=result.url;addressDirty=false;command("navigate",{url:result.url,manual:manual()});};
-                row.append(open);
+                actions.append(open);
             } else {
                 const availability=document.createElement("p");
-                availability.textContent="Outside the managed browser’s approved public sites.";
+                availability.textContent=(managedUnavailable() || view.managedAvailable === false)?"Hosted browser control is temporarily unavailable.":"Outside the managed browser’s approved public sites.";
                 row.append(availability);
             }
+            if(externalURL) {
+                const open=document.createElement("a");
+                open.textContent="Open in your browser (new tab)";
+                open.href=externalURL;
+                open.target="_blank";
+                open.rel="noopener noreferrer";
+                open.referrerPolicy="no-referrer";
+                open.setAttribute("aria-describedby",url.id);
+                actions.append(open);
+            }
+            row.append(actions);
             resultsPanel.append(row);
         }
     }
@@ -127,6 +165,7 @@ function closeBrowserPane() {
     type.autocomplete = "off";
     type.placeholder = "Type into focused field";
     typeForm.querySelector("button").textContent = "Insert";
+    const managedUnavailable = () => state.managedAvailable === false;
     const manual = () => state.control === "user";
     function clearFrame() {
         frameVersion++;
@@ -139,7 +178,7 @@ function closeBrowserPane() {
     // network load; a replacement cookie in another tab cannot return that
     // account's screenshot to a stale workspace.
     async function refreshFrame() {
-        if (framePending || !browserOpen || workspaceSessionBlocked || !state.active || loading || ending || pollError || searchView || searching) return;
+        if (framePending || !browserOpen || workspaceSessionBlocked || managedUnavailable() || !state.active || loading || ending || pollError || searchView || searching) return;
         framePending = true;
         const version = frameVersion;
         try {
@@ -172,7 +211,7 @@ function closeBrowserPane() {
     };
     function render() {
         const connecting = loading || !observed;
-        const active = observed && !pollError && !ending && state.active && /^https?:\/\//.test(state.url);
+        const active = observed && !pollError && !ending && !managedUnavailable() && state.active && /^https?:\/\//.test(state.url);
         const user = manual();
         const resultsVisible=Boolean(searchView);
         frame.hidden = resultsVisible || searching || !active || connecting || !frameUrl;
@@ -184,7 +223,7 @@ function closeBrowserPane() {
         form.setAttribute("aria-busy",String(submitBusy));
         searchButton.disabled = submitBusy || waitingForSearch();
         searchButton.title = waitingForSearch() ? retryHint() : "Search public sources";
-        form.querySelector('button[type="submit"]:not(#browser-search-submit)').disabled=submitBusy;
+        form.querySelector('button[type="submit"]:not(#browser-search-submit)').disabled=submitBusy || managedUnavailable();
         form.hidden = connecting || ending || pollError;
         frameNote.hidden = resultsVisible || searching || !active || connecting || ending || (!frameError && Boolean(frameUrl));
         frameNote.textContent = frameError ? "Browser image unavailable. Retrying while this pane is open." : "Loading browser image…";
@@ -194,7 +233,7 @@ function closeBrowserPane() {
         typeForm.hidden = resultsVisible || searching || !user || !active || loading || state.restricted;
         modeNote.hidden = resultsVisible || searching || !active || loading || !state.restricted;
         el("options").hidden = resultsVisible || searching || !active;
-        for (const action of ["back", "forward", "reload"]) el(action).disabled = !user || searching;
+        for (const action of ["back", "forward", "reload"]) el(action).disabled = !user || searching || managedUnavailable();
         el("control-label").textContent = user ? "You have control" : "Assistant mode";
         button.textContent = user ? "Hand back to " + assistantName : "Take over";
         frame.tabIndex = user ? 0 : -1;
@@ -208,8 +247,8 @@ function closeBrowserPane() {
             (waitingForSearch() ? [lastError,retryHint()].filter(Boolean).join(" ") : lastError || "Connecting to browser…");
         if (status.textContent !== statusText) status.textContent = statusText;
         retry.hidden = !pollError || pending || ending;
-        button.disabled = queued > 0 || pollError || connecting;
-        help.textContent = loading || ending ? "" : pollError ? "The browser connection is unavailable. Retry to reconnect." : active && !frameUrl ? "Browser page opened; waiting for its image." :  "This separate ChatTPG browser does not control your computer or personal tabs. " + (state.restricted
+        button.disabled = queued > 0 || pollError || connecting || managedUnavailable();
+        help.textContent = loading || ending ? "" : pollError ? "The browser connection is unavailable. Retry to reconnect." : active && !frameUrl ? "Browser page opened; waiting for its image." : managedUnavailable() ? "Hosted browser control is temporarily unavailable. Public search and safe result links are available above." : "This separate ChatTPG browser does not control your computer or personal tabs. " + (state.restricted
             ? "Hosted mode disables scripts and sign-in."
             : "Enter an address or search above.");
         pane.classList.toggle("browser-loading", connecting && !pollError);
@@ -250,6 +289,10 @@ function closeBrowserPane() {
     }
     function command(action, body = {}) {
         const submitted = action === "search" || action === "navigate";
+        if (managedUnavailable() && !["search","close"].includes(action)) {
+            lastError="Hosted browser control is temporarily unavailable. Use public search and result links.";
+            render();return;
+        }
         if (ending || (action !== "close" && queued >= 64) || (submitted && submitPending)) return;
         if (action === "search" && waitingForSearch()) {render();return;}
         // Fence repeated Enter/click events before the queued promise begins.
@@ -279,7 +322,7 @@ function closeBrowserPane() {
                     const result=response?.search;
                     if (!result || typeof result.query!=="string" || !Array.isArray(result.results))
                         throw new Error("The configured search provider could not return valid results.");
-                    searchView=result;
+                    searchView={...result,managedAvailable:response.managedAvailable};
                     showResults(searchView);
                     // Reveal the new region before moving keyboard focus.
                     render();
@@ -402,11 +445,24 @@ function closeBrowserPane() {
             render();
         }
     };
+    const looksLikeAddress = url => /^[a-z][a-z0-9+.-]*:/i.test(url) || /^(?:[\w-]+\.)+[\w-]+(?::[0-9]{1,5})?(?:[/?#][^\s]*)?$/u.test(url);
+    address.addEventListener("keydown", event => {
+        // Disabling the Go button prevents implicit form submission in some
+        // browsers. Keep keyboard keyword search without sending a pasted URL
+        // to the provider automatically.
+        if (!managedUnavailable() || event.key!=="Enter" || event.isComposing) return;
+        event.preventDefault();
+        if (looksLikeAddress(address.value.trim())) {
+            lastError="Hosted browser control is temporarily unavailable. You can search public sources and open result links in your browser.";
+            render();return;
+        }
+        if (!searchButton.disabled) form.requestSubmit(searchButton);
+    });
     form.onsubmit = event => {
         event.preventDefault();
         const url = address.value.trim();
         if (!url || submitPending || searching || loading || ending) return;
-        const isAddress = /^[a-z][a-z0-9+.-]*:/i.test(url) || /^(?:[\w-]+\.)+[\w-]+(?::[0-9]{1,5})?(?:[/?#][^\s]*)?$/u.test(url);
+        const isAddress = looksLikeAddress(url);
         if (event.submitter===searchButton || !isAddress) {
             addressDirty=true;
             if ([...url].length>160 || /[\u0000-\u001f\u007f-\u009f]/u.test(address.value)) {
@@ -415,6 +471,9 @@ function closeBrowserPane() {
             }
             if (waitingForSearch()) {render();return;}
             command("search",{query:url,manual:manual()});
+        } else if (managedUnavailable()) {
+            lastError="Hosted browser control is temporarily unavailable. You can search public sources and open result links in your browser.";
+            render();
         } else {
             addressDirty=false;
             command("navigate",{url,manual:manual()});

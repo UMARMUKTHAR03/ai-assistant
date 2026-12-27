@@ -22,9 +22,10 @@ class Grant:
     failures:int=0
 
 class QRSignIn:
-    def __init__(self,db,project,origin,clock=time.time,ttl=120):
+    def __init__(self,db,project,origin,clock=time.time,ttl=120,verified_session_gate=None):
         if not origin.startswith("https://") or not 1<=ttl<=120:raise ValueError()
         self.db,self.project,self.origin,self.clock,self.ttl=db,project,origin,clock,ttl
+        self.verified_session_gate=verified_session_gate
         self.items={};self.lock=threading.Lock();self.approval_key=secrets.token_bytes(32)
     @staticmethod
     def initialize(db):
@@ -44,6 +45,18 @@ class QRSignIn:
                  WHERE s.digest=? AND s.expires>? AND d.project=? AND d.provider IN ('password','google.com','apple.com','phone')""",
                  (session_digest,self.clock(),self.project)).fetchone()
         if not row:raise Denied()
+        # A longer verified browser session does not extend QR approval or
+        # transfer lifetime beyond its original 15-minute consent window.
+        if cn.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='oxygen_verified_workspace_session'").fetchone():
+            extended=cn.execute("SELECT qr_until FROM oxygen_verified_workspace_session WHERE digest=?",(session_digest,)).fetchone()
+            if extended:
+                if extended[0]<=self.clock() or self.verified_session_gate is None:raise Denied()
+                from backend.firebase_native import FirebaseExchangeDenied
+                email=cn.execute("SELECT email FROM accounts WHERE id=?",(row[0],)).fetchone()
+                if email is None:raise Denied()
+                try:self.verified_session_gate(session_digest,row[0],email[0])
+                except FirebaseExchangeDenied:raise Denied() from None
+                return row[0],min(row[1],extended[0])
         return row
     def _active(self,cn,token):
         return cn.execute("SELECT 1 FROM sessions WHERE digest=? AND expires>?",(digest(token),self.clock())).fetchone()
@@ -112,6 +125,9 @@ class QRSignIn:
             if g.state=="pending":return None
             if g.state!="approved":raise Denied()
             g.state="redeemed" # consume even if session invalid, DB failure, or prior desktop signed in
+            # Validate the provider before taking the registry write lock. The
+            # second check below still gates the actual grant atomically.
+            self._direct(cn,g.approver)
             cn.execute("PRAGMA foreign_keys=ON");cn.execute("BEGIN IMMEDIATE")
             if self._active(cn,prior):raise Denied()
             owner,expires=self._direct(cn,g.approver)

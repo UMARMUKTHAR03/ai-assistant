@@ -20,6 +20,14 @@ def exercise(page,w,h,touch):
     snap("dot")
     menu=loc("#assistant-menu")
     summary=menu.locator("summary")
+    if not touch and w==1363:
+        box=loc("#dot-mode-btn").bounding_box();glyph=loc("#dot-mode-btn .sidebar-dot-icon").bounding_box()
+        assert abs(box["width"]-238)<=1 and abs(box["height"]-35)<=1,box
+        assert abs(glyph["width"]-20)<=1 and abs(glyph["height"]-20)<=1,glyph
+        assert abs(glyph["x"]-box["x"]-10)<=1 and abs(glyph["y"]-box["y"]-8)<=1
+        header=[item.bounding_box() for item in [summary,loc("#call-open"),loc("#profile-open")]]
+        for r in header:assert abs(r["width"]-36)<=1 and abs(r["height"]-36)<=1,r
+        for a,b in zip(header,header[1:]):assert abs(b["x"]-a["x"]-a["width"]-8)<=1,(a,b)
     summary.click()
     expect(menu.locator("#assistant-computer")).to_be_visible()
     expect(menu.locator("#pause-action")).to_be_visible()
@@ -28,6 +36,10 @@ def exercise(page,w,h,touch):
     expect(menu.locator(".theme-options > button:visible")).to_have_count(3)
     menu_box=menu.locator(".theme-options").bounding_box()
     assert menu_box and 220<=menu_box["width"]<=242,menu_box
+    if not touch and w==1363:
+        assert abs(menu_box["width"]-240)<=1 and abs(menu_box["height"]-128)<=1,menu_box
+        for r in menu.locator(".theme-options > button:visible").all():
+            box=r.bounding_box();assert abs(box["width"]-220)<=1 and abs(box["height"]-36)<=1,box
     expect(advanced).to_have_attribute("aria-expanded","false")
     expect(menu.get_by_role("button",name="Delete assistant data")).not_to_be_visible()
     snap("menu")
@@ -85,18 +97,25 @@ def exercise(page,w,h,touch):
     page.keyboard.press("End")
     expect(custom).to_be_focused()
     expect(custom).to_have_attribute("aria-selected","true")
-    # Heading is visible and groups are true sections, not fake connectors.
+    # Summary includes exactly its three assistant-specific controls; the
+    # existing workspace Plugins directory remains in the sidebar.
     options=loc("#profile-tab-customize .profile-option-group")
-    expect(options).to_have_count(2)
-    expect(options.first.locator("h3")).to_have_text("Tools & connections")
+    expect(options).to_have_count(1)
     expect(options.last.locator("h3")).to_have_text("Personalize")
     expect(options.last.get_by_role("button",name="Character",exact=True)).to_be_visible()
     expect(options.last.get_by_role("button",name="Instructions",exact=True)).to_be_visible()
     expect(options.last.get_by_role("button",name="Voice",exact=True)).to_have_count(0)
     expect(options.last.get_by_role("button",name="Appearance",exact=True)).to_have_count(0)
-    expect(options.first.get_by_role("button",name="Plugins",exact=True)).to_be_visible()
-    expect(options.locator("button.profile-option-row svg")).to_have_count(4)
-    expect(options.locator("button.profile-option-row small")).to_have_count(4)
+    expect(options.get_by_role("button",name="Plugins",exact=True)).to_have_count(0)
+    expect(loc("#sidebar-plugins-btn")).to_have_attribute("aria-label","Plugins")
+    expect(options.locator("button.profile-option-row svg")).to_have_count(3)
+    expect(options.locator("button.profile-option-row small")).to_have_count(3)
+    if not touch and w==1363:
+        assert abs(options.locator("button.profile-option-row").first.bounding_box()["width"]-327)<=2
+        for tab,width in [(activity,70),(files,52),(custom,92)]:
+            b=tab.bounding_box();assert abs(b["width"]-width)<=1 and abs(b["height"]-32)<=1,b
+    else:
+        assert min(b.bounding_box()["height"] for b in options.locator("button.profile-option-row:visible").all())>=44
     options.last.get_by_role("button",name="Devices",exact=True).click()
     devices=page.get_by_role("dialog",name="Devices",exact=True)
     expect(devices).to_be_visible()

@@ -34,9 +34,11 @@
         button("Skydive settings", "gear", settings),
         stop,
         minimize,
-        button("Close Skydive", "close", close),
+        button("Close Skydive", "close", () => close(true)),
     );
     const body = node("div", null, "sky-body");
+    body.id = "sky-body";
+    minimize.setAttribute("aria-controls", body.id);
     const tabs = node("div", null, "sky-tabs");
     const ask = prefButton("Guide me", () => mode(false));
     const act = prefButton("ChatTPG actions", () => mode(true));
@@ -136,8 +138,9 @@
         selectedFrame,
         history = [],
         readout,
+        returnFocus,
         escapeTime = 0, mediaEpoch = 0;
-    const source = new VisualSource(() => {
+    const source = new VisualSource((reason) => {
         if (source.mode) {
             mode(false);
             preview();
@@ -150,6 +153,11 @@
             canvasWrap.replaceChildren();
             history = [];
             result.replaceChildren();
+            if (reason === "ended") {
+                mediaEpoch++;
+                readyBadge.textContent = "Stopped";
+                result.textContent = "Sharing ended. Screen, camera and microphone are off.";
+            }
         }
         tabs.hidden = choices.hidden = !!source.mode;
         hints();
@@ -167,12 +175,15 @@
         active = readout = null;
         sendButton.removeAttribute("aria-busy");
         clearMark();
+        const heldMic = Boolean(recording);
         if (recording) releaseMic(recording);
         recording = null;
+        if (heldMic && !workspaceSessionBlocked) syncDictationUI();
         micButton.setAttribute("aria-pressed", "false");
         sendButton.disabled = false;
     }
     function reset(status) {
+        window.chatTPGDocumentCompanion?.stop();
         mediaEpoch++;
         cancel();
         source.stop();
@@ -181,12 +192,35 @@
         result.textContent = status;
         readyBadge.textContent = status ? "Stopped" : "Ready";
     }
-    function close() {
+    function visibleFocusTarget(element) {
+        return element instanceof HTMLElement && element.isConnected &&
+            element !== document.body && !element.disabled && element.getClientRects().length &&
+            getComputedStyle(element).visibility !== "hidden" && !element.closest("[inert]");
+    }
+    function fallbackFocus() {
+        const phoneMore = $(".phone-tabs [aria-label='More']");
+        return [phoneMore, $("#attach"), $("#sky-open"), $("#message")].find(visibleFocusTarget);
+    }
+    function close(restoreFocus = false) {
+        const previous = returnFocus;
+        returnFocus = null;
         reset("");
         host.hidden = true;
         $("#sky-open").setAttribute("aria-expanded", "false");
+        if (restoreFocus === true) {
+            (visibleFocusTarget(previous) ? previous : fallbackFocus())?.focus({preventScroll:true});
+        }
+    }
+    function clampMovedCard() {
+        if (host.hidden || !host.style.left || !host.style.top) return;
+        const rect = host.getBoundingClientRect();
+        const left = Math.max(6, Math.min(innerWidth - rect.width - 6, rect.left));
+        const top = Math.max(6, Math.min(innerHeight - rect.height - 6, rect.top));
+        if (Math.abs(rect.left - left) > .5) host.style.left = left + "px";
+        if (Math.abs(rect.top - top) > .5) host.style.top = top + "px";
     }
     function collapse(mini, initial = false) {
+        const focusInBody = body.contains(document.activeElement);
         host.classList.toggle("mini", mini);
         minimize.textContent = mini ? "+" : "−";
         minimize.title = mini ? "Expand Skydive" : "Minimize Skydive";
@@ -199,7 +233,9 @@
             source.stop();
             readyBadge.textContent = initial ? "Ready" : "Paused";
             result.textContent = initial ? "" : "Paused. Screen, camera and microphone are off.";
-        } else field.focus();
+            if (focusInBody) minimize.focus({preventScroll:true});
+        } else field.focus({preventScroll:true});
+        clampMovedCard();
     }
     function open() {
         if (activeCall) {
@@ -209,16 +245,22 @@
             );
             return;
         }
+        const first = host.hidden;
+        if (first) {
+            const focused = document.activeElement;
+            returnFocus = focused?.closest("#attachment-menu") ? $("#attach") :
+                focused?.closest(".phone-more") ? $(".phone-tabs [aria-label='More']") :
+                visibleFocusTarget(focused) ? focused : fallbackFocus();
+        }
         closeMobileSidebar();
         closeSidebarPopovers();
         prefMenu.hidden = true;
-        const first = host.hidden;
         host.hidden = false;
         $("#sky-open").setAttribute("aria-expanded", "true");
         if (!source.mode) mode(false);
         hints();
         collapse(first, first);
-        if (first) { host.removeAttribute("style"); minimize.focus(); }
+        if (first) { host.removeAttribute("style"); minimize.focus({preventScroll:true}); }
     }
     function hints() {
         const photo = Boolean(source.mode);
@@ -293,7 +335,7 @@
         const epoch = ++mediaEpoch;
         lastAction = null;
         cancel();
-        const opening = source.open(kind, file);
+        const opening = source.open(kind, file, { keepScreenFocus: kind === "screen" });
         result.textContent = kind === "screen" || kind === "camera"
             ? "Waiting for your browser’s sharing permission. Nothing is sent."
             : "Opening your local picture or video. Nothing is sent.";
@@ -324,6 +366,10 @@
                 ]),
             ),
             prefRow("Read answers aloud", prefSwitch("skySpeech")),
+            prefButton("Windows document companion", () => {
+                d.close();
+                window.chatTPGDocumentCompanion.open();
+            }),
             node("p", "Custom instructions for image questions"),
             rules,
             prefButton("Save", async () => {
@@ -354,9 +400,10 @@
             const session = recording;
             recording = null;
             releaseMic(session);
+            if (!workspaceSessionBlocked) syncDictationUI();
             micButton.setAttribute("aria-pressed", "false");
             if (!session.frames) {
-                result.textContent = "No sound captured.";
+                result.textContent = session.ready ? "No sound captured." : "Microphone setup canceled.";
                 return;
             }
             const controller = (active = new AbortController());
@@ -364,15 +411,23 @@
             try {
                 const data = await transcribeRecording(session, controller.signal);
                 if (active !== controller) return;
-                if (!data.text) {
+                const text = data.outcome && data.outcome !== "transcript" ? "" : data.text?.trim();
+                if (!text) {
                     result.textContent = "I couldn't hear that. Try again.";
                     return;
                 }
-                field.value = data.text;
+                const draft = [field.value.trimEnd(), text].filter(Boolean).join(" ");
+                if (draft.length > field.maxLength) {
+                    result.textContent = "The words are too long for this question. Try a shorter recording.";
+                    return;
+                }
+                field.value = draft;
                 result.textContent = "Check the words and press send.";
-                field.focus();
+                field.focus({preventScroll:true});
             } catch (e) {
                 if (active === controller) result.textContent = e.message;
+            } finally {
+                if (active === controller) active = null;
             }
             return;
         }
@@ -382,8 +437,10 @@
         }
         if (!allowTranscription()) return;
         cancel();
-        const session = (recording = { chunks: [], frames: 0 });
-        result.textContent = "Mic on. Tap again to transcribe.";
+        const session = (recording = { chunks: [], frames: 0, ready: false,
+            language: (window.prefs?.speechLanguage || "").split("-")[0] });
+        syncDictationUI();
+        result.textContent = "Waiting for microphone access. Tap again to cancel.";
         micButton.setAttribute("aria-pressed", "true");
         try {
             await openMicrophone(
@@ -395,13 +452,21 @@
                     if (session.frames >= MIC_SAMPLE_RATE * 20) voice();
                 },
                 () => {
-                    if (recording === session) cancel();
+                    if (recording === session) {
+                        cancel();
+                        result.textContent = "Microphone stopped. Tap Speak to record again.";
+                    }
                 },
             );
+            if (recording === session) {
+                session.ready = true;
+                result.textContent = "Mic on. Tap again to transcribe.";
+            }
         } catch (e) {
             if (recording === session) {
                 cancel();
-                result.textContent = "Allow microphone access to speak.";
+                result.textContent = e.name === "NotAllowedError" ? "Allow microphone access to speak." :
+                    "Microphone unavailable. Type a question or try again.";
             }
         }
     }
@@ -468,11 +533,18 @@
         }
         const [[, title, selector, run], args] = lastAction;
         const apply = async () => {
+            const epoch = mediaEpoch;
             lastAction = null;
             cancel();
-            await run(args);
-            show(title + " · Done");
-            if (!document.querySelector("dialog[open]")) collapse(true);
+            try {
+                await run(args);
+                if (epoch !== mediaEpoch || host.hidden || host.classList.contains("mini")) return;
+                show(title + " · Done");
+                if (!document.querySelector("dialog[open]")) collapse(true);
+            } catch (e) {
+                if (epoch === mediaEpoch && !host.hidden && !host.classList.contains("mini"))
+                    result.textContent = e.message;
+            }
         };
         // The action tab is a request to propose a ChatTPG action, not to
         // execute any matched string. Only a visible review button can run it.
@@ -487,7 +559,7 @@
         const confirm = prefButton("Do it", () => {
             if(lastAction !== proposed || host.hidden || host.classList.contains("mini")) return;
             confirm.disabled = decline.disabled = true;
-            apply().catch((e) => {result.textContent = e.message;});
+            void apply();
         });
         const decline = prefButton("Cancel action", () => {
             if(lastAction !== proposed)return;
@@ -556,6 +628,7 @@
         event.preventDefault();
         const question = field.value.trim();
         if (!question) return;
+        const epoch = mediaEpoch;
         cancel();
         try {
             if (source.mode && source.mode !== "image" && !selectedFrame) {
@@ -568,7 +641,11 @@
             if (source.mode) await visual(question);
             else await local(question);
         } catch (e) {
-            if (e.name !== "AbortError") result.textContent = e.message;
+            if (epoch !== mediaEpoch || host.hidden || host.classList.contains("mini")) return;
+            if (e.name !== "AbortError") {
+                result.textContent = e.message;
+                if (!field.value) field.value = question;
+            }
             sendButton.disabled = false;
             sendButton.removeAttribute("aria-busy");
         }
@@ -591,6 +668,9 @@
     header.onlostpointercapture = () => {
         drag = null;
     };
+    // The dragged compact card has explicit coordinates. Re-clamp when
+    // it expands or grows with a preview/result, not just during dragging.
+    new ResizeObserver(clampMovedCard).observe(host);
     window.addEventListener("resize", () => {
         host.removeAttribute("style");
     });
@@ -621,7 +701,7 @@
     window.addEventListener("threadchange", () => { if (!host.hidden) close(); });
     window.addEventListener("pagehide", close);
     document.addEventListener("visibilitychange", () => {
-        if(document.hidden && !host.hidden) reset("Paused. Screen, camera and microphone are off.");
+        if(document.hidden && !host.hidden) reset("Paused. Screen, camera and microphone are off. If the browser switched tabs, reopen Sky Dive and choose this tab or a local image.");
     });
     window.addEventListener("prefchange", () => {
         $("#sky-open").title =
@@ -630,5 +710,6 @@
     $("#sky-open").onclick = open;
     window.openSkydive = open;
     window.closeSkydive = close;
+    window.skydiveMicActive = () => Boolean(recording);
     window.skydiveSettings = settings;
 })();

@@ -140,8 +140,15 @@ def configured_entry(root, accounts, env=None):
             raise RuntimeError("Phone-only schema migration requires a separate verified remote migration.")
         if phone_enabled and (env.get("OXYGEN_PHONE_STORAGE_REVIEWED")!="1" or env.get("OXYGEN_PHONE_SMS_ABUSE_REVIEWED")!="1"):
             raise RuntimeError("Phone requires explicitly reviewed storage migration and actual SMS quotas/abuse protections.")
+        def signup_user(uid):
+            try:
+                return auth.get_user(uid,app=provider)
+            except auth.UserNotFoundError:
+                raise FirebaseExchangeDenied() from None
+            except Exception:
+                raise FirebaseExchangeUnavailable() from None
         signup=SignupProvisioning(db=accounts.db,project=project,verifier=verify,
-            get_user=lambda uid:auth.get_user(uid,app=provider),limit=accounts.limit,
+            get_user=signup_user,limit=accounts.limit,extended_sessions=durable,
             minimum_age=int(env.get("OXYGEN_SIGNUP_MINIMUM_AGE","13")),
             google_enabled=env.get("OXYGEN_UNIFIED_GOOGLE")=="1",
             apple_enabled=env.get("OXYGEN_UNIFIED_APPLE")=="1",phone_enabled=phone_enabled,qr_enabled=env.get("OXYGEN_UNIFIED_QR")=="1")
@@ -219,7 +226,8 @@ def configured_entry(root, accounts, env=None):
     qr=None
     if signup is not None and signup.qr_enabled:
         from backend.qr_signin import QRSignIn
-        qr=QRSignIn(accounts.db,project,origin)
+        qr=QRSignIn(accounts.db,project,origin,
+            verified_session_gate=signup.verify_workspace_session if signup.extended_sessions else None)
         page["/auth/qr/approve"]=("text/html; charset=utf-8",(login/"qr-approve.html").read_bytes())
         page["/auth/qr/approve.js"]=("text/javascript; charset=utf-8",(login/"qr-approve.mjs").read_bytes())
     return UnifiedEntry(guest=guest, exchange=bridge, origin=origin, guest_api=guest_api, pages=page, verification_mail=mail, signup_exchange=signup,qr=qr,google_helpers=google_helpers)

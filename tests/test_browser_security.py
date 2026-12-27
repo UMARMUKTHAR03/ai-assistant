@@ -3,7 +3,7 @@ import os
 import unittest
 from unittest.mock import patch
 
-from backend.browser_agent import DotBrowserManager, check_public, public_ipv4, validate_http_url
+from backend.browser_agent import DotBrowserManager, _HOSTED_SLOTS, check_public, public_ipv4, validate_http_url
 
 
 class BrowserPolicyTests(unittest.TestCase):
@@ -34,6 +34,16 @@ class BrowserPolicyTests(unittest.TestCase):
         for action,payload in (("type",{"text":"fixture"}), ("key",{"key":"Backspace"}), ("key",{"key":"Control+a"})):
             with self.subTest(action=action),self.assertRaisesRegex(ValueError,"Hosted reading mode"):
                 browser.interact(action,payload)
+        self.assertFalse(browser.status()["active"])
+        self.assertIsNone(browser._thread)
+
+    def test_hosted_browser_capacity_reports_busy_without_starting_chromium(self):
+        with patch.dict(os.environ, BOT_HOSTED="1"):
+            browser = DotBrowserManager()
+        self.assertTrue(_HOSTED_SLOTS.acquire(blocking=False))
+        self.addCleanup(_HOSTED_SLOTS.release)
+        with self.assertRaisesRegex(ValueError, "hosted browser is busy"):
+            browser.navigate("https://example.com/")
         self.assertFalse(browser.status()["active"])
         self.assertIsNone(browser._thread)
 

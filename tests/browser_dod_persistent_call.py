@@ -77,6 +77,8 @@ def run():
                 }""")
                 act(loc("#call-open"))
                 ready(page,"typeof fx.grantLateMic==='function' && activeCall && !activeCall.connected")
+                expect(loc("#call-detail")).to_have_text("")
+                assert not page.evaluate("callPanel.classList.contains('call-needs-attention')")
                 if mobile: act(loc("#sidebar-toggle"))
                 act(loc("#sidebar-plugins-btn"))
                 expect(loc("#plugins-view")).to_be_visible()
@@ -93,12 +95,53 @@ def run():
                 ready(page, "activeCall?.phase==='Microphone unavailable'")
                 expect(loc("#sidebar-call-dot")).to_have_attribute("hidden","")
                 expect(loc("#call-detail")).to_contain_text("Allow microphone access")
-                act(loc("#call-end"))
-                ready(page,"activeCall===null")
+                expect(loc("#call-retry")).to_be_visible()
                 assert page.evaluate("fx.micStarts===0")
-                act(loc("#call-open"))
+                denied_session=page.evaluate("activeCall.id")
+                act(loc("#call-retry"))
                 ready(page, "activeCall?.phase==='Listening' && activeCall.connected")
+                assert page.evaluate("activeCall.id")==denied_session
+                expect(loc("#call-detail")).to_have_text("")
+                expect(loc("#call-retry")).to_be_hidden()
                 session = page.evaluate("activeCall.id")
+                assert not page.evaluate("activeCall.background")
+                # Idle audio at a shortened recording limit must roll forward
+                # silently; neither a transcription nor a model turn is sent.
+                page.evaluate("""()=>{const limit=micConfig.maxSeconds;
+                    micConfig.maxSeconds=4;
+                    for(let i=0;i<9;i++)fx.samples(new Float32Array(16000));
+                    micConfig.maxSeconds=limit;
+                }""")
+                assert page.evaluate("activeCall.device && !activeCall.work && activeCall.recording.frames<4*MIC_SAMPLE_RATE && !activeCall.lines.length")
+                assert page.evaluate("activeCall.recording.language===''") and not payloads
+                # Eight seconds of quiet/low-level audio may make a manual
+                # recovery available, but never adds a third compact button.
+                page.evaluate("for(let i=0;i<9;i++)fx.samples(new Float32Array(16000))")
+                expect(loc("#call-panel #call-manual")).to_have_count(0)
+                expect(loc("#call-panel .call-controls button:visible")).to_have_count(2)
+                call_options(page,act)
+                expect(loc("#dot-call-secondary-menu #call-manual")).to_be_visible()
+                expect(loc("#call-manual")).to_have_text("Transcribe current recording")
+                act(loc("#assistant-menu summary"))
+                expect(loc("#call-manual")).to_be_hidden()
+                # Even if voice activity triggered a request, a real no-speech
+                # result must remain a retry, not an invented call transcript.
+                page.evaluate("""()=>{fx.actualTranscribe=transcribeRecording;
+                    transcribeRecording=async () => ({outcome:'no-speech',text:''});
+                    window.prefs.speechLanguage='ta-IN';
+                    fx.samples(new Float32Array(16000).fill(.12));
+                    fx.samples(new Float32Array(16000));
+                }""")
+                ready(page, "activeCall.phase==='Listening' && !activeCall.work && !!activeCall.device")
+                expect(loc("#call-detail")).to_contain_text("No words were recognized")
+                assert not page.evaluate("activeCall.lines.length") and not payloads
+                assert page.evaluate("activeCall.recording.language==='ta'")
+                page.evaluate("""()=>{transcribeRecording=fx.actualTranscribe;
+                    window.prefs.speechLanguage='';
+                }""")
+                # A preference edit after recording starts does not relabel
+                # its captured audio; the next stream takes the new selection.
+                assert page.evaluate("activeCall.recording.language==='ta'")
                 expect(loc("#sidebar-call-dot")).not_to_have_attribute("hidden","")
                 if not mobile:
                     act(loc("#sidebar-close-btn"))
@@ -118,8 +161,22 @@ def run():
                 def sidebar():
                     if mobile: act(loc("#sidebar-toggle"))
                 def return_from(view, back):
+                    # Reacquiring an already granted foreground microphone
+                    # must not paint a misleading permission prompt even
+                    # when the device is slow. Exercise the actual return.
+                    page.evaluate("""() => {fx.finishReturn=null;
+                        openMicrophone=async (...args)=>{
+                            await new Promise(resolve=>fx.finishReturn=resolve);
+                            return fx.syntheticOpenMicrophone(...args);
+                        };
+                    }""")
                     if loc(back).is_visible(): act(loc(back))
                     else: act(loc("#dot-mode-btn"))
+                    ready(page,"activeCall && !activeCall.suspended && typeof fx.finishReturn==='function'")
+                    expect(loc("#call-panel")).to_be_visible()
+                    expect(loc("#call-detail")).to_have_text("")
+                    assert not page.evaluate("callPanel.classList.contains('call-needs-attention')")
+                    page.evaluate("()=>{fx.finishReturn();openMicrophone=fx.syntheticOpenMicrophone;}")
                     ready(page, "activeThreadId==='dot' && !activeCall.suspended && activeCall.phase==='Listening'")
                     expect(loc("#call-panel")).to_be_visible()
                     expect(loc("#sidebar-call-dot")).not_to_have_attribute("hidden","")

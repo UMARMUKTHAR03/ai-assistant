@@ -162,7 +162,7 @@
 #call-docked-profile[hidden] {display:none!important}
 @media(min-width:42.01rem) {
   body.active-call-profile-open:not(.browser-open):not(.transcript-open) .workspace {
-    grid-template-columns:minmax(0,1fr) clamp(17rem,24vw,24rem)
+    grid-template-columns:minmax(0,1fr) var(--tod-summary-width)
   }
   body.active-call-profile-open:not(.browser-open):not(.transcript-open) #side-rail {
     position:static;width:100%;height:100%;max-height:100%;pointer-events:auto;min-width:0
@@ -180,7 +180,7 @@
   #call-docked-profile .profile-tabs button {border-radius:1.5rem;padding:.45rem .75rem}
   #call-docked-profile .profile-tabs button.is-active {background:var(--composer-bg)}
   /* Leave docked profile actions accessible at the initial top-right card position. */
-  body.active-call-profile-open #call-panel:not([style*="left:"]) {right:calc(clamp(17rem,24vw,24rem) + 1rem)}
+  body.active-call-profile-open #call-panel:not([style*="left:"]) {right:calc(var(--tod-summary-width) + 1rem)}
 }
 @media(max-width:42rem) {#call-docked-profile {display:none!important}}
 @media(min-width:42.01rem) {
@@ -310,7 +310,7 @@
     padding:.45rem .6rem;border-radius:.85rem;background:light-dark(#f4f4f4,#303030);
     border:1px solid var(--line);box-shadow:0 8px 26px #0003;color:var(--ink);
   }
-  body.active-call-profile-open #call-bar:not([hidden]) {right:calc(clamp(17rem,24vw,24rem) + 1rem)}
+  body.active-call-profile-open #call-bar:not([hidden]) {right:calc(var(--tod-summary-width) + 1rem)}
   body.call-active.transcript-open #call-bar:not([hidden]) {right:min(calc(clamp(19rem,49vw,58rem) + 1rem),calc(100vw - 19rem))}
   #call-bar #call-restore {display:flex;gap:.4rem;min-width:0;align-items:center;text-align:start;color:inherit;padding:.25rem 0}
   #call-bar #call-restore > span {display:grid;min-width:0;text-align:start}
@@ -335,12 +335,12 @@
   /* Match the floating-card selector specificity. Otherwise its default
      right inset wins over the docked-profile offset and hides profile tabs. */
   body.call-active.active-call-profile-open #side-rail #call-panel:not([style*="left:"]) {
-    right:calc(clamp(17rem,24vw,24rem) + 1rem);
+    right:calc(var(--tod-summary-width) + 1rem);
   }
 }
 @media(min-width:42.01rem) {
   body.call-active.call-minimized.active-call-profile-open #call-bar:not([hidden]) {
-    right:calc(clamp(17rem,24vw,24rem) + 1rem);
+    right:calc(var(--tod-summary-width) + 1rem);
   }
   body.call-active.call-minimized.transcript-open #call-bar:not([hidden]) {
     right:min(calc(clamp(19rem,49vw,58rem) + 1rem),calc(100vw - 21rem));
@@ -468,3 +468,16 @@ body:not(.chat-thread-mode) .header-actions :is(#call-open,#profile-open,#assist
   }
   body.dot-call-active #call-panel[data-mode=dot] .call-controls :is(#call-mute,#call-end) {width:100%}
 }
+
+/* Explicit per-call background permission stays in More, never in the compact HUD.
+   Keep the explanation and current state visible before the user opts in. */
+body.call-active .dot-call-secondary-menu :is(#call-background,#call-manual)::after {content:none}
+body.call-active .dot-call-secondary-menu #call-background {
+    display:grid!important;grid-template-columns:minmax(0,1fr);gap:.15rem;white-space:normal;
+}
+#call-background .call-background-title {font-size:.78rem;font-weight:500;display:flex;align-items:center;justify-content:space-between;gap:.35rem}
+#call-background-state {font-size:.73rem;color:var(--muted)}
+#call-background[aria-pressed=true] #call-background-state {font-weight:600;color:var(--ink)}
+#call-background .call-background-detail {font-size:.7rem;line-height:1.3;color:var(--muted)}
+body.call-active .dot-call-secondary-menu #call-background:disabled {opacity:.55}
+body.call-active .dot-call-secondary-menu #call-manual {font-size:.78rem;white-space:normal}

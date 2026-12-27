@@ -25,7 +25,9 @@ request=async(path,opts)=>{
    if(fx.fail)throw Error("The configured search provider could not return valid results.");
    const value={...fx.state,search:{query:body.query,source:"Wikipedia article search (limited; not general web search)",results:fx.empty?[]:[
    {title:"<script>literal</script>",publisher:"Wikipedia (EN)",detail:"provider snippet",url:"https://docs.python.org/3/",browserAllowed:true},
-   {title:"Outside",detail:"informational only",url:"https://other.example/",browserAllowed:false}]}};
+   {title:"Outside",detail:"open externally",url:"https://other.example/",browserAllowed:false},
+   {title:"Unsafe fixture",detail:"must not create a link",url:"https://0x7f.1/",browserAllowed:true},
+   {title:"Credentials fixture",url:"https://user:private@other.example/",browserAllowed:true}]}};
    if(fx.defer)return new Promise(resolve=>fx.finish=()=>resolve(value));
    return value;
  }
@@ -71,6 +73,33 @@ def run():
                 expect(results.locator("script")).to_have_count(0)
                 expect(results.get_by_role("button",name="Open in TOD browser")).to_have_count(1)
                 expect(results).to_contain_text("Outside the managed browser")
+                external=results.get_by_role("link",name="Open in your browser (new tab)")
+                expect(external).to_have_count(2)
+                unlisted=results.locator("article").filter(has_text="Outside").get_by_role("link")
+                expect(unlisted).to_have_attribute("href","https://other.example/")
+                expect(unlisted).to_have_attribute("target","_blank")
+                expect(unlisted).to_have_attribute("rel","noopener noreferrer")
+                expect(unlisted).to_have_attribute("referrerpolicy","no-referrer")
+                assert not outside, "Result rendering must not open or fetch external destinations."
+                # This is a user-initiated external new tab, not a request to
+                # the managed browser. Intercept the destination; no real site
+                # is loaded and no request leaves this test.
+                visits=[]
+                def external_fixture(route):
+                    visits.append(route.request.headers)
+                    route.fulfill(status=200,content_type="text/html",body="<title>External fixture</title><p>Opened externally</p>")
+                ctx.route("https://other.example/",external_fixture)
+                with p.expect_popup() as popup:
+                    unlisted.click()
+                tab=popup.value
+                tab.wait_for_load_state()
+                assert tab.url=="https://other.example/"
+                assert tab.evaluate("window.opener === null")
+                assert visits and not visits[0].get("referer"),visits
+                assert p.evaluate("searchFixture.actions.length")==1
+                tab.close()
+                ctx.unroute("https://other.example/",external_fixture)
+                assert not outside
                 expect(l("#browser-control-bar")).to_be_hidden()
                 assert p.evaluate("searchFixture.actions[0].action==='search'")
                 assert p.evaluate("document.documentElement.scrollWidth<=innerWidth")
@@ -123,9 +152,24 @@ def run():
                 openpane()
                 expect(results).to_be_hidden()
                 assert "private late fixture" not in results.inner_text()
+                # The partial release still searches but never advertises
+                # or starts an unverified managed browser.
+                p.evaluate('searchFixture.state={active:false,restricted:true,control:"dot",managedAvailable:false}')
+                expect(l("#browser-welcome")).to_contain_text("Hosted browser control is temporarily unavailable")
+                expect(l("#browser-form button[type=submit]:not(#browser-search-submit)")).to_be_disabled()
+                expect(l("#browser-search-submit")).to_be_enabled()
+                before=p.evaluate("searchFixture.actions.length")
+                address.fill("https://example.com/");address.press("Enter")
+                expect(l("#browser-status")).to_contain_text("Hosted browser control is temporarily unavailable")
+                assert p.evaluate("searchFixture.actions.length")==before
+                address.fill("example safe link");address.press("Enter")
+                expect(results).to_contain_text("Hosted browser control is temporarily unavailable")
+                expect(results.get_by_role("button",name="Open in TOD browser")).to_have_count(0)
+                expect(results.get_by_role("link",name="Open in your browser (new tab)")).to_have_count(2)
+                assert p.evaluate("searchFixture.actions.length")==before+1
                 assert not outside and not errors,(outside,errors)
                 ctx.close()
-                print(f"PASS {w}×{h}: keyword search, literal provider data, allowlist, URL navigation, empty/error, quota wait, focus, validation, duplicate submit, late response isolation, no external requests",flush=True)
+                print(f"PASS {w}×{h}: keyword search, literal provider data, managed allowlist, explicit external new-tab isolation, URL navigation, empty/error, quota wait, focus, validation, duplicate submit, late response isolation, no external requests",flush=True)
             browser.close()
         finally:server.shutdown();server.server_close()
 if __name__=="__main__":run()

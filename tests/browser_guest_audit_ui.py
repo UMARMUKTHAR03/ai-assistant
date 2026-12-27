@@ -72,6 +72,22 @@ def run(groups):
                             expect(login).to_have_text("உள்நுழைக")
                             assert login.evaluate("""e=>{const r=document.createRange();r.selectNodeContents(e);return new Set([...r.getClientRects()].map(x=>Math.round(x.y))).size}""")==1
                         h=p.locator("#entry h1");starter=p.locator("#starter")
+                        if width==768:
+                            # The initial collapsed HTML must restore the
+                            # tablet's expanded sidebar without shifting the
+                            # landing page while consecutive boxes are read.
+                            rail=p.locator(".sidebar-frame")
+                            expect(rail).to_have_css("transition-property","none")
+                            assert rail.bounding_box()["width"]==260,(mode,lang,rail.bounding_box())
+                            if mode=="light" and lang=="en":
+                                # A real user click still triggers the slide;
+                                # restore the default for subsequent reloads.
+                                p.locator("#close-sidebar").click()
+                                expect(rail).to_have_css("transition-property","width")
+                                expect(rail).to_have_css("width","55px")
+                                p.locator("#rail-open").click()
+                                expect(rail).to_have_css("width","260px")
+                                p.evaluate("localStorage.removeItem('oxygen-guest-desktop-sidebar')")
                         r=h.bounding_box();z=starter.bounding_box()
                         assert abs((r["x"]+r["width"]/2)-(z["x"]+z["width"]/2))<2,(width,lang,r,z)
                         assert p.evaluate("document.documentElement.scrollWidth<=innerWidth")

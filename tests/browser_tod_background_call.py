@@ -73,8 +73,7 @@ def run():
                 dialogs=[]
                 def dialog(d):
                     dialogs.append(d.message)
-                    if d.type=="confirm" and d.message.startswith("Keep this TOD call"): d.accept()
-                    else: d.dismiss()
+                    d.dismiss()
                 p.on("dialog",dialog)
                 p.goto(origin,wait_until="domcontentloaded")
                 ready(p,"window.account && !input.disabled && micConfig?.ready && profile?.name")
@@ -86,8 +85,23 @@ def run():
                     sidebar();act(l("#dot-mode-btn"))
                     ready(p,"activeThreadId==='dot' && !input.disabled && !document.querySelector('.chat').hidden")
                 tod();act(l("#call-open"))
-                ready(p,"activeCall?.connected && activeCall.background && activeCall.phase==='Listening'")
-                assert len(dialogs)==1 and "mute or end" in dialogs[0]
+                ready(p,"activeCall?.connected && !activeCall.background && activeCall.phase==='Listening'")
+                assert not dialogs
+                # Every new call defaults to foreground. Explicit, visible,
+                # revocable per-call opt-in lives in More > Call options.
+                call_options(p,act)
+                background=l("#call-background")
+                expect(background).to_be_visible()
+                expect(background).to_have_attribute("aria-pressed","false")
+                expect(background).to_contain_text("Listen and reply outside TOD")
+                act(background);ready(p,"activeCall.background")
+                expect(background).to_have_attribute("aria-pressed","true")
+                act(background);ready(p,"!activeCall.background")
+                expect(background).to_have_attribute("aria-pressed","false")
+                act(background);ready(p,"activeCall.background")
+                expect(background).to_have_attribute("aria-pressed","true")
+                act(l("#assistant-menu summary"))
+                assert not dialogs
                 session=p.evaluate("activeCall.id")
                 def hidden_panels():
                     for selector in ("#call-panel","#call-bar","#transcript-pane","#call-docked-profile",".dot-call-secondary","#side-rail"):
@@ -156,15 +170,18 @@ def run():
                 detail=ctx.request.get(origin+"/api/calls/"+session).json()
                 assert any(m["content"]==TEST_TRANSCRIPT for m in detail["messages"]),detail
                 if not mobile:
-                    # Even with background enabled the *first* permission grant
-                    # must complete inside the initiating, visible TOD page.
+                    # Background cannot be enabled before the first microphone
+                    # permission grant completes in the initiating visible view.
                     tod()
                     p.evaluate("""()=>{fx.normalOpen=openMicrophone;fx.lateStopped=0;
                         openMicrophone=async(device,current)=>new Promise(resolve=>{
                             fx.grant=()=>{if(current())throw Error('stale microphone grant accepted');
                                 fx.lateStopped++;resolve();};
                         });}""")
-                    act(l("#call-open"));ready(p,"!!fx.grant && !activeCall.connected && activeCall.background")
+                    act(l("#call-open"));ready(p,"!!fx.grant && !activeCall.connected && !activeCall.background")
+                    expect(l("#call-detail")).to_have_text("")
+                    call_options(p,act);expect(l("#call-background")).to_be_disabled()
+                    act(l("#assistant-menu summary"))
                     p.evaluate("""()=>{Object.defineProperty(document,'hidden',{configurable:true,get:()=>true});document.dispatchEvent(new Event('visibilitychange'));}""")
                     ready(p,"activeCall===null");p.evaluate("fx.grant()");ready(p,"fx.lateStopped===1")
                     p.evaluate("""()=>{delete document.hidden;document.dispatchEvent(new Event('visibilitychange'));openMicrophone=fx.normalOpen;}""")

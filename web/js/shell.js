@@ -608,7 +608,10 @@
         }
         const w=menu.offsetWidth,h=menu.offsetHeight;
         const anchorRight=Math.max(r.right,sidebarRight);
-        let x=touch?r.left:anchorRight+4;
+        const measuredMore = menu === sidebarMoreMenu && !touch &&
+            !document.body.classList.contains("sidebar-collapsed") && matchMedia("(min-width:65rem) and (pointer:fine)").matches;
+        if (measuredMore) y = r.top - 10;
+        let x=touch?r.left:measuredMore?r.right+5:anchorRight+4;
         if(x+w>right-safe) x=touch?right-w-safe:r.left-w-6;
         if(x<left+safe)x=left+safe;
         menu.style.left=Math.max(left+safe,Math.min(x,right-w-safe))+"px";
@@ -977,12 +980,16 @@
             if (e.key.toLowerCase() === "s") {e.preventDefault(); toggleSidebar();}
             if (e.key.toLowerCase() === "o") {e.preventDefault(); newChatBtn.click();}
         }
-        if (e.key === "Escape") {
+        if (e.key === "Escape" && !e.defaultPrevented && !$("dialog[open]")) {
             closeSidebarPopovers();
             setAttachmentMenu(false);
             apps.hidden = true;
             closeModelMenu(true);
-            if (!$("dialog[open]")) closeMobileSidebar();
+            // Inner surfaces consume Escape and restore their own trigger.
+            // Only an unhandled Escape dismisses the enclosing mobile drawer.
+            const drawerOpen = document.body.classList.contains("mobile-sidebar-open");
+            closeMobileSidebar();
+            if (drawerOpen && mobileCall.matches) sidebarToggle.focus({preventScroll:true});
         }
         if ((e.ctrlKey || e.metaKey) && !e.altKey && !e.shiftKey && !$("dialog[open]")) {
             if (e.key.toLowerCase() === "k") {e.preventDefault(); searchChats();}
@@ -1064,7 +1071,11 @@
     photosQuick.id = "dot-attach-photos";
     attachmentMenu.prepend(cameraQuick, photosQuick);
     window.syncAttachmentChoices = () => {
-        const phoneDot = activeThreadId === "dot" && matchMedia("(max-width:42rem)").matches;
+        const dot = activeThreadId === "dot";
+        const phoneDot = dot && matchMedia("(max-width:42rem)").matches;
+        const attachmentLabel = dot ? "Attachment options" : "Add files and more";
+        attach.setAttribute("aria-label", attachmentLabel);
+        attach.title = dot ? "Add files or tools" : attachmentLabel;
         cameraQuick.hidden = photosQuick.hidden = !phoneDot;
         attachFiles.querySelector(".tool-name").textContent = phoneDot ? "Files" : "Add photos & files";
         attachFiles.querySelector("small").textContent = phoneDot ? "Choose a document or media file" : "Upload from computer";
@@ -1072,7 +1083,7 @@
     window.syncAttachmentChoices();
     window.addEventListener("threadchange", window.syncAttachmentChoices);
     window.addEventListener("resize", window.syncAttachmentChoices);
-    tool("Add Space files", "Browse your account library", "space", pick);
+    tool("Add Space files", "Browse and search your files", "space", pick);
     const projectFileTool = tool("Project files", "Link, remove or attach files in this project", "space", () => {
         const project=activeProject(), epoch=threadEpoch, thread=activeThreadId;
         if (!project) throw Error("Choose a project first.");
@@ -1224,7 +1235,13 @@
         const down = homeBelow || below >= above;
         menu.classList.toggle("below", down);
         const room = down ? below : above;
-        menu.style.maxHeight = Math.max(0, Math.min(room, isAttachment ? 376 : height*.62)) + "px";
+        // The measured desktop Chat home exposes seven compact 36px rows
+        // and scrolls to the remaining tools; touch and other views retain
+        // their previous roomier menus.
+        const measuredHome = matchMedia("(min-width:65rem) and (hover:hover) and (pointer:fine)").matches &&
+            document.body.matches(".chat-thread-mode.phone-home.is-empty-home:not(.work-home,.temp-home)");
+        const attachmentHeight = measuredHome ? 270 : 376;
+        menu.style.maxHeight = Math.max(0, Math.min(room, isAttachment ? attachmentHeight : height*.62)) + "px";
         if (isAttachment) {
             const left = vv?.offsetLeft ?? 0, width = vv?.width ?? innerWidth;
             const x = Math.max(left + 4, Math.min(r.left, left + width - 4));
@@ -1627,6 +1644,40 @@
     },"temp-options");
     temp.before(tempSettings,keep);
     let greeting = 0;
+    // Derive the tab label from the actual visible workspace, never from the
+    // assistant's most recently received media/profile event.
+    function syncWorkspaceTitle() {
+        if (workspaceSessionBlocked) return;
+        const shown = el => el && !el.hidden;
+        let page = "";
+        if ((mobileCall.matches && shown($(".phone-more"))) || shown(sidebarMoreMenu)) page = "More";
+        else if (shown($("#full-settings-view"))) page = "Settings";
+        else if (shown($("#plugins-view"))) page = "Plugins";
+        else if (shown($("#space-view"))) page = "Space";
+        else if (shown($("#coding-view"))) page = "Coding workspace";
+        else if (activeThreadId === "dot") page = assistantName;
+        else if (activeThreadId === "__temp__") page = "Temporary chat";
+        else if (activeThreadId === "__draft__") page = workMode === "work" ? "Work" : "";
+        else page = threadListData.find(item => item.id === activeThreadId)?.title || threadHeaderTitle.textContent.trim() || "Chat";
+        const callPrefix = backgroundTOD(activeCall) ? (activeCall.muted ? "TOD call muted | " : "TOD call active | ") : "";
+        const title = callPrefix + "ChatTPG" + (page ? " · " + page : "");
+        if (document.title !== title) document.title = title;
+    }
+    window.syncWorkspaceTitle = syncWorkspaceTitle;
+    // The full-page surfaces change hidden state independently from async chat
+    // requests. Observe only their visibility and the active thread's label.
+    const titleObserver = new MutationObserver(syncWorkspaceTitle);
+    for (const target of [sidebarMoreMenu, $("#full-settings-view"), $("#plugins-view"), $("#space-view"), $("#coding-view")]) {
+        if (target) titleObserver.observe(target, {attributes:true,attributeFilter:["hidden"]});
+    }
+    titleObserver.observe(threadHeaderTitle, {childList:true,characterData:true,subtree:true});
+    window.addEventListener("DOMContentLoaded", () => {
+        const more = $(".phone-more");
+        if (more) titleObserver.observe(more, {attributes:true,attributeFilter:["hidden"]});
+        syncWorkspaceTitle();
+    });
+    mobileCall.addEventListener("change", syncWorkspaceTitle);
+    window.addEventListener("popstate", syncWorkspaceTitle);
     window.syncShell = () => {
         projectFileTool.hidden = !activeProject();
         const draft = activeThreadId === "__draft__";
@@ -1698,6 +1749,7 @@
             },"suggestion-restore"));
         }
         window.refreshPhone?.();
+        syncWorkspaceTitle();
         syncVoiceButton();
         resizeComposer();
     };
@@ -1711,6 +1763,7 @@
         if (!["__temp__","__draft__"].includes(activeThreadId)) url.searchParams.set("thread",activeThreadId);
         else url.searchParams.delete("thread");
         history.replaceState(null, "", url);
+        syncWorkspaceTitle();
     });
     window.addEventListener("DOMContentLoaded", async () => {
         await window.prefsReady;

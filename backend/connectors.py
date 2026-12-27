@@ -20,7 +20,7 @@ def send_slack_message(webhook_url, text, title=None):
     return True
 
 
-def plugin_catalog(config, *, scheduler_count=0, browser_active=False, tts_caps=None):
+def plugin_catalog(config, *, scheduler_count=0, browser_active=False, browser_available=True, tts_caps=None):
     cfg = config or {}
     tts_caps = tts_caps or {}
     search_provider = cfg.get("search_provider", "builtin")
@@ -61,9 +61,9 @@ def plugin_catalog(config, *, scheduler_count=0, browser_active=False, tts_caps=
         {
             "id": "browser",
             "name": "Your dot's browser",
-            "description": "Live Chromium browser session with Take over control",
-            "connected": True,
-            "active": browser_active,
+            "description": "Live Chromium browser session with Take over control" if browser_available else "Hosted browser control is temporarily unavailable. Public search and external result links remain available.",
+            "connected": browser_available,
+            "active": browser_active and browser_available,
             "kind": "local",
         },
         {

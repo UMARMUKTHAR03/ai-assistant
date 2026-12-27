@@ -1,0 +1,22 @@
+{
+  "manifest_version": 3,
+  "name": "ChatTPG Sky Dive · local document pilot",
+  "version": "0.1.0",
+  "description": "User-reviewed, local-only Windows plain document assistance.",
+  "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAvu4c8ITGqw/UsIrjrJr4PGXwQQIWtuQLHgEK+q/cH0rABEIKDZ147slViMscupoQt5lv7ode8shLQy/ky+lA7oFQ4KqTC9s06f1HMl/YrkMrhPK7X9SDhNKJ5g1vk+jCwWQCNvw0rPXv8MJr1j4V3RDNV4ttZVije1oXk006UIUgTVRWJH1sIOom6wJQu/1VZWTyzx4Us97ktm/9keG7Z49p+vcX/gtLz5QZxsNQwaCby3CKAnUsjRTTr73rw4EP8sYdLVLBhACW7AyJUr5zpQ527L8h8OwBiHQO28UNQ4Kc0IXwD9boS03+N10glPmPph8ZwOWJtoRJwT21Zj+GGwIDAQAB",
+  "permissions": [
+    "nativeMessaging",
+    "activeTab"
+  ],
+  "action": {
+    "default_title": "Allow Sky Dive on this ChatTPG tab for 60 seconds"
+  },
+  "background": {
+    "service_worker": "worker.js"
+  },
+  "externally_connectable": {
+    "matches": [
+      "https://bot-assistant-umarmukthar03.onrender.com/*"
+    ]
+  }
+}

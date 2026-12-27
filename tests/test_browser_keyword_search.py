@@ -13,6 +13,35 @@ class BrowserSearchTests(unittest.TestCase):
     def route(self, client, action, **kwargs):
         return client.post("/api/browser",json={"action":action,**kwargs})
 
+    def test_partial_hosted_release_skips_worker_and_keeps_public_search(self):
+        from backend.browser_agent import DotBrowserManager
+        env={"BOT_HOSTED":"1","BOT_HOSTED_BROWSER_ENABLED":"0","BOT_SEARCH_PROVIDER":"builtin","BOT_SEARCH_API_KEY":""}
+        wiki={"query":{"search":[{"title":"Example","snippet":"Public result"}]}}
+        with patch.dict("os.environ",env), patch("backend.research._wiki_json",return_value=wiki), patch.object(DotBrowserManager,"_worker_loop") as worker:
+            self.signup(self.a,"PartialHosted")
+            st=self.a.get("/api/browser").json()
+            self.assertFalse(st["managedAvailable"])
+            self.assertFalse(st["active"])
+            for action,kw in (("navigate",{"url":"https://example.com/"}),("control",{"control":"user"}),
+                              ("click",{"x":10,"y":10}),("reload",{}),("read",{})):
+                denied=self.route(self.a,action,**kw)
+                self.assertEqual(denied.status_code,400)
+                self.assertIn("temporarily unavailable",denied.json()["error"])
+            self.assertEqual(self.a.get("/api/browser/frame.jpg").status_code,404)
+            m=DotBrowserManager()
+            with self.assertRaisesRegex(ValueError,"temporarily unavailable"):
+                m.evidence("/browse https://example.com/")
+            self.assertIsNone(m._thread)
+            results=self.route(self.a,"search",query="Example").json()
+            self.assertFalse(results["managedAvailable"])
+            self.assertTrue(results["search"]["results"])
+            self.assertTrue(results["search"]["results"][0]["url"].startswith("https://en.wikipedia.org/wiki/"))
+            self.assertFalse(results["search"]["results"][0]["browserAllowed"])
+            plugin=next(x for x in self.a.get("/api/settings").json()["plugins"] if x["id"]=="browser")
+            self.assertFalse(plugin["connected"])
+            self.assertIn("temporarily unavailable",plugin["description"])
+            worker.assert_not_called()
+
     def test_missing_provider_and_owner_scope(self):
         self.signup(self.a,"BrowserA")
         self.signup(self.b,"BrowserB")
@@ -118,8 +147,9 @@ class BrowserSearchTests(unittest.TestCase):
         def upstream(req):
             calls.append(req)
             return httpx.Response(200,json={"results":[
-                {"title":"YouTube","url":"https://www.youtube.com/","content":"Public video service"},
+                {"title":"在线视频平台视频网站","url":"https://foreign.example/youtube","content":"各种精彩的视频内容分享"},
                 {"title":"Guide","url":"https://docs.python.org/3/","content":"Public reference"},
+                {"title":"YouTube","url":"https://www.youtube.com/","content":"Public video service"},
             ]})
         guest=GuestAPI(self.origin,search=TavilySearch("fixture-reviewed-key",transport=httpx.MockTransport(upstream)),local_test=True)
         self.server.oxygen_unified=SimpleNamespace(guest_api=guest,handle=guest.handle)
@@ -142,6 +172,7 @@ class BrowserSearchTests(unittest.TestCase):
             self.assertEqual(result["results"][0]["publisher"],"Tavily Web")
             self.assertFalse(result["results"][0]["browserAllowed"])
             self.assertTrue(result["results"][1]["browserAllowed"])
+            self.assertEqual(len(result["results"]),2)
             self.b.post("/v1/search",json={"query":"guest three"}).raise_for_status()
             self.assertEqual(self.route(self.b,"search",query="limit").status_code,429)
             self.assertEqual(len(calls),3)
@@ -207,11 +238,44 @@ class BrowserSearchTests(unittest.TestCase):
             self.assertEqual(len(calls),2)
             wiki.assert_not_called()
 
-    def test_display_urls_are_inert_or_approved(self):
+    def test_query_language_and_relevance_through_authenticated_route(self):
+        self.signup(self.a,"LanguageFixture")
+        youtube = {"title":"YouTube", "url":"https://www.youtube.com/", "content":"Public video service"}
+        foreign = {"title":"在线视频平台视频网站", "url":"https://foreign.example/youtube", "content":"各种精彩的视频内容分享"}
+        glossary = {"title":"Video glossary", "url":"https://example.com/video", "content":"Terminology"}
+        wiki = {"title":"YouTube Music", "url":"https://en.wikipedia.org/wiki/YouTube_Music", "content":"Streaming service"}
+        # Preserve the real provider items without synthesizing a result; the
+        # official-looking hostname match and title beat a generic English hit.
+        with patch.dict("os.environ",{"BOT_HOSTED":"1","BOT_SEARCH_PROVIDER":"tavily","BOT_SEARCH_API_KEY":"fixture-key"}),patch("backend.research.httpx.post") as provider:
+            provider.return_value = httpx.Response(200,json={"results":[foreign, glossary, wiki, youtube]})
+            response=self.route(self.a,"search",query="YouTube")
+            response.raise_for_status()
+            items=response.json()["search"]["results"]
+            self.assertEqual([item["url"] for item in items],[youtube["url"],wiki["url"],glossary["url"]])
+            self.assertFalse(items[0]["browserAllowed"])
+            self.assertTrue(items[1]["browserAllowed"])
+            self.assertEqual(provider.call_args.kwargs["json"]["query"],"YouTube")
+            provider.return_value = httpx.Response(200,json={"results":[foreign]})
+            self.assertEqual(self.route(self.a,"search",query="YouTube").json()["search"]["results"],[])
+
+        tamil = {"title":"சூரிய ஆற்றல்","url":"https://ta.wikipedia.org/wiki/Solar","publisher":"Fixture","detail":"சூரிய ஒளி மூலம் மின் ஆற்றல்"}
+        english = {"title":"Solar energy","url":"https://en.wikipedia.org/wiki/Solar_energy","publisher":"Fixture","detail":"Electricity from sunlight"}
+        chinese = {"title":"太阳能发电","url":"https://foreign.example/solar","publisher":"Fixture","detail":"可再生能源太阳能"}
+        self.assertEqual([item["url"] for item in visible_search_results([english,chinese,tamil],query="சூரிய ஆற்றல்")],
+                         [tamil["url"],english["url"]])
+        self.assertEqual([item["url"] for item in visible_search_results([english,chinese,tamil],query="太阳能")],
+                         [chinese["url"],english["url"]])
+        self.assertEqual([item["url"] for item in visible_search_results([english,chinese,tamil],query="Tamil solar energy")],
+                         [tamil["url"],english["url"]])
+
+    def test_display_urls_are_vetted_without_expanding_managed_scope(self):
         raw=["https://docs.python.org/3/","https://unlisted.example/","https://127.0.0.1/",
              "https://example.com@localhost/","http://github.com/","https://github.com:444/",
              "https://github.com./","https://bad..example/","https://a.example/\x85",
-             "https://github.com\\@evil.example/","https://docs.python.org/3/"]
+             "https://github.com\\@evil.example/","https://docs.python.org/3/",
+             "javascript:alert(1)","https://0x7f.1/","https://0177.0.0.1/","https://127.0x0.0.1/",
+             "https://host.local/","https://secret.internal/","https://hidden.onion/","https://[::1]/",
+             "https://example.com:444/","https://evil.example@public.example/"]
         items=visible_search_results([{"title":"Result","url":u,"publisher":"fixture","detail":""} for u in raw])
         self.assertEqual([i["url"] for i in items],raw[:2])
         self.assertEqual([i["browserAllowed"] for i in items],[True,False])
