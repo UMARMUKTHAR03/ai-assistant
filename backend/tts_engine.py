@@ -1,6 +1,10 @@
 """Hybrid server-side text-to-speech for calls and audio playback on PC & mobile."""
 
 import asyncio
+import io
+import struct
+import wave
+from functools import lru_cache
 import importlib.util
 import os
 import subprocess
@@ -93,40 +97,102 @@ def _synthesize_openai_tts(clean_text, config):
     return "audio/mpeg", resp.content, f"openai:{voice}"
 
 
-def _local_languages():
-    if os.name == "nt":
-        return installed_tts_languages()
+ESPEAK_LANGUAGES = frozenset("en ta hi es fr de ja te kn ml bn gu pa ar ko zh ru".split())
+MAX_LOCAL_WAV = 24 * 1024 * 1024 + 44
+
+
+def _is_windows():
+    return os.name == "nt"
+
+
+def _espeak_command(*args):
+    # Windows optional path uses the installed venv package; isolated mode
+    # ignores PYTHONPATH/user site, and only the application-owned worker runs.
+    return [sys.executable, *(["-I"] if _is_windows() else []),
+            str(Path(__file__).with_name("espeak_worker.py").resolve()), *args]
+
+
+def _worker_environment():
+    # Don't pass app API keys, tokens or user-controlled loader variables to
+    # the Windows worker. The already-installed venv can import its own DLL.
+    if not _is_windows():
+        return None
+    allowed = {"SYSTEMROOT","WINDIR","TEMP","TMP"}
+    return {key:value for key,value in os.environ.items() if key.upper() in allowed}
+
+
+@lru_cache(maxsize=2)
+def _windows_espeak_voice(code):
+    if code not in ("en","ta") or not importlib.util.find_spec("espeakng_loader"):
+        return False
+    try:
+        result = subprocess.run(_espeak_command("--check-language",code), shell=False,
+                                stdin=subprocess.DEVNULL,capture_output=True,timeout=5,
+                                env=_worker_environment(),creationflags=getattr(subprocess,"CREATE_NO_WINDOW",0))
+        return result.returncode == 0
+    except (OSError,subprocess.SubprocessError):
+        return False
+
+
+def _local_voice_routes():
+    if _is_windows():
+        routes = {code:("winrt",name) for code,name in installed_tts_languages().items()}
+        if os.getenv("OXYGEN_WINDOWS_ESPEAK_LOCAL") == "1":
+            for code in ("en","ta"):
+                if code not in routes and _windows_espeak_voice(code):
+                    routes[code] = ("espeak",f"espeak-ng-{code}")
+        return routes
     if importlib.util.find_spec("espeakng_loader"):
-        return {code: f"espeak-ng-{code}" for code in
-                "en ta hi es fr de ja te kn ml bn gu pa ar ko zh ru".split()}
+        return {code:("espeak",f"espeak-ng-{code}") for code in ESPEAK_LANGUAGES}
     return {}
 
 
+def _local_languages():
+    return {code:label for code,(_,label) in _local_voice_routes().items()}
+
+
+def _checked_wav(raw):
+    try:
+        if type(raw) is not bytes or not 44 < len(raw) <= MAX_LOCAL_WAV:
+            raise ValueError
+        with wave.open(io.BytesIO(raw),"rb") as audio:
+            if not (audio.getnchannels() in (1,2) and audio.getsampwidth()==2
+                    and 8000 <= audio.getframerate() <= 96000 and audio.getnframes()>0):
+                raise ValueError
+            data=audio.readframes(audio.getnframes())
+            if len(data)!=audio.getnframes()*audio.getnchannels()*audio.getsampwidth():
+                raise ValueError
+        return raw
+    except (ValueError,EOFError,wave.Error,struct.error):
+        raise FileGenerationBlocked("Local speech synthesis returned an invalid or truncated WAV.") from None
+
+
 def _synthesize_local_wav(clean_text, lang_code, lang_label):
-    voices = _local_languages()
-    if lang_code not in voices:
-        installed = ", ".join(sorted(voices)) or "none"
-        raise FileGenerationBlocked(
-            f"No local {lang_label} voice is installed (installed: {installed})."
-        )
-    if os.name != "nt":
+    routes = _local_voice_routes()
+    if lang_code not in routes:
+        installed = ", ".join(sorted(routes)) or "none"
+        raise FileGenerationBlocked(f"No local {lang_label} voice is available (installed: {installed}).")
+    engine,label=routes[lang_code]
+    if engine == "espeak":
         try:
-            result = subprocess.run([sys.executable, str(Path(__file__).with_name("espeak_worker.py")), lang_code],
-                                    input=clean_text.encode(), capture_output=True, timeout=20, check=True)
-        except (OSError, subprocess.SubprocessError) as exc:
-            raise FileGenerationBlocked(f"Local {lang_label} speech synthesis failed.") from exc
-        if not result.stdout.startswith(b"RIFF") or len(result.stdout) <= 44:
-            raise FileGenerationBlocked("Local speech synthesis returned empty audio.")
-        return "audio/wav", result.stdout, f"local:{voices[lang_code]}"
+            raw = clean_text.encode("utf-8")
+            if not 0<len(raw)<=12000 or b"\x00" in raw or lang_code not in ESPEAK_LANGUAGES:
+                raise ValueError
+            result = subprocess.run(_espeak_command(lang_code),shell=False,input=raw,
+                                    capture_output=True,timeout=20,check=True,env=_worker_environment(),
+                                    creationflags=getattr(subprocess,"CREATE_NO_WINDOW",0))
+        except (OSError,ValueError,subprocess.SubprocessError):
+            raise FileGenerationBlocked(f"Local {lang_label} speech synthesis failed.") from None
+        return "audio/wav", _checked_wav(result.stdout), f"local:{label}"
     with tempfile.TemporaryDirectory() as tmpdir:
         tmp = Path(tmpdir)
         txt_path = tmp / "tts.txt"
         wav_path = tmp / "tts.wav"
         txt_path.write_text(clean_text, encoding="utf-8")
         res = _run_ps(_PS_TTS_WAV, str(txt_path), str(wav_path), lang_code, timeout=25)
-        if res.returncode != 0 or not wav_path.is_file() or wav_path.stat().st_size <= 44:
-            raise FileGenerationBlocked("Local Windows speech synthesis failed.")
-        return "audio/wav", wav_path.read_bytes(), f"local:{voices[lang_code]}"
+        if res.returncode != 0 or not wav_path.is_file() or wav_path.stat().st_size>MAX_LOCAL_WAV:
+            raise FileGenerationBlocked("Local Windows speech synthesis failed or was blocked by system policy.")
+        return "audio/wav", _checked_wav(wav_path.read_bytes()), f"local:{label}"
 
 
 def synthesize_speech(text, *, config=None):
@@ -146,16 +212,6 @@ def synthesize_speech(text, *, config=None):
     if mode == "edge":
         return _synthesize_edge_tts(clean, lang_code)
 
-    if mode == "auto" and lang_code not in _local_languages():
-        if config.get("openai_api_key"):
-            try:
-                return _synthesize_openai_tts(clean, config)
-            except Exception:
-                pass
-        if has_edge_tts() and config.get("allow_cloud_tts"):
-            try:
-                return _synthesize_edge_tts(clean, lang_code)
-            except Exception:
-                pass
-
+    # Auto means local selection only. A configured chat key must not
+    # silently convert missing Tamil/English local voices into paid calls.
     return _synthesize_local_wav(clean, lang_code, lang_label)

@@ -2,6 +2,7 @@
 from argparse import Namespace
 from contextlib import contextmanager, nullcontext
 import json
+import httpx
 import os
 from pathlib import Path
 import tempfile
@@ -62,21 +63,21 @@ class LocalModeTests(unittest.TestCase):
         self.assertFalse(li.visitor_workspace('0.0.0.0', 'https://oxygen.example'))
         self.assertFalse(li.visitor_workspace('127.0.0.1', 'https://oxygen.example'))  # reverse proxy
         cfg={'openai_api_key':'unused-dummy-key'}
-        with patch.dict(os.environ,{'BOT_HOSTED':'1','OPENAI_API_KEY':'inherited-dummy-key','OXYGEN_LOCAL_IMAGES':'off'}), patch('backend.files_gen.httpx.post') as call:
+        with patch.dict(os.environ,{'BOT_HOSTED':'1','OPENAI_API_KEY':'inherited-dummy-key','OXYGEN_LOCAL_IMAGES':'off'}), patch('httpx.Client.send') as call:
             with self.assertRaisesRegex(FileGenerationBlocked,'no cloud request'):
                 build_generated_image('draw a green hill',cfg,local_visitor=True)
             self.assertIn('offline text poster',build_generated_image('create a text poster of trees',cfg,local_visitor=True)[3])
             call.assert_not_called()
-            # Same inherited operator key on an explicitly remote host still takes the established route.
-            call.return_value.status_code=200
-            call.return_value.json.return_value={'data':[{'b64_json':'UE5H'}]}
-            self.assertEqual(build_generated_image('draw a green hill',cfg)[2],b'PNG')
-            self.assertEqual(call.call_args.args[0], 'https://api.openai.com/v1/images/generations')
+            # Former hosted image models are retired, and chat keys never
+            # authorize a replacement paid image transport or a fake PNG.
+            with self.assertRaisesRegex(FileGenerationBlocked,'retired'):
+                build_generated_image('draw a green hill',cfg)
+            call.assert_not_called()
 
     def test_configuration_failures_stay_local(self):
         for opts in ({'RENDER':'true'}, {'OXYGEN_UNIFIED_ENTRY':'pilot'}, {'BOT_ORIGIN':'https://example.org'},
                      {'OXYGEN_LOCAL_IMAGES':'typo'}, {'OXYGEN_LOCAL_IMAGE_DEVICE':'other'}, {'OXYGEN_LOCAL_IMAGE_MODEL_DIR':'https://example.org/model'}):
-            with self.subTest(opts=opts), patch.dict(os.environ, {**self.env, **opts, 'OPENAI_API_KEY':'example-test-only'}), patch('backend.files_gen.httpx.post',side_effect=AssertionError('unexpected cloud call')):
+            with self.subTest(opts=opts), patch.dict(os.environ, {**self.env, **opts, 'OPENAI_API_KEY':'example-test-only'}), patch('httpx.Client.send',side_effect=AssertionError('unexpected cloud call')):
                 self.assertEqual(li.status()[0], 'unavailable')
                 with self.assertRaises(FileGenerationBlocked): build_generated_image('draw a picture of a green hill')
         unsafe=self.weights/'text_encoder'/'custom.py'
@@ -118,7 +119,7 @@ class LocalModeTests(unittest.TestCase):
 
     def test_local_output_and_secret_isolation(self):
         secrets={'OPENAI_API_KEY':'dummy','HF_TOKEN':'dummy','GEMINI_API_KEY':'dummy','BOT_CONFIG_KEY':'dummy','HTTPS_PROXY':'dummy'}
-        with self.worker(GOOD_WORKER), patch.dict(os.environ, secrets), patch('backend.files_gen.httpx.post',side_effect=AssertionError):
+        with self.worker(GOOD_WORKER), patch.dict(os.environ, secrets), patch('httpx.Client.send',side_effect=AssertionError):
             name,mime,png,note=build_generated_image('a green hill',{'openai_api_key':'dummy'})
             self.assertEqual((name,mime),('oxygen-local-image.png','image/png'))
             self.assertTrue(png.startswith(b'\x89PNG')); self.assertIn('local',note)
@@ -160,6 +161,13 @@ class LocalModeTests(unittest.TestCase):
             response.status=302
             self.assertFalse(ready.ollama_tag('qwen3:1.7b','127.0.0.1','11434')[0])
 
+_ORIGINAL_SEND=httpx.Client.send
+def _loopback_only_send(client,request,*args,**kwargs):
+    if request.url.host not in ("localhost","127.0.0.1","::1"):
+        raise AssertionError("Unexpected provider request")
+    return _ORIGINAL_SEND(client,request,*args,**kwargs)
+
+
 class WorkspaceImageDelivery(unittest.TestCase):
     from tests.test_accounts import HostedTests as _Fixture
     setUp = _Fixture.setUp
@@ -172,7 +180,7 @@ class WorkspaceImageDelivery(unittest.TestCase):
         self.signup(self.a, 'localvisitor'); self.signup(self.b, 'secondvisitor')
         worker=self.root/'fixture.py'; worker.write_text(GOOD_WORKER.replace("'a green hill'",repr(prompt)))
         env={'OXYGEN_LOCAL_IMAGES':'sd15','BOT_ORIGIN':self.origin,'OXYGEN_LOCAL_IMAGE_MODEL_DIR':str(self.root)}
-        with patch.dict(os.environ,env), patch.object(li, 'status',return_value=('configured','fixture')), patch.object(li,'__file__',str(worker)), patch('backend.files_gen.httpx.post',side_effect=AssertionError):
+        with patch.dict(os.environ,env), patch.object(li, 'status',return_value=('configured','fixture')), patch.object(li,'__file__',str(worker)), patch('httpx.Client.send',_loopback_only_send):
             answer=self.a.post('/api/chat', json={'message':prompt})
             self.assertEqual(answer.status_code,200)
             file=answer.json()['messages'][-1]['files'][0]
@@ -180,3 +188,23 @@ class WorkspaceImageDelivery(unittest.TestCase):
             self.assertEqual(self.a.get(route).headers['content-type'],'image/png')
             self.assertTrue(self.a.get(route).content.startswith(b'\x89PNG'))
             self.assertEqual(self.b.get(route).status_code,404)
+
+
+    def test_retired_or_corrupt_image_does_not_store_artifact(self):
+        import sqlite3
+        self.signup(self.a,"fixtureowner")
+        env={"BOT_HOSTED":"1","OXYGEN_LOCAL_IMAGES":"off","OPENAI_API_KEY":"fixture-only","GEMINI_API_KEY":"fixture-other"}
+        with patch.dict(os.environ,env),patch("httpx.Client.send",_loopback_only_send):
+            response=self.a.post("/api/chat",json={"message":"Generate an image of a red hill"})
+            self.assertEqual(response.status_code,200)
+            result=response.json()["messages"][-1]
+            self.assertIn("retired",result["content"])
+            self.assertEqual(result.get("files",[]),[])
+            with patch.object(li,"selected",return_value=True),patch.object(li,"generate",return_value=b"PNG"):
+                response=self.a.post("/api/chat",json={"message":"Generate an image of a blue hill"})
+            self.assertEqual(response.status_code,200)
+            result=response.json()["messages"][-1]
+            self.assertIn("invalid",result["content"])
+            self.assertEqual(result.get("files",[]),[])
+        with sqlite3.connect(next(iter(self.accounts.workspaces.values())).database) as db:
+            self.assertEqual(db.execute("SELECT COUNT(*) FROM generated_files").fetchone()[0],0)

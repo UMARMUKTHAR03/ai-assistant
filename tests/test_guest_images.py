@@ -19,9 +19,9 @@ from guest_features import GuestFeatureError
 from guest_images import CloudflareImages, configured_images, validated_result, MAX_JSON
 
 
-def fixture_image(size=(4, 3)):
+def fixture_image(size=(4, 3), fmt="PNG"):
     b = io.BytesIO()
-    Image.new("RGB", size, "purple").save(b, format="PNG")
+    Image.new("RGB", size, "purple").save(b, format=fmt)
     return base64.b64encode(b.getvalue()).decode()
 
 
@@ -86,8 +86,21 @@ class GuestImageTests(unittest.TestCase):
         with self.assertRaises(GuestFeatureError) as e: adapter(timeout).generate_image({"prompt":"a"})
         self.assertEqual(e.exception.status,504)
 
+    def test_valid_single_frame_jpeg_is_decoded_and_reencoded(self):
+        image=fixture_image(fmt="JPEG")
+        generated=adapter(lambda _:httpx.Response(200,json={"success":True,"result":{"image":image}})).generate_image({"prompt":"fixture"})
+        self.assertEqual(generated["mimeType"],"image/jpeg")
+        with Image.open(io.BytesIO(base64.b64decode(generated["dataBase64"]))) as decoded:
+            decoded.load()
+            self.assertEqual((decoded.format,decoded.size),("JPEG",(4,3)))
+
     def test_invalid_rasters(self):
-        for raw in [base64.b64encode(b"<svg/>").decode(), fixture_image((2049,1)), "AA=="]:
+        animated=io.BytesIO()
+        Image.new("RGB",(4,3),"red").save(animated,format="PNG",save_all=True,
+            append_images=[Image.new("RGB",(4,3),"green")],duration=100)
+        for raw in [base64.b64encode(b"<svg/>").decode(), fixture_image((2049,1)), "AA==",
+                    fixture_image(fmt="GIF"),base64.b64encode(animated.getvalue()).decode(),
+                    base64.b64encode(base64.b64decode(fixture_image(fmt="JPEG"))[:25]).decode()]:
             with self.assertRaises(GuestFeatureError): validated_result(raw)
 
     def test_http_route_lifecycle_and_separate_quota(self):

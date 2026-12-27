@@ -1956,6 +1956,21 @@ function formatCallDuration(seconds) {
     return `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, "0")}`;
 }
 
+// The existing server returns null both when no recap could be generated
+// and when there were no completed exchanges. Do not silently hide a missing
+// recap after a completed voice turn or claim a specific provider failure.
+function callRecapStatus({voice, recap, recapPending}) {
+    if (recap) return recap;
+    if (recapPending) return "Summarizing…";
+    return voice > 0 ? "Call summary unavailable. Open the transcript to review saved turns." : "";
+}
+
+function renderCallRecap(element, card) {
+    const status = callRecapStatus(card);
+    element.hidden = !status;
+    element.textContent = status;
+}
+
 function callEndedCard({session, duration, voice, typed, recap, recapPending}) {
     if (callCardNodes.has(session)) {
         return callCardNodes.get(session);
@@ -1994,8 +2009,8 @@ function callEndedCard({session, duration, voice, typed, recap, recapPending}) {
     recapText.className = "call-recap";
     recapText.dir = "auto";
     recapText.setAttribute("aria-label", "Call recap");
-    recapText.hidden = !recap && !recapPending;
-    recapText.textContent = recap || (recapPending ? "Summarizing…" : "");
+    recapText.setAttribute("aria-live", "polite");
+    renderCallRecap(recapText, {voice, recap, recapPending});
 
     card.append(head, chevSvg, recapText);
     const open = () => {
@@ -2025,9 +2040,8 @@ function setCallCards(cards) {
         added ||= !previous;
         bySession.set(card.session, card);
         const recap = callCardNodes.get(card.session)?.querySelector(".call-recap");
-        if (recap && (card.recap !== previous?.recap || card.recapPending !== previous?.recapPending)) {
-            recap.hidden = !card.recap && !card.recapPending;
-            recap.textContent = card.recap || (card.recapPending ? "Summarizing…" : "");
+        if (recap && callRecapStatus(card) !== callRecapStatus(previous || {})) {
+            renderCallRecap(recap, card);
         }
     }
     savedCallCards = [...bySession.values()].sort((left, right) => left.order - right.order);
@@ -2046,9 +2060,11 @@ function scheduleRecapPoll() {
         const generation = assistantGeneration;
         try {
             if (savedCallCards.some((card) => card.recapPending)) {
-                const thread = activeThreadId;
+                const thread = activeThreadId, epoch = threadEpoch;
+                const owner = window.account?.storageKey, context = window.account?.sessionContext;
                 const data = await request(`/api/calls?thread=${encodeURIComponent(thread)}`);
-                if (thread === activeThreadId && generation === assistantGeneration) {
+                if (thread === activeThreadId && epoch === threadEpoch && generation === assistantGeneration &&
+                    owner === window.account?.storageKey && context === window.account?.sessionContext && !workspaceSessionBlocked) {
                     setCallCards(data.calls);
                 }
             }

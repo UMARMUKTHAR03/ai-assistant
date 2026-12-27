@@ -1,4 +1,6 @@
 """Native readiness must not bless hosted or unverified network exposure."""
+import io
+import wave
 import json
 import os
 import subprocess
@@ -60,6 +62,46 @@ class LocalReadinessBoundaryTests(unittest.TestCase):
             result = self.rows({'BOT_OLLAMA_HOST': 'localhost', 'BOT_OLLAMA_PORT': '11435'}, probe=True)
             call.assert_called_once_with('qwen3:1.7b', 'localhost', '11435')
             self.assertEqual(result['Ollama weights']['state'], 'ok')
+
+    def test_speech_probe_requires_explicit_local_opt_in(self):
+        args = Namespace(host=None, probe_ollama=False, probe_local_speech=True,
+                         model='qwen3:1.7b', whisper_model='missing-readiness-fixture.bin')
+        with patch.object(ready, 'probe_local_speech', return_value=(True, 'synthetic WAV')) as speak:
+            result = {r['check']:r for r in ready.inspect(args,{})}
+            self.assertEqual(speak.call_count, 2)
+            self.assertEqual(result['Local English speech synthesis']['state'],'ok')
+            self.assertEqual(result['Local Tamil speech synthesis']['state'],'ok')
+            args.probe_local_speech=False
+            speak.reset_mock()
+            ready.inspect(args,{})
+            speak.assert_not_called()
+            args.probe_local_speech=True
+            for env in ({'RENDER':'true'}, {'BOT_ORIGIN':'https://example.org'},
+                        {'BOT_OLLAMA_HOST':'remote.invalid'}, {'BOT_PROVIDER':'openai'}):
+                result = {r['check']:r for r in ready.inspect(args, env)}
+                self.assertEqual(result['Local Tamil speech synthesis']['state'],'not probed')
+                speak.assert_not_called()
+
+    def test_local_speech_requires_real_nonempty_wav_and_never_calls_cloud(self):
+        def wav(pcm):
+            buffer = io.BytesIO()
+            with wave.open(buffer,'wb') as audio:
+                audio.setparams((1,2,16000,0,'NONE',''))
+                audio.writeframes(pcm)
+            return buffer.getvalue()
+        fixtures = [
+            ('audio/wav', wav(b'\x01\x00'*1600), 'local:fixture', True),
+            ('audio/wav', wav(b'\x00\x00'*1600), 'local:fixture', False),
+            ('audio/wav', wav(b'\x01\x00'*20), 'local:fixture', False),
+            ('audio/wav', wav(b'\x01\x00'*1600), 'cloud:fixture', False),
+            ('audio/wav', b'RIFFjunk', 'local:fixture', False),
+        ]
+        for mime, data, engine, expected in fixtures:
+            with self.subTest(engine=engine,length=len(data)), patch('backend.tts_engine._synthesize_local_wav', return_value=(mime,data,engine)) as local, \
+                    patch('backend.tts_engine.synthesize_speech',side_effect=AssertionError('no remote/mixed mode')) as generic:
+                self.assertEqual(ready.probe_local_speech('ta','Tamil','இது சோதனை.')[0],expected)
+                local.assert_called_once_with('இது சோதனை.','ta','Tamil')
+                generic.assert_not_called()
 
     def test_cli_hosted_regression_is_a_failing_preflight_without_any_provider_call(self):
         env = {k: os.environ[k] for k in ('PATH', 'SYSTEMROOT', 'WINDIR') if k in os.environ}

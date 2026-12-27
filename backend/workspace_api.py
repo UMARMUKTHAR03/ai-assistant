@@ -14,7 +14,7 @@ from pathlib import Path
 from uuid import uuid4
 
 from PIL import Image
-from backend.attachments import (validate_filename, validate_archive, extract_attachment, TEXT_EXTENSIONS,
+from backend.attachments import (validate_filename, validate_archive, validate_pdf_container, extract_attachment, TEXT_EXTENSIONS,
                          IMAGE_EXTENSIONS, SUPPORTED_EXTENSIONS, DOC_EXTENSIONS, MAX_UPLOAD_BYTES)
 from backend.files_gen import build_document, FileGenerationError
 
@@ -36,9 +36,9 @@ def validate(name, data):
             check(img.width * img.height < 40000000, "Image dimensions too large.")
             img.verify()
     elif suffix == ".pdf":
-        check(data.startswith(b"%PDF-"), "Invalid PDF.")
+        validate_pdf_container(data)
     elif suffix in DOC_EXTENSIONS:
-        validate_archive(data)
+        validate_archive(data, suffix)
     else:
         check(data.startswith((b"RIFF", b"ID3", b"fLaC", b"OggS", b"\x1aE\xdf\xa3",
                                b"\x30\x26\xb2\x75", b"\xff")) or data[4:8] in (b"ftyp", b"moov", b"mdat"),

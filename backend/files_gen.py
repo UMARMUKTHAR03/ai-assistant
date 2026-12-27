@@ -1,6 +1,5 @@
 """Local, private document/audio creation and PDF/image conversion."""
 
-import base64
 import html
 import io
 import csv
@@ -17,7 +16,6 @@ import wave
 from pathlib import Path
 
 import docx
-import httpx
 import pypdf
 from docx.oxml.ns import qn
 from PIL import Image, ImageDraw, ImageFont, UnidentifiedImageError
@@ -229,19 +227,51 @@ def detect_file_action(message):
     return None
 
 
+def _is_windows_os():
+    return os.name == "nt"
+
+
+def _system_powershell():
+    """Resolve Windows PowerShell from the OS, not an app/request/PATH value."""
+    if not _is_windows_os():
+        raise FileGenerationBlocked("Windows media helper is unavailable on this system.")
+    import ctypes
+    buffer = ctypes.create_unicode_buffer(32768)
+    length = ctypes.windll.kernel32.GetSystemDirectoryW(buffer,len(buffer))
+    if not 0 < length < len(buffer):
+        raise FileGenerationBlocked("Windows system directory is unavailable.")
+    executable = Path(buffer.value) / "WindowsPowerShell" / "v1.0" / "powershell.exe"
+    if not executable.is_absolute() or not executable.is_file():
+        raise FileGenerationBlocked("Windows PowerShell is unavailable.")
+    return executable
+
+
 def _run_ps(script, *args, timeout=45):
-    with tempfile.TemporaryDirectory() as tmpdir:
-        ps_path = Path(tmpdir) / "task.ps1"
-        ps_path.write_text(script, encoding="utf-8")
-        return subprocess.run(
-            ["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", str(ps_path), *args],
-            capture_output=True,
-            text=True,
-            encoding="utf-8",
-            errors="replace",
-            timeout=timeout,
-            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
-        )
+    # Only these application-owned fixed scripts may run. All text is read
+    # from a local temporary file; no user input becomes script syntax.
+    limits = {_PS_LIST_VOICES:0, _PS_TTS_WAV:3, _PS_WAV_TO_MP3:2, _PS_PDF_TO_IMAGES:3}
+    if not isinstance(script,str) or script not in limits or len(args)!=limits[script] or not 0 < timeout <= 60:
+        raise FileGenerationBlocked("Unsupported local Windows media operation.")
+    paths = args[:2] if args else ()
+    if (any(not isinstance(value,str) or "\x00" in value or not Path(value).is_absolute() for value in paths)
+            or (script==_PS_TTS_WAV and (not isinstance(args[2],str) or not re.fullmatch("[a-z]{2}",args[2])))
+            or (script==_PS_PDF_TO_IMAGES and args[2]!=str(MAX_PDF_RENDER_PAGES))):
+        raise FileGenerationBlocked("Invalid local Windows media arguments.")
+    executable = _system_powershell()
+    try:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            ps_path = Path(tmpdir) / "task.ps1"
+            ps_path.write_text(script, encoding="utf-8")
+            # Do not change execution policy or bypass blocked scripts. If
+            # policy refuses this temporary script, callers fail closed.
+            return subprocess.run(
+                [str(executable), "-NoLogo", "-NoProfile", "-NonInteractive", "-File", str(ps_path), *args],
+                shell=False, stdin=subprocess.DEVNULL, capture_output=True,
+                text=True, encoding="utf-8", errors="replace", timeout=timeout,
+                creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+            )
+    except (OSError,subprocess.SubprocessError) as exc:
+        raise FileGenerationBlocked("Local Windows media helper unavailable or blocked by system policy.") from None
 
 
 def _safe_stem(name, default="document"):
@@ -447,8 +477,13 @@ def installed_tts_languages():
     global _CACHED_TTS_LANGS
     if _CACHED_TTS_LANGS is not None:
         return dict(_CACHED_TTS_LANGS)
-    res = _run_ps(_PS_LIST_VOICES, timeout=15)
+    try:
+        res = _run_ps(_PS_LIST_VOICES, timeout=15)
+    except FileGenerationBlocked:
+        _CACHED_TTS_LANGS = {}
+        return {}
     if res.returncode != 0:
+        _CACHED_TTS_LANGS = {}
         return {}
     langs = {}
     for line in res.stdout.splitlines():
@@ -457,8 +492,7 @@ def installed_tts_languages():
             code = tag.strip().lower().split("-")[0]
             if code and code not in langs:
                 langs[code] = name.strip()
-    if langs:
-        _CACHED_TTS_LANGS = dict(langs)
+    _CACHED_TTS_LANGS = dict(langs)
     return langs
 
 
@@ -481,44 +515,28 @@ def build_audio_from_text(text, *, fmt="wav", filename=None):
     if not clean:
         raise FileGenerationError("Cannot create audio from empty text.")
     lang_code, lang_label = detect_speech_language(clean)
-    if os.name != "nt":
-        from backend.tts_engine import _synthesize_local_wav
-        _, audio, _ = _synthesize_local_wav(clean[:3000], lang_code, lang_label)
-        with tempfile.TemporaryDirectory() as folder:
-            path = Path(folder) / "audio.wav"
-            path.write_bytes(audio)
-            if fmt == "mp3":
-                if not shutil.which("ffmpeg"):
-                    raise FileGenerationBlocked("Install FFmpeg to encode MP3 audio.")
-                subprocess.run(["ffmpeg", "-nostdin", "-i", str(path), str(path.with_suffix(".mp3"))],
-                               capture_output=True, check=True, timeout=30)
-                return filename or "speech.mp3", "audio/mpeg", path.with_suffix(".mp3").read_bytes()
-            return filename or "speech.wav", "audio/wav", path.read_bytes()
-    voices = installed_tts_languages()
-    if lang_code not in voices:
-        installed = ", ".join(sorted(voices)) or "none"
-        raise FileGenerationBlocked(
-            f"Audio generation for {lang_label} is blocked because no local {lang_label} TTS voice "
-            f"is installed on this Windows PC (installed voice languages: {installed})."
-        )
-    with tempfile.TemporaryDirectory() as tmpdir:
-        tmp = Path(tmpdir)
-        txt_path = tmp / "speech.txt"
-        wav_path = tmp / "speech.wav"
-        txt_path.write_text(clean[:3000], encoding="utf-8")
-        res = _run_ps(_PS_TTS_WAV, str(txt_path), str(wav_path), lang_code, timeout=30)
-        if res.returncode != 0 or not wav_path.is_file() or wav_path.stat().st_size <= 44:
-            raise FileGenerationBlocked("Local Windows speech synthesis failed for this text.")
-        with wave.open(str(wav_path), "rb") as w:
-            if w.getnframes() <= 0:
-                raise FileGenerationError("Synthesized audio file had no frames.")
-        if fmt == "mp3":
-            mp3_path = tmp / "speech.mp3"
-            mp3_res = _run_ps(_PS_WAV_TO_MP3, str(wav_path), str(mp3_path), timeout=30)
-            if mp3_res.returncode == 0 and mp3_path.is_file() and mp3_path.stat().st_size > 128:
-                return filename or "speech.mp3", "audio/mpeg", mp3_path.read_bytes()
-            raise FileGenerationBlocked("MP3 conversion failed locally; request WAV instead.")
-        return filename or "speech.wav", "audio/wav", wav_path.read_bytes()
+    from backend.tts_engine import _synthesize_local_wav
+    _, audio, _ = _synthesize_local_wav(clean[:3000], lang_code, lang_label)
+    if fmt != "mp3":
+        return filename or "speech.wav", "audio/wav", audio
+    with tempfile.TemporaryDirectory() as folder:
+        path = Path(folder) / "audio.wav"
+        path.write_bytes(audio)
+        target = path.with_suffix(".mp3")
+        if os.name == "nt":
+            res = _run_ps(_PS_WAV_TO_MP3, str(path), str(target), timeout=30)
+            if res.returncode != 0 or not target.is_file() or target.stat().st_size <= 128:
+                raise FileGenerationBlocked("MP3 conversion failed locally; request WAV instead.")
+        else:
+            executable = shutil.which("ffmpeg")
+            if not executable:
+                raise FileGenerationBlocked("Install FFmpeg to encode MP3 audio.")
+            try:
+                subprocess.run([executable, "-nostdin", "-i", str(path), str(target)],
+                               shell=False,capture_output=True,check=True,timeout=30)
+            except (OSError,subprocess.SubprocessError):
+                raise FileGenerationBlocked("MP3 conversion failed locally; request WAV instead.") from None
+        return filename or "speech.mp3", "audio/mpeg", target.read_bytes()
 
 
 def convert_image_to_pdf(src_name, img_bytes):
@@ -656,7 +674,7 @@ def _local_poster_png(prompt: str, caption: str = "") -> bytes:
     for line in wrapped_title:
         draw.text((92, y_cursor), line, fill=(244, 247, 252), font=title_font)
         y_cursor += 46
-    note = (caption or "Local vector/Pillow visual render. Configure a Gemini or OpenAI API key in Settings for cloud photorealistic generation.")[:280]
+    note = (caption or "Offline text poster rendered locally; not an AI-generated scene.")[:280]
     y_cursor += 20
     for line in textwrap.wrap(note, width=56)[:6]:
         draw.text((92, y_cursor), line, fill=(184, 196, 214), font=body_font)
@@ -668,66 +686,46 @@ def _local_poster_png(prompt: str, caption: str = "") -> bytes:
 
 
 def build_generated_image(prompt: str, cfg: dict | None = None, *, summary: str = "", cancelled=None, local_visitor=False) -> tuple[str, str, bytes, str]:
-    """Opt-in local diffusion is exclusive; otherwise preserve existing image routes."""
+    """Exclusive local diffusion or explicit offline poster; retired cloud routes are disabled."""
     from backend import local_images
+    from backend.generated_raster import normalized_png, RasterRejected
+
+    def validated(raw):
+        try:
+            return normalized_png(raw, declared_mime="image/png", cancelled=cancelled)
+        except RasterRejected as exc:
+            raise FileGenerationBlocked(str(exc)) from None
+
+    if cancelled is not None and cancelled():
+        raise FileGenerationBlocked("Image generation cancelled.")
     if local_images.selected():
         try:
             png = local_images.generate(prompt, cancelled=cancelled)
         except local_images.LocalImageError as exc:
             raise FileGenerationBlocked(str(exc)) from None
-        return "oxygen-local-image.png", "image/png", png, "Generated on this computer with the local SD 1.5 image model."
-    cfg = cfg or {}
-    if local_visitor:
-        # Local account chat BYOK does not authorize image-provider charges or forwarding.
-        cfg = {}
-    elif os.getenv("BOT_HOSTED") == "1":
-        cfg = {"openai_api_key": os.getenv("OPENAI_API_KEY"), "gemini_api_key": os.getenv("GEMINI_API_KEY")}
+        return "oxygen-local-image.png", "image/png", validated(png), "Generated on this computer with the local SD 1.5 image model."
     clean_prompt = (prompt or "").strip()
     if not clean_prompt:
         raise FileGenerationError("Enter a visual description to generate an image.")
 
-    openai_key = (cfg.get("openai_api_key") or "").strip()
-    gemini_key = (cfg.get("gemini_api_key") or "").strip()
-    provider = cfg.get("provider") or "ollama"
-
-    if openai_key and (provider == "openai" or not gemini_key):
-        base = (cfg.get("openai_base_url") or "https://api.openai.com/v1").rstrip("/")
-        resp = httpx.post(
-            f"{base}/images/generations",
-            headers={"Authorization": f"Bearer {openai_key}", "Content-Type": "application/json"},
-            json={"model": "gpt-image-1", "prompt": clean_prompt[:1000], "size": "1024x1024"},
-            timeout=60,
-        )
-        if resp.status_code == 200:
-            item = (resp.json().get("data") or [{}])[0]
-            if b64 := item.get("b64_json"):
-                png = base64.b64decode(b64)
-                return f"{_safe_stem(clean_prompt, 'image')}.png", "image/png", png, f"Generated image via OpenAI for **{clean_prompt}**."
-    if gemini_key:
-        resp = httpx.post(
-            f"https://generativelanguage.googleapis.com/v1beta/models/imagen-3.0-generate-002:predict?key={gemini_key}",
-            json={"instances": [{"prompt": clean_prompt[:1000]}], "parameters": {"sampleCount": 1}},
-            timeout=60,
-        )
-        if resp.status_code == 200:
-            preds = resp.json().get("predictions") or []
-            if preds and (b64 := preds[0].get("bytesBase64Encoded")):
-                png = base64.b64decode(b64)
-                return f"{_safe_stem(clean_prompt, 'image')}.png", "image/png", png, f"Generated image via Gemini Imagen for **{clean_prompt}**."
-
-    if local_visitor and not re.search(r"\bposter\b", clean_prompt, re.I):
-        raise FileGenerationBlocked("Local AI images are off. See the local image setup guide, or request a text poster; no cloud request was made.")
-    if not re.search(r"\bposter\b", clean_prompt, re.I) or openai_key or gemini_key:
-        raise FileGenerationBlocked("Image generation unavailable. Configure a valid OpenAI Images or Gemini Imagen API key with image access.")
-    if local_visitor:
-        png = _local_poster_png(clean_prompt, summary or "Offline text poster, not an AI-generated scene.")
-        return f"{_safe_stem(clean_prompt, 'poster')}.png", "image/png", png, "Created an offline text poster, not an AI-generated scene."
-    png = _local_poster_png(clean_prompt, summary)
-    mode_note = (
-        f"AI image generation requires an OpenAI or Gemini key. Created a local text poster for **{clean_prompt}** "
-        "(offline Pillow/Matplotlib studio; add a Gemini or OpenAI API key in Settings for cloud AI diffusion imagery)."
-    )
-    return f"{_safe_stem(clean_prompt, 'visual')}.png", "image/png", png, mode_note
+    # Chat API keys are not image authorizations. Formerly this route used
+    # retired GPT Image 1 / Imagen 3, sent Gemini keys as query parameters,
+    # and could switch providers after failure. No cloud transport or key
+    # forwarding is retained, regardless of existing account/operator keys.
+    # A specifically requested cloud/AI-generated poster is a scene request,
+    # not permission to silently substitute the offline text-poster tool.
+    cloud_requested = re.search(r"\b(?:OpenAI|Gemini|Imagen|GPT[ -]?Image|AI[ -]generated|AI poster|cloud image)\b",clean_prompt,re.I)
+    if not re.search(r"\bposter\b", clean_prompt, re.I) or cloud_requested:
+        if local_visitor:
+            raise FileGenerationBlocked("Local AI images are off. See the local image setup guide, or request a text poster; no cloud request was made.")
+        raise FileGenerationBlocked(
+            "Image generation unavailable. The previous OpenAI and Gemini image models were retired; "
+            "a separately reviewed provider migration is required. Configure optional local image generation "
+            "or request an offline text poster. No cloud request was made.")
+    png = _local_poster_png(clean_prompt, summary or "Offline text poster, not an AI-generated scene.")
+    note = ("Created an offline text poster, not an AI-generated scene." if local_visitor
+            else "Created a local text poster offline, not an AI-generated scene.")
+    return f"{_safe_stem(clean_prompt, 'poster')}.png", "image/png", validated(png), note
 
 
 def build_document(filename, text):

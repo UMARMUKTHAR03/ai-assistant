@@ -104,7 +104,7 @@ class UnifiedEntryTest(unittest.TestCase):
             self.assertEqual(req("GET","/nonexistent",headers={"Accept":"application/json"})[0],401)
             self.assertEqual(req("GET","/nonexistent",headers={**doc,"X-Oxygen-Workspace-Context":"invalid"})[0],401)
             self.assertEqual(req("GET","/nonexistent",headers={**doc,"Origin":"https://other.test"},csrf=False)[0],403)
-            self.assertEqual(req("GET","/nonexistent",headers={**doc,"Host":"other.test"},csrf=False)[0],401)
+            self.assertEqual(req("GET","/nonexistent",headers={**doc,"Host":"other.test"},csrf=False)[0],403)
             self.assertEqual(req("POST","/nonexistent",{},headers=doc)[0],401)
             self.assertEqual(req("POST", "/auth/register", profile)[0], 410)
             endpoint = "/auth/firebase/session"

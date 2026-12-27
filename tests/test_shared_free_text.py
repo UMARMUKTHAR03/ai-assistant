@@ -1,0 +1,127 @@
+"""Synthetic current-account shared free text pilot. No network model calls."""
+import json
+import sys
+import unittest
+import uuid
+from pathlib import Path
+from unittest.mock import patch
+from types import SimpleNamespace
+
+ROOT=Path(__file__).resolve().parents[1]
+sys.path.insert(0,str(ROOT/"guest/public-text-backend"))
+from guest_api import GuestAPI
+from groq_adapter import GroqAdapter,ProviderError,MODEL
+from backend.shared_free_text import SharedFreeText
+from tests import test_hosted_byok
+
+ROUTE="/api/shared-free-text"
+
+class SharedFreeTests(unittest.TestCase):
+    setUp=test_hosted_byok.HostedBYOK.setUp
+    client=test_hosted_byok.HostedBYOK.client
+    signup=test_hosted_byok.HostedBYOK.signup
+    setup_pilot=test_hosted_byok.HostedBYOK.setup_pilot
+
+    def configure(self):
+        self.setup_pilot()
+        self.server.hosted_personal_api=None
+        unified=self.server.oxygen_unified
+        api=GuestAPI(unified.origin,provider=GroqAdapter("fixture-only-key"),trusted_https_proxy=True)
+        unified.guest_api=api
+        self.api=api
+        self.env={"BOT_ORIGIN":unified.origin,"OXYGEN_SHARED_FREE_TEXT_TEST_EMAILS":"first@example.org,other@example.org",
+                  "OXYGEN_SHARED_FREE_TEXT_PILOT":"1","OXYGEN_GROQ_FREE_PLAN_REVIEWED":"1","OXYGEN_GROQ_NO_SPEND_CONFIRMED":"1"}
+        self.server.shared_free_text=SharedFreeText.from_env(self.env,unified)
+
+    def payload(self, **options):
+        return {"requestId":uuid.uuid4().hex,"message":"வணக்கம்!","consent":True,**options}
+
+    def test_disabled_and_exact_operator_gate(self):
+        self.configure()
+        for flag in ("OXYGEN_SHARED_FREE_TEXT_PILOT","OXYGEN_GROQ_FREE_PLAN_REVIEWED","OXYGEN_GROQ_NO_SPEND_CONFIRMED"):
+            self.assertIsNone(SharedFreeText.from_env({**self.env,flag:"0"},self.server.oxygen_unified))
+        self.assertIsNone(SharedFreeText.from_env({**self.env,"OXYGEN_SHARED_FREE_TEXT_TEST_EMAILS":"*"},self.server.oxygen_unified))
+        self.server.shared_free_text=None
+        self.assertEqual(self.a.post(ROUTE,json=self.payload()).status_code,404)
+
+    def test_consent_context_origin_and_replay(self):
+        self.configure()
+        with patch.object(self.api.state.provider,"complete",return_value={"reply":"Tamil reply","model":MODEL}) as model:
+            self.assertEqual(self.a.post(ROUTE,json=self.payload(consent=False)).status_code,400)
+            self.assertEqual(self.a.post(ROUTE,json=self.payload(context=[{"private":"fixture"}])).status_code,400)
+            self.assertEqual(self.a.post(ROUTE,json=self.payload(url="https://bad.invalid")).status_code,400)
+            self.assertEqual(self.a.post(ROUTE,json=self.payload(),headers={"X-Oxygen-Workspace-Context":"stale"}).status_code,401)
+            self.assertEqual(self.a.post(ROUTE,json=self.payload(),headers={"Origin":"https://bad.invalid"}).status_code,403)
+            self.assertEqual(self.a.post(ROUTE,json=self.payload(),headers={"X-Forwarded-Proto":"http"}).status_code,403)
+            model.assert_not_called()
+            data=self.payload()
+            response=self.a.post(ROUTE,json=data)
+            self.assertEqual(response.status_code,200,response.text)
+            self.assertEqual(response.json(),{"reply":"Tamil reply","model":MODEL})
+            rows=model.call_args.args[0]
+            self.assertEqual(len(rows),2)
+            self.assertEqual(rows[-1],{"role":"user","content":"வணக்கம்!"})
+            self.assertNotIn("fixture-only-key",response.text)
+            self.assertEqual(self.a.post(ROUTE,json=data).status_code,409)
+            model.assert_called_once()
+
+    def test_owner_and_guest_share_budget_no_fallback(self):
+        self.configure()
+        # Guest has already consumed one of the shared peer's three hourly calls.
+        from server import bucket
+        self.api.state.quota.charge(bucket("127.0.0.1"))
+        with patch.object(self.api.state.provider,"complete",return_value={"reply":"ok","model":MODEL}) as model:
+            self.assertEqual(self.a.post(ROUTE,json=self.payload()).status_code,200)
+            self.assertEqual(self.b.post(ROUTE,json=self.payload()).status_code,200)
+            self.assertEqual(self.b.post(ROUTE,json=self.payload()).status_code,429)
+            self.assertEqual(model.call_count,2)
+        self.assertEqual(len(self.api.state.quota.events),3)
+
+    def test_provider_failure_and_incomplete_are_not_fallback(self):
+        self.configure()
+        with patch.object(self.api.state.provider,"complete",side_effect=ProviderError(429,"private upstream details")) as model:
+            res=self.a.post(ROUTE,json=self.payload())
+            self.assertEqual(res.status_code,429)
+            self.assertNotIn("private",res.text)
+            model.assert_called_once()
+        with patch.object(self.api.state.provider,"complete",return_value={"reply":"partial","model":MODEL,"truncated":True}):
+            res=self.b.post(ROUTE,json=self.payload())
+            self.assertEqual(res.status_code,503)
+            self.assertNotIn("partial",res.text)
+
+    def test_owner_quota_and_cross_account_cancel(self):
+        self.configure()
+        with patch.object(self.api.state.provider,"complete",return_value={"reply":"ok","model":MODEL}):
+            for _ in range(2): self.assertEqual(self.a.post(ROUTE,json=self.payload()).status_code,200)
+            self.assertEqual(self.a.post(ROUTE,json=self.payload()).status_code,429)
+            self.assertEqual(self.b.post(ROUTE,json=self.payload()).status_code,200)
+        # A completed or foreign request cannot be falsely claimed stopped.
+        self.assertEqual(self.b.post(ROUTE+"/cancel",json={"requestId":uuid.uuid4().hex}).json(),{"stopped":False})
+
+    def test_real_inflight_cancel_is_session_bound_and_no_partial_reply(self):
+        import threading
+        from queue import Queue
+        self.configure()
+        entered=threading.Event()
+        data=self.payload()
+        responses=Queue()
+        def provider(rows,turn,emit):
+            entered.set()
+            # The mocked provider cooperates with the same cancellation hook
+            # used by its real SSE transport. No partial response is returned.
+            self.assertTrue(turn.stopped.wait(4))
+            turn.check()
+            raise AssertionError("Cancelled request cannot deliver a result")
+        with patch.object(self.api.state.provider,"complete",side_effect=provider):
+            worker=threading.Thread(target=lambda:responses.put(self.a.post(ROUTE,json=data)))
+            worker.start()
+            try:
+                self.assertTrue(entered.wait(3))
+                self.assertEqual(self.b.post(ROUTE+"/cancel",json={"requestId":data["requestId"]}).json(),{"stopped":False})
+                self.assertEqual(self.a.post(ROUTE+"/cancel",json={"requestId":data["requestId"]}).json(),{"stopped":True})
+                worker.join(5)
+                self.assertFalse(worker.is_alive())
+                res=responses.get_nowait()
+                self.assertEqual(res.status_code,409)
+                self.assertNotIn("reply",res.json())
+            finally: worker.join(5)

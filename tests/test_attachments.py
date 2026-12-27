@@ -104,46 +104,9 @@ def make_png_with_text(text: str) -> bytes:
 
 
 def make_spoken_wav(text: str) -> bytes:
-    if os.name != "nt":
-        from backend.files_gen import build_audio_from_text
-        return build_audio_from_text(text)[2]
-    with tempfile.TemporaryDirectory() as tmpdir:
-        wav_path = Path(tmpdir) / "speech.wav"
-        ps_path = Path(tmpdir) / "tts.ps1"
-        ps_path.write_text(
-            """
-param([string]$Text, [string]$OutPath)
-Add-Type -AssemblyName System.Runtime.WindowsRuntime
-$null = [Windows.Media.SpeechSynthesis.SpeechSynthesizer, Windows.Foundation, ContentType=WindowsRuntime]
-$asTaskGeneric = ([System.WindowsRuntimeSystemExtensions].GetMethods() | Where-Object {
-    $_.Name -eq 'AsTask' -and $_.GetParameters().Count -eq 1 -and $_.GetParameters()[0].ParameterType.Name -eq 'IAsyncOperation`1'
-})[0]
-function Await($WinRtTask, $ResultType) {
-    $asTask = $asTaskGeneric.MakeGenericMethod($ResultType)
-    $netTask = $asTask.Invoke($null, @($WinRtTask))
-    $netTask.Wait(-1) | Out-Null
-    $netTask.Result
-}
-$synth = [Windows.Media.SpeechSynthesis.SpeechSynthesizer]::new()
-$stream = Await ($synth.SynthesizeTextToStreamAsync($Text)) ([Windows.Media.SpeechSynthesis.SpeechSynthesisStream])
-$reader = [Windows.Storage.Streams.DataReader]::new($stream.GetInputStreamAt(0))
-$size = [uint32]$stream.Size
-$null = Await ($reader.LoadAsync($size)) ([uint32])
-$bytes = New-Object byte[] $size
-$reader.ReadBytes($bytes)
-[System.IO.File]::WriteAllBytes($OutPath, $bytes)
-""",
-            encoding="utf-8",
-        )
-        res = subprocess.run(
-            ["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", str(ps_path), text, str(wav_path)],
-            capture_output=True,
-            text=True,
-            timeout=20,
-        )
-        if res.returncode != 0 or not wav_path.is_file():
-            raise RuntimeError(f"TTS failed: {res.stderr}")
-        return wav_path.read_bytes()
+    # Exercise the real shared offline route; respect native script policy.
+    from backend.files_gen import build_audio_from_text
+    return build_audio_from_text(text)[2]
 
 
 def make_mp4_with_text(text: str) -> bytes:

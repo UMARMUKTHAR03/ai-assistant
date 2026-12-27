@@ -850,11 +850,16 @@ function voicePreference() {
     return dotMode ? (window.prefs?.dotVoice ?? window.prefs?.voice) : window.prefs?.voice;
 }
 
+function localBrowserVoices() {
+    // Browser-provided voices may be remote services. Only the browser's
+    // positive localService signal qualifies for device speech/preview.
+    return (window.speechSynthesis?.getVoices() || []).filter(voice => voice.localService === true);
+}
+
 function callVoice(text) {
     const { code } = detectLanguageInfo(text);
     const preferred = voicePreference();
-    const voices = speech?.getVoices().filter((voice) =>
-        (voice.localService === true || voice.voiceURI === preferred) && voice.lang.toLowerCase().split("-")[0] === code) ?? [];
+    const voices = localBrowserVoices().filter(voice => String(voice.lang || "").toLowerCase().split("-")[0] === code);
     return voices.find((voice) => voice.voiceURI === preferred)
         ?? voices.find((voice) => voice.lang === window.prefs?.speechLanguage)
         ?? voices.find((voice) => voice.default) ?? voices[0];
@@ -977,16 +982,20 @@ async function speakCallSentence(text, voice, signal, onStart, prefetchedPromise
     if (signal.aborted) {
         return "";
     }
+    // Defensive guard for a voice obtained before a device/setting changed.
+    if (voice?.localService !== true) voice = null;
+    const explicitApiVoice = Boolean(window.personalProvider?.speech);
     try {
         const preferred = voicePreference();
-        if (window.personalProvider?.speech || !voice || !preferred || voice.voiceURI !== preferred) {
+        if (explicitApiVoice || !voice || !preferred || voice.voiceURI !== preferred) {
             const notice = await speakViaServerTts(text, signal, onStart, prefetchedPromise);
-            if (!notice || !voice || signal.aborted) return notice;
+            if (explicitApiVoice || !notice || !voice || signal.aborted) return notice;
         }
     } catch (error) {
         if (signal.aborted) {
             return "";
         }
+        if (explicitApiVoice) return "Selected API voice is unavailable.";
         if (error?.status === 422 && !voice) {
             return error.message;
         }

@@ -2031,7 +2031,7 @@ function chooseVoice(key="voice") {
     const status = prefNode("p",null,"profile-meta");
     status.setAttribute("role","status");
     function fill() {
-        const voices = window.speechSynthesis?.getVoices() || [];
+        const voices = localBrowserVoices();
         const focused = options.contains(document.activeElement) ? document.activeElement.dataset.voiceUri : null;
         options.replaceChildren();
         const add = (voice) => {
@@ -2044,9 +2044,20 @@ function chooseVoice(key="voice") {
                 }
                 if (typeof activeCall!=="undefined" && activeCall) {
                     status.textContent="Voice selected. End the active call to listen to a preview.";
-                } else if (window.speechSynthesis) {
-                    const demo = new SpeechSynthesisUtterance("Hello, I’m "+(key==="dotVoice"?assistantName:"ChatTPG")+". How can I help?");
-                    if (voice) {demo.voice = voice; demo.lang = voice.lang}
+                } else if (window.speechSynthesis && typeof window.SpeechSynthesisUtterance === "function") {
+                    const available = localBrowserVoices();
+                    const selected = voice ? available.find(v=>v.voiceURI===uri) :
+                        available.find(v=>v.default && /^en(?:-|$)/i.test(v.lang)) ||
+                        available.find(v=>/^en(?:-|$)/i.test(v.lang)) || available.find(v=>v.default) || available[0];
+                    if (!selected) {
+                        status.textContent="No local device voice is available to preview.";
+                        return;
+                    }
+                    const sample = /^ta(?:-|$)/i.test(selected.lang) ? "இது உள்ளூர் குரல் சோதனை. எப்படி உதவலாம்?" :
+                        "Hello, I’m "+(key==="dotVoice"?assistantName:"ChatTPG")+". How can I help?";
+                    const demo = new SpeechSynthesisUtterance(sample);
+                    demo.voice=selected;
+                    demo.lang=selected.lang;
                     speechSynthesis.cancel();
                     speechSynthesis.speak(demo);
                     ownsPreview=true;
@@ -2073,8 +2084,8 @@ function chooseVoice(key="voice") {
             options.append(prefNode("h3",label));
             for (const voice of group) add(voice);
         }
-        if (!voices.length) options.append(prefNode("p","No selectable voices reported by this browser."));
-        else if (choice && !voices.some(v=>v.voiceURI===choice)) options.append(prefNode("p","Saved voice is not available on this device. Choose an available voice or System default."));
+        if (!voices.length) options.append(prefNode("p","No installed local voices reported by this browser."));
+        else if (choice && !voices.some(v=>v.voiceURI===choice)) options.append(prefNode("p","Saved voice is not available locally on this device. Choose a local voice or System default."));
     }
     fill();
     window.speechSynthesis?.addEventListener("voiceschanged",fill);
@@ -2085,11 +2096,15 @@ function chooseVoice(key="voice") {
     const cancel=prefButton("Cancel",()=>dlg.close());
     const done=prefButton("Done",async()=>{
         if(saving)return;
+        if(choice && !localBrowserVoices().some(v=>v.voiceURI===choice)){
+            status.textContent="Choose an available local voice or System default before saving.";
+            return;
+        }
         saving=true;done.disabled=cancel.disabled=true;
         try {await savePreferences({[key]:choice});if(dlg.open)dlg.close();if(!fullSettingsViewEl.hidden)void renderFullSettings("voice");}
         catch(err) {status.textContent=err.message;done.disabled=cancel.disabled=false;saving=false;}
     });
-    dlg.append(prefNode("p","Choose and preview a browser voice. Provider-managed voice may be used instead when required.", "profile-meta"),options,status,cancel,done);
+    dlg.append(prefNode("p","Choose and preview a local device voice. A separately selected API voice uses its provider instead.", "profile-meta"),options,status,cancel,done);
 }
 async function renderFullSettings(cat = activeSettingsCat) {
     activeSettingsCat = cat;
@@ -2247,8 +2262,8 @@ async function renderFullSettings(cat = activeSettingsCat) {
         } else if (cat === "voice") {
             group("Voices and speech");
             for (const [label,key] of [["Chat voice","voice"],["TOD voice","dotVoice"]]) {
-                const voice = window.speechSynthesis?.getVoices().find(v=>v.voiceURI===window.prefs[key]);
-                row(label,link(voice?.name || (window.prefs[key]?"Saved voice unavailable":"System default"),()=>chooseVoice(key)),"Select and preview a browser voice for "+(key==="dotVoice"?"TOD calls.":"chat replies and Voice mode."));
+                const voice = localBrowserVoices().find(v=>v.voiceURI===window.prefs[key]);
+                row(label,link(voice?.name || (window.prefs[key]?"Saved voice unavailable":"System default"),()=>chooseVoice(key)),"Select and preview a local device voice for "+(key==="dotVoice"?"TOD calls.":"chat replies and Voice mode."));
             }
             row("Speech language",prefSelect("speechLanguage",[["","Auto detect"],["en-US","English (US)"],["en-GB","English (UK)"],["ta-IN","Tamil"],["hi-IN","Hindi"],["es-ES","Spanish"],["fr-FR","French"],["de-DE","German"]]));
             row("Pause before sending",prefSelect("turnPause",["Short","Natural","Long"]),"Wait for a pause of 0.55, 0.9, or 1.6 seconds.");

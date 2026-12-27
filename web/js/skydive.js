@@ -419,13 +419,30 @@
     const ACTION_PAUSE_FRAMES = Math.round(1.25 * MIC_SAMPLE_RATE);
     const ACTION_ONSET_FRAMES = Math.round(0.2 * MIC_SAMPLE_RATE);
     const SKY_MAX_FRAMES = 20 * MIC_SAMPLE_RATE;
+    // Extra quiet-input evidence is for an explicit local diagnostic only.
+    const LOCAL_DIAGNOSTIC_RMS = 0.003;
+    const LOCAL_DIAGNOSTIC_FRAMES = Math.round(0.35 * MIC_SAMPLE_RATE);
+    function voiceRetryFeedback(data) {
+        const audio = data?.audio || {};
+        if (data?.outcome === "no-signal") return "I couldn't hear that. Try again. No microphone signal reached ChatTPG. Check Settings > Voice > Microphone and your input volume.";
+        if (data?.outcome === "no-speech") {
+            if (Number.isFinite(audio.duration) && audio.duration < 1) return "I couldn't hear that. Try again. The recording was too brief to recognize confidently; speak one complete phrase before pausing.";
+            if (Number.isFinite(audio.rms) && audio.rms < 0.008) return "I couldn't hear that. Try again. The input was weak; select your microphone in Settings > Voice and speak closer to it.";
+            return "I couldn't hear that. Try again. Audio arrived, but speech was not recognized confidently. Speak clearly and select the correct speech language in Settings > Voice.";
+        }
+        return "I couldn't hear that. Try again. Check the microphone and speech language in Settings > Voice.";
+    }
+    function voiceInputFeedback(rms, noise, heardSpeech) {
+        if (rms >= Math.max(0.008, noise * 3)) return "Input detected. Speak one action; pause to review.";
+        return heardSpeech ? "Waiting for more input or a pause to review." : "Input quiet. Speak near the selected microphone.";
+    }
     function voiceContextCurrent(session) {
         return !workspaceSessionBlocked && !document.hidden && !host.hidden &&
             !host.classList.contains("mini") && window.account === session.account &&
             perform === session.perform && source.mode === session.sourceMode &&
             (!session.oneAction || Boolean(window.account));
     }
-    async function finishVoice(session) {
+    async function finishVoice(session, explicitStop = false) {
         if (recording !== session) return;
         recording = null;
         releaseMic(session);
@@ -435,21 +452,26 @@
             session.chunks = [];
             return;
         }
-        if (!session.frames || (session.oneAction && !session.heardSpeech)) {
+        // A second user gesture can request a local-only diagnostic for sustained
+        // quiet input. It is not permission to propose or execute an action.
+        const localDiagnostic = Boolean(explicitStop && session.ready && session.oneAction && !session.heardSpeech &&
+            session.localSpeech && micConfig?.cloud === false &&
+            session.quietEvidence >= LOCAL_DIAGNOSTIC_FRAMES);
+        if (!session.frames || (session.oneAction && !session.heardSpeech && !localDiagnostic)) {
             session.chunks = [];
-            result.textContent = session.ready ? "No sound captured. Try again." : "Microphone setup canceled.";
+            result.textContent = session.ready ? "No sound captured. Try again. Check Settings > Voice > Microphone and your input volume." : "Microphone setup canceled.";
             return;
         }
         const controller = (active = speechWork = new AbortController());
-        result.textContent = session.oneAction ? "Transcribing for review…" : "Transcribing…";
+        result.textContent = localDiagnostic ? "Checking quiet input locally. No action will be proposed." : session.oneAction ? "Transcribing for review…" : "Transcribing…";
         const current = () => active === controller && speechWork === controller &&
             voiceContextCurrent(session) && field.value === session.baseDraft;
         try {
-            const data = await transcribeRecording(session, controller.signal);
+            const data = await transcribeRecording(session, controller.signal, {localDiagnostic});
             if (!current()) return;
             const text = data.outcome && data.outcome !== "transcript" ? "" : data.text?.trim();
             if (!text) {
-                result.textContent = "I couldn't hear that. Try again.";
+                result.textContent = voiceRetryFeedback(data);
                 return;
             }
             const draft = [session.baseDraft.trimEnd(), text].filter(Boolean).join(" ");
@@ -461,10 +483,10 @@
             // Only a fresh, explicit Actions-mode utterance can propose a
             // fixed reviewed command. Never submit the form, parse free-form
             // model output, or execute the action here.
-            const command = session.oneAction && !session.baseDraft.trim() &&
+            const command = !localDiagnostic && session.oneAction && !session.baseDraft.trim() &&
                 (fixedCommand(text) || documentCommand(text));
             if (command) reviewCommand(command, text, true);
-            else result.textContent = "Check the words and press send.";
+            else result.textContent = localDiagnostic ? "Local diagnostic draft only. Check the words and press send to request review." : "Check the words and press send.";
             field.focus({preventScroll:true});
         } catch (e) {
             if (current()) result.textContent = e.message;
@@ -484,6 +506,13 @@
             let energy = 0;
             for (const sample of chunk) energy += sample * sample;
             const rms = Math.sqrt(energy / chunk.length);
+            // Continuous RMS evidence; no single peak, no change to action VAD.
+            session.quietRun = rms >= LOCAL_DIAGNOSTIC_RMS ? (session.quietRun || 0) + chunk.length : 0;
+            session.quietEvidence = Math.max(session.quietEvidence || 0, session.quietRun);
+            if (session.ready && session.frames - (session.levelFeedbackFrames || 0) >= MIC_SAMPLE_RATE / 2) {
+                session.levelFeedbackFrames = session.frames;
+                result.textContent = "Mic on. " + voiceInputFeedback(rms, session.noise, session.heardSpeech);
+            }
             if (rms >= Math.max(0.008, session.noise * 3)) {
                 session.voiced += chunk.length;
                 session.lastVoice = session.frames;
@@ -503,7 +532,7 @@
     }
     async function voice() {
         if (recording) {
-            await finishVoice(recording);
+            await finishVoice(recording, true);
             return;
         }
         if (speechWork) {
@@ -526,6 +555,7 @@
         const session = (recording = {
             chunks: [], frames: 0, ready: false, voiced: 0, lastVoice: 0, heardSpeech: false, noise: 0.0025,
             oneAction, perform, sourceMode: source.mode, account: window.account, baseDraft: field.value,
+            localSpeech: micConfig?.cloud === false, quietRun: 0, quietEvidence: 0,
             language: (window.prefs?.speechLanguage || "").split("-")[0]
         });
         syncDictationUI();
@@ -542,6 +572,7 @@
                         result.textContent = "Microphone stopped. Tap Speak to record again.";
                     }
                 },
+                {requireSelectedDevice: true},
             );
             if (recording === session && voiceContextCurrent(session)) {
                 session.ready = true;
@@ -553,7 +584,9 @@
             if (recording === session) {
                 cancel();
                 result.textContent = e.name === "NotAllowedError" ? "Allow microphone access to speak." :
-                    "Microphone unavailable. Type a question or try again.";
+                    ((e.name === "OverconstrainedError" || e.name === "NotFoundError") && window.prefs?.microphone ?
+                        "Selected microphone unavailable. Choose it again in Settings > Voice > Microphone." :
+                        "Microphone unavailable. Type a question or try again.");
             }
         }
     }

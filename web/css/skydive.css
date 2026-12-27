@@ -24,6 +24,12 @@
 }
 #skydive :is(.sky-sources,.sky-media-controls,.sky-examples) {flex-wrap:wrap}
 #skydive header {cursor:grab;touch-action:none;user-select:none;gap:.1rem}
+/* Keep Stop and Close directly reachable while inspecting or scrolling long
+   content, including a short landscape screen. An opaque control surface
+   prevents preview text from interfering with the controls underneath. */
+#skydive:not(.mini) header {
+  position:sticky;top:0;z-index:2;background:var(--chat-backdrop);border-radius:.9rem;
+}
 #skydive header strong {flex:1;font-size:.99rem;font-weight:580;letter-spacing:-.025em}
 #skydive header strong .ui-icon {width:1.45rem;height:1.45rem;color:var(--accent-text)}
 #skydive button {

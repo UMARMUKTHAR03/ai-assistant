@@ -36,9 +36,21 @@ def run():
                 dialog=page.locator("dialog[open]")
                 if is_local:
                     expect(dialog.locator("input[type=password]")).to_be_visible()
+                    expect(dialog.get_by_placeholder("Access token")).to_be_visible()
+                    expect(dialog.get_by_role("button",name="Connect and read",exact=True)).to_be_visible()
+                    expect(dialog).to_contain_text("Not connected")
+                    expect(dialog).to_contain_text("does not read your messages or send emails")
                 else:
-                    expect(dialog).to_contain_text("only in a local ChatTPG installation")
+                    # Current copy is more precise than the obsolete local-only
+                    # sentence. Assert the complete capability boundary, not
+                    # just that a substring changed.
+                    expect(dialog).to_contain_text("Not connected. Service unavailable")
+                    expect(dialog).to_contain_text("hosted authorization for this service has not been configured")
+                    expect(dialog).to_contain_text("Local read-only connectors are available in a local installation")
+                    expect(dialog).to_contain_text("Never paste provider tokens here")
+                    expect(dialog).to_contain_text("does not read your messages or send emails")
                     assert dialog.locator("input").count()==0
+                    assert dialog.get_by_role("button",name="Connect and read",exact=True).count()==0
                 ctx.close()
         finally:
             server.shutdown();server.server_close();browser.close()

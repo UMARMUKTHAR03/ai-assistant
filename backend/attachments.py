@@ -1,11 +1,18 @@
 """Local, private attachment validation and text extraction."""
 
 import io
+import ctypes
+import sys
 import math
 from email import policy
 from email.parser import BytesParser
 import shutil
 import zipfile
+import stat
+from xml.etree.ElementTree import ParseError
+from defusedxml import ElementTree as ET
+from defusedxml.common import DefusedXmlException
+from urllib.parse import unquote
 import json
 import os
 import re
@@ -43,6 +50,7 @@ SUPPORTED_EXTENSIONS = TEXT_EXTENSIONS | DOC_EXTENSIONS | IMAGE_EXTENSIONS | AUD
 
 _PS_OCR = r"""
 param([string]$ImgPath)
+$ErrorActionPreference = 'Stop'
 Add-Type -AssemblyName System.Runtime.WindowsRuntime
 $null = [Windows.Graphics.Imaging.BitmapDecoder, Windows.Graphics, ContentType=WindowsRuntime]
 $null = [Windows.Media.Ocr.OcrEngine, Windows.Foundation, ContentType=WindowsRuntime]
@@ -77,6 +85,7 @@ try {
 
 _PS_TRANSCODE_WAV = r"""
 param([string]$SrcPath, [string]$DstPath)
+$ErrorActionPreference = 'Stop'
 Add-Type -AssemblyName System.Runtime.WindowsRuntime
 $null = [Windows.Media.MediaProperties.MediaEncodingProfile, Windows.Media, ContentType=WindowsRuntime]
 $null = [Windows.Media.Transcoding.MediaTranscoder, Windows.Media, ContentType=WindowsRuntime]
@@ -145,46 +154,108 @@ def _clip_text(text, limit=MAX_TEXT_PER_FILE):
     return cleaned[:limit].rstrip() + "\n[Truncated]"
 
 
+def _windows_system_directory():
+    """Ask the Windows OS, never PATH or an environment-provided SystemRoot."""
+    if sys.platform != "win32":
+        return None
+    try:
+        kernel = ctypes.WinDLL("kernel32.dll", use_last_error=True)
+        get_directory = kernel.GetSystemDirectoryW
+        get_directory.argtypes = (ctypes.POINTER(ctypes.c_wchar), ctypes.c_uint)
+        get_directory.restype = ctypes.c_uint
+        buffer = ctypes.create_unicode_buffer(32768)
+        length = get_directory(buffer, len(buffer))
+        if 0 < length < len(buffer):
+            return Path(buffer.value)
+    except (AttributeError, OSError, ValueError):
+        pass
+    return None
+
+
+def _windows_powershell():
+    try:
+        directory = _windows_system_directory()
+        if directory is None or not directory.is_absolute():
+            return None
+        executable = directory / "WindowsPowerShell" / "v1.0" / "powershell.exe"
+        if not executable.is_symlink() and executable.is_file():
+            return executable
+    except (OSError, ValueError):
+        pass
+    return None
+
+
 def _run_ps_script(script_text, *args, timeout=30):
-    with tempfile.TemporaryDirectory() as tmpdir:
-        ps_path = Path(tmpdir) / "run.ps1"
-        ps_path.write_text(script_text, encoding="utf-8")
-        return subprocess.run(
-            ["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", str(ps_path), *args],
-            capture_output=True,
-            text=True,
-            encoding="utf-8",
-            errors="replace",
-            timeout=timeout,
-            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
-        )
+    # These are the only bundled WinRT scripts. Never accept script code or
+    # PowerShell command-line switches from an attachment or caller's data.
+    expected_args = 1 if script_text == _PS_OCR else 2 if script_text == _PS_TRANSCODE_WAV else 0
+    if not expected_args or len(args) != expected_args or type(timeout) is not int or not 0 < timeout <= 45:
+        return None
+    try:
+        if any(not isinstance(arg, str) or "\x00" in arg or not Path(arg).is_absolute() for arg in args):
+            return None
+        executable = _windows_powershell()
+        if executable is None:
+            return None
+        with tempfile.TemporaryDirectory() as tmpdir:
+            ps_path = Path(tmpdir) / "run.ps1"
+            ps_path.write_text(script_text, encoding="utf-8")
+            # Deliberately respect host execution policy; this unsigned helper
+            # may be blocked. No retry with weaker policy or alternative shell.
+            return subprocess.run(
+                [str(executable), "-NoLogo", "-NoProfile", "-NonInteractive", "-File", str(ps_path), *args],
+                stdin=subprocess.DEVNULL,
+                capture_output=True,
+                text=True,
+                encoding="utf-8",
+                errors="replace",
+                timeout=timeout,
+                shell=False,
+                cwd=tmpdir,
+                creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+            )
+    except (OSError, subprocess.TimeoutExpired, ValueError):
+        # No provider or policy bypass: callers report unavailable/undecoded.
+        return None
 
 
 def _ocr_png_bytes(png_bytes):
-    if os.name != "nt" and shutil.which("tesseract"):
-        result = subprocess.run(["tesseract", "stdin", "stdout"], input=png_bytes,
-                                capture_output=True, timeout=25)
+    if sys.platform != "win32":
+        executable = shutil.which("tesseract")
+        if executable is None:
+            return None
+        try:
+            result = subprocess.run([executable, "stdin", "stdout"], input=png_bytes,
+                                    capture_output=True, timeout=25)
+        except (OSError, subprocess.TimeoutExpired):
+            return None
         return result.stdout.decode("utf-8", "replace").strip() if result.returncode == 0 else None
     with tempfile.TemporaryDirectory() as tmpdir:
         img_path = Path(tmpdir) / "frame.png"
         img_path.write_bytes(png_bytes)
         result = _run_ps_script(_PS_OCR, str(img_path), timeout=25)
-    if result.returncode != 0:
+    if result is None or result.returncode != 0:
         return None
     return " ".join(result.stdout.split())
 
 
 def _transcode_to_wav(src_bytes, suffix, dst_wav_path):
+    if sys.platform != "win32":
+        executable = shutil.which("ffmpeg")
+        if executable is None:
+            return False
+        try:
+            result = subprocess.run([executable, "-nostdin", "-protocol_whitelist", "pipe",
+                                     "-i", "pipe:0", "-t", "600", "-vn", "-ar", "16000", "-ac", "1", str(dst_wav_path)],
+                                    input=src_bytes, capture_output=True, timeout=45)
+        except (OSError, subprocess.TimeoutExpired):
+            return False
+        return result.returncode == 0 and dst_wav_path.exists()
     with tempfile.TemporaryDirectory() as tmpdir:
         src_path = Path(tmpdir) / f"input{suffix}"
         src_path.write_bytes(src_bytes)
-        if os.name != "nt" and shutil.which("ffmpeg"):
-            result = subprocess.run(["ffmpeg", "-nostdin", "-protocol_whitelist", "pipe",
-                                     "-i", "pipe:0", "-t", "600", "-vn", "-ar", "16000", "-ac", "1", str(dst_wav_path)],
-                                    input=src_bytes, capture_output=True, timeout=45)
-            return result.returncode == 0 and dst_wav_path.exists()
         result = _run_ps_script(_PS_TRANSCODE_WAV, str(src_path), str(dst_wav_path), timeout=45)
-    return result.returncode == 0 and dst_wav_path.is_file() and dst_wav_path.stat().st_size > 44
+    return result is not None and result.returncode == 0 and dst_wav_path.is_file() and dst_wav_path.stat().st_size > 44
 
 
 def _wav_info(wav_path):
@@ -529,14 +600,100 @@ def _extract_video(name, raw, suffix, transcriber_adapter):
         return _clip_text("\n".join(lines))
 
 
-def validate_archive(raw):
+OFFICE_PARTS = {
+    ".docx": ("application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml", "document",
+              "wordprocessingml"),
+    ".xlsx": ("application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml", "workbook",
+              "spreadsheetml"),
+    ".pptx": ("application/vnd.openxmlformats-officedocument.presentationml.presentation.main+xml", "presentation",
+              "presentationml"),
+}
+
+
+def validate_archive(raw, suffix=None):
+    """Bound ZIP metadata and verify basic OOXML structure without extracting files.
+
+    This is a container/format check, not a malware scan or a full document parse.
+    """
     try:
         with zipfile.ZipFile(io.BytesIO(raw)) as archive:
             members = archive.infolist()
             if len(members) > 2500 or sum(x.file_size for x in members) > 64 * 1024 * 1024:
                 raise AttachmentError("Expanded Office document is too large.")
-    except zipfile.BadZipFile as exc:
+            seen = set()
+            for info in members:
+                name = info.orig_filename
+                parts = name.rstrip("/").split("/")
+                if (not name or name.startswith("/") or any(c in name for c in "\\:\x00")
+                        or any(part in ("", ".", "..") for part in parts)
+                        or name in seen or stat.S_ISLNK(info.external_attr >> 16)
+                        or info.flag_bits & 1):
+                    raise AttachmentError("Invalid or unsafe Office document archive.")
+                seen.add(name)
+            if suffix is None:
+                return
+            content_type, tag, schema = OFFICE_PARTS[suffix]
+            manifest_name = "[Content_Types].xml"
+            required = {manifest_name, "_rels/.rels"}
+            if not required <= seen or any(archive.getinfo(n).file_size == 0 for n in required):
+                raise AttachmentError("Office document is missing its required package entries.")
+            manifest = archive.getinfo(manifest_name)
+            if manifest.file_size > 1024 * 1024:
+                raise AttachmentError("Office document content type metadata is too large.")
+            xml = archive.read(manifest)
+            root = ET.fromstring(xml, forbid_dtd=True)
+            ns = "{http://schemas.openxmlformats.org/package/2006/content-types}"
+            if root.tag != ns + "Types":
+                raise AttachmentError("Invalid Office document content types.")
+            # Permit a valid non-conventional main part, as OPC relationships can
+            # point to alternate paths. Do not treat an arbitrary ZIP as Office.
+            main = [el.get("PartName", "")[1:] for el in root.findall(ns+"Override")
+                    if el.get("ContentType") == content_type and el.get("PartName", "").startswith("/")]
+            if len(main) != 1 or main[0] not in seen:
+                raise AttachmentError("Office document does not match the selected file format.")
+            rels = archive.getinfo("_rels/.rels")
+            if rels.file_size > 1024 * 1024:
+                raise AttachmentError("Office document relationship metadata is too large.")
+            relationships = ET.fromstring(archive.read(rels), forbid_dtd=True)
+            rel_ns = "{http://schemas.openxmlformats.org/package/2006/relationships}"
+            office_types = {
+                "http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument",
+                "http://purl.oclc.org/ooxml/officeDocument/relationships/officeDocument",
+            }
+            targets = [unquote(el.get("Target", "")).lstrip("/") for el in relationships.findall(rel_ns+"Relationship")
+                       if el.get("Type") in office_types and el.get("TargetMode", "Internal") == "Internal"]
+            if relationships.tag != rel_ns+"Relationships" or targets != main:
+                raise AttachmentError("Invalid Office document main relationship.")
+            part = archive.getinfo(main[0])
+            if part.file_size == 0:
+                raise AttachmentError("Office document is missing its main content.")
+            # Read only a bounded prefix to identify the main XML element.
+            with archive.open(part) as stream:
+                prefix = stream.read(65536)
+            found = next(ET.iterparse(io.BytesIO(prefix), events=("start",), forbid_dtd=True), None)
+            expected = ("{http://schemas.openxmlformats.org/"+schema+"/2006/main}"+tag,
+                        "{http://purl.oclc.org/ooxml/"+schema+"/main}"+tag)
+            if found is None or found[1].tag not in expected:
+                raise AttachmentError("Invalid Office document main content.")
+    except AttachmentError:
+        raise
+    except (zipfile.BadZipFile, ParseError, DefusedXmlException, KeyError, OSError, RuntimeError, ValueError, NotImplementedError) as exc:
         raise AttachmentError("Invalid Office document.") from exc
+
+
+def validate_pdf_container(raw):
+    """Cheap PDF envelope check; not OCR, full parsing, or a malware scan."""
+    if not raw.startswith(b"%PDF-"):
+        raise AttachmentError("Invalid PDF header.")
+    tail = raw[-65536:]
+    match = re.search(rb"startxref\s+(\d{1,12})\s+%%EOF\s*\Z", tail)
+    if not match:
+        raise AttachmentError("Invalid PDF: missing cross-reference or end marker.")
+    offset = int(match.group(1))
+    if not 0 < offset < len(raw) - 5 or not re.match(
+        rb"(?:xref\b|\d+\s+\d+\s+obj\b)", raw[offset:offset+128].lstrip()
+    ):
+        raise AttachmentError("Invalid PDF cross-reference.")
 
 
 def extract_attachment(name, raw, *, transcriber_adapter=None):
@@ -552,7 +709,7 @@ def extract_attachment(name, raw, *, transcriber_adapter=None):
     if suffix not in SUPPORTED_EXTENSIONS:
         raise AttachmentError(f"Unsupported file format ({suffix or 'no extension'}) for {name}.")
     if suffix in {".docx", ".xlsx", ".pptx"}:
-        validate_archive(raw)
+        validate_archive(raw, suffix)
     if suffix in TEXT_EXTENSIONS:
         content = _extract_text_file(name, raw, suffix)
     elif suffix == ".pdf":

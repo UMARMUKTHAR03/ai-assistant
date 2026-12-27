@@ -59,7 +59,7 @@ def discover(provider, key):
             if not data.get("nextPageToken"):
                 break
             params["pageToken"] = data["nextPageToken"]
-        names = sorted((m for m in names if supports_chat(provider, m)),
+        names = sorted((m for m in names if supports_chat(provider, m) and key not in m),
                        key=lambda m: (bool(re.search(r"preview|experimental|\d{4}-\d{2}-\d{2}", m)), m))
     except (httpx.HTTPError, ValueError, KeyError, TypeError, AttributeError):
         raise ModelError("Couldn't fetch available models. Check the provider and try again.") from None
@@ -87,16 +87,54 @@ class Connection:
                 "installedOllamaModels": [], "message": "Personal API connection", "personal": self.public()}
 
 
+class HostedPersonalAPI:
+    """Optional pilot, distinct from local configuration and free OAuth."""
+    def __init__(self, origin, emails):
+        from backend.hosted_oauth import test_email_allowlist
+        url = urlsplit(origin)
+        if url.scheme != "https" or not url.hostname or url.username or url.password or url.path or url.query or url.fragment:
+            raise ValueError("An exact HTTPS origin is required.")
+        self.origin, self.host = origin, url.netloc
+        self.emails = test_email_allowlist(emails)
+        if not self.emails:
+            raise ValueError("An exact pilot allowlist is required.")
+
+    @classmethod
+    def from_env(cls, env):
+        if env.get("OXYGEN_HOSTED_BYOK") != "1" or env.get("OXYGEN_UNIFIED_ENTRY") != "pilot":
+            return None
+        try:
+            return cls(env.get("BOT_ORIGIN", ""), env.get("OXYGEN_HOSTED_BYOK_TEST_EMAILS", ""))
+        except ValueError:
+            return None
+
+    def authorized(self, h, unified, email):
+        if not isinstance(email, str) or email.casefold() not in self.emails:
+            return False
+        if getattr(unified, "origin", None) != self.origin or h.headers.get_all("Host") != [self.host]:
+            return False
+        if h.headers.get_all("Origin") not in (None, [self.origin]):
+            return False
+        return bool(callable(getattr(h.request, "cipher", None)) or
+                    getattr(getattr(unified,"guest_api",None), "trusted_https_proxy", False)
+                    and h.headers.get_all("X-Forwarded-Proto") == ["https"])
+
+
+@dataclass(frozen=True)
+class _Discovery:
+    revision: str = field(default_factory=lambda: secrets.token_hex(12))
+
+
 class SessionConnections:
     """Bind to a digest of an authenticated session, never to a shared Chat object."""
     def __init__(self):
         self.entries = {}
         self.lock = Lock()
 
-    def get(self, session):
+    def get(self, session, owner=None):
         with self.lock:
             row = self.entries.get((session, False))
-            return row[1] if row else None
+            return row[1] if row and (owner is None or row[0] == owner) else None
 
     def _remove(self, index, revision=None):
         row = self.entries.get(index)
@@ -112,7 +150,8 @@ class SessionConnections:
 
     def _save(self, session, owner, conn, pending, ttl=None):
         index = (session, pending)
-
+        if index not in self.entries and len(self.entries) >= 128:
+            raise ValueError("Too many API connections. Try again later.")
         def expire():
             with self.lock:
                 self._remove(index, conn.revision)
@@ -124,7 +163,6 @@ class SessionConnections:
         timer.start()
 
     def connect_authorized_openrouter(self, session, owner, key):
-        # Only called after a successful provider-side OAuth code exchange.
         conn = Connection("openrouter", key, (OPENROUTER_FREE,), model=OPENROUTER_FREE, search="off")
         with self.lock:
             self._remove((session, True))
@@ -134,31 +172,67 @@ class SessionConnections:
     def disconnect_authorized_openrouter(self, session, owner):
         with self.lock:
             row = self.entries.get((session, False))
-            if row and row[0] == owner and row[1].provider == "openrouter":
+            if row and row[0] == owner and isinstance(row[1], Connection) and row[1].provider == "openrouter":
                 self._remove((session, False))
 
-    def change(self, session, owner, data):
+    def _check_hosted(self, session, owner, data):
+        active = self.entries.get((session, False))
+        if active and (active[0] != owner or active[1].provider == "openrouter"):
+            raise ValueError("This session has a different connection.")
+        if data.get("activeRevision") != (active[1].revision if active else ""):
+            raise ValueError("The connection expired or changed. Refresh API settings.")
+
+    def change(self, session, owner, data, *, hosted=False):
+        if not isinstance(data, dict):
+            raise ValueError("Invalid connection request.")
         action = data.get("action")
-        if action == "disconnect":
-            self.revoke(session)
-            return {"personal": None}
-        if action == "discard":
-            with self.lock:
-                if data.get("revision"):
-                    self._remove((session, True), data["revision"])
-            return {"ok": True}
+        if hosted:
+            allowed = {
+                "discover": {"action","activeRevision","provider","key","consent"},
+                "connect": {"action","activeRevision","revision","model","search","speech","consent"},
+                "update": {"action","activeRevision","revision","model","search","speech","consent"},
+                "disconnect": {"action","activeRevision"},
+                "discard": {"action","revision"},
+            }
+            if not isinstance(action,str) or action not in allowed or set(data) != allowed[action]:
+                raise ValueError("Invalid connection request.")
+            if action in ("discover","connect","update") and data.get("consent") is not True:
+                raise ValueError("Explicit provider and billing consent is required.")
         if action == "discover":
             provider, key = data.get("provider"), data.get("key")
-            conn = Connection(provider, key, discover(provider, key))
+            marker = _Discovery()
             with self.lock:
-                self._save(session, owner, conn, True)
-            return {"pending": conn.public()}
-        if action not in ("connect", "update"):
-            raise ValueError("Unknown connection request.")
+                if hosted: self._check_hosted(session, owner, data)
+                self._save(session, owner, marker, True)
+            try:
+                conn = Connection(provider, key, discover(provider, key), search="off" if hosted else "auto")
+                with self.lock:
+                    row = self.entries.get((session, True))
+                    if not row or row[0] != owner or row[1] is not marker:
+                        raise ValueError("The connection expired or changed. Reopen API settings.")
+                    if hosted: self._check_hosted(session, owner, data)
+                    self._save(session, owner, conn, True)
+                return {"pending": conn.public()}
+            finally:
+                with self.lock:
+                    self._remove((session, True), marker.revision)
         with self.lock:
+            if hosted and action != "discard": self._check_hosted(session, owner, data)
+            if action == "disconnect":
+                for index in ((session, True),(session, False)):
+                    row = self.entries.get(index)
+                    if row and row[0] == owner: self._remove(index)
+                return {"personal": None}
+            if action == "discard":
+                row = self.entries.get((session,True))
+                if row and row[0] == owner and data.get("revision"):
+                    self._remove((session, True), data["revision"])
+                return {"ok": True}
+            if action not in ("connect", "update"):
+                raise ValueError("Unknown connection request.")
             index = session, action == "connect"
             row = self.entries.get(index)
-            if not row or row[0] != owner or row[1].revision != data.get("revision"):
+            if not row or row[0] != owner or not isinstance(row[1], Connection) or row[1].revision != data.get("revision"):
                 raise ValueError("The connection expired or changed. Reopen API settings.")
             conn = row[1]
             model, search, speech = data.get("model"), data.get("search"), data.get("speech", "")

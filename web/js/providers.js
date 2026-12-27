@@ -24,7 +24,8 @@
         return {label, select};
     };
     window.openProvider = async () => {
-        if (!document.querySelector('#settings-form[data-local-personal-keys="true"]') || !window.account) {
+        const hosted = window.account?.hostedPersonalAPI === true;
+        if (!hosted && (!document.querySelector('#settings-form[data-local-personal-keys="true"]') || !window.account)) {
             if (!window.account?.openRouterOAuth) return openSettingsDialog();
             if (activeCall || capture || pendingTextTurns.size) {
                 prefDialog("Model & API").append(prefNode("p","Finish your call, recording or reply before switching models."));
@@ -117,7 +118,8 @@
         dialog.append(content, info);
         let pending, busy = false;
         const change = async data => {
-            if (busy) return;
+            if (busy || (hosted && workspaceSessionBlocked)) return;
+            if (hosted) data.activeRevision = window.personalProvider?.revision || "";
             busy = true;
             content.inert = true;
             info.textContent = data.action === "discover" ? "Getting your models…" : "Updating connection…";
@@ -161,14 +163,20 @@
             key.setAttribute("autocapitalize","none");
             label.append(key);
             dialog.addEventListener("close", () => { key.value = ""; }, {once:true});
+            const consent = prefNode("input"); consent.type = "checkbox";
+            const consentLabel = prefNode("label", "I authorize this server to use my key with this provider. Usage may be billed to my provider account.");
+            consentLabel.prepend(consent);
             const getModels = prefButton("Get models", () => {
+                if (hosted && !consent.checked) {consent.focus(); return;}
                 const value = key.value.trim();
                 if (!value) {key.focus(); return;}
                 key.value = "";
-                change({action:"discover", provider:provider.select.value, key:value});
+                change({action:"discover", provider:provider.select.value, key:value, ...(hosted ? {consent:true} : {})});
             }, "primary");
             key.onkeydown = e => { if (e.key === "Enter") getModels.click(); };
-            content.replaceChildren(prefNode("p","Your key goes to this server and the selected provider to list models. The server holds it in memory for this login only, up to six hours after connecting. Sign out or disconnect to remove it."), provider.label, label, getModels);
+            content.replaceChildren(prefNode("p","Your key goes to this server and the selected provider to list models. The server holds it in memory for this login only, up to six hours after connecting. Sign out or disconnect to remove it."), provider.label, label);
+            if (hosted) content.append(consentLabel);
+            content.append(getModels);
         };
         const showModels = conn => {
             const model = choose(conn.provider === "openai" ? "OpenAI model" : "Gemini model",
@@ -180,15 +188,26 @@
             if (conn.provider === "openai") content.append(speech.label,
                 prefNode("small","OpenAI speech sends recordings for transcription and replies for AI voice playback. Both cost extra."));
             content.append(prefNode("p","The provider receives your messages, relevant history, instructions, memories and attached content. Model, search and audio charges apply. Some models may lack tool access."));
-            const apply = prefButton(pending ? "Connect" : "Save changes", () =>
+            const consent = prefNode("input"); consent.type = "checkbox";
+            const consentLabel = prefNode("label", "I authorize the selected provider to receive this content and charge my own account. There is no automatic paid fallback.");
+            consentLabel.prepend(consent);
+            if (hosted) content.append(consentLabel);
+            const apply = prefButton(pending ? "Connect" : "Save changes", () => {
+                if (hosted && !consent.checked) {consent.focus(); return;}
                 change({action: pending ? "connect" : "update", model:model.select.value,
-                    search:search.select.value, speech:speech.select.value, revision:conn.revision}), "primary");
+                    search:search.select.value, speech:speech.select.value, revision:conn.revision,
+                    ...(hosted ? {consent:true} : {})});
+            }, "primary");
             content.append(apply, prefButton("Use another key",connect));
             if (!pending) content.append(prefButton("Disconnect", () => change({action:"disconnect"})));
             info.textContent = pending ? "Select a model within five minutes." : "Connected for this login.";
         };
         try {
             const status = await request("/api/status");
+            if (hosted && (status.personal?.revision || "") !== (window.personalProvider?.revision || "")) {
+                content.replaceChildren(prefNode("p","Connection changed. Refresh before switching models."),prefButton("Refresh workspace",()=>location.reload()));
+                info.textContent=""; return;
+            }
             if (status.personal) showModels(status.personal);
             else connect();
         } catch (e) {info.textContent = e.message;}

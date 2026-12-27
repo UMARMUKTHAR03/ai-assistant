@@ -19,4 +19,5 @@ class ConnectorAvailability(unittest.TestCase):
         self.assertTrue(r["connected"])
         self.assertIn("configured",r["description"])
         self.assertNotIn("active",r["description"])
-        self.assertTrue(self.voice({"tts_mode":"auto","allow_cloud_tts":True},{"edgeTtsInstalled":True})["connected"])
+        self.assertFalse(self.voice({"tts_mode":"auto","allow_cloud_tts":True},{"edgeTtsInstalled":True,"openaiTtsReady":True})["connected"])
+        self.assertTrue(self.voice({"tts_mode":"edge"},{"edgeTtsInstalled":True})["connected"])

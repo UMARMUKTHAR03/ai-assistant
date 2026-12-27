@@ -238,7 +238,7 @@ function releaseMic(session) {
     session.stream = session.node = session.context = null;
 }
 
-async function openMicrophone(session, current, onSamples, onEnded) {
+async function openMicrophone(session, current, onSamples, onEnded, {requireSelectedDevice = false} = {}) {
     let context;
     try { context = new AudioContextClass({sampleRate:MIC_SAMPLE_RATE}); }
     catch { context = new AudioContextClass(); }
@@ -246,7 +246,7 @@ async function openMicrophone(session, current, onSamples, onEnded) {
     const permission = navigator.mediaDevices.getUserMedia({ audio: {
         echoCancellation: true,
         noiseSuppression: true,
-        deviceId: window.prefs?.microphone ? {ideal: window.prefs.microphone} : undefined,
+        deviceId: window.prefs?.microphone ? (requireSelectedDevice ? {exact: window.prefs.microphone} : {ideal: window.prefs.microphone}) : undefined,
     } }).then((stream) => {
         if (current()) {
             session.stream = stream;
@@ -333,13 +333,14 @@ function encodeWav(session, frames = session.frames, startFrame = session.frames
     return data.buffer;
 }
 
-function transcribeRecording(recording, signal) {
+function transcribeRecording(recording, signal, {localDiagnostic = false} = {}) {
     const body = encodeWav(recording);
     recording.chunks = [];
     return request("/api/transcribe", {
         method: "POST",
         headers: {...voiceHeaders(),
-            "X-Speech-Language": recording.language ?? (window.prefs?.speechLanguage || "").split("-")[0]},
+            "X-Speech-Language": recording.language ?? (window.prefs?.speechLanguage || "").split("-")[0],
+            ...(localDiagnostic ? {"X-Skydive-Local-Diagnostic": "1"} : {})},
         body,
         signal,
     });

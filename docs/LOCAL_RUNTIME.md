@@ -15,7 +15,33 @@ Use the [hosted demo](https://bot-assistant-umarmukthar03.onrender.com/) with no
 3. **Windows native:** install Git, Python 3.12 and [Ollama](https://ollama.com/download/windows); start Ollama. In PowerShell run `.\scripts\windows\setup.ps1`, then `.\scripts\windows\start.ps1 -Accounts`. Open `http://127.0.0.1:8000`. **Native Linux:** follow the [Python setup](../README.md#linux-with-python), and start with `python app.py --accounts --host 127.0.0.1`. On macOS we recommend the Compose instructions; native Mac qualification is pending.
 4. **Native readiness:** from the repo root run `python scripts/local_readiness.py --probe-ollama` in the app's active venv (Windows: `.\.venv\Scripts\python.exe scripts\local_readiness.py --probe-ollama`). It checks for local Whisper assets, lists the configured Ollama model through loopback only, and reports `off` / `unavailable` / `configured` for local image generation. Omit `--probe-ollama` for a no-network inspection. Exit 1 means a required or explicitly enabled capability did not pass its preflight. This does not send prompts, record audio, read keys or prove real inference. For your first hands-on check, send a short chat, then dictate and review a non-sensitive phrase before sending.
 
-CPU chat targets `qwen3:1.7b` (about [1.4 GB](https://ollama.com/library/qwen3:1.7b)); Compose also includes `qwen3:0.6b`. The local [Whisper Base](https://github.com/ggml-org/whisper.cpp#memory-usage) model is 142 MiB. The repo suggests 8 GB or more system RAM for the basic CPU setup, not for diffusion; actual speed depends on hardware. Browser/system speech playback can use a remote voice; choose an installed local voice for on-device playback. Web search requires the Internet.
+CPU chat targets `qwen3:1.7b` (about [1.4 GB](https://ollama.com/library/qwen3:1.7b)); Compose also includes `qwen3:0.6b`. The local [Whisper Base](https://github.com/ggml-org/whisper.cpp#memory-usage) model is 142 MiB. The repo suggests 8 GB or more system RAM for the basic CPU setup, not for diffusion; actual speed depends on hardware. Browser speech selection and previews accept only voices that the browser reports as local. A stale or remote browser voice is unavailable; choose a listed local voice or System default. Separately selected API speech is not offline. Web search requires the Internet.
+
+### Verify real offline communication
+
+The model files and health endpoint are only prerequisites, not a quality or microphone test.
+
+- Before running natively, disable Ollama cloud features using the [official local-only instructions](https://docs.ollama.com/faq), then restart Ollama. Keep the server loopback-only. Compose already sets `OLLAMA_NO_CLOUD=1`. Use the default local model, turn online research off, do not connect a provider key, and use local/system speech only (no remote browser voice). An offline-only configuration does not imply that the initial model downloads can run without Internet.
+- On Windows native, server speech uses the installed **WinRT SpeechSynthesizer** voices (not the separate System.Speech/SAPI enumerator). English and Tamil availability depends on your Windows installation. Windows PowerShell helpers use the OS system executable and respect the effective script-execution policy; if execution is blocked, the app reports local voice or media unavailable instead of changing policy. On Linux/Compose the bundled eSpeak NG loader supports local synthesis. Native macOS remains unqualified; follow the Compose setup. These voices are synthetic, not equivalent to premium neural voices.
+- **Optional Windows offline voice fallback (default off):** if the existing local project venv already contains the pinned [espeakng-loader 0.2.4 Windows x64 wheel](https://pypi.org/project/espeakng-loader/0.2.4/), explicitly opt in with `$env:OXYGEN_WINDOWS_ESPEAK_LOCAL='1'` before starting the app or running readiness. The app prefers available WinRT voices and only offers missing English/Tamil if the installed eSpeak engine passes a bounded language initialization probe in an isolated worker. No new installation, network request, audio playback, PowerShell policy change, or global system alteration is performed. The [eSpeak NG project](https://github.com/espeak-ng/espeak-ng) provides an open-source synthetic speech engine; the Windows fallback remains unqualified on physical Windows hardware. If the package/voice is missing or fails, use typing or another already-installed local voice; do not bypass Windows policy. Restart after changing installed voices or the opt-in flag.
+- In Call speech engine settings, both Auto and Local mean installed local voices only. Missing Tamil/English returns unavailable, never automatically uses a paid chat API key or remote speech service. A deliberately selected OpenAI or Edge speech mode is separate and may send text to a provider; this is not an offline route.
+- With the app's venv active, run:
+
+  ```sh
+  python scripts/local_readiness.py --probe-ollama --probe-local-speech
+  ```
+
+  Windows PowerShell equivalent:
+
+  ```powershell
+  .\.venv\Scripts\python.exe scripts\local_readiness.py --probe-ollama --probe-local-speech
+  ```
+
+  This checks the local model list, installed Whisper/VAD prerequisites and actual non-silent local WAV generation from fixed English/Tamil text. No microphone, remote provider, saved audio or device playback is involved. A missing voice produces an explicit failed check; choose another installed **local** voice or use typing instead. `--json` gives machine-readable results.
+- After preflight, open a disposable local account, switch off Internet after installation, type a simple English and Tamil question, then dictate a short non-sensitive phrase in each language before pressing Stop. Check the transcript before sending. Verify that a complete answer is produced in the intended language, that the call plays the full reply and Stop works. Test both no-speech and a deliberate misrecognition; no command should execute merely because an imperfect transcript appeared.
+- For model size planning [Ollama's current tags](https://ollama.com/library/qwen3) list the default 1.7B file at 1.4 GB and 0.6B at 523 MB; [whisper.cpp memory guidance](https://github.com/ggml-org/whisper.cpp#memory-usage) reports Base weights at 142 MiB and approximately 388 MB model RAM. These are separate from Docker, app, OS, browser and model context RAM. On a modest CPU, start with the default before trying larger models. Actual speed and Tamil/English recognition still require a physical-device test; a synthetic WAV check does not establish quality.
+
+For the keyless hosted service and the current external-provider boundary, see [hosted versus local communication](HOSTED_COMMUNICATION.md).
 
 ### Connect your own key (optional)
 

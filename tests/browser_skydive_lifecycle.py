@@ -176,6 +176,31 @@ def exercise(browser, origin, width, height):
     ready(page, "document.querySelector('#skydive .sky-frame video')?.videoWidth===640")
     inside()
     proof("drag-source-growth")
+    # A long live preview must not scroll Stop and Close out of reach.
+    # Actual pointer hit-tests and tap/click at its visible position avoid
+    # Playwright auto-scrolling the hidden control and masking the regression.
+    sky.evaluate("e=>e.scrollTop=e.scrollHeight")
+    if (width,height)==(667,375):
+        assert sky.evaluate("e=>e.scrollTop>0")
+    for control in (stop, close):
+        assert control.evaluate("""e=>{
+            const r=e.getBoundingClientRect(), hit=document.elementFromPoint(r.x+r.width/2,r.y+r.height/2);
+            return hit===e||e.contains(hit);
+        }"""), (width,height,"hidden or obscured floating control",control.bounding_box())
+        if phone:
+            assert control.bounding_box()["height"]>=44
+    proof("scrolled-active-controls")
+    rect=stop.bounding_box()
+    x,y=rect["x"]+rect["width"]/2,rect["y"]+rect["height"]/2
+    if phone: page.touchscreen.tap(x,y)
+    else: page.mouse.click(x,y)
+    expect(result).to_contain_text("Stopped.")
+    expect(sky.locator(".sky-stage")).to_be_hidden()
+    assert page.evaluate("fx.localTrack.readyState==='ended'") and not requests
+    # Start a new disposable preview for the original external-ending test.
+    go(screen)
+    expect(sky.locator(".sky-frame video")).to_be_visible()
+    ready(page, "document.querySelector('#skydive .sky-frame video')?.videoWidth===640")
     page.evaluate("fx.localTrack.dispatchEvent(new Event('ended'))")
     expect(result).to_contain_text("Sharing ended")
     expect(sky.locator(".sky-stage")).to_be_hidden()
@@ -259,7 +284,7 @@ def run():
         try:
             browser = pw.chromium.launch(executable_path=os.getenv("OXYGEN_TEST_CHROMIUM"),
                                          args=["--disable-background-networking"])
-            for width, height in ((1363, 936), (390, 844), (320, 568)):
+            for width, height in ((1363, 936), (390, 844), (320, 568), (667, 375)):
                 exercise(browser, origin, width, height)
             browser.close()
         finally:

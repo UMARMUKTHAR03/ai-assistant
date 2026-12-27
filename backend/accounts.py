@@ -1,5 +1,5 @@
 """Account and session registry. User workspace filenames use only server-generated IDs."""
-from collections import defaultdict, deque
+from collections import OrderedDict, deque
 from contextlib import closing
 from hashlib import scrypt, sha256
 from http.cookies import SimpleCookie, CookieError
@@ -15,6 +15,10 @@ import time
 from urllib.parse import urlsplit
 
 TTL = 7 * 86400
+# Rate-limit histories live for one minute. Bound the number of keys even when
+# many distinct peers reach the same process. Never evict a live history to
+# admit a new key: full capacity denies the new key until expiry.
+MAX_RATE_LIMIT_KEYS = 4096
 
 
 def digest(token):
@@ -40,7 +44,7 @@ class Accounts:
         self.workspaces = {}
         self.providers = SessionConnections()
         self.lock = threading.Lock()
-        self.buckets = defaultdict(deque)
+        self.buckets = OrderedDict()
         self.limit = int(os.getenv("BOT_ACCOUNT_LIMIT", "50"))
         if storage.capacity() is not None:self.limit=min(self.limit,storage.capacity())
         self.origin = os.getenv("BOT_ORIGIN", "").rstrip("/")
@@ -69,14 +73,30 @@ class Accounts:
             return self.workspaces[uid]
 
     def allow(self, key, limit):
-        now = time.monotonic()
         with self.lock:
-            events = self.buckets[key]
-            while events and events[0] < now - 60:
+            # Read the monotonic clock while holding the lock. OrderedDict is
+            # maintained by last *accepted* event; denials never extend a
+            # history. Remove only histories whose newest event is expired.
+            now = time.monotonic()
+            cutoff = now - 60
+            while self.buckets:
+                oldest, oldest_events = next(iter(self.buckets.items()))
+                if oldest_events[-1] >= cutoff:
+                    break
+                del self.buckets[oldest]
+            if limit <= 0:
+                return False
+            events = self.buckets.get(key)
+            if events is None:
+                if len(self.buckets) >= MAX_RATE_LIMIT_KEYS:
+                    return False
+                events = self.buckets[key] = deque()
+            while events and events[0] < cutoff:
                 events.popleft()
             if len(events) >= limit:
                 return False
             events.append(now)
+            self.buckets.move_to_end(key)
             return True
 
     def revoke_session_connections(self, server, session, others_for=None):
@@ -94,11 +114,19 @@ class Accounts:
         if path == "/api/health":
             h._json(200, {"status": "ok"})
             return False
-        origin = h.headers.get("Origin")
-        host = h.headers.get("Host", "")
+        # In a configured deployment, only its own authority is valid.
+        # Reject ambiguous singleton security headers before reading a cookie
+        # or body. Ordinary navigations can omit Origin; POST cannot.
+        hosts = h.headers.get_all("Host", [])
+        origins = h.headers.get_all("Origin", [])
+        fetch_sites = h.headers.get_all("Sec-Fetch-Site", [])
+        host = hosts[0] if len(hosts) == 1 else ""
         allowed = [self.origin] if self.origin else ["https://" + host, "http://" + host]
-        if (not host or h.headers.get("Sec-Fetch-Site") == "cross-site" and h.command == "POST"
-                or origin and origin not in allowed or h.command == "POST" and not origin):
+        expected_host = urlsplit(self.origin).netloc if self.origin else host
+        if (not host or host != expected_host or len(origins) > 1 or len(fetch_sites) > 1
+                or origins and origins[0] not in allowed
+                or h.command == "POST" and (len(origins) != 1 or fetch_sites == ["cross-site"])):
+            h.close_connection = True
             h._json(403, {"error": "Open the assistant from its own site."})
             return False
         if path in ("/login.css", "/login.js", "/favicon.ico", "/manifest.webmanifest", "/sw.js",
@@ -198,6 +226,19 @@ class Accounts:
                     if bound: h.oauth_email = email
                 except Exception:
                     pass # registry unavailable means feature OFF, not an email-only grant
+        pilot = getattr(h.server,"hosted_personal_api",None)
+        h.hosted_personal_keys = False
+        if (pilot and unified and not legacy_password and token.startswith(VERIFIED_SESSION_PREFIX)
+                and pilot.authorized(h,unified,email)
+                and not (oauth and oauth.authorized("openrouter",email))):
+            project = getattr(getattr(unified,"signup_exchange",None),"project",None)
+            if project:
+                try:
+                    with closing(storage.connect(self.db)) as db:
+                        h.hosted_personal_keys = bool(db.execute(
+                            "SELECT 1 FROM oxygen_firebase_native_identity WHERE owner=? AND project=?",(uid,project)).fetchone())
+                except sqlite3.Error:
+                    pass
         if path in ("/auth/password", "/auth/logout-others") and h.command == "POST":
             if not self.allow("security:" + uid, 6):
                 return h._json(429, {"error": "Try again in a minute."})
@@ -223,7 +264,7 @@ class Accounts:
             h._json(200, {"ok":True})
             return False
         if path == "/account.js":
-            body = "window.account=" + json.dumps(dict(name=name, email=email, passwordManagement="local" if legacy_password and not unified else "sign-in-provider", referenceCatalog=bool(unified), driveOAuth=bool(oauth and oauth.authorized("drive",h.oauth_email)), openRouterOAuth=bool(oauth and oauth.authorized("openrouter",h.oauth_email)), sessionContext=workspace_context(token), **({"storageKey":"phone-"+uid,"signInMethod":"phone"} if email is None else {}))) + ";"
+            body = "window.account=" + json.dumps(dict(name=name, email=email, passwordManagement="local" if legacy_password and not unified else "sign-in-provider", referenceCatalog=bool(unified), driveOAuth=bool(oauth and oauth.authorized("drive",h.oauth_email)), openRouterOAuth=bool(oauth and oauth.authorized("openrouter",h.oauth_email)), hostedPersonalAPI=h.hosted_personal_keys, sessionContext=workspace_context(token), **({"storageKey":"phone-"+uid,"signInMethod":"phone"} if email is None else {}))) + ";"
             h._send(200, body.encode(), "text/javascript; charset=utf-8")
             return False
         if path == "/api/session" and h.command == "GET":
@@ -233,11 +274,15 @@ class Accounts:
             h._json(429, {"error": "Too many requests. Try again in a minute."})
             return False
         h.session_id, h.owner = digest(token), uid
-        connection = self.providers.get(h.session_id)
+        connection = self.providers.get(h.session_id, uid)
         h.personal = connection if (connection and (
             (connection.provider == "openrouter" and oauth and oauth.authorized("openrouter",h.oauth_email)) or
-            (connection.provider != "openrouter" and getattr(h.server,"local_personal_keys",False) is True))) else None
+            (connection.provider != "openrouter" and (getattr(h.server,"local_personal_keys",False) is True or h.hosted_personal_keys)))) else None
         if path in ("/api/skydive", "/api/chat", "/api/tts", "/api/transcribe", "/api/transcribe/preview") and h.command == "POST":
+            if h.personal and h.hosted_personal_keys and (context is None or h.headers.get_all("Origin") != [pilot.origin] or h.headers.get_all("Sec-Fetch-Site") not in (None,["same-origin"])):
+                h.close_connection = True
+                h._json(403, {"error":"Open the assistant from its own site."})
+                return False
             if h.headers.get("X-Oxygen-Provider", "") != (h.personal.revision if h.personal else ""):
                 h._json(409, {"error": "API connection changed or expired. Refresh before sending."})
                 return False

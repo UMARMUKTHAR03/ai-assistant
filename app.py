@@ -528,7 +528,7 @@ class Chat:
 
         if action == "create_image":
             try:
-                out_name, mime, data, note = build_generated_image(content, cfg=self.state.get_config(), cancelled=cancelled, local_visitor=self.local_visitor)
+                out_name, mime, data, note = build_generated_image(content, cancelled=cancelled, local_visitor=self.local_visitor)
             except FileGenerationError as exc:
                 return str(exc), []
             return note, [(out_name, mime, data)]
@@ -970,7 +970,7 @@ class Handler(BaseHTTPRequestHandler):
         if path.startswith("/auth/qr/"):
             self.log_message("QR sign-in HTTP %s",code)
             return
-        if path.startswith("/provider-auth/"):
+        if path.startswith("/provider-auth/") or path == "/api/provider":
             self.log_message("Provider authorization HTTP %s", code)
             return
         if path.startswith("/__/auth/"):
@@ -995,19 +995,31 @@ class Handler(BaseHTTPRequestHandler):
         return getattr(self.server, "local_personal_keys", False) is True
 
     def _provider_change(self):
-        if not self._allows_personal_keys():
+        hosted = getattr(self,"hosted_personal_keys",False) is True
+        if not self._allows_personal_keys() and not hosted:
             self.close_connection = True  # no need to read any credential-bearing body
-            return self._json(403, {"error": "Personal API keys are available only in a local ChatTPG installation."})
+            return self._json(403, {"error": "Personal API keys are not available for this sign-in session."})
         accounts = getattr(self.server, "accounts", None)
         if not accounts:
             return self._json(400, {"error": "Use local model settings in single-user mode."})
         origin = urlsplit(self.headers.get("Origin", ""))
         if origin.scheme != "https" and origin.hostname not in ("localhost", "127.0.0.1", "::1"):
             return self._json(403, {"error": "API connections require HTTPS or localhost."})
-        if not accounts.allow("provider:" + self.owner, 15):
-            return self._json(429, {"error": "Wait a minute before changing connections again."})
+        if hosted:
+            pilot = self.server.hosted_personal_api
+            # The authenticated account gate already validated the supplied context.
+            if (self.headers.get_all("Origin") != [pilot.origin] or self.headers.get_all("Sec-Fetch-Site") not in (None,["same-origin"])
+                    or self.headers.get_all("X-Oxygen-Workspace-Context") is None):
+                self.close_connection = True
+                return self._json(403, {"error":"Open API settings from its own workspace."})
         try:
-            result = accounts.providers.change(self.session_id, self.owner, self._read_json_body(4096))
+            data = self._read_json_body(4096)
+            # Closing or discarding a credential remains available even after
+            # the discovery/connection rate limit is reached.
+            cleanup = isinstance(data,dict) and data.get("action") in ("disconnect","discard")
+            if not cleanup and not accounts.allow("provider:" + self.owner, 6 if hosted else 15):
+                return self._json(429, {"error": "Wait a minute before changing connections again."})
+            result = accounts.providers.change(self.session_id, self.owner, data, hosted=hosted)
         except (ValueError, ModelError, RecursionError) as exc:
             message = str(exc) if isinstance(exc, ModelError) or type(exc) is ValueError else "Invalid connection request."
             return self._json(400, {"error": message})
@@ -1273,6 +1285,12 @@ class Handler(BaseHTTPRequestHandler):
             if self.personal and self.personal.provider=="openrouter":
                 return self._json(400,{"error":"OpenRouter free does not accept screen or camera frames. Disconnect to use Skydive."})
             return screen_guide.handle(self)
+        if self.path in ("/api/shared-free-text", "/api/shared-free-text/cancel"):
+            pilot = getattr(self.server,"shared_free_text",None)
+            if pilot is None:
+                self.close_connection = True
+                return self._json(404,{"error":"Shared free text is unavailable."})
+            return pilot.handle(self)
         if self.path == "/api/provider":
             return self._provider_change()
         if self.path == "/api/workspace":
@@ -1706,6 +1724,15 @@ class Handler(BaseHTTPRequestHandler):
             self._send_transcription(HTTPStatus.CONFLICT, {"error": str(exc)})
             return
         cloud = self.personal and self.personal.speech
+        local_diagnostic = self.headers.get_all("X-Skydive-Local-Diagnostic", [])
+        if local_diagnostic:
+            local_status = self.transcription.adapter.status()
+            if (local_diagnostic != ["1"] or preview or shared or cloud or
+                    not getattr(self, "owner", None) or not local_status.get("ready") or
+                    local_status.get("cloud") is not False or local_status.get("test")):
+                self.close_connection = True
+                self._send_transcription(403, {"error":"Quiet-input diagnostic requires local speech recognition."})
+                return
         if not shared and not cloud and not self.transcription.adapter.status()["ready"]:
             self._json(HTTPStatus.SERVICE_UNAVAILABLE, {"error": "Local microphone transcription is not configured."})
             return
@@ -2146,9 +2173,13 @@ def main():
         server.local_personal_keys = local_personal_keys_allowed(args.host, os.environ)
         from backend.hosted_oauth import HostedOAuth
         server.hosted_oauth = HostedOAuth.from_env(os.environ)
+        from backend.providers import HostedPersonalAPI
+        server.hosted_personal_api = HostedPersonalAPI.from_env(os.environ)
         if os.getenv("OXYGEN_UNIFIED_ENTRY") == "pilot":
             from backend.unified_runtime import configured_entry
             server.oxygen_unified = configured_entry(ROOT, accounts)
+            from backend.shared_free_text import SharedFreeText
+            server.shared_free_text = SharedFreeText.from_env(os.environ,server.oxygen_unified)
         display_host = "127.0.0.1" if args.host == "0.0.0.0" else args.host
         print(f"Open http://{display_host}:{server.server_port}/", flush=True)
         try:

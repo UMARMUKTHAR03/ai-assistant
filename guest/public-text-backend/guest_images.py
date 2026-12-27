@@ -46,7 +46,7 @@ def validated_result(encoded):
             raise ValueError
         # Never serve the opaque provider body: only one bounded decoded raster.
         with Image.open(io.BytesIO(raw), formats=("JPEG", "PNG")) as im:
-            if max(im.size) > 2048 or min(im.size) < 1 or im.width * im.height > 2048**2 or im.n_frames != 1:
+            if max(im.size) > 2048 or min(im.size) < 1 or im.width * im.height > 2048**2 or getattr(im,"n_frames",1) != 1 or im.format not in ("PNG","JPEG"):
                 raise ValueError
             rgb = im.convert("RGB")
             rgb.info.clear()

@@ -1,6 +1,8 @@
 """Inspect the local visitor runtime without downloading models, sending prompts, or reading keys."""
 import argparse
 import http.client
+import io
+import wave
 import json
 import os
 import shutil
@@ -38,6 +40,37 @@ def ollama_tag(model, host, port):
         if conn is not None:
             conn.close()
 
+
+
+# Fixed public phrases only: no microphone, personal data, online voice or
+# model completion; do not use synthesize_speech (which has cloud modes).
+LOCAL_SPEECH_FIXTURES = (
+    ("en", "English", "This is a local speech test."),
+    ("ta", "Tamil", "இது உள்ளூர் குரல் சோதனை."),
+)
+
+
+def probe_local_speech(code, label, phrase):
+    from backend.tts_engine import _synthesize_local_wav
+    try:
+        mime, wav, engine = _synthesize_local_wav(phrase, code, label)
+        if mime != "audio/wav" or not engine.startswith("local:") or len(wav) > 8 * 1024 * 1024:
+            raise ValueError
+        with wave.open(io.BytesIO(wav), "rb") as audio:
+            if not (1 <= audio.getnchannels() <= 2 and audio.getsampwidth() == 2
+                    and 8000 <= audio.getframerate() <= 96000):
+                raise ValueError
+            frames, rate = audio.getnframes(), audio.getframerate()
+            if not rate // 10 <= frames <= 30 * rate:
+                raise ValueError
+            pcm = audio.readframes(frames)
+            # Reject a silent or truncated fixture. Successful synthesis does
+            # not prove pronunciation, playback, or microphone recognition.
+            if len(pcm) != frames * audio.getnchannels() * 2 or not any(pcm):
+                raise ValueError
+    except Exception:
+        return False, "No validated local WAV. Check installed native voices and dependencies."
+    return True, "Local nonempty WAV generated; audio not saved or played. Pronunciation and device playback remain unverified."
 
 def inspect(args, env):
     rows = []
@@ -78,6 +111,14 @@ def inspect(args, env):
     valid = (env.get('TRANSCRIPTION_PROVIDER') != 'openai' and installed and
              find_spec('webrtcvad') is not None and path.is_file() and path.stat().st_size > 0)
     add('Local dictation', 'configured' if valid else 'unavailable', 'Needs a local Whisper backend, language-independent voice activity detection, and multilingual weights. No microphone is accessed.')
+    for code, label, phrase in LOCAL_SPEECH_FIXTURES:
+        check = f"Local {label} speech synthesis"
+        if getattr(args, "probe_local_speech", False) and local_chat:
+            okay, note = probe_local_speech(code, label, phrase)
+            add(check, "ok" if okay else "unavailable", note)
+        else:
+            add(check, "not probed", "Use --probe-local-speech for fixed offline WAV tests." if local_chat
+                else "Not probed: native local chat configuration was not established.")
     state, note = local_images.status(env)
     add('Local diffusion', state, note)
     return rows
@@ -86,6 +127,7 @@ def inspect(args, env):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--probe-ollama', action='store_true', help='GET the loopback model list without inference')
+    parser.add_argument('--probe-local-speech', action='store_true', help='Generate fixed English/Tamil WAVs with the offline local backend, without microphone, playback or saving audio')
     parser.add_argument('--model', default='qwen3:1.7b')
     parser.add_argument('--host', help='Match the intended native app.py --host override (otherwise BOT_HOST or 127.0.0.1)')
     parser.add_argument('--whisper-model', default=str(ROOT/'models'/'ggml-base.bin'))

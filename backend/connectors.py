@@ -34,7 +34,7 @@ def plugin_catalog(config, *, scheduler_count=0, browser_active=False, browser_a
         openai_configured if voice_mode == "openai" else
         edge_installed if voice_mode == "edge" else
         bool(local_voices) if voice_mode == "local" else
-        bool(local_voices or openai_configured or (edge_installed and cfg.get("allow_cloud_tts")))
+        bool(local_voices)
     )
     if voice_mode == "openai":
         voice_description = "OpenAI voice configured; actual response depends on provider" if voice_ready else "OpenAI voice is not configured"
@@ -42,8 +42,6 @@ def plugin_catalog(config, *, scheduler_count=0, browser_active=False, browser_a
         voice_description = "Edge speech engine installed; actual response depends on provider" if voice_ready else "Edge speech engine is not installed"
     elif local_voices:
         voice_description = f"Local speech synthesis ({', '.join(local_voices)})"
-    elif voice_ready:
-        voice_description = "Cloud speech configured; availability depends on provider"
     else:
         voice_description = "No speech engine available in this installation"
     return [

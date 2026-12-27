@@ -71,6 +71,63 @@ class HostedTests(unittest.TestCase):
         self.a.post("/auth/login", json=fields).raise_for_status()
         self.assertIn("Alex",self.a.get("/account.js").text)
 
+    def test_configured_authority_and_singleton_security_headers(self):
+        # httpx normalizes headers; use the real HTTP parser with harmless
+        # duplicate singleton headers in our disposable localhost fixture.
+        import http.client
+        self.signup(self.a, "AuthorityFixture")
+        self.accounts.origin = self.origin
+        host = self.origin.removeprefix("http://")
+        token = self.a.cookies.get("bot_session")
+
+        def req(method, path, headers):
+            c = http.client.HTTPConnection("127.0.0.1", self.server.server_port, timeout=3)
+            body = b'{"action":"list"}' if method == "POST" else b""
+            try:
+                c.putrequest(method, path, skip_host=True)
+                for k, v in [
+                    ("Cookie", "bot_session="+token),
+                    ("Content-Type", "application/json"),
+                    ("Content-Length", str(len(body))),
+                    *headers,
+                ]:
+                    c.putheader(k, v)
+                c.endheaders(body)
+                response = c.getresponse()
+                return response.status, response.read()
+            finally:
+                c.close()
+
+        valid = [("Host",host),("Origin",self.origin)]
+        self.assertEqual(req("POST","/api/workspace",valid)[0], 200)
+        self.assertEqual(req("GET","/api/session",[("Host",host)])[0], 200)
+        self.assertEqual(req("GET","/api/session",valid)[0], 200)
+        self.assertEqual(req("POST","/api/workspace",valid+[("Sec-Fetch-Site","same-origin")])[0], 200)
+        invalid = [
+            [("Origin",self.origin)],
+            [("Host",host)],
+            [("Host","different.invalid"),("Origin",self.origin)],
+            [("Host",host),("Origin","https://foreign.invalid")],
+            valid+[("Host",host)],
+            valid+[("Host","different.invalid")],
+            valid+[("Origin",self.origin)],
+            valid+[("Origin","https://foreign.invalid")],
+            valid+[("Sec-Fetch-Site","same-origin"),("Sec-Fetch-Site","cross-site")],
+            valid+[("Sec-Fetch-Site","cross-site")],
+        ]
+        for headers in invalid:
+            with self.subTest(headers=headers):
+                code,body=req("POST","/api/workspace",headers)
+                self.assertEqual(code,403)
+                self.assertNotIn(b'"files"',body)
+        for headers in (valid+[("Origin",self.origin)],valid+[("Host",host)],valid+[("Sec-Fetch-Site","none"),("Sec-Fetch-Site","none")]):
+            self.assertEqual(req("GET","/api/session",headers)[0],403)
+        # Even unconfigured native mode rejects duplicated security headers,
+        # while its existing address-matched navigation remains valid.
+        self.accounts.origin=""
+        self.assertEqual(req("POST","/api/workspace",valid)[0],200)
+        self.assertEqual(req("POST","/api/workspace",valid+[("Origin",self.origin)])[0],403)
+
     def test_account_password_management_and_storage_mode(self):
         self.signup(self.a, "Management")
         account = self.a.get("/account.js")

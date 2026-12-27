@@ -45,6 +45,8 @@ jobs:
           python -m tests.browser_call_surface
           python -m tests.browser_tod_avatar_dock
           python -m tests.browser_tod_summary_states
+          python -m tests.browser_tod_recap_status
+          python -m tests.browser_local_voice_privacy
           python -m tests.browser_dictation_live
           python -m tests.browser_workspace_dictation_shared
           python -m tests.browser_dod_persistent_call
@@ -93,6 +95,7 @@ jobs:
           python -m tests.browser_hosted_drive_state
           python -m tests.browser_keyword_search_surface
           python -m tests.browser_openrouter_status
+          python -m tests.browser_local_provider_boundary
       - name: Verify workspace and guest plugin directory mapping
         run: |
           python -m tests.browser_workspace_plugin_reference
