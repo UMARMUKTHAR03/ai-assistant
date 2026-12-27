@@ -66,7 +66,17 @@ def exercise(page, width, height, touch):
         for label,expected in (("Plugins",82),("Skills",67)):
             b=plugins.get_by_role("tab",name=label,exact=True).bounding_box()
             assert abs(b["width"]-expected)<=1 and abs(b["height"]-36)<=1,b
-    expect(plugins).to_contain_text("Only enabled workspace features")
+    # Conditional/local tools are listed honestly even when not currently enabled.
+    expect(plugins.locator(":scope > .directory-disclaimer")).to_have_text(
+        "ChatTPG workspace tools and connectors. Availability depends on your installation and separate provider authorization.")
+    tools=plugins.locator(".directory-entry")
+    expect(tools).to_have_count(10)
+    assert set(tools.evaluate_all("rows => rows.map(row => row.dataset.pluginId)"))=={
+        "google-drive","gmail","google-calendar","outlook","github","web_search","browser","slack","scheduler","voice_tts"}
+    expect(plugins.locator(".directory-reference-row")).to_have_count(0)
+    archive=plugins.get_by_role("tab",name="Reference directory archive",exact=True)
+    expect(archive).to_be_visible()
+    expect(archive).to_have_attribute("aria-selected","false")
     plugins.get_by_role("tab",name="Skills",exact=True).click()
     expect(plugins.get_by_role("searchbox",name="Search skills")).to_be_visible()
     assert page.evaluate("document.documentElement.scrollWidth<=innerWidth")
