@@ -198,8 +198,8 @@ async function saveProfile(action, values = {}) {
 }
 
 const editors = {
-    rename: {title: "Choose an avatar", description: ""},
-    avatar: {title: "Choose an avatar", description: ""},
+    rename: {title: "Character", description: ""},
+    avatar: {title: "Character", description: ""},
     instructions: {title: "Instructions", description: ""},
     reboot: {
         title: "Reboot assistant session",
@@ -232,9 +232,14 @@ function updateAvatarOptions() {
         paintAvatar(avatarCustomIcon, "custom", customUrl);
     }
     avatarOptions.querySelector("[data-avatar=custom]").hidden = !pickedAvatar && !profile?.customAvatar;
+    let choice;
     avatarOptions.querySelectorAll("[data-avatar]").forEach((button) => {
-        button.setAttribute("aria-pressed", String(button.dataset.avatar === selectedAvatar));
+        const selected = button.dataset.avatar === selectedAvatar;
+        button.setAttribute("aria-pressed", String(selected));
+        if (selected) choice=button.getAttribute("aria-label");
     });
+    const selectedLabel=document.querySelector("#avatar-selected-label");
+    if(selectedLabel) selectedLabel.textContent=choice || "Saved character";
 }
 
 function resetAvatarSelection() {
@@ -405,7 +410,7 @@ function openAssistantEditor(action) {
             avatarNameInput.focus();
             avatarNameInput.select();
         } else {
-            avatarOptions.querySelector("[aria-pressed=true]").focus();
+            (avatarOptions.querySelector("[aria-pressed=true]:not([hidden])") || avatarNameInput).focus();
         }
     } else {
         document.querySelector("#assistant-dialog-close").focus();
@@ -745,7 +750,11 @@ const pluginsViewEl = document.querySelector("#plugins-view");
 const pluginsDirGridEl = document.querySelector("#plugins-directory-grid");
 const pluginsSearchEl = document.querySelector("#plugins-search");
 let pluginsCatalogData = [];
+let pluginCatalogState = "loading";
+let pluginCatalogSerial = 0;
 let activePluginTab = "plugins";
+let pluginSection = "";
+let pluginSectionScroll = 0;
 
 async function openPluginsView() {
     if (!pluginsViewEl) return;
@@ -754,11 +763,18 @@ async function openPluginsView() {
     closeSpaceView();
     document.querySelector(".chat").hidden = true;
     pluginsViewEl.hidden = false;
+    const serial = ++pluginCatalogSerial;
+    pluginCatalogState = "loading";
+    pluginsCatalogData = [];
+    renderPluginsDirectory();
     try {
         const res = await request("/api/settings");
+        if (serial !== pluginCatalogSerial || workspaceSessionBlocked || pluginsViewEl.hidden) return;
         pluginsCatalogData = res.plugins || [];
+        pluginCatalogState = "ready";
     } catch {
-        pluginsCatalogData = [];
+        if (serial !== pluginCatalogSerial || workspaceSessionBlocked || pluginsViewEl.hidden) return;
+        pluginCatalogState = "error";
     }
     if (workspaceSessionBlocked || pluginsViewEl.hidden) return;
     const driveCheck=refreshHostedDriveState();
@@ -789,6 +805,7 @@ document.querySelectorAll("[data-plugin-tab]").forEach((btn) => {
     });
     btn.addEventListener("click", () => {
         activePluginTab = btn.dataset.pluginTab || "plugins";
+        pluginSection = "";
         document.querySelectorAll("[data-plugin-tab]").forEach(b=>{
             const selected=b===btn;b.classList.toggle("is-active",selected);b.setAttribute("aria-selected",String(selected));b.tabIndex=selected?0:-1;
         });
@@ -2157,28 +2174,36 @@ async function renderFullSettings(cat = activeSettingsCat) {
             row("Assistant",link("Customize",()=>renderFullSettings("personalization")),assistantName);
         } else if (cat === "appearance") {
             group("Visual style");
+            // Both former controls wrote the same theme preference and reset
+            // custom colors. Keep one accessible, labelled four-choice group.
             const modes = prefNode("div",null,"theme-samples");
-            for (const mode of ["system","light","dark"]) {
+            modes.setAttribute("role","group");
+            for (const [mode,label] of [["system","System"],["light","Light"],["dark","Dark"],["black","Pure black"]]) {
                 const sample = prefButton("",async()=>{
                     const controls=[...modes.querySelectorAll("button")];
+                    const restoreFocus=document.activeElement===sample;
                     controls.forEach(control=>control.disabled=true);
                     try {
                         await savePreferences({theme:mode,background:"",foreground:""});
-                        if(activeSettingsCat==="appearance"&&!fullSettingsViewEl.hidden)void renderFullSettings("appearance");
+                        if(activeSettingsCat==="appearance"&&!fullSettingsViewEl.hidden){
+                            await renderFullSettings("appearance");
+                            if(restoreFocus && activeSettingsCat==="appearance" && !fullSettingsViewEl.hidden &&
+                                (document.activeElement===document.body || document.activeElement===sample))
+                                fullSettingsContentEl.querySelector('.theme-samples [data-mode="'+mode+'"]')?.focus({preventScroll:true});
+                        }
                     } catch { /* Save dialog already reports the rejected change. */ }
                     finally {controls.forEach(control=>control.disabled=false);}
                 });
-                sample.title=mode; sample.setAttribute("aria-label",mode);
+                const preview=prefNode("span",null,"theme-preview");
+                preview.setAttribute("aria-hidden","true");
+                sample.append(preview,prefNode("span",label,"theme-label"));
+                sample.setAttribute("aria-label",label);
                 sample.setAttribute("aria-pressed", String(window.prefs.theme===mode));
                 sample.dataset.mode=mode;
                 modes.append(sample);
             }
-            row("Color mode",modes,"Choose the appearance in this browser. System uses ChatTPG’s light appearance.");
+            row("Theme",modes,"Choose an appearance preset. System uses ChatTPG’s light appearance.");
             row("High contrast mode",prefSelect("contrast",["System","On","Off"]),"Make muted text, icons and controls easier to see.");
-            row("Theme",prefSelect("theme",[["system","System"],["light","Light"],["dark","Dark"],["black","Pure black"]],async theme=>{
-                await savePreferences({theme,background:"",foreground:""});
-                renderFullSettings("appearance");
-            }),"Start with a preset, then adjust its colors and fonts.");
             group("Colors");
             row("Accent",prefSelect("accent",Object.keys(prefAccents)),"Set the color for highlights and selected controls.");
             for (const [key,label,hint] of [["background","Background","Set the color behind app content."],["foreground","Foreground","Choose the main text color."]]) {
@@ -2626,6 +2651,12 @@ function refreshHostedDriveState({afterMutation=false}={}) {
 }
 async function openConnector(name) {
     const dlg = prefDialog(name);
+    const row = Object.values(directoryGroups).flat().find(item=>item[0]===name);
+    if (row) {
+        const art = prefNode("div", null, "directory-detail-art connector-detail-art");
+        art.append(workspacePluginMark(row[4], row[3]));
+        dlg.append(art);
+    }
     const spec = connectorSpecs[name];
     const detail=Object.values(connectorDetails).find(item=>item.name===name);
     if(detail) {
@@ -2809,14 +2840,13 @@ referenceCategory.setAttribute("aria-label","Directory category");
 referenceCategory.add(new Option("All categories","all"));
 referenceCategory.hidden=true;
 referenceCategory.onchange=()=>{referencePage=1;renderPluginsDirectory();};
-pluginFilter.onchange = ()=>{referencePage=1;renderPluginsDirectory();};
+pluginFilter.onchange = ()=>{pluginSection="";referencePage=1;renderPluginsDirectory();};
 pluginTools.append(prefButton("Manage",()=>showPreferences("plugins")),pluginFilter,referenceCategory,directoryCount);
-pluginHeading.after(prefNode("p","Directory listings describe external services. Only enabled workspace features and explicitly authorized connections can access data.","directory-disclaimer"));
+pluginHeading.after(prefNode("p","Directory listings are informational. Only enabled workspace features and explicitly authorized connections access data.","directory-disclaimer"));
 const catalogNav = referenceCatalogLink();
 if (catalogNav) {
-    const explanation = prefNode("p","Browse listings without connecting accounts.","directory-disclaimer");
     const region = prefNode("div",null,"reference-catalog-entry");
-    region.append(catalogNav,explanation);
+    region.append(catalogNav);
     pluginTools.after(region);
 }
 function renderPluginsDirectory() {
@@ -2834,15 +2864,57 @@ function renderPluginsDirectory() {
     const referenceOnly=!skills && pluginFilter.value==="reference";
     directoryCount.hidden=skills;
     referenceCategory.hidden=skills || !["all","reference"].includes(pluginFilter.value);
+    const catalogEntry=pluginsViewEl.querySelector(".reference-catalog-entry");
+    if(catalogEntry) catalogEntry.hidden=skills;
+    const directoryDisclosure=pluginsViewEl.querySelector(":scope > .directory-disclaimer");
+    if(directoryDisclosure) directoryDisclosure.hidden=skills;
     pluginsDirGridEl.replaceChildren();
+    if (!skills && !referenceOnly && pluginCatalogState !== "ready") {
+        const notice = prefNode("li", pluginCatalogState === "loading"
+            ? "Checking workspace tools…" : "Could not check workspace tools.", "directory-reference-note");
+        notice.setAttribute("role", "status");
+        if (pluginCatalogState === "error") notice.append(prefButton("Retry", () => void openPluginsView()));
+        pluginsDirGridEl.append(notice);
+    }
     const shownReferenceIds=new Set();
+    let matchingGroup = false;
+    if (pluginSection) {
+        const back = prefButton("‹ All "+(skills?"skills":"plugins"), () => {
+            const previous = pluginSection;
+            pluginSection = "";
+            renderPluginsDirectory();
+            [...pluginsDirGridEl.querySelectorAll(".directory-group-open")].find(b=>b.dataset.group===previous)?.focus({preventScroll:true});
+            pluginsViewEl.scrollTop=pluginSectionScroll;
+        }, "directory-group-back");
+        back.setAttribute("aria-label", "Back to all "+(skills?"skills":"plugins"));
+        const row = prefNode("li", null, "directory-group-navigation");
+        row.append(back);
+        pluginsDirGridEl.append(row);
+    }
     function group(title,entries) {
+        if (pluginSection && pluginSection !== title) return;
         const visible = entries.filter(item=>normalize(item.name+" "+item.description).includes(q) &&
             (skills || referenceCategory.hidden || referenceCategory.value==="all" || item.category===referenceCategory.value || workspaceReference?.manifest.categories.find(c=>c.slug===referenceCategory.value)?.order.includes(item.referenceId)) &&
             (pluginFilter.value==="all" || (pluginFilter.value==="installed"?skills && title==="Installed":pluginFilter.value==="connected"?item.connected && (skills || item.manualConnector===true):item.available)));
         if (!visible.length) return;
         const section = prefNode("li");
-        section.append(prefNode("h3",title+"  ›"));
+        matchingGroup = true;
+        const heading = prefNode("h3");
+        if (pluginSection) heading.textContent = title;
+        else {
+            const open = prefButton(title, () => {
+                pluginSectionScroll=pluginsViewEl.scrollTop;
+                pluginSection = title;
+                renderPluginsDirectory();
+                pluginsViewEl.scrollTop=0;
+                pluginsDirGridEl.querySelector(".directory-group-back")?.focus({preventScroll:true});
+            }, "directory-group-open");
+            open.dataset.group = title;
+            open.append(prefNode("span", "›", "directory-chevron"));
+            open.lastChild.setAttribute("aria-hidden","true");
+            heading.append(open);
+        }
+        section.append(heading);
         for (const item of visible) {
             if(item.referenceId) shownReferenceIds.add(item.referenceId);
             const button = prefButton("",item.open,"directory-entry");
@@ -2885,7 +2957,7 @@ function renderPluginsDirectory() {
             })));
         }
     }
-    if (!skills && (referenceOnly || pluginFilter.value==="all")) {
+    if (!pluginSection && !skills && (referenceOnly || pluginFilter.value==="all")) {
         const section=prefNode("li",null,"directory-reference-section");
         const top=prefNode("h3","Plugin directory");
         section.append(top);
@@ -2962,7 +3034,7 @@ function renderPluginsDirectory() {
         }
         pluginsDirGridEl.append(section);
     }
-    if (!pluginsDirGridEl.childElementCount) pluginsDirGridEl.append(prefNode("li","No matching results."));
+    if ((pluginSection && !matchingGroup) || !pluginsDirGridEl.childElementCount) pluginsDirGridEl.append(prefNode("li","No matching results."));
 }
 
 // Profile panel actions share the same backend and dialogs as the main workspace.

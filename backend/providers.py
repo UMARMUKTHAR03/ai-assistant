@@ -303,7 +303,8 @@ class PersonalAdapter:
 
         check()
         if progress:
-            progress({"effort": effort, "searching": self.search})
+            progress({"effort": effort, "searching": self.search,
+                      **({"searchActivity": "requested"} if self.search else {})})
         try:
             with httpx.stream("POST", url, headers=api_headers(self.conn.provider, self.conn.key), json=body,
                               timeout=httpx.Timeout(100, connect=12), follow_redirects=False) as response:
@@ -336,7 +337,7 @@ class PersonalAdapter:
             answer = UNVERIFIED
         if progress:
             if self.search:
-                progress({"fragment": answer})
+                progress({"fragment": answer, "searching": False})
             progress({"modelCompleteMs": round((perf_counter()-started)*1000)})
         return answer
 

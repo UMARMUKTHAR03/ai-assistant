@@ -162,8 +162,6 @@
 #avatar-options .avatar-preview .cloud-avatar {height:6.35rem;}
 #avatar-options .avatar-grid button .cloud-avatar {height:100%;width:100%;min-height:0}
 #avatar-options .avatar-grid button {min-height:0;min-width:0}
-#assistant-dialog:has(#avatar-options:not([hidden])) #assistant-dialog-title {visibility:hidden}
-#assistant-dialog:has(#avatar-options:not([hidden])) .avatar-preview {margin-top:-1.4rem;}
 #profile-avatar .cloud-avatar {filter:drop-shadow(0 1px 2px #0003)}
 #full-settings-content .settings-row .profile-meta {padding:0;margin-inline:0;}
 #plugins-view {--listing-width: min(48rem, 60%);}
@@ -727,4 +725,80 @@
     #plugins-view [data-plugin-tab=plugins] {min-width:82px}
     #plugins-view [data-plugin-tab=skills] {min-width:67px}
     #plugins-directory-grid h3 {font-size:18px;line-height:28px}
+}
+
+
+/* Real group navigation replaces the previously decorative inert chevron. */
+#plugins-view .directory-group-open, #plugins-view .directory-group-back {
+    display:inline-flex;align-items:center;gap:.35rem;border:0;background:transparent;
+    color:var(--ink);font:inherit;min-height:32px;padding:0 .15rem;border-radius:.4rem;
+    text-align:start;
+}
+#plugins-view .directory-group-back {justify-self:start;min-height:44px;font-size:.85rem}
+#plugins-view .directory-group-navigation {grid-template-columns:minmax(0,1fr)}
+#plugins-view .directory-group-open:hover,#plugins-view .directory-group-back:hover {background:var(--surface)}
+#plugins-view .directory-group-open:focus-visible,#plugins-view .directory-group-back:focus-visible {outline:2px solid currentColor;outline-offset:2px}
+#plugins-view .directory-chevron {font-size:1.15em;line-height:1}
+#plugins-view .directory-entry small,#plugins-view .directory-reference-button small {font-weight:400}
+.connector-detail-art {margin:.1rem 0 .75rem}
+@media(max-width:42rem) {#plugins-view .directory-group-open {min-height:44px}}
+
+@media(min-width:65rem) and (pointer:fine) {#plugins-directory-grid > li:first-child > h3 {margin-top:.65rem}}
+#plugins-view .reference-catalog-link {background:var(--surface);color:var(--ink);text-decoration:none}
+/* Back is a genuine mobile navigation control, not an 18px dismiss glyph. */
+@media(max-width:48rem) {
+    #plugins-view-back {
+        width:44px;min-width:44px;height:44px;flex:0 0 44px;
+        display:inline-grid;place-items:center;box-sizing:border-box;padding:0;
+    }
+    #plugins-view-back::before {content:"←";font-size:1.2rem;line-height:1}
+}
+
+
+/* Character picker: visible names on touch devices and honest grouping of
+   existing bundled artwork versus the user's uploaded image. */
+#avatar-options .avatar-preview {gap:.3rem;padding-block:.3rem .7rem}
+#avatar-options .avatar-preview .cloud-avatar {width:5.1rem;height:4.2rem}
+#avatar-selected-label {margin:0;font-size:.85rem;font-weight:550}
+#avatar-options .avatar-field-label {font-size:.76rem;color:var(--muted);margin-top:.2rem}
+#avatar-name-input {border-color:var(--border);background:var(--composer-bg)}
+#avatar-options .avatar-section-label {margin:.75rem 0 .35rem;font-size:.85rem;font-weight:550}
+#avatar-options .avatar-grid {grid-template-columns:repeat(5,minmax(0,1fr));gap:.4rem}
+#avatar-options .avatar-grid button {
+    aspect-ratio:auto;min-height:74px;padding:.38rem .25rem .3rem;
+    display:grid;grid-template-rows:2.1rem minmax(0,auto);gap:.25rem;
+    align-content:center;justify-items:center;border-radius:.65rem;
+}
+#avatar-options .avatar-grid button .cloud-avatar {width:2.55rem;max-width:100%;height:2.1rem}
+#avatar-options .avatar-grid button .ui-icon {width:1.45rem;height:1.45rem}
+#avatar-options .avatar-choice-label {min-width:0;font-size:.7rem;line-height:1.25;overflow-wrap:anywhere;text-align:center}
+#avatar-options [aria-pressed=true]::after {content:"✓";right:.13rem;top:.13rem;bottom:auto}
+#avatar-options button:focus-visible {outline:2px solid var(--accent);outline-offset:2px}
+@media(max-width:26rem) {#avatar-options .avatar-grid {grid-template-columns:repeat(4,minmax(0,1fr));gap:.3rem}}
+
+
+/* One labelled theme control; preview the real four modes without duplicating
+   the same preference in a dropdown. Keep all choices usable at 320px. */
+#full-settings-content .theme-samples {display:grid;grid-template-columns:repeat(4,minmax(44px,1fr));gap:.35rem;min-width:0}
+#full-settings-content .theme-samples button[data-mode] {
+    display:grid;justify-items:center;gap:.25rem;align-content:center;
+    /* Override the generic Settings button max-width:52% for these grid cells. */
+    background:var(--surface);color:var(--ink);width:4.7rem;min-width:44px;max-width:none;min-height:58px;height:auto;
+    border:1px solid var(--line);box-shadow:none;padding:.3rem .2rem;border-radius:.5rem
+}
+#full-settings-content .theme-samples button::before {content:none}
+#full-settings-content .theme-samples .theme-preview {
+    display:grid;place-items:center;width:100%;height:1.65rem;border:1px solid #9b9b9b;border-radius:.3rem;background:#fff
+}
+#full-settings-content .theme-preview::before {
+    content:"";height:2px;width:45%;border-radius:2px;background:#999;box-shadow:0 .32rem #999
+}
+#full-settings-content [data-mode=dark] .theme-preview {background:#12151a}
+#full-settings-content [data-mode=black] .theme-preview {background:#000}
+#full-settings-content .theme-label {font-size:.72rem;line-height:1.25;text-align:center;white-space:normal;overflow-wrap:anywhere}
+#full-settings-content .theme-samples button:focus-visible {outline:2px solid var(--ink);outline-offset:3px}
+@media(max-width:48rem) {
+    #full-settings-content .settings-row:has(>.theme-samples) {display:grid;grid-template-columns:minmax(0,1fr);gap:.65rem}
+    #full-settings-content .theme-samples {width:100%}
+    #full-settings-content .theme-samples button[data-mode] {width:100%;max-width:none;min-height:58px}
 }

@@ -34,11 +34,12 @@
 #public-mic-result label{display:block;font-size:.85rem}
 #public-mic-transcript{margin:.3rem 0 .5rem;border:1px solid var(--line);border-radius:12px;max-width:100%;overflow-wrap:anywhere}
 @media(max-width:400px){#public-mic-wave span{gap:1px}}
-#guest-mic-permission {background:var(--bg);color:var(--fg);border:1px solid var(--line);border-radius:18px;padding:20px;max-width:min(360px,90vw)}
-#guest-mic-permission::backdrop {background:#0006}
-#guest-mic-permission h2 {margin:0;font-size:1.25rem}
-#guest-mic-permission p {margin:.75rem 0 1.25rem}
-#guest-mic-permission .dialog-actions {display:flex;gap:.5rem;justify-content:flex-end}
+#composer #guest-mic-permission[hidden] {display:none!important}
+#composer #guest-mic-permission {grid-column:1/-1;min-width:0;box-sizing:border-box;background:var(--bg);color:var(--fg);border-top:1px solid var(--line);padding:10px 6px 4px;overflow-wrap:anywhere}
+#guest-mic-permission h2 {margin:0;font-size:.875rem}
+#guest-mic-permission p {font-size:.8125rem;line-height:1.4;margin:.25rem 0 .5rem}
+#guest-mic-permission .dialog-actions {display:flex;flex-wrap:wrap;gap:.5rem;justify-content:flex-end}
+#guest-mic-permission button {min-height:44px}
 #guest-voice {width:min(395px,92vw);max-height:90dvh;overflow:auto;background:var(--bg);color:var(--fg);border:1px solid var(--line);border-radius:20px;padding:24px}
 #guest-voice::backdrop {background:#0007}
 #guest-voice h2 {margin:0 0 .5rem}

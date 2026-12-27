@@ -182,11 +182,32 @@ function resizeComposer() {
 }
 
 function syncThinking() {
-    const thinking = pendingReply && !assistantPaused &&
+    const thinking = pendingReply && !assistantPaused && !workspaceSessionBlocked &&
         pendingReply.generation === assistantGeneration && pendingReply.shouldSend() && pendingReply.visible();
-    for (const indicator of document.querySelectorAll(".assistant-thinking")) {
-        indicator.hidden = !thinking;
-    }
+    for (const indicator of document.querySelectorAll(".assistant-thinking")) indicator.hidden = !thinking;
+    const heading = document.querySelector(".assistant-heading");
+    const indicator = heading?.querySelector(".assistant-thinking");
+    if (!indicator) return;
+    const foregroundTOD = activeThreadId === "dot" && !workspaceSessionBlocked && !document.hidden && !document.querySelector(".chat").hidden;
+    const transcribing = typeof activeCall !== "undefined" && activeCall?.mode === "dot" &&
+        !activeCall.suspended && activeCall.work && activeCall.phase === "Transcribing" && !document.hidden;
+    const activity = foregroundTOD ? (thinking ? pendingReply.activity || "working" : transcribing ? "working" : "") : "";
+    const searching = activity === "searching" || activity === "requested";
+    heading.dataset.todActivity = activity;
+    indicator.hidden = !activity;
+    const label = {searching:"Searching…",requested:"Search requested…",working:"Work in progress…",responding:"Responding…"}[activity] || "";
+    indicator.setAttribute("role", "status");
+    if (indicator.lastChild.nodeType === Node.TEXT_NODE && indicator.lastChild.textContent !== label) indicator.lastChild.textContent = label;
+    indicator.querySelector("use")?.setAttribute("href", searching ? "#icon-search" : "#icon-bulb");
+}
+function noteReplyActivity(event) {
+    if (!pendingReply || !pendingReply.shouldSend() || pendingReply.generation !== assistantGeneration) return;
+    if (event.searchActivity === "lookup") pendingReply.activity = "searching";
+    else if (event.searchActivity === "requested" || event.searching === true) pendingReply.activity = "requested";
+    else if (typeof event.fragment === "string" && event.fragment) pendingReply.activity = "responding";
+    else if (event.searching === false) pendingReply.activity = "working";
+    else return;
+    syncThinking();
 }
 
 function requireWorkspaceSignIn(signIn) {
@@ -316,7 +337,7 @@ function queueReply(send, shouldSend = () => true, visible = () => true) {
         if (!shouldSend() || assistantPaused || generation !== assistantGeneration) {
             return;
         }
-        pendingReply = {generation, shouldSend, visible};
+        pendingReply = {generation, shouldSend, visible, activity:"working"};
         syncThinking();
         try {
             return await send(generation);
@@ -383,6 +404,7 @@ function stopPendingTurn() {
     turn.state = "stopped";
     turn.error = "Stopped.";
     turn.streamingText = "";
+    syncThinking();
     showHistory(visibleMessages);
     syncSendButton();
 }
@@ -471,9 +493,10 @@ async function sendChatMessage(turn) {
                         if (event.error) {
                             throw new Error(event.error);
                         }
-                        if (event.searching || event.effort && event.effort !== "fast") {
+                        noteReplyActivity(event);
+                        if (event.searching !== undefined || event.effort && event.effort !== "fast") {
                             const status = document.querySelector('[data-pending-turn="' + turn.id + '"] .turn-status');
-                            if (status) status.textContent = event.searching ? "Checking sources…" : event.effort === "thinking" ? "Thinking…" : "Working · " + event.effort;
+                            if (status) status.textContent = event.searching ? (event.searchActivity === "lookup" ? "Checking sources…" : "Search requested…") : event.effort && event.effort !== "fast" ? (event.effort === "thinking" ? "Thinking…" : "Working · " + event.effort) : "Working…";
                         }
                         if (typeof event.fragment === "string") {
                             turn.streamingText += event.fragment;
@@ -505,7 +528,7 @@ async function sendChatMessage(turn) {
                 reader.releaseLock();
             }
             return finalResult;
-        }, current);
+        }, current, () => activeThreadId === turn.threadId && !document.querySelector(".chat").hidden);
         if (!current()) {
             return false;
         }
@@ -1029,6 +1052,7 @@ function sendVoiceReply(message, voice, signal, current, onProgress) {
                     if (event.error) {
                         throw new Error(event.error);
                     }
+                    noteReplyActivity(event);
                     if (typeof event.reply === "string") {
                         reply = event.reply;
                         onProgress({sources:event.sources || []});
@@ -2448,6 +2472,7 @@ function closeSidebarPopovers() {
 function renderThreadRow(conv) {
     const row = document.createElement("li");
     row.className = "thread-row" + (conv.id === activeThreadId ? " is-active" : "");
+    row.dataset.threadId = conv.id;
     const selectBtn = document.createElement("button");
     selectBtn.type = "button";
     selectBtn.className = "thread-select";
@@ -2700,8 +2725,8 @@ function renderFilteredConversations() {
     if (sidebarSort === "name") {
         chats.sort((a, b) => (b.pinned - a.pinned) || (a.title || "").localeCompare(b.title || ""));
     }
-    dotModeBtn?.classList.toggle("is-active", activeThreadId === "dot");
     threadListEl.replaceChildren(...chats.map(renderThreadRow));
+    window.syncWorkspaceTitle?.();
     window.renderProjects?.();
 }
 
@@ -2757,7 +2782,6 @@ async function switchThread(threadId, {preserveView = false} = {}) {
     const isDraft = activeThreadId === "__draft__";
     const isTemp = activeThreadId === "__temp__";
     document.body.classList.toggle("chat-thread-mode", !isDot);
-    dotModeBtn?.classList.toggle("is-active", isDot);
     const modeSwitch = document.querySelector("#mode-switch");
     const tempBtn = document.querySelector("#temp-chat-btn");
     if (modeSwitch) {

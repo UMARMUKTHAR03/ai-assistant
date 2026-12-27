@@ -91,6 +91,7 @@ class VoiceHistoryTests(unittest.TestCase):
     def test_cancelled_calls_feed_read_does_not_block_the_next_call(self):
         self.chat.state.change({"action": "online-research", "enabled": True})
         started, release, cancelled = Event(), Event(), Event()
+        progress = []
 
         def slow_feed(*args):
             started.set()
@@ -100,9 +101,10 @@ class VoiceHistoryTests(unittest.TestCase):
 
         with patch("app.find_sources", side_effect=slow_feed), ThreadPoolExecutor(max_workers=2) as worker:
             previous = worker.submit(self.chat.turn, "Latest cricket news", voice=(str(uuid4()), str(uuid4())),
-                                     disconnected=cancelled.is_set)
+                                     disconnected=cancelled.is_set, progress=progress.append)
             try:
                 self.assertTrue(started.wait(2))
+                self.assertEqual(progress, [{"searching": True, "searchActivity": "lookup"}])
                 cancelled.set()
                 new = worker.submit(self.chat.turn, "A new call", voice=(str(uuid4()), str(uuid4())))
                 self.assertEqual(new.result(timeout=1)["reply"], "Answer about A new call")
@@ -110,6 +112,7 @@ class VoiceHistoryTests(unittest.TestCase):
                 release.set()
             with self.assertRaises(VoiceTurnCancelled):
                 previous.result(timeout=2)
+            self.assertEqual(progress, [{"searching": True, "searchActivity": "lookup"}, {"searching": False}])
 
 
 class VoiceModelTests(unittest.TestCase):

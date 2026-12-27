@@ -36,11 +36,22 @@
     bars.forEach((bar,i)=>bar.style.setProperty("--level",levels[i].toFixed(3)));
   }
 
-  const privacyDialog=id("guest-mic-permission");
+  const privacyPanel=id("guest-mic-permission");
+  mic.setAttribute("aria-controls",privacyPanel.id);
+  mic.setAttribute("aria-expanded","false");
+  function closeConsent(focus=false){
+    privacyPanel.hidden=true;mic.setAttribute("aria-expanded","false");
+    if(focus)mic.focus({preventScroll:true});
+  }
   if(mode==="final") id("guest-mic-permission-copy").textContent="Stop sends your recording to Groq for transcription. You can edit the transcript before sending.";
-  id("guest-mic-permission-cancel").onclick=()=>privacyDialog.close();
+  id("guest-mic-permission-cancel").onclick=()=>closeConsent(true);
+  privacyPanel.addEventListener("keydown",event=>{
+    if(event.key!=="Escape")return;
+    event.preventDefault();event.stopPropagation();closeConsent(true);
+  });
   id("guest-mic-permission-ok").onclick=()=>{
-    permissionAcknowledged=true; privacyDialog.close(); mic.click();
+    if(privacyPanel.hidden || session)return;
+    permissionAcknowledged=true; closeConsent(); beginCapture(null);
   };
 
   const consentText=id("public-mic-consent-text");
@@ -371,12 +382,13 @@
       render("idle","Secure microphone recording is unavailable. You can still type.");return;
     }
     if(!permissionAcknowledged){
-      privacyDialog.showModal();id("guest-mic-permission-cancel").focus();return;
+      privacyPanel.hidden=false;mic.setAttribute("aria-expanded","true");
+      id("guest-mic-permission-ok").focus({preventScroll:true});return;
     }
     beginCapture(null);
   },true);
   function beginCapture(voice){
-    resetMeter();
+    closeConsent();resetMeter();
     const s=session={voice,phase:"starting",ctrl:new AbortController(),base:field.value,applied:field.value,edited:false,writing:false,parts:[],size:0,
       live:false,epoch:0,drafts:0,cursor:null,interim:"",sentAudio:false,draftCtrl:null,voiceSamples:0,quietSamples:0};
     void capture(s);
@@ -434,7 +446,7 @@
     return send(text);
   };
   function clear() {
-    clearResult();
+    closeConsent();clearResult();
     if(session){revertInterim(session);end(session,"",false);}
     else render("idle");
   }
@@ -442,6 +454,6 @@
   clearGuestChat=()=>{clear();return clearChat();};
   const chat=id("chat");
   if(chat)new MutationObserver(()=>{if(chat.hidden)clear();}).observe(chat,{attributes:true,attributeFilter:["hidden"]});
-  window.addEventListener("hashchange",()=>{if(session)clear();});
+  window.addEventListener("hashchange",()=>{if(session||!privacyPanel.hidden)clear();});
   window.addEventListener("pagehide",()=>{clear();});
 })();

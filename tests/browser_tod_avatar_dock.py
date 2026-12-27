@@ -1,0 +1,158 @@
+"""Local TOD avatar docking and real streamed state events; no hardware/provider."""
+from functools import partial
+import os
+from pathlib import Path
+import secrets
+from tempfile import TemporaryDirectory
+from threading import Event, Thread
+from playwright.sync_api import expect, sync_playwright
+from app import Chat, ThreadingHTTPServer
+from backend.accounts import Accounts
+from backend.model import MockAdapter
+from backend.transcribe import TestTranscriptionAdapter, TranscriptionJobs
+from tests.browser_assistant_controls import call_options, MEDIA, Quiet, ready
+from tests.browser_tod_background_call import CAPTURE
+
+
+class ActivityFixture(MockAdapter):
+    def __init__(self):
+        self.lookup, self.requested, self.fragment, self.finish = (Event() for _ in range(4))
+
+    def reply(self, messages, **kwargs):
+        progress = kwargs.get("progress")
+        if not progress or "fixture phase" not in messages[-1]["content"]:
+            return super().reply(messages, **kwargs)
+        for gate, event in [
+            (self.lookup, {"searching": True, "searchActivity": "lookup"}),
+            (self.requested, {"searching": True, "searchActivity": "requested"}),
+            (self.fragment, {"searching": False, "fragment": "Fixture response."}),
+        ]:
+            if not gate.wait(15):
+                raise RuntimeError("fixture gate timed out")
+            progress(event)
+        if not self.finish.wait(15):
+            raise RuntimeError("fixture finish timed out")
+        return "Fixture response."
+
+
+def run():
+    with TemporaryDirectory() as tmp, sync_playwright() as pw:
+        model = ActivityFixture()
+        server = ThreadingHTTPServer(("127.0.0.1", 0), partial(Quiet, chat=None, transcriber=TranscriptionJobs(TestTranscriptionAdapter())))
+        server.accounts = Accounts(Path(tmp), lambda path: Chat(path, model))
+        server.local_personal_keys = False
+        origin = f"http://127.0.0.1:{server.server_port}"
+        Thread(target=server.serve_forever, daemon=True).start()
+        try:
+            browser = pw.chromium.launch(executable_path=os.getenv("OXYGEN_TEST_CHROMIUM"), args=["--disable-background-networking"])
+            ctx = browser.new_context(viewport={"width": 1363, "height": 936}, service_workers="block")
+            errors, blocked = [], []
+            def route(r):
+                if r.request.url.startswith(origin+"/"):
+                    return r.continue_()
+                blocked.append(r.request.url)
+                return r.abort()
+            ctx.route("**/*", route)
+            ctx.add_init_script(MEDIA)
+            assert ctx.request.post(origin+"/auth/register", headers={"Origin": origin}, data={"name": "Dock fixture", "email": secrets.token_hex(8)+"@example.test", "password": secrets.token_urlsafe(20)}).ok
+            p = ctx.new_page()
+            p.on("pageerror", lambda e: errors.append(str(e)))
+            p.goto(origin, wait_until="domcontentloaded")
+            ready(p, "window.account && !input.disabled && micConfig?.ready && profile?.name")
+            p.evaluate(CAPTURE)
+            l = p.locator
+            l("#dot-mode-btn").click()
+            ready(p, "activeThreadId==='dot' && !input.disabled")
+            heading = l(".assistant-heading")
+            status = heading.locator(".assistant-thinking")
+            expect(status).to_be_hidden()
+            l("#message").fill("fixture phase")
+            l("#send").click()
+            expect(status).to_have_text("Work in progress…")
+            model.lookup.set()
+            expect(status).to_have_text("Searching…")
+            expect(status.locator("use")).to_have_attribute("href", "#icon-search")
+            model.requested.set()
+            expect(status).to_have_text("Search requested…")
+            model.fragment.set()
+            expect(status).to_have_text("Responding…")
+            model.finish.set()
+            expect(status).to_be_hidden()
+            ready(p, "pendingReply===null")
+
+            l("#call-open").click()
+            ready(p, "activeCall?.connected && !activeCall.background && activeCall.phase==='Listening'")
+            card, dock = l("#call-panel"), l("#tod-center-call-dock")
+            identity = l("#profile-identity")
+            session = p.evaluate("activeCall.id")
+            expect(card).to_be_visible()
+            expect(dock).to_be_hidden()
+            l("#call-title").focus()
+            p.keyboard.press("ArrowLeft")
+            old = p.evaluate("floatingPlacement()")
+            grip = l("#call-title").bounding_box()
+            target = identity.bounding_box()
+            p.mouse.move(grip["x"]+grip["width"]/2, grip["y"]+grip["height"]/2)
+            p.mouse.down()
+            p.mouse.move(target["x"]+target["width"]/2, target["y"]+target["height"]/2, steps=12)
+            expect(l(".center-identity-wrap")).to_have_class("center-identity-wrap tod-dock-target")
+            p.mouse.up()
+            expect(dock).to_be_visible()
+            expect(card).to_be_hidden()
+            assert dock.locator("button:visible").count()==2
+            expect(dock.locator("#call-mute")).to_have_attribute("aria-label", "Mute")
+            expect(dock.locator("#call-end")).to_have_attribute("aria-label", "End call")
+            assert p.evaluate("activeCall.id")==session
+            assert p.evaluate("!activeCall.background")
+            l("#call-mute").click()
+            expect(l("#call-mute")).to_have_attribute("aria-pressed", "true")
+            l("#call-mute").click()
+            expect(l("#call-mute")).to_have_attribute("aria-pressed", "false")
+
+            call_options(p)
+            expect(l("#call-dock-toggle")).to_have_attribute("aria-label", "Float call controls")
+            l("#call-dock-toggle").click()
+            expect(card).to_be_visible()
+            expect(dock).to_be_hidden()
+            assert p.evaluate("floatingPlacement()")==old
+            call_options(p)
+            expect(l("#call-dock-toggle")).to_have_attribute("aria-label", "Dock to TOD avatar")
+            l("#call-dock-toggle").click()
+            expect(dock).to_be_visible()
+            l("#sidebar-plugins-btn").click()
+            expect(dock).to_be_hidden()
+            expect(card).to_be_hidden()
+            ready(p, "activeCall.suspended")
+            # Desktop Plugins hides its mobile-only Back button; use the
+            # visible TOD sidebar navigation as a desktop user would.
+            expect(l("#plugins-view")).to_be_visible()
+            expect(l("#dot-mode-btn")).to_be_visible()
+            l("#dot-mode-btn").click()
+            expect(l("#dot-mode-btn")).to_have_attribute("aria-current", "page")
+            expect(l("#plugins-view")).to_be_hidden()
+            ready(p, "activeThreadId==='dot' && activeCall?.id && !activeCall.suspended")
+            assert p.evaluate("activeCall.id")==session
+            expect(dock).to_be_visible()
+
+            for width, height in [(390,844), (320,568)]:
+                p.set_viewport_size({"width": width, "height": height})
+                expect(dock).to_be_hidden()
+                expect(card).to_be_visible()
+                expect(l("#call-dock-toggle")).to_be_hidden()
+                assert p.evaluate("activeCall.id")==session
+            l("#call-end").click()
+            ready(p, "activeCall===null")
+            expect(dock).to_be_hidden()
+            expect(card).to_be_hidden()
+            expect(status).to_be_hidden()
+            assert not errors, errors
+            print("TOD dock/undock, mute, navigation, responsive fallback, real streamed progress fixture: PASS")
+            ctx.close()
+            browser.close()
+        finally:
+            for gate in (model.lookup, model.requested, model.fragment, model.finish): gate.set()
+            server.shutdown()
+
+
+if __name__ == "__main__":
+    run()

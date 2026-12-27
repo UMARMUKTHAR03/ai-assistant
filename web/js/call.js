@@ -99,6 +99,23 @@ callOptions.append(callOptionsToggle,captionToggle);
 const callIdentity = callPanel.querySelector(".call-identity");
 const callContent = callPanel.querySelector(".call-panel-content");
 const callControls = callPanel.querySelector(".call-controls");
+const centerIdentity = document.querySelector("#profile-identity");
+const centerIdentityWrap = centerIdentity.closest(".center-identity-wrap");
+const desktopDock = matchMedia("(min-width:42.01rem) and (min-height:32.01rem)");
+const centerCallDock = document.createElement("div");
+centerCallDock.id = "tod-center-call-dock";
+centerCallDock.setAttribute("role", "group");
+centerCallDock.setAttribute("aria-label", "TOD call controls");
+centerCallDock.hidden = true;
+centerIdentityWrap.after(centerCallDock);
+const callDockToggle = document.createElement("button");
+callDockToggle.id = "call-dock-toggle";
+callDockToggle.type = "button";
+callDockToggle.innerHTML = '<svg class="ui-icon" aria-hidden="true"><use href="#icon-phone"/></svg>';
+callDockToggle.addEventListener("click", () => {
+    if (activeCall?.docked) undockCall(activeCall, true);
+    else dockCall(activeCall, floatingPlacement());
+});
 const callActions = callPanel.querySelector(".call-actions");
 const callBackground = document.createElement("button");
 callBackground.id = "call-background";
@@ -151,6 +168,14 @@ callActionsMenu.addEventListener("toggle", () => {
 });
 secondaryMenu.addEventListener("click", event => {
     const button = event.target.closest("button");
+    // The floating surface is needed for consent previews, captions and
+    // speaker guidance. Reuse the existing call; never start another one.
+    if (activeCall?.docked && button && !button.disabled &&
+        [document.querySelector("#call-video"),captionToggle,callAudio].includes(button))
+        undockCall(activeCall, false);
+}, true);
+secondaryMenu.addEventListener("click", event => {
+    const button = event.target.closest("button");
     if (!button || button.disabled || button === callBackground) return;
     // Close the contextual menu after activation. The actual controls and
     // consent dialogs retain their original event handlers and ownership.
@@ -172,7 +197,7 @@ function syncCallControls(dotMode) {
         if (secondaryMenu.parentElement !== callOptions) callOptions.append(secondaryMenu);
         const video = document.querySelector("#call-video");
         if (liveTranscriptButton.parentElement !== secondaryMenu) {
-            secondaryMenu.append(...[video,captionToggle,liveTranscriptButton,callMinimize,callAudio,callBackground,callManual].filter(Boolean));
+            secondaryMenu.append(...[video,captionToggle,liveTranscriptButton,callMinimize,callAudio,callBackground,callManual,callDockToggle].filter(Boolean));
         }
         callManual.textContent = "Transcribe current recording";
         callManual.setAttribute("aria-label", "Transcribe current recording");
@@ -338,6 +363,46 @@ function syncCallBadge() {
     }
     window.syncTodTabCallIndicator?.();
 }
+function floatingPlacement() {
+    return {left:callPanel.style.left, top:callPanel.style.top};
+}
+function restoreFloatingPlacement(call) {
+    const saved = call.floatPlacement || {};
+    for (const key of ["left","top"]) {
+        if (saved[key]) callPanel.style[key] = saved[key];
+        else callPanel.style.removeProperty(key);
+    }
+    call.floatPlacement = null;
+}
+function canDockCall(call) {
+    return Boolean(call && call.mode === "dot" && call.connected && callViewVisible(call) &&
+        desktopDock.matches && !call.minimized && !profileOpen && !browserOpen && !transcriptOpen &&
+        !call.phaseDetail && !["Microphone unavailable","Recording limit reached","Call interrupted"].includes(call.phase) &&
+        !(call.captions ?? defaultCallCaptions(call)) &&
+        !callPanel.querySelector(".call-preview:not([hidden])"));
+}
+function syncDockToggle(call) {
+    callDockToggle.hidden = !desktopDock.matches || call?.mode !== "dot";
+    const label = call?.docked ? "Float call controls" : "Dock to TOD avatar";
+    callDockToggle.setAttribute("aria-label", label);
+    callDockToggle.title = label;
+    callDockToggle.disabled = !(call?.docked || canDockCall(call));
+}
+function dockCall(call, placement) {
+    if (!canDockCall(call) || call !== activeCall || document.hidden) return;
+    call.floatPlacement = placement;
+    call.docked = true;
+    syncCallSurface();
+    callMute.focus({preventScroll:true});
+}
+function undockCall(call, focus = false) {
+    if (!call?.docked) return;
+    call.docked = false;
+    restoreFloatingPlacement(call);
+    syncCallSurface();
+    clampMovedCard();
+    if (focus && !callPanel.hidden) document.querySelector("#call-title").focus({preventScroll:true});
+}
 function syncCallSurface() {
     const inTOD = todViewVisible();
     const visibleCall = callViewVisible(activeCall) ? activeCall : null;
@@ -347,6 +412,13 @@ function syncCallSurface() {
     const minimized = Boolean(visibleCall?.minimized);
     const expanded = Boolean(visibleCall && mobileCall.matches && !minimized);
     const dotMode = visibleCall?.mode === "dot";
+    if (visibleCall?.docked && !canDockCall(visibleCall)) {
+        visibleCall.docked = false;
+        restoreFloatingPlacement(visibleCall);
+    }
+    const docked = Boolean(visibleCall?.docked);
+    centerCallDock.hidden = !docked;
+    document.body.classList.toggle("tod-avatar-call-docked", docked);
     document.body.classList.toggle("dot-call-active", dotMode);
     document.body.classList.toggle("call-active", Boolean(visibleCall));
     document.body.classList.toggle("call-minimized", minimized);
@@ -355,16 +427,20 @@ function syncCallSurface() {
     document.body.classList.toggle("desktop-profile-open", fullProfile);
     document.body.classList.toggle("active-call-profile-open", activeDock);
     dockedProfile.hidden = !activeDock;
-    document.body.classList.toggle("with-side-panel", fullProfile || activeDock || showBrowser || showTranscript || Boolean(visibleCall && inTOD && !mobileCall.matches));
+    document.body.classList.toggle("with-side-panel", fullProfile || activeDock || showBrowser || showTranscript || Boolean(visibleCall && !docked && inTOD && !mobileCall.matches));
     document.body.classList.toggle("browser-open", showBrowser);
     document.body.classList.toggle("transcript-open", showTranscript);
     if (!showBrowser && !showTranscript) {
         document.body.classList.remove("rail-expanded");
     }
-    callPanel.hidden = !(expanded || (!mobileCall.matches && ((visibleCall && !minimized) || fullProfile)));
+    callPanel.hidden = docked || !(expanded || (!mobileCall.matches && ((visibleCall && !minimized) || fullProfile)));
     const voiceMode = visibleCall?.mode === "voice";
     callOpen.setAttribute("aria-pressed", String(Boolean(visibleCall?.mode === "dot" && visibleCall.connected)));
     syncCallControls(dotMode);
+    if (docked && callControls.parentElement !== centerCallDock) centerCallDock.append(callControls);
+    else if (!docked && callControls.parentElement !== callContent)
+        callContent.insertBefore(callControls, document.querySelector("#voice-open-chat"));
+    syncDockToggle(visibleCall);
     syncBackgroundControl(visibleCall);
     if (!visibleCall) { callManual.hidden = true; callRetry.hidden = true; }
     if (dotMode) {
@@ -404,7 +480,7 @@ function syncCallSurface() {
     document.querySelector("#call-timer").hidden = !visibleCall;
     const title = document.querySelector("#call-title");
     title.tabIndex = visibleCall && !mobileCall.matches ? 0 : -1;
-    title.title = visibleCall && !mobileCall.matches ? "Arrow keys move the call card; Home resets its position" : "";
+    title.title = visibleCall && !mobileCall.matches ? "Arrow keys move the call card; Home resets its position. Call options can dock it to TOD." : "";
     syncCallBadge();
     const avatarBtn = document.querySelector("#profile-avatar");
     if (avatarBtn) {
@@ -539,7 +615,7 @@ function showCall(call, phase, detail = "") {
     const ring = document.querySelector("#profile-avatar");
     if (ring) {
         ring.classList.toggle("is-listening", phase === "Listening");
-        ring.classList.toggle("is-thinking", phase === "Thinking" || phase === "Transcribing" || phase === "Searching");
+        ring.classList.toggle("is-thinking", phase === "Thinking" || phase === "Transcribing" || phase === "Searching" || phase === "Search requested");
         ring.classList.toggle("is-speaking", phase === "Speaking");
     }
     syncMute(call);
@@ -547,6 +623,9 @@ function showCall(call, phase, detail = "") {
     callManual.hidden = !(call.recording?.frames && (phase === "Recording limit reached" ||
         (listening && call.recording.frames >= MANUAL_FALLBACK && !call.recording.heardSpeech)));
     callRetry.hidden = phase !== "Microphone unavailable";
+    if (call.docked && !canDockCall(call)) undockCall(call);
+    syncDockToggle(call);
+    syncThinking();
 }
 
 function interruptVoice(call) {
@@ -1011,7 +1090,8 @@ async function completeCallRecording(call, automatic = false) {
                 showCallTiming(timing);
             }
             if (event.viewing && current()) showCall(call,"Looking…");
-            if (event.searching && current()) showCall(call,"Searching");
+            if (event.searching && current()) showCall(call,event.searchActivity === "lookup" ? "Searching" : "Search requested");
+            if (event.searching === false && ["Searching","Search requested"].includes(call.phase)) showCall(call,"Thinking");
             if (event.sources) sources = event.sources;
             if (event.fragment && current()) {
                 call.preview = ((call.preview || "") + event.fragment).slice(-5000);
@@ -1213,6 +1293,8 @@ let pendingCallSetup = null;
 function clearCallSetup(attempt) {
     if (pendingCallSetup !== attempt) return;
     pendingCallSetup = null;
+    // Only clear this setup’s transient notice; a newer actionable error wins.
+    if (turnStatus.textContent === "Checking microphone…" && !turnStatus.classList.contains("error")) showTurnStatus("");
     callOpen.removeAttribute("aria-busy");
     callOpen.setAttribute("aria-label", "Start a call");
     callOpen.title = "Start a call";
@@ -1223,7 +1305,6 @@ window.addEventListener("threadchange", () => {
 callOpen.addEventListener("click", async () => {
     if (pendingCallSetup) {
         clearCallSetup(pendingCallSetup);
-        showTurnStatus("Call setup cancelled.");
         return;
     }
     if (activeCall && !callViewVisible(activeCall)) {
@@ -1320,7 +1401,7 @@ callOpen.addEventListener("click", async () => {
         activeCall.minimized = false;
         syncCallSurface();
     }
-    if (activeCall) document.querySelector("#call-title").focus();
+    if (activeCall) (activeCall.docked && !centerCallDock.hidden ? callMute : document.querySelector("#call-title")).focus();
 });
 
 const compactProfile = document.querySelector("#mobile-profile");
@@ -1429,28 +1510,63 @@ callTitle.addEventListener("keydown", event => {
     moveCard(rect.left + vector[0] * step, rect.top + vector[1] * step);
     event.preventDefault();
 });
+function nearCenterAvatar(call, x, y) {
+    if (!canDockCall(call) || !centerIdentity.getClientRects().length ||
+        getComputedStyle(centerIdentity).visibility === "hidden") return false;
+    const r = centerIdentity.getBoundingClientRect(), margin = 28;
+    const near = (px,py) => px >= r.left-margin && px <= r.right+margin &&
+        py >= r.top-margin && py <= r.bottom+margin;
+    const card = callPanel.getBoundingClientRect();
+    return near(x,y) || near(card.left+card.width/2,card.top+card.height/2);
+}
 grip.addEventListener("pointerdown", event => {
     if (!activeCall || mobileCall.matches || event.target.closest("button") || event.button !== 0) return;
+    const call = activeCall, original = floatingPlacement();
     const rect = callPanel.getBoundingClientRect();
     const dx = event.clientX - rect.left, dy = event.clientY - rect.top;
+    const startX = event.clientX, startY = event.clientY;
     grip.setPointerCapture(event.pointerId);
-    grip.onpointermove = e => {
-        if (activeCall && e.pointerId === event.pointerId) moveCard(e.clientX - dx, e.clientY - dy);
+    const matches = e => activeCall === call && e.pointerId === event.pointerId;
+    const moved = e => Math.hypot(e.clientX-startX,e.clientY-startY) >= 8;
+    const clear = () => {
+        grip.onpointermove = grip.onpointerup = grip.onpointercancel = null;
+        centerIdentityWrap.classList.remove("tod-dock-target");
     };
-    grip.onlostpointercapture = () => { grip.onpointermove = null; };
+    grip.onpointermove = e => {
+        if (!matches(e)) return;
+        moveCard(e.clientX - dx, e.clientY - dy);
+        centerIdentityWrap.classList.toggle("tod-dock-target", moved(e) && nearCenterAvatar(call,e.clientX,e.clientY));
+    };
+    grip.onpointerup = e => {
+        const joining = matches(e) && moved(e) && nearCenterAvatar(call,e.clientX,e.clientY);
+        clear();
+        if (joining) dockCall(call,original);
+    };
+    grip.onpointercancel = clear;
+    grip.onlostpointercapture = clear;
 });
 function clampMovedCard() {
-    if (!callPanel.style.left || callPanel.hidden) return;
+    if (!callPanel.style.left || callPanel.hidden || mobileCall.matches) return;
     const rect = callPanel.getBoundingClientRect();
-    moveCard(rect.left, rect.top);
+    // Retain the user's exact inline floating placement unless the card is
+    // actually outside its allowed viewport bounds. Reading a layout rect
+    // and writing it back on every visibility/size change can quantize the
+    // saved fractional position, even when no adjustment is necessary.
+    const maxX = Math.max(8, innerWidth - rect.width - 8);
+    const maxY = Math.max(8, innerHeight - rect.height - 8);
+    const x = Math.max(8, Math.min(rect.left, maxX));
+    const y = Math.max(8, Math.min(rect.top, maxY));
+    if (Math.abs(x - rect.left) > .05 || Math.abs(y - rect.top) > .05) moveCard(x, y);
 }
 new ResizeObserver(clampMovedCard).observe(callPanel);
 window.addEventListener("resize", () => {
     if (!activeCall) return;
+    if (activeCall.docked && !desktopDock.matches) undockCall(activeCall);
     if (mobileCall.matches) {
         callPanel.style.removeProperty("left");
         callPanel.style.removeProperty("top");
     } else clampMovedCard();
+    syncDockToggle(callViewVisible(activeCall) ? activeCall : null);
 });
 function toggleCallMute() {
     const call = activeCall;

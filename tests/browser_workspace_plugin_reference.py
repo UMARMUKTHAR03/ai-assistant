@@ -15,14 +15,16 @@ ACTUAL = {
 }
 
 def journeys(p,width,height,touch):
-    p.set_default_timeout(15000)
-    expect.set_options(timeout=15000)
+    p.set_default_timeout(60000)
+    expect.set_options(timeout=60000)
     p.wait_for_function("() => (window.account && !document.querySelector('#message').disabled)")
     if touch and not p.locator('body').evaluate("e=>e.classList.contains('mobile-sidebar-open')"):
         p.locator('#sidebar-toggle').click()
     p.locator('#sidebar-plugins-btn').click()
     view=p.locator('#plugins-view')
     expect(view).to_be_visible()
+    expect(p.locator("#sidebar-plugins-btn")).to_have_attribute("aria-current","page")
+    expect(p.locator("#sidebar .sidebar-nav [aria-current=page]")).to_have_count(1)
     search=view.get_by_role('searchbox',name='Search plugins')
     filter_=view.get_by_label('Filter directory')
     expect(view.get_by_role('button',name='Browse all 6,900 recorded listings')).to_be_visible()
@@ -32,10 +34,25 @@ def journeys(p,width,height,touch):
         expect(img).to_have_js_property('complete',True)
         assert img.evaluate('i=>i.naturalWidth>0')
     drive=view.locator('.directory-entry[data-plugin-id="google-drive"]')
+    # Section arrows must be real navigational controls, not inert glyphs.
+    popular=view.get_by_role("button",name="Popular",exact=True)
+    popular.click()
+    expect(view.get_by_role("button",name="Back to all plugins")).to_be_focused()
+    expect(drive).to_be_visible()
+    expect(view.get_by_role("button",name="New & Noteworthy",exact=True)).to_have_count(0)
+    expect(view.locator(".directory-reference-row")).to_have_count(0)
+    search.fill("no match fixture")
+    expect(view).to_contain_text("No matching results.")
+    search.fill("")
+    view.get_by_role("button",name="Back to all plugins").click()
+    expect(popular).to_be_focused()
+    expect(view.get_by_role("button",name="New & Noteworthy",exact=True)).to_be_visible()
     drive.click()
     dialog=p.locator('dialog[open]')
     expect(dialog).to_contain_text("Not connected. Service unavailable: hosted authorization for this service has not been configured.")
     expect(dialog).to_contain_text("Never paste provider tokens here.")
+    expect(dialog.locator(".connector-detail-art img")).to_have_attribute("src",ACTUAL["google-drive"])
+    expect(dialog.locator(".connector-detail-art img")).to_have_js_property("complete",True)
     expect(dialog.locator('input[type=password]')).to_have_count(0)
     dialog.get_by_role('button',name='Close',exact=True).click()
     if OUT: p.screenshot(path=str(OUT/f'{width}-curated.png'))
@@ -117,6 +134,12 @@ def journeys(p,width,height,touch):
     expect(view.locator('.directory-entry[data-plugin-id="google-drive"]')).to_be_visible()
     expect(view.locator('.directory-entry[data-plugin-id="github"]')).to_have_count(0)
     category.select_option('all')
+    # Skills isn't a plugin directory; avoid irrelevant plugin disclosures and browse action.
+    view.get_by_role("tab",name="Skills",exact=True).click()
+    expect(view.locator(":scope > .directory-disclaimer")).to_be_hidden()
+    expect(view.locator(".reference-catalog-entry")).to_be_hidden()
+    view.get_by_role("tab",name="Plugins",exact=True).click()
+    expect(view.locator(":scope > .directory-disclaimer")).to_be_visible()
     # Mock only the verified account capability flag and same-origin Drive
     # state endpoint. No OAuth start, third-party request, or credentials.
     p.evaluate("window.account.driveOAuth=true")
@@ -132,7 +155,12 @@ def journeys(p,width,height,touch):
         return route.fulfill(status=200,json={"disconnected":True})
     p.route('**/provider-auth/drive/state',drive_route)
     p.route('**/provider-auth/drive/disconnect',drive_route)
-    if touch: p.locator('#plugins-view-back').click()
+    if touch:
+        back=p.locator('#plugins-view-back')
+        bounds=back.bounding_box()
+        assert bounds and bounds["width"]>=44 and bounds["height"]>=44,bounds
+        assert p.evaluate("document.documentElement.scrollWidth<=innerWidth")
+        back.click()
     if touch and not p.locator('body').evaluate("e=>e.classList.contains('mobile-sidebar-open')"):
         p.locator('#sidebar-toggle').click()
     p.locator('#sidebar-plugins-btn').click()

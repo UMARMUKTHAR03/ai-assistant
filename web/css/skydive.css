@@ -54,6 +54,8 @@
 #skydive .sky-result {max-height:19dvh;overflow:auto;overflow-wrap:anywhere;white-space:pre-wrap;padding:.18rem .4rem}
 #skydive .sky-result:empty {display:none}
 #skydive .sky-result button {background:var(--ink);color:var(--page);margin-left:1rem}
+#skydive .sky-external-action {display:inline-flex;align-items:center;min-height:44px;color:var(--ink);text-decoration:underline;text-underline-offset:.15em}
+#skydive .sky-external-action:focus-visible {outline:2px solid var(--accent-text);outline-offset:2px}
 #skydive .sky-marker-row {display:flex;align-items:center;justify-content:space-between;gap:.5rem;white-space:normal}
 #skydive .sky-marker-row button {flex:none;min-height:44px;margin-left:0}
 #skydive .sky-marker-row button:focus-visible {outline:2px solid var(--accent-text);outline-offset:-3px}
@@ -120,3 +122,17 @@ body.call-active #call-video .ui-icon {width:1.16rem;height:1.16rem}
   #skydive header .sky-stop {padding-inline:.35rem;margin-inline:0}
   #skydive .sky-sources button {flex-basis:auto}
 }
+
+/* Explicit native-document request composer. Keep the status and Stop
+   independent of the editable proposal; do not imply background recording. */
+.sky-companion-dialog section[aria-label="Document requests"],
+.sky-companion-dialog form {
+  display:grid;gap:.55rem;min-width:0
+}
+.sky-companion-dialog form {
+  border:1px solid var(--border);border-radius:.85rem;padding:.7rem;margin-top:.35rem
+}
+.sky-companion-dialog input,.sky-companion-dialog select {width:100%;min-width:0}
+.sky-companion-dialog button,.sky-companion-dialog input,.sky-companion-dialog select {min-height:44px}
+.sky-companion-dialog small {color:var(--muted);overflow-wrap:anywhere}
+.sky-companion-dialog .sky-native-draft {margin:0;overflow-wrap:anywhere}

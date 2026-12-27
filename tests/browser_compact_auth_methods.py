@@ -90,6 +90,18 @@ def run():
                 p.locator("#demo-account-actions a[href$='#signup']").click()
             expect(p).to_have_title("Create your ChatTPG account")
             expect(d.locator('form[data-auth-method="email"] input')).to_be_visible()
+            cta=d.locator(".guest-email-continue")
+            # At narrow widths the signup trigger can leave the pointer over
+            # the newly displayed Continue control. Check the exact real hover
+            # color independently; then check the original resting-state color.
+            if cta.evaluate("e=>e.matches(':hover')"):
+                expect(cta).to_have_css("background-color","rgb(67, 67, 67)")
+                print(f"VERIFIED neutral hovered chooser CTA {width}x{height}",flush=True)
+            p.mouse.move(1,1)
+            assert not cta.evaluate("e=>e.matches(':hover')"), "Resting-color check must not be hovered"
+            expect(cta).to_have_css("background-color","rgb(32, 32, 32)")
+            expect(cta).to_have_css("color","rgb(255, 255, 255)")
+            expect(d.locator("#dialog-description")).to_have_css("box-shadow","none")
             p.keyboard.press("Escape")
             expect(d).to_be_hidden()
             expect(p.locator("#mobile-home-signup" if width<=420 else "#demo-account-actions a[href$='#signup']")).to_be_focused()

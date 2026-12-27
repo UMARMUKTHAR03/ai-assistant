@@ -590,10 +590,14 @@ class Chat:
 
         def lookup_sources(topic_name):
             if progress:
-                progress({"searching": True})
-            if cfg.get("search_provider", "builtin") != "builtin" and cfg.get("search_api_key"):
-                return find_sources(topic_name, content, config=cfg)
-            return find_sources(topic_name, content)
+                progress({"searching": True, "searchActivity": "lookup"})
+            try:
+                if cfg.get("search_provider", "builtin") != "builtin" and cfg.get("search_api_key"):
+                    return find_sources(topic_name, content, config=cfg)
+                return find_sources(topic_name, content)
+            finally:
+                if progress:
+                    progress({"searching": False})
 
         def cancelled():
             return generation != self.state.generation or (disconnected is not None and disconnected())

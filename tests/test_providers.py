@@ -88,7 +88,11 @@ class ProviderTests(unittest.TestCase):
         with stream({"type":"response.output_text.delta","delta":"Checked."},
                     {"type":"response.completed","response":{"output":[{"content":[{"annotations":[link,link]}]}]}}) as api:
             response = self.a.post("/api/chat",json=body)
-        last = json.loads(response.text.splitlines()[-1])
+        events = [json.loads(line) for line in response.text.splitlines()]
+        self.assertEqual([event.get("searchActivity") for event in events if event.get("searching") is True],
+                         ["requested"])
+        self.assertTrue(any(event.get("searching") is False for event in events))
+        last = events[-1]
         self.assertEqual(last["reply"], "Checked.")
         self.assertEqual([s["url"] for s in last["sources"]], [link["url"]])
         self.assertEqual(self.a.get("/api/calls/"+session).json()["messages"][-1]["sources"],last["sources"])

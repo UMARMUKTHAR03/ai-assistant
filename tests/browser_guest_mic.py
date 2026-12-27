@@ -17,7 +17,7 @@ STUB = """
   class AudioWorkletProcessor {constructor(){this.port={postMessage:data=>sim.toUI.push(data)}}}
   function registerProcessor(n,p){name=n; Worklet=p;}
   /*BUILT_WORKLET*/
-  const sim=window.sim={toUI:[],toWorklet:[],calls:[],stops:0,
+  const sim=window.sim={toUI:[],toWorklet:[],calls:[],stops:0,permissions:0,denyMic:false,
     audio(n,value){this.proc.process([[new Float32Array(n).fill(value)]]);},
     ack(){while(this.toWorklet.length)this.proc.port.onmessage({data:this.toWorklet.shift()});},
     deliver(){while(this.toUI.length)this.node.port.onmessage?.({data:this.toUI.shift()});},
@@ -39,9 +39,11 @@ STUB = """
     this.port={postMessage:data=>sim.toWorklet.push(data)};
   }};
   const track={stop:()=>sim.stops++,addEventListener(){}};
-  Object.defineProperty(navigator,'mediaDevices',{value:{getUserMedia:async()=>({
-    getAudioTracks:()=>[track],getTracks:()=>[track],
-  })}});
+  Object.defineProperty(navigator,'mediaDevices',{value:{getUserMedia:async()=>{
+    sim.permissions++;
+    if(sim.denyMic)throw new DOMException("Denied","NotAllowedError");
+    return {getAudioTracks:()=>[track],getTracks:()=>[track]};
+  }}});
   sim.nativeFetch=window.fetch.bind(window);
   window.fetch=(url,o)=>{
     if(!['/v1/mic','/v1/mic-draft'].includes(url))throw Error('unexpected request');
@@ -59,12 +61,34 @@ def exercise(page):
     def start():
         mic.click()
         if page.locator("#guest-mic-permission").is_visible():
-            expect(page.locator("#guest-mic-permission")).to_contain_text("Groq")
-            assert not ev("sim.calls.length")
+            panel=page.locator("#guest-mic-permission")
+            expect(panel).to_contain_text("Groq")
+            expect(panel).to_contain_text("Live draft shares short clips only when you turn it on")
+            assert panel.evaluate("e=>e.tagName")== "SECTION"
+            assert page.locator("dialog[open]").count()==0
+            expect(mic).to_have_attribute("aria-expanded","true")
+            assert not ev("sim.calls.length || sim.permissions")
+            expect(box).to_be_hidden()
+            for target in (panel,page.locator("#guest-mic-permission-ok"),page.locator("#guest-mic-permission-cancel")):
+                bounds=target.bounding_box()
+                assert bounds and bounds["x"]>=0 and bounds["x"]+bounds["width"]<=page.viewport_size["width"]+1
             page.locator("#guest-mic-permission-cancel").click()
             expect(box).to_be_hidden()
+            expect(panel).to_be_hidden()
+            expect(mic).to_be_focused()
+            assert not ev("sim.calls.length || sim.permissions")
             mic.click()
+            page.locator("#guest-mic-permission-ok").press("Escape")
+            expect(panel).to_be_hidden()
+            assert not ev("sim.calls.length || sim.permissions")
+            mic.click()
+            ev("sim.denyMic=true")
             page.locator("#guest-mic-permission-ok").click()
+            expect(page.locator("#public-mic-status")).to_contain_text("Microphone permission was not granted")
+            expect(panel).to_be_hidden()
+            assert ev("sim.permissions===1 && sim.calls.length===0")
+            ev("sim.denyMic=false")
+            mic.click()
         expect(box).to_have_attribute("data-phase","recording")
         expect(page.locator("#public-mic-live-label")).to_have_text("Live draft")
         expect(wave).to_have_attribute("aria-pressed","false")
@@ -142,11 +166,17 @@ def exercise(page):
     start()
     wave.click()
     ev("sim.ack();sim.audio(40960*3,.25);sim.deliver()")
+    assert n()==6
     for i in range(3):
-        ev("sim.reply(-1,'part')")
+        # Response.json() and the controller's finally/re-drain are async.
+        # Wait for the *next* request before replying; otherwise a slow
+        # browser may resolve the same already-settled fetch twice.
+        ev(f"sim.reply({5+i},'part')")
         ev("sim.audio(100000*3,.25);sim.deliver()")
+        page.wait_for_function(f"() => sim.calls.length === {7+i}")
+        assert n()==7+i
     assert n()==9
-    ev("sim.reply(-1,'part')")
+    ev("sim.reply(8,'part')")
     expect(wave).to_be_disabled()
     expect(page.locator("#public-mic-live-label")).to_have_text("Limit reached")
     ev("sim.audio(650000*3,.25);sim.deliver();sim.flush()")

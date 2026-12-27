@@ -88,9 +88,39 @@ def run():
                 page = ctx.new_page()
                 page.clock.install()
                 page.goto(ORIGIN + "/auth/firebase/login")
+                def neutral_auth():
+                    painted=page.locator("html").get_attribute("data-auth-theme")
+                    dark=painted in ("dark","black")
+                    action="rgb(245, 245, 245)" if dark else "rgb(32, 32, 32)"
+                    ink="rgb(32, 32, 32)" if dark else "rgb(255, 255, 255)"
+                    card=page.locator(".auth-column")
+                    assert "inset" not in card.evaluate("e=>getComputedStyle(e).boxShadow")
+                    expect(page.locator("#auth-project")).to_have_css("box-shadow","none")
+                    expect(page.locator("#auth-project")).to_have_css("border-left-color","rgba(0, 0, 0, 0)")
+                    ctas=page.locator('button[type=submit]:visible,#check-verification:visible,#qr-approve:visible').all()
+                    hover_action="rgb(214, 214, 214)" if dark else "rgb(67, 67, 67)"
+                    # A form transition can replace a clicked action with the
+                    # next step's CTA at the same pointer position. Verify
+                    # that real hover state separately, then move off the
+                    # button and retain the exact resting-color assertions.
+                    for cta in ctas:
+                        if cta.is_enabled() and cta.evaluate("e=>e.matches(':hover')"):
+                            expect(cta).to_have_css("background-color",hover_action)
+                            print(f"VERIFIED neutral hovered CTA: {cta.inner_text()}",flush=True)
+                    page.mouse.move(1,1)
+                    for cta in ctas:
+                        assert not cta.evaluate("e=>e.matches(':hover')"), "Resting-color check must not be hovered"
+                        expect(cta).to_have_css("background-color",action)
+                        expect(cta).to_have_css("color",ink)
+                    for notice in page.locator("#auth-password-help:visible").all():
+                        expect(notice).to_have_css("box-shadow","none")
+                        expect(notice).to_have_css("border-left-color","rgba(0, 0, 0, 0)")
+                    for field in page.locator("#auth-email:visible,#auth-password:visible,#first-profile input[name=name]:visible,#first-profile input[name=birthday]:visible").all():
+                        expect(field).to_have_css("border-top-color","rgb(130, 130, 139)" if dark else "rgb(117, 117, 125)")
                 def compact():
                     expect(page.locator("#auth-project")).to_be_visible()
                     assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
+                    neutral_auth()
                 def capture(name):
                     if output and theme == "light":
                         page.screenshot(path=str(Path(output) / f"Oxygen-task3-{name}-{width}.png"), full_page=True)
@@ -164,6 +194,9 @@ def run():
                     assert actual["height"]>=height_min and abs(actual["width"]-second["width"])<1,(selector,actual,second)
                 assert page.locator(".auth-edit-address").bounding_box()["height"]>=44
                 expect(page.locator("#auth-password-help")).to_have_css("border-radius","10px")
+                neutral_auth()
+                expect(page.locator("#auth-password")).to_have_css("outline-color","rgb(32, 32, 32)")
+                expect(page.locator("#auth-password")).to_have_css("outline-width","2px")
                 page.locator("#auth-password").fill("fixture-only-password")
                 page.locator("#auth-password-toggle").click()
                 expect(page.locator("#auth-password")).to_have_attribute("type", "text")
@@ -222,6 +255,10 @@ def run():
                 page.get_by_label("ChatTPG password", exact=True).fill("fixture-only-password")
                 page.get_by_role("button", name="Continue", exact=True).click()
                 expect(page.locator("#first-profile")).to_be_visible()
+                purpose=page.locator("#profile-field-purpose")
+                expect(purpose).to_be_visible()
+                expect(purpose).to_have_text("Your name appears in your workspace profile. Your birthday is used to check age eligibility.")
+                expect(page.locator("#profile-form")).to_have_attribute("aria-describedby","profile-field-purpose")
                 compact()
                 capture("profile")
                 page.locator("#cancel-profile").click()
@@ -230,6 +267,8 @@ def run():
                 page.reload()
                 expect(page.locator("html")).to_have_attribute("data-auth-theme","system")
                 assert page.locator("html").evaluate("e=>getComputedStyle(e).colorScheme")=="light"
+                expect(page.locator("#auth-form")).to_be_visible()
+                neutral_auth()
                 # Unconfigured methods remain completely hidden; no misleading QR button.
                 cfg["qrEnabled"] = False
                 cfg["googleEnabled"] = False
@@ -246,6 +285,19 @@ def run():
                 expect(page.locator("#auth-provider-availability")).to_be_hidden()
                 expect(page.locator("#apple-login")).to_be_hidden()
                 expect(page.locator("#phone-login")).to_be_hidden()
+                neutral_auth()
+                # Explicit Black and Light, in addition to System under both OS
+                # schemes and Dark; use actual persisted browser appearance.
+                if theme=="dark":
+                    for selected in ("black","light"):
+                        page.evaluate("(t)=>localStorage.setItem('oxygen-preview-theme',t)",selected)
+                        page.reload()
+                        expect(page.locator("html")).to_have_attribute("data-auth-theme",selected)
+                        expect(page.locator("#auth-form")).to_be_visible()
+                        neutral_auth()
+                    page.evaluate("localStorage.setItem('oxygen-preview-theme','dark')")
+                    page.reload()
+                    expect(page.locator("#auth-form")).to_be_visible()
                 if width==390 and theme=="dark":
                     # Only a synthetic flag: the optional approved black Apple
                     # mark must remain on its required contrasting white tile.

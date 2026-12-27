@@ -699,35 +699,47 @@
             <label id="instructions-label" for="assistant-instructions" hidden>Instructions</label>
             <textarea id="assistant-instructions" rows="10" maxlength="35000" placeholder="e.g. &quot;ask before sending emails&quot;, &quot;answer in concise Tamil and English&quot;" hidden></textarea>
             <p id="instructions-hint" class="profile-meta" hidden>These instructions build on the ChatTPG defaults. TOD applies them across chat and calls.</p>
-            <div id="avatar-options" role="group" aria-label="Assistant avatar" hidden>
+            <div id="avatar-options" role="group" aria-label="Assistant character" hidden>
                 <div class="avatar-preview" aria-label="Avatar preview">
                     <svg class="cloud-avatar" aria-hidden="true"><use id="avatar-preview-icon" href="#icon-cloud"/></svg>
-                    <label class="sr-only" for="avatar-name-input">Assistant name</label>
+                    <p id="avatar-selected-label" role="status"></p>
+                    <label class="avatar-field-label" for="avatar-name-input">Assistant name</label>
                     <input id="avatar-name-input" type="text" maxlength="40" placeholder="TOD">
                 </div>
-                <div class="avatar-grid">
-                    <button type="button" id="avatar-add" aria-label="Upload custom avatar image" title="Upload custom image"><svg class="ui-icon" aria-hidden="true"><use href="#icon-plus"/></svg></button>
-                    <button type="button" data-avatar="cloud" aria-label="Cloud" title="Cloud"><svg class="cloud-avatar" aria-hidden="true"><use href="#icon-cloud"/></svg></button>
-                    <button type="button" data-avatar="bot-tri" aria-label="Triangle bot" title="Triangle bot"><svg class="cloud-avatar" aria-hidden="true"><use href="#icon-bot-tri"/></svg></button>
-                    <button type="button" data-avatar="bot-heart" aria-label="Heart bot" title="Heart bot"><svg class="cloud-avatar" aria-hidden="true"><use href="#icon-bot-heart"/></svg></button>
-                    <button type="button" data-avatar="bot-sun" aria-label="Sun bot" title="Sun bot"><svg class="cloud-avatar" aria-hidden="true"><use href="#icon-bot-sun"/></svg></button>
-                    <button type="button" data-avatar="bot-frog" aria-label="Frog bot" title="Frog bot"><svg class="cloud-avatar" aria-hidden="true"><use href="#icon-bot-frog"/></svg></button>
-                    <button type="button" data-avatar="bot-bunny" aria-label="Bunny bot" title="Bunny bot"><svg class="cloud-avatar" aria-hidden="true"><use href="#icon-bot-bunny"/></svg></button>
-                    <button type="button" data-avatar="bot-cap" aria-label="Cap bot" title="Cap bot"><svg class="cloud-avatar" aria-hidden="true"><use href="#icon-bot-cap"/></svg></button>
-                    <button type="button" data-avatar="bot-yellow" aria-label="Sunny" title="Sunny"><svg class="cloud-avatar" aria-hidden="true"><use href="#icon-bot-yellow"/></svg></button>
+                <h3 id="avatar-built-in-heading" class="avatar-section-label">Built-in characters</h3>
+                <div class="avatar-grid" role="group" aria-labelledby="avatar-built-in-heading">
+                    <button type="button" data-avatar="cloud" aria-label="Cloud" title="Cloud"><svg class="cloud-avatar" aria-hidden="true"><use href="#icon-cloud"/></svg><span class="avatar-choice-label">Cloud</span></button>
+                    <button type="button" data-avatar="moon" aria-label="Moon" title="Moon"><svg class="cloud-avatar" aria-hidden="true"><use href="#icon-moon"/></svg><span class="avatar-choice-label">Moon</span></button>
+                    <button type="button" data-avatar="sprout" aria-label="Sprout" title="Sprout"><svg class="cloud-avatar" aria-hidden="true"><use href="#icon-sprout"/></svg><span class="avatar-choice-label">Sprout</span></button>
+                    <button type="button" data-avatar="kite" aria-label="Kite" title="Kite"><svg class="cloud-avatar" aria-hidden="true"><use href="#icon-kite"/></svg><span class="avatar-choice-label">Kite</span></button>
+                    <button type="button" data-avatar="pebble" aria-label="Pebble" title="Pebble"><svg class="cloud-avatar" aria-hidden="true"><use href="#icon-pebble"/></svg><span class="avatar-choice-label">Pebble</span></button>
+                    <button type="button" data-avatar="lantern" aria-label="Lantern" title="Lantern"><svg class="cloud-avatar" aria-hidden="true"><use href="#icon-lantern"/></svg><span class="avatar-choice-label">Lantern</span></button>
+                    <button type="button" data-avatar="star" aria-label="Star" title="Star"><svg class="cloud-avatar" aria-hidden="true"><use href="#icon-star"/></svg><span class="avatar-choice-label">Star</span></button>
+                    <button type="button" data-avatar="raindrop" aria-label="Raindrop" title="Raindrop"><svg class="cloud-avatar" aria-hidden="true"><use href="#icon-raindrop"/></svg><span class="avatar-choice-label">Raindrop</span></button>
+                    <button type="button" data-avatar="bot-tri" aria-label="Triangle bot" title="Triangle bot"><svg class="cloud-avatar" aria-hidden="true"><use href="#icon-bot-tri"/></svg><span class="avatar-choice-label">Triangle bot</span></button>
+                    <button type="button" data-avatar="bot-heart" aria-label="Heart bot" title="Heart bot"><svg class="cloud-avatar" aria-hidden="true"><use href="#icon-bot-heart"/></svg><span class="avatar-choice-label">Heart bot</span></button>
+                    <button type="button" data-avatar="bot-sun" aria-label="Sun bot" title="Sun bot"><svg class="cloud-avatar" aria-hidden="true"><use href="#icon-bot-sun"/></svg><span class="avatar-choice-label">Sun bot</span></button>
+                    <button type="button" data-avatar="bot-frog" aria-label="Frog bot" title="Frog bot"><svg class="cloud-avatar" aria-hidden="true"><use href="#icon-bot-frog"/></svg><span class="avatar-choice-label">Frog bot</span></button>
+                    <button type="button" data-avatar="bot-bunny" aria-label="Bunny bot" title="Bunny bot"><svg class="cloud-avatar" aria-hidden="true"><use href="#icon-bot-bunny"/></svg><span class="avatar-choice-label">Bunny bot</span></button>
+                    <button type="button" data-avatar="bot-cap" aria-label="Cap bot" title="Cap bot"><svg class="cloud-avatar" aria-hidden="true"><use href="#icon-bot-cap"/></svg><span class="avatar-choice-label">Cap bot</span></button>
+                    <button type="button" data-avatar="bot-yellow" aria-label="Sunny" title="Sunny"><svg class="cloud-avatar" aria-hidden="true"><use href="#icon-bot-yellow"/></svg><span class="avatar-choice-label">Sunny</span></button>
                 </div>
-                <div class="avatar-section-label">Custom</div>
-                <div class="avatar-grid avatar-grid-custom">
-                    <button type="button" data-avatar="custom" aria-label="Uploaded photo" title="Uploaded photo" hidden><svg class="cloud-avatar" aria-hidden="true"><use id="avatar-custom-icon" href="#icon-cloud"/></svg></button>
-                    <button type="button" data-avatar="bot-blue" aria-label="Code bot" title="Code bot"><svg class="cloud-avatar" aria-hidden="true"><use href="#icon-bot-blue"/></svg></button>
-                    <button type="button" data-avatar="bot-drop" aria-label="Aqua pixel bot" title="Aqua pixel bot"><svg class="cloud-avatar" aria-hidden="true"><use href="#icon-bot-drop"/></svg></button>
-                    <button type="button" data-avatar="bot-fire" aria-label="Spark pixel bot" title="Spark pixel bot"><svg class="cloud-avatar" aria-hidden="true"><use href="#icon-bot-fire"/></svg></button>
-                    <button type="button" data-avatar="bot-owl" aria-label="Owl pixel bot" title="Owl pixel bot"><svg class="cloud-avatar" aria-hidden="true"><use href="#icon-bot-owl"/></svg></button>
-                    <button type="button" data-avatar="bot-hood" aria-label="Forest bot" title="Forest bot"><svg class="cloud-avatar" aria-hidden="true"><use href="#icon-bot-hood"/></svg></button>
-                    <button type="button" data-avatar="bot-leaf" aria-label="Sprout pixel bot" title="Sprout pixel bot"><svg class="cloud-avatar" aria-hidden="true"><use href="#icon-bot-leaf"/></svg></button>
-                    <button type="button" data-avatar="bot-rack" aria-label="Server pixel bot" title="Server pixel bot"><svg class="cloud-avatar" aria-hidden="true"><use href="#icon-bot-rack"/></svg></button>
-                    <button type="button" data-avatar="bot-tv" aria-label="Screen bot" title="Screen bot"><svg class="cloud-avatar" aria-hidden="true"><use href="#icon-bot-tv"/></svg></button>
-                    <button type="button" data-avatar="bot-null" aria-label="Null bot" title="Null bot"><svg class="cloud-avatar" aria-hidden="true"><use href="#icon-bot-null"/></svg></button>
+                <h3 id="avatar-pixel-heading" class="avatar-section-label">Pixel characters</h3>
+                <div class="avatar-grid" role="group" aria-labelledby="avatar-pixel-heading">
+                    <button type="button" data-avatar="bot-blue" aria-label="Code bot" title="Code bot"><svg class="cloud-avatar" aria-hidden="true"><use href="#icon-bot-blue"/></svg><span class="avatar-choice-label">Code bot</span></button>
+                    <button type="button" data-avatar="bot-drop" aria-label="Aqua pixel bot" title="Aqua pixel bot"><svg class="cloud-avatar" aria-hidden="true"><use href="#icon-bot-drop"/></svg><span class="avatar-choice-label">Aqua pixel bot</span></button>
+                    <button type="button" data-avatar="bot-fire" aria-label="Spark pixel bot" title="Spark pixel bot"><svg class="cloud-avatar" aria-hidden="true"><use href="#icon-bot-fire"/></svg><span class="avatar-choice-label">Spark pixel bot</span></button>
+                    <button type="button" data-avatar="bot-owl" aria-label="Owl pixel bot" title="Owl pixel bot"><svg class="cloud-avatar" aria-hidden="true"><use href="#icon-bot-owl"/></svg><span class="avatar-choice-label">Owl pixel bot</span></button>
+                    <button type="button" data-avatar="bot-hood" aria-label="Forest bot" title="Forest bot"><svg class="cloud-avatar" aria-hidden="true"><use href="#icon-bot-hood"/></svg><span class="avatar-choice-label">Forest bot</span></button>
+                    <button type="button" data-avatar="bot-leaf" aria-label="Sprout pixel bot" title="Sprout pixel bot"><svg class="cloud-avatar" aria-hidden="true"><use href="#icon-bot-leaf"/></svg><span class="avatar-choice-label">Sprout pixel bot</span></button>
+                    <button type="button" data-avatar="bot-rack" aria-label="Server pixel bot" title="Server pixel bot"><svg class="cloud-avatar" aria-hidden="true"><use href="#icon-bot-rack"/></svg><span class="avatar-choice-label">Server pixel bot</span></button>
+                    <button type="button" data-avatar="bot-tv" aria-label="Screen bot" title="Screen bot"><svg class="cloud-avatar" aria-hidden="true"><use href="#icon-bot-tv"/></svg><span class="avatar-choice-label">Screen bot</span></button>
+                    <button type="button" data-avatar="bot-null" aria-label="Null bot" title="Null bot"><svg class="cloud-avatar" aria-hidden="true"><use href="#icon-bot-null"/></svg><span class="avatar-choice-label">Null bot</span></button>
+                </div>
+                <h3 id="avatar-upload-heading" class="avatar-section-label">Your image</h3>
+                <div class="avatar-grid" role="group" aria-labelledby="avatar-upload-heading">
+                    <button type="button" id="avatar-add" aria-label="Upload custom avatar image" title="Upload custom image"><svg class="ui-icon" aria-hidden="true"><use href="#icon-plus"/></svg><span class="avatar-choice-label">Upload image</span></button>
+                    <button type="button" data-avatar="custom" aria-label="Uploaded photo" title="Uploaded photo" hidden><svg class="cloud-avatar" aria-hidden="true"><use id="avatar-custom-icon" href="#icon-cloud"/></svg><span class="avatar-choice-label">Uploaded photo</span></button>
                 </div>
                 <input id="avatar-file" type="file" accept="image/png,image/jpeg" hidden>
             </div>

@@ -62,10 +62,11 @@ def run():
             with sync_playwright() as pw:
                 browser = pw.chromium.launch(executable_path=os.getenv("OXYGEN_TEST_CHROMIUM"))
                 for width, height, theme, unavailable in [(1363,936,"light",False), (390,844,"dark",False),
-                                                          (320,568,"light",True)]:
+                                                          (320,568,"light",True), (1363,936,"system",False),
+                                                          (320,568,"black",False)]:
                     release.clear(); requested.clear()
                     ctx = browser.new_context(viewport={"width":width,"height":height}, has_touch=width<500,
-                                              is_mobile=width<500, color_scheme=theme, ignore_https_errors=True,
+                                              is_mobile=width<500, color_scheme="dark" if theme in ("system","dark","black") else "light", ignore_https_errors=True,
                                               service_workers="block")
                     ctx.add_init_script(f"localStorage.setItem('oxygen-preview-theme','{theme}');")
                     blocked = []
@@ -82,8 +83,23 @@ def run():
                     expect(page).to_have_url(origin+"/oxygen-app/")
                     expect(page.locator("html")).to_have_attribute("data-theme",theme)
                     trigger = page.locator("#demo-account-actions a:visible").first
+                    dark=theme in ("dark","black")
+                    action="rgb(245, 245, 245)" if dark else "rgb(32, 32, 32)"
+                    ink="rgb(32, 32, 32)" if dark else "rgb(255, 255, 255)"
+                    expect(trigger).to_have_css("background-color",action)
+                    expect(trigger).to_have_css("color",ink)
                     trigger.click()
                     dialog = page.locator("#info.guest-auth-chooser")
+                    expect(dialog).to_be_visible()
+                    assert "inset" not in dialog.evaluate("e=>getComputedStyle(e).boxShadow")
+                    notice=dialog.locator("#dialog-description")
+                    expect(notice).to_have_css("box-shadow","none")
+                    expect(notice).to_have_css("border-left-color","rgba(0, 0, 0, 0)")
+                    cta=dialog.locator(".guest-email-continue")
+                    expect(cta).to_have_css("background-color",action)
+                    expect(cta).to_have_css("color",ink)
+                    field=dialog.locator("input[type=email]")
+                    expect(field).to_have_css("border-top-color","rgb(130, 130, 139)" if dark else "rgb(117, 117, 125)")
                     row=dialog.get_by_role("link",name="Continue with Google")
                     expect(row).to_have_attribute("href","/auth/firebase/login")
                     # Request is held on the real handler, not fulfilled by Playwright.
@@ -117,6 +133,10 @@ def run():
                     assert min(444,width-44)<=rect["width"]<=min(444,width-24) and rect["height"]<=height,rect
                     if width>=500 and height>=650:assert rect["height"]<=620,rect
                     expect(dialog.locator(".dialog-close button")).to_be_focused()
+                    page.keyboard.press("Tab")
+                    field.focus()
+                    expect(field).to_have_css("outline-color",action)
+                    expect(field).to_have_css("outline-width","2px")
                     print(f"MEASURED chooser {width}x{height} {theme}: {rect['width']}x{rect['height']}",flush=True)
                     assert abs(rect["x"]+rect["width"]/2-width/2)<2
                     assert dialog.locator(".dialog-close button").bounding_box()["height"]>=44

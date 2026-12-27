@@ -236,6 +236,15 @@ function editor(fmt,original='',body=''){
         }finally{save.disabled=false}
     },'Save document','ws-primary');
 }
+// Used only after Sky Dive's explicit user-reviewed action. Reuse the real
+// sheet editor, with a fresh root-folder draft and its existing Create action.
+window.openSkydiveSheetEditor = () => {
+    if(!window.account || workspaceSessionBlocked) throw new Error("Sign in again to create a sheet.");
+    category='Sheets';folder=q=search.value='';imageOrigin=fileOrigin='all';
+    show(space);
+    void loadView();
+    editor('xlsx');
+};
 function upload(){
     const i=el('input');i.type='file';i.multiple=true;
     i.onchange=guard(async()=>{

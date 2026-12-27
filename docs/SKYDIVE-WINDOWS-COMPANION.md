@@ -4,7 +4,9 @@ This is an optional ChatTPG feature, not the OpenAI desktop app. Screen sharing 
 
 ## What actually crosses the app boundary
 
-From the signed-in workspace open **Sky Dive → settings (gear) → Windows document companion**. The website can propose only these literal, bounded operations:
+From the signed-in workspace open **Sky Dive → Windows companion**, or use its settings (gear) → Windows document companion entry. The website can propose only these literal, bounded operations:
+
+After pairing, either choose the structured action fields or type one request such as `Find BLUEBIRD`, `Click BLUEBIRD`, `Type: Hello`, or `Scroll down`. Preview typed request only fills the proposal; it never sends it. Check the exact text and select Request local review; inspect and approve separately in the native helper.
 
 | Owner-selected local target | What the pilot can request |
 | --- | --- |

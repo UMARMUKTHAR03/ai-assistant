@@ -73,6 +73,7 @@
     if (navigator.mediaDevices?.getDisplayMedia) start("Screen", "sidebar", () => openMedia("screen"));
     if (navigator.mediaDevices?.getUserMedia) start("Camera", "video", () => openMedia("camera"));
     start("Image or video", "plus", chooseFile);
+    start("Windows companion", "sidebar", openDesktopCompanion);
     const stage = node("div", null, "sky-stage");
     const canvasWrap = node("div", null, "sky-frame");
     const stageTools = node("div", null, "sky-media-controls");
@@ -135,6 +136,7 @@
         recording,
         marked,
         lastAction,
+        reviewedCommand,
         selectedFrame,
         history = [],
         readout,
@@ -167,6 +169,7 @@
         marked = null;
     }
     function cancel() {
+        reviewedCommand = null;
         discardPicker();
         zoom?.close();
         zoom = null;
@@ -271,28 +274,30 @@
                 ? ["Explain this screen", "What should I click next?"]
                 : ["Read this text", "Find Settings"]
             : perform
-              ? ["Turn on dark mode", "Open projects", "New chat"]
+              ? ["Open YouTube", "Create Excel sheet", "Find BLUEBIRD"]
               : ["Find voice settings", "Show my tasks", "Where is memory?"];
         for (const label of prompts)
             examples.append(
                 prefButton(label, () => {
                     field.value = label;
+                    field.dispatchEvent(new Event("input"));
                     field.focus();
                 }),
             );
         field.placeholder = photo
             ? "Ask about this frame"
             : perform
-              ? "What should I do in ChatTPG?"
+              ? "Type or speak a command"
               : "What would you like to find?";
         foot.textContent = photo
             ? "Select and review one frame. Send shares that frame with " +
               (provider ? "ChatTPG and " + provider.model : "ChatTPG for text recognition") +
               ". Other apps are guidance only. Avoid sensitive information."
-            :  "Actions work only inside ChatTPG. Review before running an action. Share a frame for help with other apps. " +
+            :  "Review actions before opening ChatTPG tools, supported public links or the optional Windows document companion for reviewed Notepad tasks. Other apps are guidance only. " +
               (matchMedia("(pointer:coarse)").matches ? "Tap Stop to stop." : "Choose Stop or press Esc twice to stop.");
     }
     function mode(value) {
+        if(reviewedCommand){cancel();result.textContent="Action canceled. Review a new command.";}
         perform = value;
         ask.setAttribute("aria-pressed", String(!perform));
         act.setAttribute("aria-pressed", String(perform));
@@ -349,6 +354,14 @@
             if (epoch === mediaEpoch && !host.hidden) result.textContent = e.message;
         }
     }
+    function openDesktopCompanion(transferred = "") {
+        // The companion is a different permission path. Never leave a
+        // browser frame, recording or pending action running behind it.
+        const draft = typeof transferred === "string" && transferred ? transferred : source.mode ? "" : field.value;
+        reset("Screen, camera and microphone are off.");
+        field.value = draft;
+        window.chatTPGDocumentCompanion.open(typeof transferred === "string" ? transferred : "");
+    }
     function settings() {
         const d = prefDialog("Skydive settings");
         const rules = node("textarea");
@@ -368,7 +381,7 @@
             prefRow("Read answers aloud", prefSwitch("skySpeech")),
             prefButton("Windows document companion", () => {
                 d.close();
-                window.chatTPGDocumentCompanion.open();
+                openDesktopCompanion();
             }),
             node("p", "Custom instructions for image questions"),
             rules,
@@ -521,7 +534,95 @@
         [/\b(?:dot|dod|tod)\b/i, "TOD", "#dot-mode-btn", () => $("#dot-mode-btn").click()],
         [/\b(attach|upload)\b/i, "Add photos & files", "#attach-files", () => attachmentPicker.click()],
     ];
+    // Fixed destinations only. Dictation must first become an editable user
+    // draft and take the same Send and review path as typed input.
+    function fixedCommand(question) {
+        if (/^open youtube[.!]?$/i.test(question))
+            return {title:"Open YouTube in your browser", url:"https://www.youtube.com/"};
+        const search=/^search youtube for (.{1,200})$/iu.exec(question);
+        if (search && !/[\p{C}]/u.test(search[1]) && search[1].trim()) {
+            const url=new URL("https://www.youtube.com/results");
+            url.searchParams.set("search_query",search[1].trim());
+            return {title:"Search YouTube in your browser",url:url.href};
+        }
+        if (/^(?:create (?:an? )?(?:excel sheet|spreadsheet|sheet)|open (?:the )?(?:spreadsheet|sheet) editor)[.!]?$/i.test(question))
+            return {title:"Open the ChatTPG spreadsheet editor (XLSX)", run:()=>window.openSkydiveSheetEditor()};
+        return null;
+    }
+    function reviewCommand(command,question) {
+        lastAction=null;
+        const proposed=reviewedCommand={command,question};
+        const current=()=>reviewedCommand===proposed && !workspaceSessionBlocked && window.account &&
+            !document.hidden && !host.hidden && !host.classList.contains("mini") && !source.mode;
+        result.textContent="Review action: "+command.title+".";
+        if (command.url) {
+            result.append(node("p",command.url));
+            const open=node("a","Open in your browser (new tab)","sky-external-action");
+            open.href=command.url;open.target="_blank";open.rel="noopener noreferrer";open.referrerPolicy="no-referrer";
+            open.addEventListener("click",event=>{
+                if(!current() || !event.isTrusted){event.preventDefault();return;}
+                // Keep the actual href until the browser handles this user click.
+                reviewedCommand=null;
+                setTimeout(()=>{
+                    if(result.contains(open) && !reviewedCommand)result.textContent="You selected Open in your browser. ChatTPG does not control that tab.";
+                },0);
+            });
+            result.append(open);
+        } else {
+            const apply=prefButton("Do it",()=>{
+                if(!current())return;
+                cancel();
+                try{
+                    command.run();
+                    if(!host.hidden)result.textContent=command.done || "Spreadsheet editor opened. Review the filename and data, then choose Create.";
+                }catch(error){field.value=question;result.textContent=error.message;}
+            });
+            result.append(apply);
+        }
+        result.append(prefButton("Cancel action",()=>{
+            if(!current())return;
+            cancel();
+            field.value=question;
+            result.textContent="Action canceled. Nothing changed.";
+            field.focus({preventScroll:true});
+        }));
+    }
+    field.addEventListener("input",()=>{
+        if(!reviewedCommand)return;
+        cancel();
+        result.textContent="Draft changed. Send it to review the new action.";
+    });
     async function local(question) {
+        const fixed=fixedCommand(question);
+        if(fixed){reviewCommand(fixed,question);return;}
+        // Explicitly unsupported external/application requests must not fall
+        // through to the older generic Chat search or Settings matches.
+        if (/^(?:open|search) youtube\b/i.test(question) ||
+            /^(?:open|launch|start) (?:microsoft )?excel\b/i.test(question)) {
+            lastAction=null;
+            field.value=question;
+            show("Use Open YouTube, Search YouTube for a short query, or Create Excel sheet. Opening the native Excel application is not supported.");
+            return;
+        }
+        const documentPrefix=/^document: (.+)$/iu.exec(question);
+        const documentDraft=documentPrefix?documentPrefix[1]:question;
+        const directDocument=/^(?:click |type(?:[: ]|$)|insert(?:[: ]|$)|scroll )/iu.test(question);
+        const knownLocal=actions.some(([pattern])=>pattern.test(question));
+        if(documentPrefix || directDocument || !knownLocal){
+            if(window.chatTPGDocumentCompanion.isDocumentRequest(documentDraft)){
+                reviewCommand({
+                    title:"Review Windows document request: "+documentDraft,
+                    run:()=>openDesktopCompanion(documentDraft),
+                    done:"Request transferred as a draft. Pair, preview and request local review in the Windows companion."
+                },question);
+                return;
+            }
+            if(documentPrefix || directDocument){
+                lastAction=null;field.value=question;
+                show("Unsupported document request. Try Find BLUEBIRD, Click BLUEBIRD, Type: Hello, or Scroll down. No request sent.");
+                return;
+            }
+        }
         const match = actions.find(([pattern]) => pattern.test(question));
         if (match) lastAction = [match, question.match(match[0])];
         else if (!/^(?:yes|go ahead|do (?:it|that)(?: for me)?)[.!]?$/i.test(question)) lastAction = null;

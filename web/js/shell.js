@@ -1649,16 +1649,32 @@
     function syncWorkspaceTitle() {
         if (workspaceSessionBlocked) return;
         const shown = el => el && !el.hidden;
-        let page = "";
-        if ((mobileCall.matches && shown($(".phone-more"))) || shown(sidebarMoreMenu)) page = "More";
+        let page = "", activeNav = "", chatSelected = false;
+        if ((mobileCall.matches && shown($(".phone-more"))) || shown(sidebarMoreMenu)) {page = "More"; activeNav="sidebar-more-btn";}
         else if (shown($("#full-settings-view"))) page = "Settings";
-        else if (shown($("#plugins-view"))) page = "Plugins";
-        else if (shown($("#space-view"))) page = "Space";
+        else if (shown($("#plugins-view"))) {page = "Plugins"; activeNav="sidebar-plugins-btn";}
+        else if (shown($("#space-view"))) {page = "Space"; activeNav="sidebar-space-btn";}
         else if (shown($("#coding-view"))) page = "Coding workspace";
-        else if (activeThreadId === "dot") page = assistantName;
+        else if (activeThreadId === "dot") {page = assistantName;activeNav="dot-mode-btn";}
         else if (activeThreadId === "__temp__") page = "Temporary chat";
-        else if (activeThreadId === "__draft__") page = workMode === "work" ? "Work" : "";
-        else page = threadListData.find(item => item.id === activeThreadId)?.title || threadHeaderTitle.textContent.trim() || "Chat";
+        else if (activeThreadId === "__draft__") {page = workMode === "work" ? "Work" : "";activeNav="new-chat-btn";}
+        else {page = threadListData.find(item => item.id === activeThreadId)?.title || threadHeaderTitle.textContent.trim() || "Chat";chatSelected=true;}
+        // Keep navigation's single current selection tied to the same visible
+        // route as the title, including asynchronous sidebar list refreshes.
+        for (const id of ["new-chat-btn","dot-mode-btn","sidebar-space-btn","sidebar-plugins-btn","sidebar-more-btn"]) {
+            const button = document.getElementById(id);
+            if (!button) continue;
+            button.classList.toggle("is-active",id===activeNav);
+            if(id===activeNav) button.setAttribute("aria-current","page");
+            else button.removeAttribute("aria-current");
+        }
+        for(const row of document.querySelectorAll(".thread-row[data-thread-id]")) {
+            const selected = chatSelected && row.dataset.threadId === activeThreadId;
+            row.classList.toggle("is-active",selected);
+            const button = row.querySelector(".thread-select");
+            if(selected) button?.setAttribute("aria-current","page");
+            else button?.removeAttribute("aria-current");
+        }
         const callPrefix = backgroundTOD(activeCall) ? (activeCall.muted ? "TOD call muted | " : "TOD call active | ") : "";
         const title = callPrefix + "ChatTPG" + (page ? " · " + page : "");
         if (document.title !== title) document.title = title;

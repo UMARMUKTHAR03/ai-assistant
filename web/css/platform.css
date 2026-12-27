@@ -75,8 +75,21 @@ body.call-active #call-panel[data-phase="Listening"] #call-status::before {
 #dot-intro #dot-talk {color:var(--page);background:var(--ink)}
 #dot-intro button:is(:hover,:focus-visible) {box-shadow:0 2px 10px #80808040}
 .call-active #dot-intro,.desktop-profile-open #dot-intro {display:none}
-.chat:has(#dot-intro:not([hidden])) .chat-header {background:radial-gradient(ellipse 80% 115% at 50% -30%,light-dark(#bbdaff,#283e66),transparent);padding-bottom:4rem}
-:root[data-theme="black"] .chat:has(#dot-intro:not([hidden])) .chat-header {background:#000}
+.chat:has(#dot-intro:not([hidden])) .chat-header {padding-bottom:4rem}
+/* Idle TOD must never introduce a decorative blue welcome overlay. Use the
+   actual theme backdrop from history loading through confirmed empty/history. */
+body:not(.chat-thread-mode):not(.call-active) .chat-header {background:var(--chat-backdrop)}
+/* Black TOD is one solid idle canvas from entry through pending, empty and
+   existing history. Scope the local backdrop so a saved custom palette still
+   applies to the other workspace surfaces. The mascot and active call visuals
+   retain their own colors. */
+:root[data-theme="black"] body:not(.chat-thread-mode):not(.call-active) .chat {
+    --chat-backdrop:#000;
+    background:#000;
+}
+:root[data-theme="black"] body:not(.chat-thread-mode):not(.call-active) .chat-header {
+    background:#000;
+}
 .chat:has(#dot-intro:not([hidden])) #profile-identity .cloud-avatar {width:4.3rem;height:4.3rem}
 @media(max-height:36rem) {
     #dot-intro {margin:.65rem auto}

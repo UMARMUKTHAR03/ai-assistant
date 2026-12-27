@@ -452,7 +452,12 @@ try {
         await launchGoogle(true);
         document.title=signupMode?"Create your ChatTPG account":"Log in to ChatTPG";
         form.hidden=false;
-      }else{form.hidden=false;status.textContent="Continue with Google to sign in to your ChatTPG account.";}
+      }else{
+        // Ready state is not an announcement: the focused Google button and
+        // account heading already describe the action. Keep the live region
+        // for actual provider progress and errors, as on the email step.
+        form.hidden=false;status.textContent="";
+      }
       google.focus({preventScroll:false});
     }else {
     form.hidden=false;status.textContent="";

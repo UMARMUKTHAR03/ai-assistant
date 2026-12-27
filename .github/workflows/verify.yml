@@ -34,11 +34,15 @@ jobs:
           python -m tests.browser_settings_refine
           python -m tests.browser_settings_reference_geometry
           python -m tests.browser_workspace_surface_geometry
+          python -m tests.browser_workspace_status_lifecycle
           python -m tests.browser_rail_account_focus
           python -m tests.browser_settings_search
           python -m tests.browser_dot_profile_hierarchy
+          python -m tests.browser_character_and_theme
+          python -m tests.browser_tod_black_entry
           python -m tests.browser_native_voice
           python -m tests.browser_call_surface
+          python -m tests.browser_tod_avatar_dock
           python -m tests.browser_dictation_live
           python -m tests.browser_workspace_dictation_shared
           python -m tests.browser_dod_persistent_call
@@ -48,12 +52,15 @@ jobs:
           python -m tests.browser_browser_skydive_surface
           python -m tests.browser_skydive_lifecycle
           python -m tests.browser_skydive_real_ocr
+          python -m tests.browser_skydive_companion_flow
       - run: for script in web/js/*.js; do node --check "$script"; done
       - name: Check compact sign-in, signup, QR and provider gates
         run: |
           python -m tests.browser_auth_layout
           python -m tests.browser_google_mode
           python -m tests.browser_google_handoff
+          python -m tests.browser_google_ready_status
+          python -m tests.browser_email_only_protected_gate
           python -m tests.browser_auth_return_state
           python -m tests.browser_auth_modal_links
           python -m tests.browser_auth_hash_modes
@@ -70,6 +77,7 @@ jobs:
           python -m tests.browser_guest_audit_ui
           python -m tests.browser_guest_research_preview
           python -m tests.browser_guest_chat
+          python -m tests.browser_guest_mic
           python -m tests.browser_guest_search
           python -m tests.browser_guest_research
           python -m tests.browser_auth_trust
