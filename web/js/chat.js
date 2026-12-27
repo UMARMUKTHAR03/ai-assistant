@@ -86,6 +86,10 @@ const threadListEl = document.querySelector("#thread-list");
 const newChatBtn = document.querySelector("#new-chat-btn");
 const dotModeBtn = document.querySelector("#dot-mode-btn");
 const threadHeaderTitle = document.querySelector("#thread-header-title");
+const threadHeaderTitleText = threadHeaderTitle?.querySelector(".thread-header-text");
+function setThreadHeaderTitle(text) {
+    if (threadHeaderTitleText) threadHeaderTitleText.textContent = text;
+}
 const scrollBottomBtn = document.querySelector("#scroll-bottom");
 
 let sidebarSort = "newest";
@@ -184,21 +188,33 @@ function resizeComposer() {
 function syncThinking() {
     const thinking = pendingReply && !assistantPaused && !workspaceSessionBlocked &&
         pendingReply.generation === assistantGeneration && pendingReply.shouldSend() && pendingReply.visible();
-    for (const indicator of document.querySelectorAll(".assistant-thinking")) indicator.hidden = !thinking;
     const heading = document.querySelector(".assistant-heading");
-    const indicator = heading?.querySelector(".assistant-thinking");
-    if (!indicator) return;
-    const foregroundTOD = activeThreadId === "dot" && !workspaceSessionBlocked && !document.hidden && !document.querySelector(".chat").hidden;
-    const transcribing = typeof activeCall !== "undefined" && activeCall?.mode === "dot" &&
-        !activeCall.suspended && activeCall.work && activeCall.phase === "Transcribing" && !document.hidden;
-    const activity = foregroundTOD ? (thinking ? pendingReply.activity || "working" : transcribing ? "working" : "") : "";
+    const foregroundTOD = activeThreadId === "dot" && !assistantPaused && !workspaceSessionBlocked &&
+        !document.hidden && !document.querySelector(".chat").hidden;
+    const call = typeof activeCall !== "undefined" ? activeCall : null;
+    const callActivity = call?.mode === "dot" && call.work && !call.suspended &&
+        call.owner === window.account?.storageKey && call.context === window.account?.sessionContext &&
+        call.generation === assistantGeneration && call.threadId === activeThreadId ?
+        ({Searching:"searching", "Search requested":"requested", Thinking:"working",
+          Transcribing:"working", "Looking…":"working", Speaking:"responding"}[call.phase] || "") : "";
+    // Text replies carry more precise streamed event state. Voice requests
+    // use their real call phase; neither state is inferred from timers.
+    const activity = foregroundTOD ? (thinking ? pendingReply.activity || "working" : callActivity) : "";
     const searching = activity === "searching" || activity === "requested";
-    heading.dataset.todActivity = activity;
-    indicator.hidden = !activity;
     const label = {searching:"Searching…",requested:"Search requested…",working:"Work in progress…",responding:"Responding…"}[activity] || "";
-    indicator.setAttribute("role", "status");
-    if (indicator.lastChild.nodeType === Node.TEXT_NODE && indicator.lastChild.textContent !== label) indicator.lastChild.textContent = label;
-    indicator.querySelector("use")?.setAttribute("href", searching ? "#icon-search" : "#icon-bulb");
+    if (heading) heading.dataset.todActivity = activity;
+    for (const indicator of document.querySelectorAll(".assistant-thinking")) {
+        const center=heading?.contains(indicator);
+        indicator.hidden = center ? !activity : !(activity || thinking);
+        const text=label || "Thinking…";
+        if (indicator.lastChild?.nodeType === Node.TEXT_NODE && indicator.lastChild.textContent !== text) indicator.lastChild.textContent=text;
+        indicator.querySelector("use")?.setAttribute("href", searching ? "#icon-search" : "#icon-bulb");
+        if(center)indicator.setAttribute("role","status");
+    }
+    for (const node of document.querySelectorAll("[data-profile-status]")) {
+        const text=label || node.dataset.idleStatus || "No recent activity";
+        if (node.textContent !== text) node.textContent=text;
+    }
 }
 function noteReplyActivity(event) {
     if (!pendingReply || !pendingReply.shouldSend() || pendingReply.generation !== assistantGeneration) return;
@@ -547,7 +563,7 @@ async function sendChatMessage(turn) {
             }
             const meta = threadListData.find((c) => c.id === activeThreadId);
             if (threadHeaderTitle) {
-                threadHeaderTitle.textContent = meta?.title || turn.message.slice(0, 44) || "Chat";
+                setThreadHeaderTitle(meta?.title || turn.message.slice(0, 44) || "Chat");
                 threadHeaderTitle.hidden = false;
             }
         }
@@ -2464,6 +2480,7 @@ function closeSidebarPopovers() {
         threadContextMenu.hidden = true;
         contextTargetRow?.querySelector?.(".thread-more-btn")?.setAttribute("aria-expanded","false");
         document.querySelector("#phone-chat-more")?.setAttribute("aria-expanded","false");
+        threadHeaderTitle?.setAttribute("aria-expanded","false");
         contextTargetConv = null;
         contextTargetRow = null;
     }
@@ -2559,7 +2576,7 @@ function openInlineThreadTitle(conv, row) {
         field.disabled = save.disabled = cancel.disabled = true;
         try {
             await runThreadAction("rename", conv, {title});
-            if (activeThreadId === conv.id && threadHeaderTitle) threadHeaderTitle.textContent = title;
+            if (activeThreadId === conv.id && threadHeaderTitle) setThreadHeaderTitle(title);
         } catch(error) {
             showTurnStatus(error.message || "Could not rename chat.", true);
             saving = false;
@@ -2793,7 +2810,7 @@ async function switchThread(threadId, {preserveView = false} = {}) {
     }
     const meta = threadListData.find((c) => c.id === activeThreadId);
     if (threadHeaderTitle) {
-        threadHeaderTitle.textContent = isDot ? "" : (isTemp ? "Temporary chat" : (isDraft ? "New chat" : (meta?.title || "New chat")));
+        setThreadHeaderTitle(isDot ? "" : (isTemp ? "Temporary chat" : (isDraft ? "New chat" : (meta?.title || "New chat"))));
         threadHeaderTitle.hidden = isDot;
     }
     if (empty) {
@@ -2844,6 +2861,7 @@ async function switchThread(threadId, {preserveView = false} = {}) {
 
 function closeMobileSidebar() {
     document.body.classList.remove("mobile-sidebar-open");
+    sidebarToggle?.setAttribute("aria-expanded","false");
     if (sidebarBackdrop) {
         sidebarBackdrop.hidden = true;
     }
@@ -2855,9 +2873,11 @@ function toggleSidebar() {
     if (matchMedia("(max-width: 42rem)").matches) {
         const nextOpen = !document.body.classList.contains("mobile-sidebar-open");
         document.body.classList.toggle("mobile-sidebar-open", nextOpen);
+        sidebarToggle?.setAttribute("aria-expanded",String(nextOpen));
         if (sidebarBackdrop) {
             sidebarBackdrop.hidden = !nextOpen;
         }
+        (nextOpen ? sidebarCloseBtn : sidebarToggle)?.focus({preventScroll:true});
     } else {
         document.body.classList.toggle("sidebar-collapsed");
         window.saveSidebar?.();
@@ -2866,7 +2886,10 @@ function toggleSidebar() {
 
 sidebarToggle?.addEventListener("click", toggleSidebar);
 sidebarCloseBtn?.addEventListener("click", toggleSidebar);
-sidebarBackdrop?.addEventListener("click", closeMobileSidebar);
+sidebarBackdrop?.addEventListener("click", () => {
+    closeMobileSidebar();
+    if (matchMedia("(max-width: 42rem)").matches) sidebarToggle?.focus({preventScroll:true});
+});
 // Never let a mobile drawer/backdrop remain over the desktop rail on resize.
 matchMedia("(max-width: 42rem)").addEventListener("change", closeMobileSidebar);
 
@@ -3037,7 +3060,7 @@ threadContextMenu?.addEventListener("click", async (event) => {
             if (nextTitle && nextTitle.trim()) {
                 await runThreadAction("rename", conv, { title: nextTitle.trim() });
                 if (activeThreadId === conv.id && threadHeaderTitle) {
-                    threadHeaderTitle.textContent = nextTitle.trim();
+                    setThreadHeaderTitle(nextTitle.trim());
                 }
             }
         } else if (ctx === "share") {

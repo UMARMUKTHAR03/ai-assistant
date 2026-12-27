@@ -18,6 +18,16 @@ def journeys(p,width,height,touch):
     p.set_default_timeout(60000)
     expect.set_options(timeout=60000)
     p.wait_for_function("() => (window.account && !document.querySelector('#message').disabled)")
+    archive_requests=[]
+    marks_requests=[]
+    errors=[]
+    def route_archive(route):
+        archive_requests.append(route.request.url)
+        if len(archive_requests)==1: route.abort()
+        else: route.continue_()
+    p.route("**/plugin-reference/catalog.js",route_archive)
+    p.on("request",lambda req: marks_requests.append(req.url) if req.url.endswith("/plugin-reference/marks.js") else None)
+    p.on("pageerror",lambda exc: errors.append(str(exc)))
     if touch and not p.locator('body').evaluate("e=>e.classList.contains('mobile-sidebar-open')"):
         p.locator('#sidebar-toggle').click()
     p.locator('#sidebar-plugins-btn').click()
@@ -27,7 +37,22 @@ def journeys(p,width,height,touch):
     expect(p.locator("#sidebar .sidebar-nav [aria-current=page]")).to_have_count(1)
     search=view.get_by_role('searchbox',name='Search plugins')
     filter_=view.get_by_label('Filter directory')
-    expect(view.get_by_role('button',name='Browse all 6,900 recorded listings')).to_be_visible()
+    archive=view.get_by_role("tab",name="Reference directory archive",exact=True)
+    plugins=view.get_by_role("tab",name="Plugins",exact=True)
+    expect(plugins).to_have_attribute("aria-selected","true")
+    expect(archive).to_be_visible()
+    expected={"google-drive","gmail","google-calendar","outlook","github","web_search","browser","slack","scheduler","voice_tts"}
+    tools=view.locator(".directory-entry")
+    expect(tools).to_have_count(10)
+    assert set(tools.evaluate_all("(rows)=>rows.map(row=>row.dataset.pluginId)"))==expected
+    expect(view.locator(".directory-reference-row")).to_have_count(0)
+    expect(view.locator(".directory-record-count")).to_be_hidden()
+    assert not archive_requests
+    search.fill("Notion");expect(view).to_contain_text("No matching results.");expect(tools).to_have_count(0)
+    search.fill("");expect(tools).to_have_count(10)
+    assert view.evaluate("e=>e.scrollWidth<=e.clientWidth+1")
+    assert view.locator(".space-toolbar").evaluate("e=>e.scrollWidth<=e.clientWidth+1")
+    assert archive.bounding_box()["height"]>=(44 if touch else 32)
     for key,path in ACTUAL.items():
         img=view.locator(f'.directory-entry[data-plugin-id="{key}"] img')
         expect(img).to_have_attribute('src',path)
@@ -35,18 +60,18 @@ def journeys(p,width,height,touch):
         assert img.evaluate('i=>i.naturalWidth>0')
     drive=view.locator('.directory-entry[data-plugin-id="google-drive"]')
     # Section arrows must be real navigational controls, not inert glyphs.
-    popular=view.get_by_role("button",name="Popular",exact=True)
+    popular=view.get_by_role("button",name="Connectors",exact=True)
     popular.click()
     expect(view.get_by_role("button",name="Back to all plugins")).to_be_focused()
     expect(drive).to_be_visible()
-    expect(view.get_by_role("button",name="New & Noteworthy",exact=True)).to_have_count(0)
+    expect(view.get_by_role("button",name="Workspace",exact=True)).to_have_count(0)
     expect(view.locator(".directory-reference-row")).to_have_count(0)
     search.fill("no match fixture")
     expect(view).to_contain_text("No matching results.")
     search.fill("")
     view.get_by_role("button",name="Back to all plugins").click()
     expect(popular).to_be_focused()
-    expect(view.get_by_role("button",name="New & Noteworthy",exact=True)).to_be_visible()
+    expect(view.get_by_role("button",name="Workspace",exact=True)).to_be_visible()
     drive.click()
     dialog=p.locator('dialog[open]')
     expect(dialog).to_contain_text("Not connected. Service unavailable: hosted authorization for this service has not been configured.")
@@ -56,17 +81,26 @@ def journeys(p,width,height,touch):
     expect(dialog.locator('input[type=password]')).to_have_count(0)
     dialog.get_by_role('button',name='Close',exact=True).click()
     if OUT: p.screenshot(path=str(OUT/f'{width}-curated.png'))
-    # The 19 remaining reviewed IDs are prioritized, then ordinary recorded
-    # IDs complete the first page. Full catalog is reachable by default.
+    # Only the explicit archive tab loads records. Fail once, then retry just
+    # the failed catalog script (the verified-mark script already succeeded).
+    archive.click()
+    expect(archive).to_have_attribute("aria-selected","true")
+    expect(view.get_by_role("button",name="Retry archive")).to_be_visible()
+    expect(tools).to_have_count(0)
+    expect(view.locator(".directory-reference-row")).to_have_count(0)
+    assert len(archive_requests)==1 and len(marks_requests)==1
+    view.get_by_role("button",name="Retry archive").click()
     reviewed=view.locator('.directory-reference-row')
     expect(reviewed).to_have_count(24)
     expect(view.locator(".directory-record-count")).to_have_text("6,900 recorded listings")
+    expect(view.locator(":scope > .directory-disclaimer")).to_contain_text("Reference archive only")
+    assert len(archive_requests)==2 and len(marks_requests)==1
+    assert not errors,errors
+    assert view.evaluate("e=>e.scrollWidth<=e.clientWidth+1")
+    assert view.locator(".space-toolbar").evaluate("e=>e.scrollWidth<=e.clientWidth+1")
     expect(view.get_by_role("button",name="Next page")).to_be_enabled()
     for mark in registry():
         row=reviewed.filter(has=p.locator(f'.directory-art[data-reference-id="{mark["id"]}"]'))
-        if mark["path"] in ("./assets/github-mark.svg","./assets/google-drive.png"):
-            expect(row).to_have_count(0)
-            continue
         img=row.locator('img')
         expect(img).to_have_attribute('src','/plugin-reference/'+mark['path'][2:])
         expect(img).to_have_js_property('complete',True)
@@ -88,7 +122,8 @@ def journeys(p,width,height,touch):
     if OUT:
         reviewed.first.scroll_into_view_if_needed()
         p.screenshot(path=str(OUT/f'{width}-reviewed.png'))
-    filter_.select_option('reference')
+    expect(filter_).to_be_hidden()
+    search=view.get_by_role("searchbox",name="Search reference listings")
     rows = view.locator('.directory-reference-row')
     expect(rows).to_have_count(24)
     expect(view.get_by_role('status')).to_contain_text('of 6900 recorded listings')
@@ -128,8 +163,17 @@ def journeys(p,width,height,touch):
     dlg.get_by_role('button',name='Close',exact=True).click()
     # Category selection in All applies to curated workspace cards as well as
     # recorded IDs. The fixture uses a known exact category, not display names.
-    search.fill('');filter_.select_option('all')
+    search.fill('')
     category=view.get_by_label('Directory category')
+    category.select_option('productivity')
+    expect(view.get_by_role('status')).to_contain_text('recorded listings')
+    expect(view.locator('.directory-reference-row').first).to_be_visible()
+    view.get_by_role('button',name='Back to workspace tools').click()
+    expect(plugins).to_be_focused()
+    expect(plugins).to_have_attribute('aria-selected','true')
+    expect(tools).to_have_count(10)
+    expect(view.locator('.directory-reference-row')).to_have_count(0)
+    assert len(archive_requests)==2 and len(marks_requests)==1
     category.select_option('productivity')
     expect(view.locator('.directory-entry[data-plugin-id="google-drive"]')).to_be_visible()
     expect(view.locator('.directory-entry[data-plugin-id="github"]')).to_have_count(0)
@@ -183,9 +227,46 @@ def journeys(p,width,height,touch):
     expect(dlg.get_by_role('button',name='Connect with Google')).to_have_count(0)
     dlg.get_by_role('button',name='Close',exact=True).click()
     expect(drive).to_contain_text('Connection status unavailable')
-    print(f'PASS {width}x{height}: curated exact assets, 6900-record browse/paging/category filters, publisher detail, verified Drive status/connected filter/disconnect/fail-closed; no credentials or external calls')
+    assert not errors,errors
+    assert len(archive_requests)==2 and len(marks_requests)==1
+    print(f'PASS {width}x{height}: exact 10 workspace tools and genuine statuses, isolated lazy 6900-record archive, safe retry, all 21 exact reviewed marks, search/paging/category, publisher detail, verified Drive status/filter/disconnect/fail-closed; no credentials or external calls',flush=True)
+
+def retry_failed_marks(p,width,height,touch):
+    # Inverse partial-load failure: default marks fail, then the archive
+    # obtains catalog successfully while marks fail again. Retry must reuse
+    # the catalog lexical global, and load only the missing marks.
+    p.set_default_timeout(30000)
+    expect.set_options(timeout=30000)
+    p.wait_for_function("() => (window.account && !document.querySelector('#message').disabled)")
+    marks=[]
+    catalogs=[]
+    errors=[]
+    def marks_route(route):
+        marks.append(route.request.url)
+        if len(marks)<=2: route.abort()
+        else: route.continue_()
+    p.route("**/plugin-reference/marks.js",marks_route)
+    p.on("request",lambda req: catalogs.append(req.url) if req.url.endswith("/plugin-reference/catalog.js") else None)
+    p.on("pageerror",lambda exc: errors.append(str(exc)))
+    p.locator("#sidebar-plugins-btn").click()
+    view=p.locator("#plugins-view")
+    expect(view.get_by_role("button",name="Retry marks")).to_be_visible()
+    expect(view.locator(".directory-entry")).to_have_count(10)
+    assert len(marks)==1 and not catalogs
+    view.get_by_role("tab",name="Reference directory archive",exact=True).click()
+    expect(view.get_by_role("button",name="Retry archive")).to_be_visible()
+    assert len(marks)==2 and len(catalogs)==1
+    view.get_by_role("button",name="Retry archive").click()
+    expect(view.locator(".directory-reference-row")).to_have_count(24)
+    expect(view.locator(".directory-record-count")).to_have_text("6,900 recorded listings")
+    assert len(marks)==3 and len(catalogs)==1
+    expect(view.locator(f'.directory-art[data-reference-id="{TRELLO}"] img')).to_have_js_property("complete",True)
+    assert not errors,errors
+    print("PASS inverse partial-load failure: failed marks retried, catalog requested once; no duplicate lexical declaration",flush=True)
 
 if __name__=='__main__':
     if OUT:OUT.mkdir(parents=True,exist_ok=True)
     entry.exercise=journeys
     entry.run(((1363,936,False),(500,744,True),(390,844,True),(320,568,True)))
+    entry.exercise=retry_failed_marks
+    entry.run(((1363,936,False),))

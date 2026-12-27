@@ -515,3 +515,14 @@ body.call-active .dot-call-secondary-menu #call-manual {font-size:.78rem;white-s
 @media(prefers-reduced-motion:reduce) {
   .assistant-heading[data-tod-activity] :is(.cloud-avatar,.assistant-thinking .ui-icon) {animation:none!important}
 }
+
+/* The compact mobile TOD card keeps idle status chrome quiet, but genuine
+   in-flight work needs a visible label even when the center avatar is hidden. */
+@media(max-width:42rem) {
+  body.dot-call-active #call-panel[data-mode="dot"] .call-identity .assistant-thinking:not([hidden]) {
+    display:inline-flex;align-items:center;gap:.3rem;font-size:.72rem;line-height:1.3;color:var(--muted);
+  }
+  body.dot-call-active #call-panel[data-mode="dot"] .call-identity .assistant-thinking .ui-icon {
+    width:.9rem;height:.9rem;flex:none;
+  }
+}

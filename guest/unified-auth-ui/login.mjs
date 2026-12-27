@@ -156,7 +156,8 @@ try {
       form.elements.password.type=reveal?"text":"password";
       passwordToggle.setAttribute("aria-pressed",String(reveal));
       passwordToggle.setAttribute("aria-label",reveal?"Hide password":"Show password");
-      form.elements.password.focus({preventScroll:true});
+      // Keep the native button focus so Enter/Space can toggle repeatedly
+      // without accidentally typing into the password field.
     });
   }
   form.addEventListener("submit",hidePassword,true);

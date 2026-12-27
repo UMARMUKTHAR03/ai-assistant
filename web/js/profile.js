@@ -108,7 +108,7 @@ function applyProfile(data, recordCall = true) {
     pauseAction.querySelector("span").textContent = data.paused ? "Resume" : "Pause";
     pauseAction.querySelector("use").setAttribute("href",data.paused ? "#icon-resume-assistant" : "#icon-pause-assistant");
     document.querySelectorAll("[data-profile-status]").forEach(node => {
-        node.textContent = data.paused ? "Paused" : data.lastActive ? "Last active " + displayTime(data.lastActive) : "No recent activity";
+        node.dataset.idleStatus = data.paused ? "Paused" : data.lastActive ? "Last active " + displayTime(data.lastActive) : "No recent activity";
     });
     document.querySelector("#dot-talk").disabled = assistantPaused;
     document.querySelector("#call-open").disabled = assistantPaused;
@@ -131,6 +131,9 @@ function applyProfile(data, recordCall = true) {
         item.append(detail, time);
         return item;
     }));
+    // Profile responses update the idle label, not the status of an actual
+    // in-flight turn. Repaint from the existing foreground work state.
+    syncThinking();
 }
 
 async function refreshProfile() {
@@ -756,13 +759,14 @@ let activePluginTab = "plugins";
 let pluginSection = "";
 let pluginSectionScroll = 0;
 
-async function openPluginsView() {
+async function openPluginsView({tab="plugins"}={}) {
     if (!pluginsViewEl) return;
     if (typeof closeSidebarPopovers === "function") closeSidebarPopovers();
     if (typeof closeMobileSidebar === "function") closeMobileSidebar();
     closeSpaceView();
     document.querySelector(".chat").hidden = true;
     pluginsViewEl.hidden = false;
+    selectPluginTab(tab);
     const serial = ++pluginCatalogSerial;
     pluginCatalogState = "loading";
     pluginsCatalogData = [];
@@ -782,7 +786,7 @@ async function openPluginsView() {
     void driveCheck.then(() => {
         if (!workspaceSessionBlocked && !pluginsViewEl.hidden) renderPluginsDirectory();
     });
-    void loadWorkspaceReference().then(() => {
+    void loadWorkspaceMarks().then(() => {
         if (!workspaceSessionBlocked && !pluginsViewEl.hidden) renderPluginsDirectory();
     });
 }
@@ -803,17 +807,22 @@ document.querySelectorAll("[data-plugin-tab]").forEach((btn) => {
         const next=event.key==="Home"?tabs[0]:event.key==="End"?tabs[tabs.length-1]:tabs[(current+(event.key==="ArrowRight"?1:-1)+tabs.length)%tabs.length];
         next.click();next.focus();
     });
-    btn.addEventListener("click", () => {
-        activePluginTab = btn.dataset.pluginTab || "plugins";
-        pluginSection = "";
-        document.querySelectorAll("[data-plugin-tab]").forEach(b=>{
-            const selected=b===btn;b.classList.toggle("is-active",selected);b.setAttribute("aria-selected",String(selected));b.tabIndex=selected?0:-1;
-        });
-        pluginsSearchEl.value="";
-        referencePage=1;
-        renderPluginsDirectory();
-    });
+    btn.addEventListener("click", () => selectPluginTab(btn.dataset.pluginTab));
 });
+function selectPluginTab(tab) {
+    activePluginTab = ["plugins","skills","archive"].includes(tab)?tab:"plugins";
+    pluginSection = "";
+    document.querySelectorAll("[data-plugin-tab]").forEach(b=>{
+        const selected=b.dataset.pluginTab===activePluginTab;
+        b.classList.toggle("is-active",selected);b.setAttribute("aria-selected",String(selected));b.tabIndex=selected?0:-1;
+    });
+    pluginsSearchEl.value="";
+    pluginFilter.value="all";
+    referencePage=1;
+    syncDirectoryCategories("all");
+    renderPluginsDirectory();
+    if (activePluginTab==="archive") void refreshWorkspaceReference();
+}
 document.querySelector("#plugins-close-x")?.addEventListener("click", () => pluginsDialog?.close());
 document.querySelector("#plugins-close-btn")?.addEventListener("click", () => pluginsDialog?.close());
 
@@ -1490,10 +1499,9 @@ function navigationPrefRow(key, name, detail) {
 }
 function referenceCatalogLink() {
     if (window.account?.referenceCatalog !== true) return null;
-    return prefButton("Browse plugin directory",async()=>{
-        document.querySelector('[data-plugin-tab="plugins"]')?.click(); pluginFilter.value="reference"; referenceCategory.value="all";
-        referencePage=1;
-        await openPluginsView();pluginFilter.focus({preventScroll:true});
+    return prefButton("Browse reference directory archive",async()=>{
+        await openPluginsView({tab:"archive"});
+        pluginsViewEl.querySelector('[data-plugin-tab="archive"]')?.focus({preventScroll:true});
     },"reference-catalog-link");
 }
 let settingsHintSerial=0;
@@ -2503,19 +2511,47 @@ const workspaceReferenceCategories = new Set(["featured","new-and-noteworthy","s
 const workspaceToolCategories = Object.freeze({web_search:"education-and-research",browser:"developer-tools",slack:"communication",scheduler:"productivity",voice_tts:"communication"});
 const workspacePublisherSites = new Set(["https://www.mongodb.com/atlas","https://www.framer.com/","https://www.pinecone.io/","https://clickup.com/","https://trello.com/","https://www.airtable.com/"]);
 let referencePage = 1, workspaceReference = null, referenceLoading = null, referenceFailed = false;
+let workspaceMarks = null, marksFailed = false;
+// Classic data scripts declare lexical globals. Never reload one that executed
+// successfully (including during a partial archive-load failure).
+const referenceScripts=new Map();
+function loadWorkspaceScript(name) {
+    if (referenceScripts.has(name)) return referenceScripts.get(name);
+    const loading=new Promise((resolve,reject)=>{
+        const script=document.createElement("script");
+        script.src="/plugin-reference/"+name+".js";
+        script.onload=()=>{
+            // A loaded-but-invalid script is terminal until page reload; retrying
+            // lexical declarations in this document would be unsafe.
+            if (name==="catalog" ? typeof referenceManifest!=="undefined" :
+                                   typeof oxygenPluginLogos!=="undefined") resolve();
+            else reject(Error("Directory data unavailable"));
+        };
+        script.onerror=()=>{
+            script.remove();
+            referenceScripts.delete(name);
+            reject(Error("Directory data unavailable"));
+        };
+        document.head.append(script);
+    });
+    referenceScripts.set(name,loading);
+    return loading;
+}
+async function loadWorkspaceMarks() {
+    if (workspaceMarks) return;
+    marksFailed=false;
+    try {
+        await loadWorkspaceScript("marks");
+        workspaceMarks=oxygenPluginLogos;
+    } catch {marksFailed=true;}
+}
 function loadWorkspaceReference() {
     if (workspaceReference) return Promise.resolve();
     if (referenceLoading) return referenceLoading;
+    referenceFailed=false;
     referenceLoading = (async()=>{
-        // The two checked-in data scripts are served on immutable, same-origin
-        // routes; no provider URL is fetched and no credential is transmitted.
-        await Promise.all(["catalog","marks"].map(name=>new Promise((resolve,reject)=>{
-            const script = document.createElement("script");
-            script.src = "/plugin-reference/"+name+".js";
-            script.onload=resolve; script.onerror=reject;
-            document.head.append(script);
-        })));
-        if (typeof referenceManifest === "undefined" || typeof oxygenPluginLogos === "undefined") throw Error("Directory unavailable");
+        await Promise.all([loadWorkspaceScript("catalog"),loadWorkspaceMarks()]);
+        if (!workspaceMarks) throw Error("Directory marks unavailable");
         const records = new Map(referenceManifest.records.map(item=>[item.id,item]));
         const categories = new Map();
         const sorted = [...referenceManifest.categories.filter(c=>!["featured","new-and-noteworthy","other"].includes(c.slug)),
@@ -2524,14 +2560,21 @@ function loadWorkspaceReference() {
         for (const rows of Object.values(directoryGroups)) for (const row of rows)
             if (row[4] && records.has(row[4])) categories.set(row[4],row[3]);
         categories.set("plugin_asdk_app_69c18c28f1188191bf5b8445c4ab0a2e","productivity"); // Notion
-        workspaceReference = {records,categories,manifest:referenceManifest,marks:oxygenPluginLogos};
-        directoryCount.textContent=records.size.toLocaleString("en")+" recorded listings";
-        for (const c of referenceManifest.categories) referenceCategory.add(new Option(c.name,c.slug));
-    })().catch(()=>{referenceFailed=true;});
+        workspaceReference = {records,categories,manifest:referenceManifest,marks:workspaceMarks};
+    })().catch(()=>{referenceFailed=true;}).finally(()=>{referenceLoading=null;});
     return referenceLoading;
 }
+async function refreshWorkspaceReference() {
+    const loading=loadWorkspaceReference();
+    renderPluginsDirectory();
+    await loading;
+    if (!workspaceSessionBlocked && !pluginsViewEl.hidden && activePluginTab==="archive") {
+        syncDirectoryCategories(referenceCategory.value);
+        renderPluginsDirectory();
+    }
+}
 function workspaceReferenceAsset(id) {
-    return workspaceReference?.marks.get(id);
+    return workspaceMarks?.get(id);
 }
 function workspacePublisherSite(id) {
     const url=workspaceReferenceAsset(id)?.publisherSite;
@@ -2656,6 +2699,10 @@ async function openConnector(name) {
         const art = prefNode("div", null, "directory-detail-art connector-detail-art");
         art.append(workspacePluginMark(row[4], row[3]));
         dlg.append(art);
+        if (!workspaceMarks) void loadWorkspaceMarks().then(()=>{
+            if (dlg.open && workspaceMarks && !workspaceSessionBlocked)
+                art.replaceChildren(workspacePluginMark(row[4], row[3]));
+        });
     }
     const spec = connectorSpecs[name];
     const detail=Object.values(connectorDetails).find(item=>item.name===name);
@@ -2832,43 +2879,57 @@ pluginFilter.add(new Option("All","all"));
 pluginFilter.add(new Option("Available","available"));
 pluginFilter.add(new Option("Connected","connected"));
 pluginFilter.add(new Option("Installed skills","installed"));
-pluginFilter.add(new Option("Directory","reference"));
+
 const directoryCount=prefNode("span",null,"directory-record-count");
 directoryCount.setAttribute("aria-live","polite");
 const referenceCategory=prefNode("select");
 referenceCategory.setAttribute("aria-label","Directory category");
 referenceCategory.add(new Option("All categories","all"));
 referenceCategory.hidden=true;
+const workspaceCategoryNames = Object.freeze({
+    "productivity":"Productivity","communication":"Communication",
+    "developer-tools":"Developer tools","education-and-research":"Education & research"
+});
+function syncDirectoryCategories(selected="all") {
+    const categories=activePluginTab==="archive"?
+        (workspaceReference?.manifest.categories.map(c=>[c.slug,c.name]) || []):
+        Object.entries(workspaceCategoryNames);
+    referenceCategory.replaceChildren(new Option("All categories","all"),
+        ...categories.map(([slug,name])=>new Option(name,slug)));
+    if ([...referenceCategory.options].some(option=>option.value===selected)) referenceCategory.value=selected;
+}
 referenceCategory.onchange=()=>{referencePage=1;renderPluginsDirectory();};
 pluginFilter.onchange = ()=>{pluginSection="";referencePage=1;renderPluginsDirectory();};
 pluginTools.append(prefButton("Manage",()=>showPreferences("plugins")),pluginFilter,referenceCategory,directoryCount);
-pluginHeading.after(prefNode("p","Directory listings are informational. Only enabled workspace features and explicitly authorized connections access data.","directory-disclaimer"));
-const catalogNav = referenceCatalogLink();
-if (catalogNav) {
-    const region = prefNode("div",null,"reference-catalog-entry");
-    region.append(catalogNav);
-    pluginTools.after(region);
-}
+pluginHeading.after(prefNode("p","","directory-disclaimer"));
 function renderPluginsDirectory() {
     if (workspaceSessionBlocked) return;
     const skills = activePluginTab==="skills";
+    const referenceOnly = activePluginTab==="archive";
     const normalize=value=>value.normalize("NFKC").toLocaleLowerCase("en").trim().replace(/\s+/g," ");
     const q = normalize(pluginsSearchEl.value);
-    pluginsSearchEl.placeholder = skills?"Search skills":"Search plugins";
+    pluginsSearchEl.placeholder = skills?"Search skills":referenceOnly?"Search reference listings":"Search plugins";
     pluginsSearchEl.setAttribute("aria-label",pluginsSearchEl.placeholder);
     const installedFilter=pluginFilter.querySelector('option[value="installed"]');
-    const recordedFilter=pluginFilter.querySelector('option[value="reference"]');
     installedFilter.hidden=!skills; installedFilter.disabled=!skills;
-    recordedFilter.hidden=skills; recordedFilter.disabled=skills;
-    if ((!skills && pluginFilter.value==="installed") || (skills && pluginFilter.value==="reference")) pluginFilter.value="all";
-    const referenceOnly=!skills && pluginFilter.value==="reference";
-    directoryCount.hidden=skills;
-    referenceCategory.hidden=skills || !["all","reference"].includes(pluginFilter.value);
-    const catalogEntry=pluginsViewEl.querySelector(".reference-catalog-entry");
-    if(catalogEntry) catalogEntry.hidden=skills;
+    if (!skills && pluginFilter.value==="installed") pluginFilter.value="all";
+    pluginFilter.hidden=referenceOnly;
+    directoryCount.hidden=!referenceOnly || !workspaceReference;
+    directoryCount.textContent=workspaceReference?workspaceReference.records.size.toLocaleString("en")+" recorded listings":"";
+    referenceCategory.hidden=skills || (referenceOnly && !workspaceReference);
     const directoryDisclosure=pluginsViewEl.querySelector(":scope > .directory-disclaimer");
-    if(directoryDisclosure) directoryDisclosure.hidden=skills;
+    if(directoryDisclosure) {
+        directoryDisclosure.hidden=skills;
+        directoryDisclosure.textContent=referenceOnly?
+            "Reference archive only. These recorded listings do not connect your accounts or represent ChatTPG integrations.":
+            "ChatTPG workspace tools and connectors. Availability depends on your installation and separate provider authorization.";
+    }
     pluginsDirGridEl.replaceChildren();
+    if (!skills && !referenceOnly && marksFailed) {
+        const note=prefNode("li","Verified plugin marks could not load. Showing category illustrations.","directory-reference-note");
+        note.append(prefButton("Retry marks",async()=>{await loadWorkspaceMarks();renderPluginsDirectory();}));
+        pluginsDirGridEl.append(note);
+    }
     if (!skills && !referenceOnly && pluginCatalogState !== "ready") {
         const notice = prefNode("li", pluginCatalogState === "loading"
             ? "Checking workspace tools…" : "Could not check workspace tools.", "directory-reference-note");
@@ -2876,7 +2937,6 @@ function renderPluginsDirectory() {
         if (pluginCatalogState === "error") notice.append(prefButton("Retry", () => void openPluginsView()));
         pluginsDirGridEl.append(notice);
     }
-    const shownReferenceIds=new Set();
     let matchingGroup = false;
     if (pluginSection) {
         const back = prefButton("‹ All "+(skills?"skills":"plugins"), () => {
@@ -2894,7 +2954,7 @@ function renderPluginsDirectory() {
     function group(title,entries) {
         if (pluginSection && pluginSection !== title) return;
         const visible = entries.filter(item=>normalize(item.name+" "+item.description).includes(q) &&
-            (skills || referenceCategory.hidden || referenceCategory.value==="all" || item.category===referenceCategory.value || workspaceReference?.manifest.categories.find(c=>c.slug===referenceCategory.value)?.order.includes(item.referenceId)) &&
+            (skills || referenceCategory.hidden || referenceCategory.value==="all" || item.category===referenceCategory.value) &&
             (pluginFilter.value==="all" || (pluginFilter.value==="installed"?skills && title==="Installed":pluginFilter.value==="connected"?item.connected && (skills || item.manualConnector===true):item.available)));
         if (!visible.length) return;
         const section = prefNode("li");
@@ -2916,7 +2976,6 @@ function renderPluginsDirectory() {
         }
         section.append(heading);
         for (const item of visible) {
-            if(item.referenceId) shownReferenceIds.add(item.referenceId);
             const button = prefButton("",item.open,"directory-entry");
             button.dataset.pluginId=item.id || "";
             if(item.referenceId) button.dataset.referenceId=item.referenceId;
@@ -2935,8 +2994,9 @@ function renderPluginsDirectory() {
         group("Installed",window.prefs.skills.map(build));
         group("Suggested",skillDefaults.filter(s=>!window.prefs.skills.some(i=>i.name===s.name)).map(build));
     } else if (!referenceOnly) {
-        for (const [title,rows] of Object.entries(directoryGroups)) {
-            group(title,rows.map(([name,description,id,category,referenceId])=>{
+        // Default contains only actual ChatTPG connector implementations and
+        // backend-declared workspace tools. Reference listings live elsewhere.
+        group("Connectors",directoryGroups.Popular.filter(row=>Object.hasOwn(connectorSpecs,row[0])).map(([name,description,id,category,referenceId])=>{
                 const hostedDrive=name==="Google Drive" && hostedDriveConfigured();
                 const local=manualConnectorsAllowed() && !!connectorSpecs[name];
                 const connected=hostedDrive?hostedDriveState?.connected===true:local && sessionConnectors.has(name);
@@ -2945,7 +3005,7 @@ function renderPluginsDirectory() {
                     !connectorSpecs[name]?"Service unavailable":!local?"Service unavailable · Local only":connected?"Connected for this tab":"Configure locally";
                 return {name,description,id,category,referenceId,manualConnector:true,connected,available,status,open:()=>openConnector(name)};
             }));
-            if (title==="New & Noteworthy") group("Workspace",pluginsCatalogData.map(item=>({
+        group("Workspace",pluginsCatalogData.map(item=>({
                 ...item, category:workspaceToolCategories[item.id] || "other",available:!!item.connected, status:item.connected?"Workspace feature":"Not configured", open:()=>{
                     if (item.id==="scheduler") return document.querySelector("#more-tasks-btn").click();
                     if (item.id==="voice_tts") return showPreferences("voice");
@@ -2955,28 +3015,29 @@ function renderPluginsDirectory() {
                     else void openSettingsDialog();
                 },
             })));
-        }
     }
-    if (!pluginSection && !skills && (referenceOnly || pluginFilter.value==="all")) {
+    if (referenceOnly) {
         const section=prefNode("li",null,"directory-reference-section");
-        const top=prefNode("h3","Plugin directory");
+        const top=prefNode("h3","Reference directory archive");
         section.append(top);
+        const back=prefButton("Back to workspace tools",()=>{
+            selectPluginTab("plugins");
+            pluginsViewEl.querySelector('[data-plugin-tab="plugins"]')?.focus({preventScroll:true});
+        },"directory-reference-toggle");
+        section.append(back);
         if (!workspaceReference) {
-            section.append(prefNode("p",referenceFailed?"Recorded listings are temporarily unavailable. Workspace tools are separate.":"Loading recorded listings…","directory-reference-note"));
+            const status=prefNode("p",referenceFailed?"Recorded listings are temporarily unavailable. Workspace tools are separate.":"Loading recorded listings…","directory-reference-note");
+            status.setAttribute("role","status");section.append(status);
+            if(referenceFailed) section.append(prefButton("Retry archive",()=>void refreshWorkspaceReference(),"directory-reference-toggle"));
         } else {
             const {manifest,records,marks,categories}=workspaceReference;
-            const showAll=prefButton(referenceOnly?"Back to workspace tools":"Browse all "+records.size.toLocaleString("en")+" recorded listings",()=>{
-                pluginFilter.value=referenceOnly?"all":"reference"; referencePage=1; renderPluginsDirectory();
-                pluginFilter.focus();
-            },"directory-reference-toggle");
-            section.append(showAll,prefNode("p","Directory listings do not connect your accounts.","directory-reference-note"));
             let ordered;
             const cat=manifest.categories.find(c=>c.slug===referenceCategory.value);
             if(cat)ordered=cat.order.map(id=>records.get(id)).filter(Boolean);
-            else if(referenceOnly || q)ordered=manifest.records;
+            else if(q)ordered=manifest.records;
             else {
-                // Prioritize reviewed marks (including their precise ID mapping)
-                // but expose the entire recorded directory in the default view.
+                // Exact reviewed artwork comes first; all 6,900 recorded IDs
+                // remain accessible, including separate connector listings.
                 const reviewed=new Set(marks.keys());
                 ordered=[...reviewed].map(id=>records.get(id)).filter(Boolean)
                     .concat(manifest.records.filter(item=>!reviewed.has(item.id)));
@@ -2994,11 +3055,10 @@ function renderPluginsDirectory() {
                     ordered=exact.concat(partial);
                 }
             }
-            if(!referenceOnly) ordered=ordered.filter(item=>!shownReferenceIds.has(item.id));
             const size=24,last=Math.max(1,Math.ceil(ordered.length/size));
             referencePage=Math.max(1,Math.min(last,referencePage));
             const offset=(referencePage-1)*size, visible=ordered.slice(offset,offset+size);
-            const count=prefNode("p",ordered.length?"Showing "+(offset+1)+"–"+(offset+visible.length)+" of "+ordered.length+" recorded listings."+(referenceOnly?"":" Previously shown matching directory IDs are not repeated."):"No matching recorded listings.","directory-reference-note");
+            const count=prefNode("p",ordered.length?"Showing "+(offset+1)+"–"+(offset+visible.length)+" of "+ordered.length+" recorded listings.":"No matching recorded listings.","directory-reference-note");
             count.setAttribute("role","status");section.append(count);
             const notices=new Set();
             for(const item of visible) {
@@ -3178,11 +3238,15 @@ activityToolbar.after(profileTasks);
 profileTasks.after(prefNode("h3","Recent activity"));
 let profileTasksRequest = 0;
 let profileTaskData=[];
+let profileTasksState = "idle";
+let profileTasksError = "";
 function clearProfileTaskCache() {
     // In-flight old-generation GETs may still resolve after a reset.
     // Invalidate their serials before replacing any cached private task text.
     profileTasksRequest++;
     profileTaskData=[];
+    profileTasksState="idle";
+    profileTasksError="";
     window.clearScheduledTaskCache?.();
     renderProfileTasks();
     document.querySelectorAll("dialog.profile-task-detail[open]").forEach(dialog=>dialog.close());
@@ -3193,11 +3257,29 @@ function activityTimestamp(task) {
 function renderProfileTasks() {
     const recency=window.prefs.activityOrder==="recency";
     activityOrder.value=recency?"recency":"status";
+    profileTasks.replaceChildren();
+    profileTasks.setAttribute("aria-busy", String(profileTasksState === "loading"));
+    if (profileTasksState !== "ready") {
+        const label = prefNode("p", {
+            idle:"Open Activity to load scheduled tasks.",
+            loading:"Loading scheduled tasks…",
+            error:profileTasksError || "Scheduled tasks could not be loaded.",
+        }[profileTasksState], "profile-meta");
+        label.setAttribute("role", "status");
+        profileTasks.append(label);
+        if (profileTasksState === "error") {
+            profileTasks.append(prefButton("Retry", event => {
+                // A retry stays inside both docked and mobile Summary.
+                event.stopPropagation();
+                void loadProfileTasks();
+            }, "profile-task-retry"));
+        }
+        return;
+    }
     const rank = {Active:0, Paused:1, Completed:2, Failed:3};
     const tasks=[...profileTaskData].sort((a,b)=> recency ?
         activityTimestamp(b)-activityTimestamp(a) || b.id-a.id :
         rank[taskStatus(a)]-rank[taskStatus(b)] || Date.parse(a.nextRunAt)-Date.parse(b.nextRunAt) || a.id-b.id);
-    profileTasks.replaceChildren();
     if(!tasks.length) {profileTasks.append(prefNode("p","No scheduled tasks yet.","profile-meta")); return;}
     let group="";
     for(const task of tasks) {
@@ -3262,12 +3344,34 @@ function profileTaskButton(task, recency) {
 }
 async function loadProfileTasks() {
     const serial=++profileTasksRequest;
+    const generation=assistantGeneration;
+    const owner=window.account?.storageKey;
+    const context=window.account?.sessionContext;
+    const current=()=>serial===profileTasksRequest && generation===assistantGeneration &&
+        !workspaceSessionBlocked && owner===window.account?.storageKey && context===window.account?.sessionContext;
+    // Do not describe unconfirmed data as empty or leave stale task titles
+    // available to a preference redraw while a newer request is pending.
+    profileTaskData=[];
+    profileTasksState="loading";
+    profileTasksError="";
+    renderProfileTasks();
     try {
         const {tasks}=await request("/api/tasks");
-        if(serial!==profileTasksRequest)return;
+        if(!current())return;
+        if(!Array.isArray(tasks)) throw new Error("Scheduled tasks could not be loaded.");
         profileTaskData=tasks;
-        renderProfileTasks();
-    } catch(err) {if(serial===profileTasksRequest)profileTasks.textContent=err.message;}
+        profileTasksState="ready";
+    } catch(err) {
+        if(!current())return;
+        profileTasksState="error";
+        profileTasksError=err.message || "Scheduled tasks could not be loaded.";
+    }
+    if(current())renderProfileTasks();
 }
 window.addEventListener("prefchange",renderProfileTasks);
-for (const el of document.querySelectorAll("#profile-open,#profile-identity,[data-profile-tab=activity]")) el.addEventListener("click",loadProfileTasks);
+for (const el of document.querySelectorAll("#profile-open,#profile-identity,[data-profile-tab=activity]")) {
+    el.addEventListener("click",()=> {
+        // call.js and the tab handler have already updated visibility.
+        if (profileTasks.getClientRects().length) void loadProfileTasks();
+    });
+}

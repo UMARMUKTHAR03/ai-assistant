@@ -415,14 +415,11 @@
     };
 
     document.body.append(threadContextMenu);
-    threadHeaderTitle.setAttribute("role","button");
-    threadHeaderTitle.tabIndex = 0;
     threadHeaderTitle.onclick = e => {
         e.stopPropagation();
         const meta = threadListData.find(c => c.id === activeThreadId);
         if (meta) openThreadContextMenu(meta, threadHeaderTitle);
     };
-    threadHeaderTitle.onkeydown = e => {if (["Enter"," "].includes(e.key)) threadHeaderTitle.click();};
     const shareThread = button("", () => openShareDialog(visibleMessages.map(m => (m.role === "user" ? "You" : assistantName) + ": " + m.content).join("\n\n")), "icon-btn");
     shareThread.title = "Share conversation";
     shareThread.setAttribute("aria-label", shareThread.title);
@@ -1544,7 +1541,7 @@
         if (!isEnabled()) return;
         // Only first menu opening lazily loads existing same-origin assets.
         // No off-origin connector request or automatic sign-in.
-        void loadWorkspaceReference().then(()=>{if (!attachmentMenu.hidden && !workspaceSessionBlocked) draw()});
+        void loadWorkspaceMarks().then(()=>{if (!attachmentMenu.hidden && !workspaceSessionBlocked) draw()});
         if (hostedDriveConfigured()) {
             const check=refreshHostedDriveState();draw();
             void check.then(()=>{if (!attachmentMenu.hidden && !workspaceSessionBlocked)draw()});

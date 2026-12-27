@@ -335,10 +335,10 @@
                 <header class="chat-header">
                     <div class="header-row">
                         <div class="header-left">
-                            <button id="sidebar-toggle" class="icon-btn" type="button" aria-label="Toggle sidebar" title="Toggle sidebar">
+                            <button id="sidebar-toggle" class="icon-btn" type="button" aria-label="Toggle sidebar" title="Toggle sidebar" aria-controls="sidebar" aria-expanded="false">
                                 <svg class="ui-icon" aria-hidden="true"><use href="#icon-sidebar"/></svg>
                             </button>
-                            <span id="thread-header-title" class="thread-header-title" hidden></span>
+                            <button id="thread-header-title" class="thread-header-title" type="button" aria-controls="thread-context-menu" aria-expanded="false" hidden><span class="thread-header-text"></span><svg class="ui-icon thread-header-chevron" aria-hidden="true"><use href="#icon-chevron-right"/></svg></button>
                             <div id="mode-switch" class="mode-switch" role="tablist" aria-label="Workspace mode" hidden>
                                 <button type="button" role="tab" data-work-mode="chat" aria-selected="true" class="is-active">Chat</button>
                                 <button type="button" role="tab" data-work-mode="work" aria-selected="false">Work</button>
@@ -513,6 +513,7 @@
                     <div class="space-filters" role="tablist" aria-label="Directory tabs">
                         <button type="button" data-plugin-tab="plugins" class="is-active">Plugins</button>
                         <button type="button" data-plugin-tab="skills">Skills</button>
+                        <button type="button" data-plugin-tab="archive">Reference directory archive</button>
                     </div>
                 </div>
                 <ul id="plugins-directory-grid" class="plugins-directory-grid"></ul>

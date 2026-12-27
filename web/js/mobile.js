@@ -226,7 +226,7 @@
         nav.append(browse);
         window.syncTodTabCallIndicator();
     }
-    const threadMore=control("Chat actions","more",event=>{
+    const threadMore=control("Chat actions","settings",event=>{
         event.stopPropagation();
         const meta=threadListData.find(c=>c.id===activeThreadId);
         if(meta)openThreadContextMenu(meta,threadMore);

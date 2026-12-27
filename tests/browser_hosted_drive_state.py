@@ -35,8 +35,9 @@ OUTLOOK_ID = "plugin_connector_1p_6bcb5879c73c819196abc70016166099"
 
 def reference_detail(page, name, identifier):
     view = page.locator('#plugins-view')
-    view.get_by_label('Filter directory').select_option('reference')
-    view.get_by_role('searchbox',name='Search plugins').fill(name)
+    archive=view.get_by_role("tab",name="Reference directory archive",exact=True)
+    if archive.get_attribute("aria-selected")!="true":archive.click()
+    view.get_by_role('searchbox',name='Search reference listings').fill(name)
     row = view.locator(f'.directory-reference-row[data-reference-id="{identifier}"]')
     row.get_by_role('button',name=f'About reference plugin {name}',exact=True).click()
     return row,page.locator('dialog[open]')
@@ -122,7 +123,7 @@ def run():
                 ctx.route("**/*",network)
                 page=ctx.new_page()
                 page.goto(origin)
-                page.wait_for_function("window.account?.driveOAuth === true && !document.querySelector('#message').disabled")
+                page.wait_for_function("() => (window.account?.driveOAuth === true && !document.querySelector('#message').disabled)")
                 drive=page.locator('#plugins-view .directory-entry[data-plugin-id="google-drive"]')
                 def apps():
                     if touch: page.locator('#sidebar-toggle').click()
@@ -222,7 +223,7 @@ def run():
                 ctx.add_cookies([{"name":"bot_session","value":cookie,"url":origin,"httpOnly":True,"secure":True,"sameSite":"Lax"}])
                 page=ctx.new_page()
                 page.goto(origin)
-                page.wait_for_function("window.account?.driveOAuth === false && !document.querySelector('#message').disabled")
+                page.wait_for_function("() => (window.account?.driveOAuth === false && !document.querySelector('#message').disabled)")
                 reads=len(state_reads)
                 apps()
                 row,unavailable=reference_detail(page,"Google Drive",DRIVE_ID)
@@ -235,7 +236,7 @@ def run():
                 # No token is entered and no local connector fetch is invoked.
                 server.local_personal_keys=True
                 page.reload()
-                page.wait_for_function("document.querySelector('#settings-form[data-local-personal-keys=true]') && !document.querySelector('#message').disabled")
+                page.wait_for_function("() => (document.querySelector('#settings-form[data-local-personal-keys=true]') && !document.querySelector('#message').disabled)")
                 apps()
                 for name,identifier in (("Google Drive",DRIVE_ID),("GitHub",GITHUB_ID),("Outlook Email",OUTLOOK_ID)):
                     row,local=reference_detail(page,name,identifier)

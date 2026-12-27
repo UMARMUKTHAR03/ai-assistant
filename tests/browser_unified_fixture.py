@@ -213,10 +213,10 @@ def run():
                         page.locator("#sidebar-toggle").click()
                     expect(page.locator(".sidebar-account-row .user-meta strong")).to_be_visible()
                     page.locator("#sidebar-plugins-btn").click()
-                    ref=page.locator("#plugins-view .reference-catalog-link")
-                    expect(ref).to_have_text("Browse plugin directory")
+                    ref=page.locator("#plugins-view").get_by_role("tab",name="Reference directory archive",exact=True)
                     ref.click()
-                    expect(page.locator("#plugins-view").get_by_label("Filter directory")).to_have_value("reference")
+                    expect(ref).to_have_attribute("aria-selected","true")
+                    expect(page.locator("#plugins-view .directory-reference-row")).to_have_count(24)
                     assert len(ctx.pages)==1 and page.url==origin+"/"
                     expect(page.locator("#plugins-view")).to_be_visible()
                     assert page.url==origin+"/"

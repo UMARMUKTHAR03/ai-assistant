@@ -127,3 +127,13 @@
   #browser-search-submit {min-height:36px}
   #browser-search-results button,#browser-search-results .browser-result-actions a {min-height:44px}
 }
+
+/* Public direct-address review is a separate link, never a hosted frame. */
+#browser-pane #browser-viewport-wrap.browser-show-direct {aspect-ratio:auto;min-height:12rem}
+#browser-direct-link {padding:.6rem .8rem;align-self:stretch;min-width:0;overflow-wrap:anywhere;text-align:start}
+#browser-direct-link p {font-size:.8rem;margin:.25rem 0;color:var(--muted)}
+#browser-direct-link a {display:inline-flex;align-items:center;min-height:36px;box-sizing:border-box;border-radius:1rem;padding:.4rem .75rem;background:var(--subtle);color:var(--ink);font-size:.8rem;text-decoration:underline}
+#browser-stop-search {flex:none;color:#124f94;background:transparent;min-height:36px;padding:.2rem .4rem;font-size:.8rem}
+@media(max-width:42rem){
+  #browser-direct-link a,#browser-stop-search {min-height:44px}
+}

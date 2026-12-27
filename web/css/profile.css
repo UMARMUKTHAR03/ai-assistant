@@ -265,6 +265,7 @@
 #profile-tab-activity .profile-activity-toolbar button {width:auto;min-width:44px;min-height:44px;text-align:center;background:var(--subtle);border-radius:2rem}
 #profile-tab-activity h3 {font-size:.79rem;color:var(--muted);font-weight:600;margin:1rem 0 .35rem}
 #profile-tab-activity [data-task-id] {min-height:44px}
+#profile-tab-activity .profile-task-retry {min-height:44px;width:auto;padding:.45rem .85rem;background:var(--subtle);border-radius:2rem}
 #profile-tab-activity .profile-meta[role=status]:empty {display:none}
 .voice-choices h3 {font-size:.8rem;color:var(--muted);margin:.8rem .7rem .35rem}
 .voice-choices button {min-height:44px}
@@ -801,4 +802,15 @@
     #full-settings-content .settings-row:has(>.theme-samples) {display:grid;grid-template-columns:minmax(0,1fr);gap:.65rem}
     #full-settings-content .theme-samples {width:100%}
     #full-settings-content .theme-samples button[data-mode] {width:100%;max-width:none;min-height:58px}
+}
+
+
+/* Keep the independently recorded directory in its own accessible tab.
+   The explicit label can wrap at phone widths instead of clipping the tools. */
+#plugins-view .space-toolbar .space-filters {flex-wrap:wrap;max-width:100%;min-width:0}
+#plugins-view .space-toolbar .space-filters button {min-height:36px;max-width:100%;white-space:normal;overflow-wrap:anywhere}
+#plugins-view .space-toolbar .directory-record-count[hidden] {display:none}
+@media(max-width:48rem) {
+    #plugins-view .space-toolbar .space-filters {flex:1 0 100%}
+    #plugins-view .space-toolbar .space-filters button {min-height:44px}
 }

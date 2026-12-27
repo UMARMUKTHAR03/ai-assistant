@@ -136,7 +136,7 @@ def run(entry_only=False):
                 go_plugins()
                 view=p.locator("#plugins-view")
                 expect(view).to_be_visible()
-                browse=view.get_by_role("button",name="Browse all 6,900 recorded listings")
+                browse=view.get_by_role("tab",name="Reference directory archive",exact=True)
                 expect(browse).to_be_visible(timeout=20000)
                 browse.click()
                 expect(view.get_by_role("button",name="Back to workspace tools")).to_be_visible()

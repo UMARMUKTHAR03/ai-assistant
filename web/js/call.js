@@ -1407,7 +1407,10 @@ callOpen.addEventListener("click", async () => {
 const compactProfile = document.querySelector("#mobile-profile");
 const profileDetails = document.querySelector("#profile-details");
 compactProfile.addEventListener("close", () => {
-    callPanel.querySelector(".call-panel-content").append(profileDetails);
+    // A responsive handoff may already have moved the shared tab content,
+    // and a delayed close event must not steal it from a reopened dialog.
+    if (compactProfile.open) return;
+    if (compactProfile.contains(profileDetails)) callContent.append(profileDetails);
     syncCallSurface();
 });
 compactProfile.addEventListener("click", event => {
@@ -1477,11 +1480,20 @@ callRestore.addEventListener("click", () => {
 document.querySelector("#call-end").addEventListener("click", () => endCall());
 document.querySelector("#bar-end").addEventListener("click", () => endCall());
 mobileCall.addEventListener("change", () => {
-    if (!mobileCall.matches && compactProfile.open && activeCall && !transcriptOpen) {
+    if (!mobileCall.matches && compactProfile.open && !transcriptOpen && todViewVisible()) {
         profileOpen = true;
         compactProfile.close();
+    } else if (mobileCall.matches && profileOpen) {
+        const wasOpen = todViewVisible() && !browserOpen && !transcriptOpen;
+        profileOpen = false;
+        if (wasOpen && !compactProfile.open) {
+            // Move the existing section, retaining selected tab and in-flight
+            // load rather than closing Summary during idle/active resize.
+            compactProfile.querySelector(".assistant-dialog-actions").before(profileDetails);
+            profileDetails.hidden = false;
+            compactProfile.showModal();
+        }
     }
-    if (mobileCall.matches && profileOpen) profileOpen = false;
     syncCallSurface();
 });
 const grip = callPanel.querySelector(".call-identity");

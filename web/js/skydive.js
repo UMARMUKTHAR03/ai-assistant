@@ -122,6 +122,7 @@
     field.maxLength = 4000;
     field.setAttribute("aria-label", "Ask Skydive");
     const micButton = button("Speak to Skydive", "mic", voice);
+    micButton.setAttribute("aria-describedby", "sky-scope");
     const sendButton = button("Send to Skydive", ":↑", () => {});
     sendButton.type = "submit";
     prompt.append(field, micButton, sendButton);
@@ -134,6 +135,7 @@
     let perform = false,
         active,
         recording,
+        speechWork,
         marked,
         lastAction,
         reviewedCommand,
@@ -175,11 +177,11 @@
         zoom = null;
         active?.abort();
         readout?.abort();
-        active = readout = null;
+        active = readout = speechWork = null;
         sendButton.removeAttribute("aria-busy");
         clearMark();
         const heldMic = Boolean(recording);
-        if (recording) releaseMic(recording);
+        if (recording) { releaseMic(recording); recording.chunks = []; }
         recording = null;
         if (heldMic && !workspaceSessionBlocked) syncDictationUI();
         micButton.setAttribute("aria-pressed", "false");
@@ -294,10 +296,16 @@
               (provider ? "ChatTPG and " + provider.model : "ChatTPG for text recognition") +
               ". Other apps are guidance only. Avoid sensitive information."
             :  "Review actions before opening ChatTPG tools, supported public links or the optional Windows document companion for reviewed Notepad tasks. Other apps are guidance only. " +
+              (perform ? "Tap Speak one action to record once. A pause stops and transcribes for review; nothing runs automatically. " : "") +
               (matchMedia("(pointer:coarse)").matches ? "Tap Stop to stop." : "Choose Stop or press Esc twice to stop.");
+        micButton.title = perform && !photo ? "Speak one action" : "Speak to Skydive";
+        micButton.setAttribute("aria-label", micButton.title);
     }
     function mode(value) {
-        if(reviewedCommand){cancel();result.textContent="Action canceled. Review a new command.";}
+        if (perform !== value && (recording || speechWork || reviewedCommand || lastAction)) {
+            cancel(); lastAction = null;
+            result.textContent = "Mode changed. Recording or action canceled.";
+        }
         perform = value;
         ask.setAttribute("aria-pressed", String(!perform));
         act.setAttribute("aria-pressed", String(perform));
@@ -408,40 +416,105 @@
         result.textContent = text;
         speak(text);
     }
-    async function voice() {
-        if (recording) {
-            const session = recording;
-            recording = null;
-            releaseMic(session);
-            if (!workspaceSessionBlocked) syncDictationUI();
-            micButton.setAttribute("aria-pressed", "false");
-            if (!session.frames) {
-                result.textContent = session.ready ? "No sound captured." : "Microphone setup canceled.";
+    const ACTION_PAUSE_FRAMES = Math.round(1.25 * MIC_SAMPLE_RATE);
+    const ACTION_ONSET_FRAMES = Math.round(0.2 * MIC_SAMPLE_RATE);
+    const SKY_MAX_FRAMES = 20 * MIC_SAMPLE_RATE;
+    function voiceContextCurrent(session) {
+        return !workspaceSessionBlocked && !document.hidden && !host.hidden &&
+            !host.classList.contains("mini") && window.account === session.account &&
+            perform === session.perform && source.mode === session.sourceMode &&
+            (!session.oneAction || Boolean(window.account));
+    }
+    async function finishVoice(session) {
+        if (recording !== session) return;
+        recording = null;
+        releaseMic(session);
+        if (!workspaceSessionBlocked) syncDictationUI();
+        micButton.setAttribute("aria-pressed", "false");
+        if (!voiceContextCurrent(session) || field.value !== session.baseDraft) {
+            session.chunks = [];
+            return;
+        }
+        if (!session.frames || (session.oneAction && !session.heardSpeech)) {
+            session.chunks = [];
+            result.textContent = session.ready ? "No sound captured. Try again." : "Microphone setup canceled.";
+            return;
+        }
+        const controller = (active = speechWork = new AbortController());
+        result.textContent = session.oneAction ? "Transcribing for review…" : "Transcribing…";
+        const current = () => active === controller && speechWork === controller &&
+            voiceContextCurrent(session) && field.value === session.baseDraft;
+        try {
+            const data = await transcribeRecording(session, controller.signal);
+            if (!current()) return;
+            const text = data.outcome && data.outcome !== "transcript" ? "" : data.text?.trim();
+            if (!text) {
+                result.textContent = "I couldn't hear that. Try again.";
                 return;
             }
-            const controller = (active = new AbortController());
-            result.textContent = "Transcribing…";
-            try {
-                const data = await transcribeRecording(session, controller.signal);
-                if (active !== controller) return;
-                const text = data.outcome && data.outcome !== "transcript" ? "" : data.text?.trim();
-                if (!text) {
-                    result.textContent = "I couldn't hear that. Try again.";
-                    return;
-                }
-                const draft = [field.value.trimEnd(), text].filter(Boolean).join(" ");
-                if (draft.length > field.maxLength) {
-                    result.textContent = "The words are too long for this question. Try a shorter recording.";
-                    return;
-                }
-                field.value = draft;
-                result.textContent = "Check the words and press send.";
-                field.focus({preventScroll:true});
-            } catch (e) {
-                if (active === controller) result.textContent = e.message;
-            } finally {
-                if (active === controller) active = null;
+            const draft = [session.baseDraft.trimEnd(), text].filter(Boolean).join(" ");
+            if (draft.length > field.maxLength) {
+                result.textContent = "The words are too long for this question. Try a shorter recording.";
+                return;
             }
+            field.value = draft;
+            // Only a fresh, explicit Actions-mode utterance can propose a
+            // fixed reviewed command. Never submit the form, parse free-form
+            // model output, or execute the action here.
+            const command = session.oneAction && !session.baseDraft.trim() &&
+                (fixedCommand(text) || documentCommand(text));
+            if (command) reviewCommand(command, text, true);
+            else result.textContent = "Check the words and press send.";
+            field.focus({preventScroll:true});
+        } catch (e) {
+            if (current()) result.textContent = e.message;
+        } finally {
+            session.chunks = [];
+            if (active === controller) active = null;
+            if (speechWork === controller) speechWork = null;
+        }
+    }
+    function voiceSamples(session, samples) {
+        if (recording !== session || !voiceContextCurrent(session) || !samples.length) return;
+        const chunk = samples.subarray(0, SKY_MAX_FRAMES - session.frames);
+        if (!chunk.length) return;
+        session.chunks.push(chunk);
+        session.frames += chunk.length;
+        if (session.oneAction) {
+            let energy = 0;
+            for (const sample of chunk) energy += sample * sample;
+            const rms = Math.sqrt(energy / chunk.length);
+            if (rms >= Math.max(0.008, session.noise * 3)) {
+                session.voiced += chunk.length;
+                session.lastVoice = session.frames;
+                session.heardSpeech ||= session.voiced >= ACTION_ONSET_FRAMES;
+            } else {
+                session.voiced = Math.max(0, session.voiced - chunk.length / 2);
+                session.noise += 0.02 * (rms - session.noise);
+            }
+            if (session.heardSpeech && session.frames - session.lastVoice >= ACTION_PAUSE_FRAMES) {
+                void finishVoice(session);
+                return;
+            }
+        }
+        // Silence by itself never uploads in one-action mode, even at the
+        // recording cap. A spoken turn is always bounded.
+        if (session.frames >= SKY_MAX_FRAMES) void finishVoice(session);
+    }
+    async function voice() {
+        if (recording) {
+            await finishVoice(recording);
+            return;
+        }
+        if (speechWork) {
+            cancel();
+            result.textContent = "Transcription canceled. Nothing was sent as an action.";
+            return;
+        }
+        const oneAction = perform && !source.mode;
+        if (workspaceSessionBlocked || document.hidden || host.hidden || host.classList.contains("mini") ||
+            (oneAction && !window.account)) {
+            result.textContent = "Sign in and open Skydive to record an action.";
             return;
         }
         if (capture || activeCall || !micConfig?.ready || !micSupported) {
@@ -449,21 +522,20 @@
             return;
         }
         if (!allowTranscription()) return;
-        cancel();
-        const session = (recording = { chunks: [], frames: 0, ready: false,
-            language: (window.prefs?.speechLanguage || "").split("-")[0] });
+        cancel(); lastAction = null;
+        const session = (recording = {
+            chunks: [], frames: 0, ready: false, voiced: 0, lastVoice: 0, heardSpeech: false, noise: 0.0025,
+            oneAction, perform, sourceMode: source.mode, account: window.account, baseDraft: field.value,
+            language: (window.prefs?.speechLanguage || "").split("-")[0]
+        });
         syncDictationUI();
         result.textContent = "Waiting for microphone access. Tap again to cancel.";
         micButton.setAttribute("aria-pressed", "true");
         try {
             await openMicrophone(
                 session,
-                () => recording === session,
-                (samples) => {
-                    session.chunks.push(samples);
-                    session.frames += samples.length;
-                    if (session.frames >= MIC_SAMPLE_RATE * 20) voice();
-                },
+                () => recording === session && voiceContextCurrent(session),
+                (samples) => voiceSamples(session, samples),
                 () => {
                     if (recording === session) {
                         cancel();
@@ -471,9 +543,11 @@
                     }
                 },
             );
-            if (recording === session) {
+            if (recording === session && voiceContextCurrent(session)) {
                 session.ready = true;
-                result.textContent = "Mic on. Tap again to transcribe.";
+                result.textContent = oneAction
+                    ? "Mic on. Speak one action; a pause transcribes for review. Tap again to stop."
+                    : "Mic on. Tap again to transcribe.";
             }
         } catch (e) {
             if (recording === session) {
@@ -534,10 +608,19 @@
         [/\b(?:dot|dod|tod)\b/i, "TOD", "#dot-mode-btn", () => $("#dot-mode-btn").click()],
         [/\b(attach|upload)\b/i, "Add photos & files", "#attach-files", () => attachmentPicker.click()],
     ];
-    // Fixed destinations only. Dictation must first become an editable user
-    // draft and take the same Send and review path as typed input.
+    // Fixed destinations only. In Actions mode a single opted-in utterance
+    // may create a review, never execute. The transcript stays editable.
+    const tamilYouTube = new Set([
+        "யூடியூப் திற", "யூடியூப் திறக்கவும்", "யூடியூபைத் திற", "யூட்யூப் திற",
+        "யூடியூப் ஓபன் பண்ணு", "யூடியூப் ஓபன் பண்ணுங்க", "youtube திற"
+    ]);
+    const tamilSheet = new Set([
+        "எக்செல் ஷீட் உருவாக்கு", "எக்செல் ஷீட் உருவாக்கவும்", "எக்செல் தாள் உருவாக்கு",
+        "ஒரு எக்செல் ஷீட் உருவாக்கு", "excel sheet உருவாக்கு", "எக்செல் ஷீட் கிரியேட் பண்ணு"
+    ]);
     function fixedCommand(question) {
-        if (/^open youtube[.!]?$/i.test(question))
+        const exact = question.normalize("NFC").toLowerCase().replace(/[.!?]$/u, "");
+        if (/^open youtube[.!]?$/i.test(question) || tamilYouTube.has(exact))
             return {title:"Open YouTube in your browser", url:"https://www.youtube.com/"};
         const search=/^search youtube for (.{1,200})$/iu.exec(question);
         if (search && !/[\p{C}]/u.test(search[1]) && search[1].trim()) {
@@ -545,16 +628,29 @@
             url.searchParams.set("search_query",search[1].trim());
             return {title:"Search YouTube in your browser",url:url.href};
         }
-        if (/^(?:create (?:an? )?(?:excel sheet|spreadsheet|sheet)|open (?:the )?(?:spreadsheet|sheet) editor)[.!]?$/i.test(question))
+        if (/^(?:create (?:an? )?(?:excel sheet|spreadsheet|sheet)|open (?:the )?(?:spreadsheet|sheet) editor)[.!]?$/i.test(question) || tamilSheet.has(exact))
             return {title:"Open the ChatTPG spreadsheet editor (XLSX)", run:()=>window.openSkydiveSheetEditor()};
         return null;
     }
-    function reviewCommand(command,question) {
+    function documentCommand(question) {
+        const prefix = /^document: (.+)$/iu.exec(question);
+        const draft = prefix ? prefix[1] : question;
+        const direct = /^(?:click |type(?:[: ]|$)|insert(?:[: ]|$)|scroll )/iu.test(question);
+        if (!(prefix || direct || !actions.some(([pattern]) => pattern.test(question))) ||
+            !window.chatTPGDocumentCompanion.isDocumentRequest(draft)) return null;
+        return {
+            title: "Review Windows document request: " + draft,
+            run: () => openDesktopCompanion(draft),
+            done: "Request transferred as a draft. Pair, preview and request local review in the Windows companion."
+        };
+    }
+    function reviewCommand(command,question,spoken = false) {
         lastAction=null;
-        const proposed=reviewedCommand={command,question};
+        const proposed=reviewedCommand={command,question,account:window.account,draft:field.value};
         const current=()=>reviewedCommand===proposed && !workspaceSessionBlocked && window.account &&
+            window.account===proposed.account && field.value===proposed.draft &&
             !document.hidden && !host.hidden && !host.classList.contains("mini") && !source.mode;
-        result.textContent="Review action: "+command.title+".";
+        result.textContent="Review action: "+command.title+"."+(spoken?" Check the editable words before confirming.":"");
         if (command.url) {
             result.append(node("p",command.url));
             const open=node("a","Open in your browser (new tab)","sky-external-action");
@@ -569,9 +665,10 @@
             });
             result.append(open);
         } else {
-            const apply=prefButton("Do it",()=>{
-                if(!current())return;
+            const apply=prefButton("Do it",event=>{
+                if(!current() || !event.isTrusted)return;
                 cancel();
+                if (spoken) field.value="";
                 try{
                     command.run();
                     if(!host.hidden)result.textContent=command.done || "Spreadsheet editor opened. Review the filename and data, then choose Create.";
@@ -588,9 +685,9 @@
         }));
     }
     field.addEventListener("input",()=>{
-        if(!reviewedCommand)return;
-        cancel();
-        result.textContent="Draft changed. Send it to review the new action.";
+        if (!reviewedCommand && !recording && !speechWork) return;
+        cancel(); lastAction = null;
+        result.textContent="Draft changed. Recording or action canceled. Send it to review the new action.";
     });
     async function local(question) {
         const fixed=fixedCommand(question);
@@ -605,23 +702,13 @@
             return;
         }
         const documentPrefix=/^document: (.+)$/iu.exec(question);
-        const documentDraft=documentPrefix?documentPrefix[1]:question;
         const directDocument=/^(?:click |type(?:[: ]|$)|insert(?:[: ]|$)|scroll )/iu.test(question);
-        const knownLocal=actions.some(([pattern])=>pattern.test(question));
-        if(documentPrefix || directDocument || !knownLocal){
-            if(window.chatTPGDocumentCompanion.isDocumentRequest(documentDraft)){
-                reviewCommand({
-                    title:"Review Windows document request: "+documentDraft,
-                    run:()=>openDesktopCompanion(documentDraft),
-                    done:"Request transferred as a draft. Pair, preview and request local review in the Windows companion."
-                },question);
-                return;
-            }
-            if(documentPrefix || directDocument){
+        const documentAction = documentCommand(question);
+        if (documentAction) { reviewCommand(documentAction, question); return; }
+        if(documentPrefix || directDocument){
                 lastAction=null;field.value=question;
                 show("Unsupported document request. Try Find BLUEBIRD, Click BLUEBIRD, Type: Hello, or Scroll down. No request sent.");
                 return;
-            }
         }
         const match = actions.find(([pattern]) => pattern.test(question));
         if (match) lastAction = [match, question.match(match[0])];
