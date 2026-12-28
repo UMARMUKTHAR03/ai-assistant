@@ -31,9 +31,6 @@ class GeneralTextTests(unittest.TestCase):
         self.env['OXYGEN_SHARED_FREE_TEXT_TEST_EMAILS']='first@example.org'
         self.server.shared_free_text=SharedFreeText.from_env(self.env,self.server.oxygen_unified,self.accounts)
         self.owner=self.server.shared_free_text
-        with sqlite3.connect(self.accounts.db) as db:
-            db.execute('CREATE TABLE oxygen_verified_workspace_session (digest TEXT PRIMARY KEY,project TEXT NOT NULL,uid TEXT NOT NULL,issued INTEGER NOT NULL,qr_until INTEGER NOT NULL)')
-            db.execute('INSERT INTO oxygen_verified_workspace_session SELECT s.digest,i.project,i.uid,?,0 FROM sessions s JOIN oxygen_firebase_native_identity i ON i.owner=s.owner',(int(time.time())-1,))
         self.env.update({'OXYGEN_GENERAL_FREE_TEXT_PILOT':'1','OXYGEN_GENERAL_FREE_TEXT_ABUSE_REVIEWED':'1'})
         self.general=self.server.general_free_text=GeneralFreeText.from_env(self.env,self.server.oxygen_unified,self.owner)
         self.assertIsNotNone(self.general)

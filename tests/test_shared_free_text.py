@@ -2,6 +2,7 @@
 import json
 import sqlite3
 import sys
+import time
 import unittest
 import uuid
 from pathlib import Path
@@ -17,6 +18,15 @@ from tests import test_hosted_byok
 
 ROUTE="/api/shared-free-text"
 
+def seed_verified_registry(accounts):
+    """Synthetic durable native workspace rows; outer cached validation is mocked."""
+    with sqlite3.connect(accounts.db) as db:
+        db.execute("""CREATE TABLE oxygen_verified_workspace_session (
+            digest TEXT PRIMARY KEY,project TEXT NOT NULL,uid TEXT NOT NULL,issued INTEGER NOT NULL,qr_until INTEGER NOT NULL)""")
+        db.execute("""INSERT INTO oxygen_verified_workspace_session
+            SELECT s.digest,i.project,i.uid,?,0 FROM sessions s JOIN oxygen_firebase_native_identity i ON i.owner=s.owner""",
+            (int(time.time())-1,))
+
 class SharedFreeTests(unittest.TestCase):
     setUp=test_hosted_byok.HostedBYOK.setUp
     client=test_hosted_byok.HostedBYOK.client
@@ -30,6 +40,7 @@ class SharedFreeTests(unittest.TestCase):
         ready.start()
         self.addCleanup(ready.stop)
         self.setup_pilot()
+        seed_verified_registry(self.accounts)
         self.server.hosted_personal_api=None
         unified=self.server.oxygen_unified
         api=GuestAPI(unified.origin,provider=GroqAdapter("fixture-only-key"),trusted_https_proxy=True)
@@ -154,7 +165,7 @@ class SharedFreeTests(unittest.TestCase):
                 self.api.state.quota.charge(bucket("127.0.0.1"))
             self.assertEqual(exc.exception.status,503)
             with patch.object(self.api.state.provider,"complete") as model:
-                self.assertEqual(self.a.post(ROUTE,json=self.payload()).status_code,503)
+                self.assertEqual(self.a.post(ROUTE,json=self.payload()).status_code,403)
                 model.assert_not_called()
 
     def test_reservations_and_replay_survive_new_pilot_instance(self):

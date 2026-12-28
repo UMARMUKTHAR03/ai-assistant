@@ -124,7 +124,7 @@ class SpeechHTTPTests(unittest.TestCase):
         with sqlite3.connect(self.accounts.db) as db:
             self.assertEqual(db.execute('SELECT count(*) FROM oxygen_shared_voice_reservations_v1').fetchone()[0],0)
         with patch('backend.storage.production_ready',return_value=False):
-            self.assertEqual(self.a.post(ROUTE+'status').status_code,503)
+            self.assertEqual(self.a.post(ROUTE+'status').status_code,403)
         self.server.shared_free_speech=None
         self.assertFalse(self.a.get('/api/mic').json()['sharedSpeechPilotConfigured'])
         self.assertEqual(self.a.post(ROUTE+'status').status_code,404)

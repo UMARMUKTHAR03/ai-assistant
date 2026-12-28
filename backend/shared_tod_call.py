@@ -119,6 +119,14 @@ class SharedTODCall:
         email=self._eligible(h)
         def error(status):
             return h._json(status,{'error':{400:'Invalid shared call request.',403:'Shared call unavailable for this sign-in.',409:'Shared call ended or request stopped.',429:'Shared call limit reached. Call ended; no automatic retry.',503:'Shared call unavailable. No automatic fallback.'}[status]})
+        # Auth can disappear or change while the call is idle. Clear only the
+        # exact authenticated owner/login's old context, never another login.
+        active=None
+        with self.lock:
+            prior=self.sessions.get(getattr(h,'owner',None))
+            if prior and prior.login==getattr(h,'session_id',None) and (not email or prior.email!=email):
+                active=self._detach(prior)
+        if active:active.interrupt()
         if not email:return error(403)
         op=h.path.rsplit('/',1)[-1]
         try:
@@ -157,6 +165,9 @@ class SharedTODCall:
                 if not self.check_session(s,h,email) or h._client_disconnected():return True
                 if force or monotonic()-last_auth[0]>.25:
                     last_auth[:]=[monotonic(),self._eligible(h)==email]
+                    # Authorization loss ends this temporary call and erases
+                    # its context; an ordinary user Stop still only stops a turn.
+                    if not last_auth[1]:self.close(s)
                 return not last_auth[1]
             turn=CallTurn(cancelled)
             with self.lock:
@@ -167,7 +178,12 @@ class SharedTODCall:
                 if op=='local-speech':s.last_request='' # retrieve once, no repeats
                 if not exhausted:s.active,s.request=turn,rid
             if exhausted:self.close(s);return error(429)
-            acquired=[];terminal=False
+            acquired=[]
+            def terminal_error(status,terminal):
+                # An ended call has no retained context even if the client
+                # receives its error before the HTTP worker's finally block.
+                if terminal:self.close(s)
+                return error(status)
             def check():
                 turn.check()
                 if cancelled(True):raise SpeechFailure(409)
@@ -219,22 +235,22 @@ class SharedTODCall:
                 # pair before retaining it. Text is temporary only, no DB writes.
                 pair=[{'role':'user','content':msg},{'role':'assistant','content':reply.strip()}]
                 rows(json.dumps({'message':'check','context':pair}).encode(),system_prompt=SYSTEM)
+                check()
                 with self.lock:
-                    if s.active is not turn or s.closed or turn.stopped.is_set():raise SpeechFailure(409)
+                    if s.active is not turn or s.closed or turn.stopped.is_set() or monotonic()>=s.deadline:raise SpeechFailure(409)
                     s.context=(s.context+pair)[-4:];s.last_request=rid;s.active=None;s.request=''
                     remaining=MAX_TURNS-s.count
                 return h._json(200,{'outcome':'reply','transcript':msg,'reply':reply.strip(),'model':MODEL,'speechModel':STT_MODEL,'remaining':remaining})
             except ProviderError as exc:
-                terminal=exc.status!=409;return error(429 if exc.status==429 else 409 if exc.status==409 else 503)
+                return terminal_error(429 if exc.status==429 else 409 if exc.status==409 else 503,exc.status!=409)
             except SpeechFailure as exc:
-                terminal=exc.status in (429,503) and op=='turn';return error(exc.status)
+                return terminal_error(exc.status,exc.status in (429,503) and op=='turn')
             except (ValueError,TypeError,KeyError,AttributeError,EOFError,wave.Error,OSError,RecursionError):
-                terminal=op=='turn';return error(400 if op=='turn' else 503)
+                return terminal_error(400 if op=='turn' else 503,op=='turn')
             except Exception:
-                terminal=op=='turn';return error(503)
+                return terminal_error(503,op=='turn')
             finally:
                 for gate in reversed(acquired):gate.release()
-                if terminal:self.close(s)
                 with self.lock:
                     if s.active is turn:s.active=None;s.request=''
         except SpeechFailure as exc:return error(exc.status)

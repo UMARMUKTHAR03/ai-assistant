@@ -4,7 +4,7 @@ No keys, attachments, stored context, tools, audio, paid fallback or public UI.
 Operator attestation is not a technical guarantee of a free provider allocation.
 """
 from contextlib import closing
-from http.cookies import SimpleCookie, CookieError
+from http.cookies import SimpleCookie
 import json
 import re
 import sqlite3
@@ -60,8 +60,13 @@ class SharedFreeText:
             return None
 
     def _authorize(self, h):
+        # Owner pilot authorization must remain exact even when the outer
+        # Firebase status validation is cached. All signed-in shared text,
+        # voice, TOD and image operations use this same current registry gate.
         unified = getattr(h.server,"oxygen_unified",None)
-        if (getattr(unified,"origin",None)!=self.origin
+        validator = getattr(unified,"signup_exchange",None)
+        if (not storage.production_ready() or getattr(unified,"origin",None)!=self.origin
+                or getattr(validator,"extended_sessions",False) is not True
                 or h.headers.get_all("Host")!=[self.host]
                 or h.headers.get_all("Origin")!=[self.origin]
                 or h.headers.get_all("Sec-Fetch-Site") not in (None,["same-origin"])
@@ -70,24 +75,35 @@ class SharedFreeText:
                 or getattr(h,"personal",None) or h.headers.get_all("X-Oxygen-Provider") not in (None,[""])):
             return None
         try:
+            if len(h.headers.get_all("Cookie",[]))!=1:
+                return None
             cookie = SimpleCookie(h.headers.get("Cookie",""))
             token = cookie["bot_session"].value
             if (not token.startswith(VERIFIED_SESSION_PREFIX) or digest(token)!=h.session_id
+                    or not isinstance(h.owner,str) or not re.fullmatch("[0-9a-f]{32}",h.owner)
                     or h.headers.get_all("X-Oxygen-Workspace-Context")!=[workspace_context(token)]):
                 return None
             if h.server.accounts.providers.get(h.session_id,h.owner) is not None:
                 return None
-            project = getattr(unified.signup_exchange,"project",None)
+            project = getattr(validator,"project",None)
             if not project:
                 return None
+            now=time()
             with closing(storage.connect(h.server.accounts.db)) as db:
                 row = db.execute("""SELECT a.email FROM accounts a JOIN sessions s ON s.owner=a.id
-                     JOIN oxygen_firebase_native_identity i ON i.owner=a.id
-                     WHERE s.digest=? AND a.id=? AND s.expires>? AND i.project=? AND length(a.salt)=0""",
-                     (h.session_id,h.owner,time(),project)).fetchone()
-            email = row[0].casefold() if row and isinstance(row[0],str) else None
+                    JOIN oxygen_verified_workspace_session v ON v.digest=s.digest
+                    JOIN oxygen_firebase_native_identity i ON i.project=v.project AND i.uid=v.uid AND i.owner=a.id
+                    WHERE s.digest=? AND a.id=? AND s.expires>? AND v.project=? AND length(a.salt)=0
+                    AND typeof(v.issued)='integer' AND v.issued>0 AND v.issued<=?""",
+                     (h.session_id,h.owner,now,project,now)).fetchone()
+            if (not row or not isinstance(row[0],str) or not row[0].isascii() or len(row[0])>254
+                    or not re.fullmatch(r"[^\s@]+@[^\s@]+\.[^\s@]+",row[0])):
+                return None
+            email=row[0].casefold()
             return email if email in self.owner_budgets else None
-        except (AttributeError,CookieError,KeyError,sqlite3.Error):
+        except Exception:
+            # Any unavailable/corrupt registry or ambiguous binding denies the
+            # request. Never return provider/session internals or identifiers.
             return None
 
     @staticmethod
@@ -147,7 +163,8 @@ class SharedFreeText:
         if cancel:
             with self.lock:
                 turn=self.running.get(key)
-                if turn: turn.cancel()
+                if turn: turn.stopped.set()
+            if turn: turn.break_connection()
             return h._json(200,{"stopped":bool(turn)})
         pilot=self
         class CheckedTurn(Turn):
@@ -167,9 +184,9 @@ class SharedFreeText:
                         raise ProviderError(409,"Shared text session changed.")
         turn=CheckedTurn()
         with self.lock:
-            if key in self.running or len(self.running)>=16:
-                return h._json(409,{"error":"Shared text request already used. Start a new request."})
-            self.running[key]=turn
+            denied=key in self.running or len(self.running)>=16
+            if not denied:self.running[key]=turn
+        if denied:return h._json(409,{"error":"Shared text request already used. Start a new request."})
         owner_budget=self.owner_budgets[email]
         shared=self.budget
         acquired=[]
@@ -184,11 +201,17 @@ class SharedFreeText:
             turn.check(force=True)
             wait=shared.charge(bucket(h.client_address[0]),owner=h.owner,request=rid)
             if wait: return limited(wait)
+            turn.check(force=True)
             result=self.api.state.provider.complete(prompt,turn,lambda _:None)
             turn.check(force=True)
             reply=result.get("reply")
             if not self.safe_provider_text(reply) or not reply.strip() or len(reply)>6000 or result.get("model")!=MODEL or result.get("truncated") is True:
                 return h._json(503,{"error":"Shared free text did not complete. No automatic fallback."})
+            turn.check(force=True)
+            with self.lock:
+                denied=self.running.get(key) is not turn or turn.stopped.is_set()
+                if not denied:del self.running[key]
+            if denied:raise ProviderError(409,"Shared text request stopped.")
             return h._json(200,{"reply":reply,"model":MODEL})
         except ProviderError as exc:
             if exc.status==429: return limited(60)
@@ -198,4 +221,5 @@ class SharedFreeText:
             return h._json(503,{"error":"Shared free text unavailable. No automatic fallback."})
         finally:
             for gate in reversed(acquired): gate.release()
-            with self.lock: self.running.pop(key,None)
+            with self.lock:
+                if self.running.get(key) is turn:self.running.pop(key,None)

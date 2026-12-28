@@ -287,6 +287,10 @@ class SharedFreeImage:
 
     def run_reserved(self,prompt,ticket,turn):
         try:
+            try:turn.check()
+            except ImageFailure as exc:
+                exc.terminal=True  # the provider has not been contacted
+                raise
             result=self.transport.generate(prompt,turn)
         except ImageFailure as exc:
             if exc.terminal:self.budget.finish(ticket)

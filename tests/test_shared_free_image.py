@@ -19,6 +19,7 @@ from guest_api import GuestAPI
 from guest_images import CloudflareImages, MODEL
 from backend.shared_free_image import SharedFreeImage, ImageTransport, ImageFailure, ImageBudget, Turn, TABLE, MAX_JSON
 from tests import test_hosted_byok
+from tests.test_shared_free_text import seed_verified_registry
 
 ROUTE='/api/shared-free-image/'
 KEY='fixture-image-secret-key'
@@ -105,7 +106,7 @@ class PilotTests(unittest.TestCase):
     def configure(self,guest=True):
         ready=patch('backend.storage.production_ready',return_value=True)
         ready.start();self.addCleanup(ready.stop)
-        self.setup_pilot();self.server.hosted_personal_api=None
+        self.setup_pilot();seed_verified_registry(self.accounts);self.server.hosted_personal_api=None
         unified=self.server.oxygen_unified
         self.api=unified.guest_api=GuestAPI(unified.origin,images=CloudflareImages(ACCOUNT,KEY) if guest else None,trusted_https_proxy=True)
         unified.handle=self.api.handle
