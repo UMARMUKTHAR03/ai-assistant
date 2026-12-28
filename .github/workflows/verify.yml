@@ -86,6 +86,7 @@ jobs:
           python -m tests.browser_skydive_lifecycle
           python -m tests.browser_skydive_settings_scope
           python -m tests.browser_skydive_voice_review
+          python -m tests.browser_shared_voice_review
           python -m tests.browser_skydive_real_ocr
           python -m tests.browser_skydive_companion_flow
       - run: for script in web/js/*.js; do node --check "$script"; done

@@ -239,7 +239,7 @@ function requireWorkspaceSignIn(signIn) {
     for (const turn of pendingTextTurns.values()) turn.controller?.abort();
     // Stop media without saving an ended-call record under a different session.
     const cleanup = [() => cancelMic(), () => endCall(false, false),
-        () => stopReading(), () => window.closeSkydive?.(),
+        () => stopReading(), () => window.closeSkydive?.(), () => window.closeSharedVoice?.(),
         () => window.dispatchEvent(new Event("threadchange"))];
     for (const stop of cleanup) { try { stop(); } catch {} }
     for (const modal of document.querySelectorAll("dialog[open]")) modal.close();
@@ -289,7 +289,7 @@ async function workspaceFetch(path, options={}) {
     if (path === "/auth/logout" && method === "POST" && response.ok) {
         // Retire media before navigation and notify other same-origin tabs;
         // send no credentials, account IDs or call contents over storage.
-        try { endCall(false,false); } catch {}
+        try { window.closeSharedVoice?.(false,false); endCall(false,false); } catch {}
         signalWorkspaceSessionChange("logout");
     }
     if (response.status === 401 && response.headers.has("X-Oxygen-Sign-In")) {

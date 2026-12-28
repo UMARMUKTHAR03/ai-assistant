@@ -39,7 +39,7 @@ function consentSharedDictation() {
     return window.confirm("Use shared free Groq dictation for this recording? Audio is sent to Groq, including short rolling live drafts when enabled. Recording stops and transcribes at 60 seconds; you can also stop earlier, edit or cancel. Shared free limits apply. Cancel uses server-local Whisper only if available.");
 }
 const callOwnsMicrophone = () => Boolean(handleCallText || (typeof activeCall !== "undefined" && activeCall && !activeCall.suspended));
-const otherCaptureOwnsMicrophone = () => callOwnsMicrophone() || Boolean(window.skydiveMicActive?.());
+const otherCaptureOwnsMicrophone = () => callOwnsMicrophone() || Boolean(window.skydiveMicActive?.() || window.sharedVoiceBusy?.());
 const voiceClips = [];
 
 function voiceHeaders() {
@@ -854,6 +854,7 @@ window.addEventListener("pagehide", () => cancelMic());
 async function setupMic() {
     try {
         micConfig = await request("/api/mic");
+        window.syncSharedVoiceEntry?.();
         micDiagnostic.textContent = !micSupported
             ? "Microphone capture is unavailable in this browser. Check browser permission and use a supported HTTPS page."
             : micConfig.sharedFreeDictation ? "Normal chat can use Groq shared free dictation after consent. Calls and TOD retain their separately configured speech service. " + micConfig.message

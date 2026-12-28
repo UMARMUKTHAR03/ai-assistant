@@ -8,10 +8,12 @@
     };
     window.setPersonalProvider = value => {
         if (window.personalProvider?.revision !== value?.revision) {
+            window.closeSharedVoice?.();
             window.closeSkydive?.();
             window.stopCallVideo?.();
         }
         window.personalProvider = value || null;
+        window.syncSharedVoiceEntry?.();
         window.syncSearch();
     };
 

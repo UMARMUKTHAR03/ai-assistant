@@ -69,7 +69,43 @@ def exercise(page, width, height, touch):
     detail.get_by_role("button",name="Close",exact=True).click()
     expect(drive).to_be_focused()
     assert not posts, "Opening detail must never initiate a provider action"
-    print(f"PASS {width}x{height}: list/search, same-workspace detail, breadcrumb/Escape restore, opt-in-only action, no external connections",flush=True)
+
+    # Native dialog.close() dispatches a deferred close event. Simulate a
+    # prompt next tab-focus within the same genuine Close click, not another
+    # synthetic click or a wait that masks the browser's event ordering.
+    drive.click()
+    close=detail.get_by_role("button",name="Close",exact=True)
+    plugins=view.get_by_role("tab",name="Plugins",exact=True)
+    skills=view.get_by_role("tab",name="Skills",exact=True)
+    close.evaluate("""button=>{
+        const dialog=button.closest('dialog');
+        const plugins=document.querySelector('#plugins-view [data-plugin-tab=plugins]');
+        window.__connectorFocusRace={closeEvent:false,focusMoved:false};
+        dialog.addEventListener('close',()=>{
+            window.__connectorFocusRace.closeEvent=true;
+            window.__connectorFocusRace.focusAtClose=document.activeElement===plugins;
+        },{once:true});
+        button.addEventListener('click',()=>queueMicrotask(()=>{
+            if(!dialog.open){
+                plugins.focus();
+                window.__connectorFocusRace.focusMoved=document.activeElement===plugins;
+            }
+        }),{once:true});
+    }""")
+    close.click()
+    page.wait_for_function("() => window.__connectorFocusRace.closeEvent")
+    assert page.evaluate("window.__connectorFocusRace.focusMoved"), "next tab was not focused"
+    assert page.evaluate("window.__connectorFocusRace.focusAtClose"), "late close event stole focus"
+    expect(plugins).to_be_focused()
+    page.keyboard.press("ArrowRight")
+    expect(skills).to_have_attribute("aria-selected","true")
+    expect(skills).to_be_focused()
+    page.keyboard.press("ArrowLeft")
+    expect(plugins).to_have_attribute("aria-selected","true")
+    expect(plugins).to_be_focused()
+    expect(view.get_by_role("searchbox",name="Search plugins")).to_have_value("")
+    assert not posts
+    print(f"PASS {width}x{height}: list/search, same-workspace detail, breadcrumb/Escape restore, opt-in-only action, deferred close preserves fast tab focus, no external connections",flush=True)
 
 
 if __name__=="__main__":

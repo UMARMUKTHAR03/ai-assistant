@@ -600,6 +600,7 @@ function updateCallTime(call) {
 }
 
 function minimizeCall() {
+    window.cancelSharedVoiceScope?.("tod");
     if (!activeCall) return;
     window.stopCallVideo?.();
     activeCall.minimized = true;
@@ -1269,6 +1270,7 @@ function restoreQueuedCallDraft(turn) {
 }
 
 function endCall(restoreFocus = true, record = true) {
+    window.cancelSharedVoiceScope?.("tod");
     const call = activeCall;
     if (!call) {
         return;
@@ -1339,6 +1341,7 @@ window.addEventListener("threadchange", () => {
     if (pendingCallSetup) clearCallSetup(pendingCallSetup);
 });
 callOpen.addEventListener("click", async () => {
+    if (window.sharedVoiceBusy?.()) { showTurnStatus("Close the reviewed voice turn before starting a call.", true); return; }
     if (["deepseek","anthropic","groq"].includes(window.personalProvider?.provider) && !activeCall) {
         showTurnStatus("Personal API pilot supports typed text only. Disconnect for voice calls.",true);
         return;
@@ -1376,7 +1379,8 @@ callOpen.addEventListener("click", async () => {
         }
         if (!sameStart() || assistantPaused) return;
         if (!micConfig?.ready) {
-            showTurnStatus(micDiagnostic.textContent, true);
+            showTurnStatus(activeThreadId === "dot" && window.sharedVoiceConfigured?.() ?
+                "Continuous calls require configured speech. More → Shared voice (one reviewed turn) is a separate pilot." : micDiagnostic.textContent, true);
             return;
         }
         if (activeCall || input.disabled || input.readOnly || capture) {
@@ -1621,6 +1625,7 @@ window.addEventListener("resize", () => {
     syncDockToggle(callViewVisible(activeCall) ? activeCall : null);
 });
 function toggleCallMute() {
+    window.cancelSharedVoiceScope?.("tod");
     const call = activeCall;
     if (!call) return;
     call.muted = !call.muted;

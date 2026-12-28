@@ -205,7 +205,7 @@ class Handler(BaseHTTPRequestHandler):
         pilot=self.server.mic
         if pilot is None or (self.path==DRAFT and not self.server.draft_enabled):
             return self.send(503,{"error":"Dictation is not enabled."},cors=True)
-        if self.headers.get_all("Content-Type")!=["application/octet-stream"]:
+        if self.headers.get_all("Content-Type")!=["application/octet-stream"] or self.headers.get_all("Content-Encoding"):
             return self.send(415,{"error":"PCM audio required."},cors=True)
         lengths=self.headers.get_all("Content-Length",[])
         if len(lengths)!=1 or self.headers.get_all("Transfer-Encoding") or not re.fullmatch(r"[1-9][0-9]{0,6}",lengths[0]):
@@ -222,9 +222,18 @@ class Handler(BaseHTTPRequestHandler):
         if not quota.active.acquire(False):
             return self.limited(20)
         try:
-            data=self.rfile.read(length)
+            deadline=time.monotonic()+5
+            data=bytearray()
+            while len(data)<length:
+                remaining=deadline-time.monotonic()
+                if remaining<=0:raise TimeoutError
+                self.request.settimeout(remaining)
+                part=self.rfile.read1(min(65536,length-len(data)))
+                if not part:break
+                data.extend(part)
             if len(data)!=length:
                 return self.send(400,{"error":"Incomplete recording."},cors=True)
+            data=bytes(data)
             wait=quota.charge(bucket(self.client_address[0]))
             if wait:return self.limited(wait)
             result=transcribe(data,interim)

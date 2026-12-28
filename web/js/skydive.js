@@ -86,6 +86,9 @@
     if (navigator.mediaDevices?.getUserMedia) start("Camera", "video", () => openMedia("camera"));
     start("Image or video", "plus", chooseFile);
     start("Windows companion", "sidebar", openDesktopCompanion);
+    const sharedSpeech = prefButton("Shared speech — review draft", openSharedDraft);
+    sharedSpeech.hidden = true;
+    choices.append(sharedSpeech);
     const stage = node("div", null, "sky-stage");
     const canvasWrap = node("div", null, "sky-frame");
     const stageTools = node("div", null, "sky-media-controls");
@@ -183,6 +186,7 @@
         marked = null;
     }
     function cancel() {
+        window.cancelSharedVoiceScope?.("sky");
         reviewedCommand = null;
         discardPicker();
         zoom?.close();
@@ -276,6 +280,7 @@
         clampMovedCard();
     }
     function open() {
+        if (window.sharedVoiceBusy?.()) { showTurnStatus("Close the reviewed voice turn first.", true); return; }
         if (["deepseek","anthropic","groq"].includes(window.personalProvider?.provider)) {
             showTurnStatus("Personal API pilot supports typed text only. Disconnect for Sky Dive.",true);
             return;
@@ -300,6 +305,7 @@
         collapse(true, true);
     }
     function hints() {
+        sharedSpeech.hidden = !window.sharedVoiceConfigured?.();
         const photo = Boolean(source.mode);
         const provider = window.personalProvider;
         examples.replaceChildren();
@@ -480,6 +486,22 @@
     // Extra quiet-input evidence is for an explicit local diagnostic only.
     const LOCAL_DIAGNOSTIC_RMS = 0.003;
     const LOCAL_DIAGNOSTIC_FRAMES = Math.round(0.35 * MIC_SAMPLE_RATE);
+    function openSharedDraft() {
+        if (host.hidden || source.mode || activeCall || capture || window.sharedVoiceBusy?.()) return;
+        cancel();
+        lastAction = null;
+        const before = field.value, epoch = mediaEpoch, mini = host.classList.contains("mini"), actionMode = perform;
+        window.openSharedVoice?.({scope:"sky", seconds:20,
+            current:() => !host.hidden && !source.mode && mediaEpoch === epoch &&
+                field.value === before && perform === actionMode && host.classList.contains("mini") === mini,
+            accept(text) {
+                const next = [before.trimEnd(), text].filter(Boolean).join(" ");
+                if (next.length > field.maxLength) { result.textContent = "Draft is too long; shorten the existing text and try again."; return; }
+                field.value = next;
+                result.textContent = "Transcript copied as an editable draft. Press Send to request action review; nothing ran automatically.";
+                field.focus({preventScroll:true});
+            }});
+    }
     function voiceRetryFeedback(data) {
         const audio = data?.audio || {};
         if (data?.outcome === "no-signal") return "I couldn't hear that. Try again. No microphone signal reached ChatTPG. Check Settings > Voice > Microphone and your input volume.";
@@ -605,7 +627,7 @@
             result.textContent = "Sign in and open Skydive to record an action.";
             return;
         }
-        if (capture || activeCall || !micConfig?.ready || !micSupported) {
+        if (capture || activeCall || window.sharedVoiceBusy?.() || !micConfig?.ready || !micSupported) {
             result.textContent = "Microphone unavailable or already in use. Type a question instead.";
             return;
         }
@@ -1001,5 +1023,6 @@
     window.openSkydive = open;
     window.closeSkydive = close;
     window.skydiveMicActive = () => Boolean(recording);
+    window.syncSkySharedVoice = () => { sharedSpeech.hidden = !window.sharedVoiceConfigured?.(); };
     window.skydiveSettings = settings;
 })();

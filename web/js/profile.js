@@ -2721,13 +2721,33 @@ function refreshHostedDriveState({afterMutation=false}={}) {
 function connectorPage(name, row) {
     const dlg=prefNode("dialog",null,"connector-page");
     dlg.setAttribute("aria-label",name);
-    const previousScroll=pluginsViewEl.scrollTop;
+    const previousScroll=pluginsViewEl.scrollTop, viewEpoch=workspaceViewEpoch;
+    // Native close() queues its close event for a later task. Complete a
+    // user-initiated close synchronously, while focus still belongs to it;
+    // otherwise the delayed event can steal focus from the next tab or filter.
+    function finishClose(restoreFocus) {
+        if(!dlg.isConnected)return;
+        dlg.remove();
+        if(restoreFocus && viewEpoch===workspaceViewEpoch &&
+                !pluginsViewEl.hidden && !workspaceSessionBlocked &&
+                !pluginsViewEl.querySelector(".connector-page[open]")){
+            const source=[...pluginsDirGridEl.querySelectorAll(".directory-entry")].find(e=>e.dataset.pluginId===row[2]);
+            (source||pluginsSearchEl).focus({preventScroll:true});pluginsViewEl.scrollTop=previousScroll;
+        }
+    }
+    const ownsFocus=()=>dlg.contains(document.activeElement)||document.activeElement===document.body;
+    function closeDetails() {
+        if(!dlg.open)return;
+        const restoreFocus=ownsFocus();
+        dlg.close();
+        finishClose(restoreFocus);
+    }
     const nav=prefNode("nav",null,"connector-crumb");
     nav.setAttribute("aria-label","Breadcrumb");
-    const back=prefButton("Plugins",()=>dlg.close());
+    const back=prefButton("Plugins",closeDetails);
     const sep=prefNode("span","›");sep.setAttribute("aria-hidden","true");
     const current=prefNode("span",name);current.setAttribute("aria-current","page");
-    const close=prefButton("×",()=>dlg.close(),"connector-close");
+    const close=prefButton("×",closeDetails,"connector-close");
     close.setAttribute("aria-label","Close");
     nav.append(back,sep,current,close);
     const header=prefNode("header",null,"connector-page-header");
@@ -2736,16 +2756,11 @@ function connectorPage(name, row) {
     header.append(identity);
     dlg.append(nav,header);
     dlg.onkeydown=event=>{
-        if(event.key==="Escape"){event.preventDefault();event.stopPropagation();dlg.close();}
+        if(event.key==="Escape"){event.preventDefault();event.stopPropagation();closeDetails();}
     };
-    dlg.onclose=()=>{
-        dlg.remove();
-        // A catalog render may have replaced the activating row meanwhile.
-        if(!pluginsViewEl.hidden && !workspaceSessionBlocked && !pluginsViewEl.querySelector(".connector-page[open]")){
-            const source=[...pluginsDirGridEl.querySelectorAll(".directory-entry")].find(e=>e.dataset.pluginId===row[2]);
-            (source||pluginsSearchEl).focus({preventScroll:true});pluginsViewEl.scrollTop=previousScroll;
-        }
-    };
+    // External/native closure still cleans up, but never steals deliberate
+    // focus or restores a scroll position after workspace navigation.
+    dlg.onclose=()=>finishClose(ownsFocus());
     pluginsViewEl.append(dlg);dlg.show();pluginsViewEl.scrollTop=0;back.focus({preventScroll:true});
     return dlg;
 }
