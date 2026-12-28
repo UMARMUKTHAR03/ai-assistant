@@ -83,6 +83,36 @@ def exercise(browser, origin, width, height):
             page.screenshot(path=path / f"{width}-{name}.png", animations="disabled")
 
     enter()
+    # Opening or docking the compact card never begins capture. The separate
+    # in-app dock is reversible; close really hides it and reopening is idle.
+    compact_mic = sky.get_by_role("button", name="Speak one reviewed action")
+    dock_button = sky.get_by_role("button", name="Dock Skydive")
+    restore = sky.get_by_role("button", name="Restore Skydive")
+    expect(compact_mic).to_be_visible()
+    go(dock_button)
+    expect(sky).to_have_class("mini docked")
+    expect(restore).to_be_focused()
+    expect(compact_mic).to_be_hidden()
+    expect(stop).to_be_hidden()
+    assert sky.evaluate("""e=>{
+        const r=e.getBoundingClientRect();
+        return r.bottom<=innerHeight && r.top>=0 &&
+          [...document.querySelectorAll('.phone-tabs,#composer .composer-stack')].every(el=>{
+            const b=el.getBoundingClientRect();
+            return !b.width || !b.height || r.right<=b.left || r.left>=b.right || r.bottom<=b.top || r.top>=b.bottom;
+          });
+    }"""), "Dock covers an existing navigation/composer control"
+    assert page.evaluate("fx.micStarts===0 && fx.screenCalls===0") and not requests
+    proof("docked")
+    go(restore)
+    expect(compact).to_be_focused()
+    assert sky.evaluate("e=>e.getBoundingClientRect().top<40")
+    expect(compact_mic).to_be_visible()
+    proof("compact-control")
+    go(dock_button)
+    go(close)
+    expect(sky).to_be_hidden()
+    enter()
     # Resize from an explicitly dragged compact card near the viewport corner.
     title = sky.locator("header strong").bounding_box()
     page.mouse.move(title["x"] + 12, title["y"] + 10)
@@ -115,6 +145,21 @@ def exercise(browser, origin, width, height):
             };
         });
     }""")
+    # A deliberate compact-mic click expands to one reviewed action;
+    # dock cancels the pending permission and never resumes it on restore.
+    go(sky.get_by_role("button", name="Minimize Skydive"))
+    go(compact_mic)
+    expect(sky.get_by_role("button", name="ChatTPG actions")).to_have_attribute("aria-pressed", "true")
+    expect(result).to_contain_text("Waiting for microphone access")
+    go(dock_button)
+    expect(restore).to_be_focused()
+    page.evaluate("fx.grantMic()")
+    ready(page, "fx.lateMicStops===1 && fx.micStarts===0 && !window.skydiveMicActive()")
+    go(restore)
+    expect(compact_mic).to_be_visible()
+    assert not requests and page.evaluate("!window.skydiveMicActive()")
+    go(compact)
+    go(sky.get_by_role("button", name="Guide me"))
     ask.fill("Keep this question.")
     go(mic)
     expect(result).to_contain_text("Waiting for microphone access")
@@ -126,7 +171,7 @@ def exercise(browser, origin, width, height):
     expect(result).to_contain_text("setup canceled")
     expect(loc("#mic")).to_be_enabled()
     page.evaluate("fx.grantMic()")
-    ready(page, "fx.lateMicStops===1 && fx.micStarts===0")
+    ready(page, "fx.lateMicStops===2 && fx.micStarts===0")
     expect(ask).to_have_value("Keep this question.")
     go(mic)
     page.evaluate("fx.grantMic()")

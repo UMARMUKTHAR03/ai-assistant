@@ -52,6 +52,7 @@ class Session:
     expiry: float = 0
     sequence: int = 0
     pending: Proposal | None = None
+    suspended: bool = False
 
     def pair(self):
         # Called by the *local* Allow button only. No inbound pair command.
@@ -64,13 +65,25 @@ class Session:
         self.key = ""
         self.expiry = self.sequence = 0
         self.pending = None
+        self.suspended = False
+
+    def suspend(self):
+        """Local window minimization cancels a review before hiding it."""
+        item = self.pending
+        self.pending = None
+        self.suspended = True
+        return item
+
+    def resume(self):
+        # Restoring the window neither extends pairing nor restores a proposal.
+        self.suspended = False
 
     def active(self):
         if self.key and self.now() >= self.expiry:
             self.stop()
         return bool(self.key)
 
-    def submit(self, msg):
+    def submit(self, msg, received_hidden=False):
         if not self.active() or not isinstance(msg, dict) or set(msg) != {"key","seq","kind","value"}:
             raise Refused("Not paired or malformed request.")
         key, seq = msg["key"], msg["seq"]
@@ -80,11 +93,16 @@ class Session:
             raise Refused("Busy or invalid sequence.")
         kind, value = validate(msg["kind"], msg["value"])
         self.sequence = seq
-        self.pending = Proposal(seq, kind, value, min(self.now()+REVIEW_SECONDS, self.expiry))
-        return self.pending
+        item = Proposal(seq, kind, value, min(self.now()+REVIEW_SECONDS, self.expiry))
+        # Keep the sequence synchronized with the browser, but never retain a
+        # proposal received while the local review window is hidden. The native
+        # host replies with a fixed, non-retryable status for this item.
+        if not self.suspended and not received_hidden:
+            self.pending = item
+        return item
 
     def check(self, item):
-        if not self.active() or item is None or item is not self.pending or self.now() >= item.until:
+        if not self.active() or self.suspended or item is None or item is not self.pending or self.now() >= item.until:
             self.pending = None
             raise Refused("The review expired. Nothing executed.")
 

@@ -55,6 +55,7 @@ jobs:
           python -m tests.browser_tod_more_a11y
           python -m tests.browser_browser_skydive_surface
           python -m tests.browser_skydive_lifecycle
+          python -m tests.browser_skydive_settings_scope
           python -m tests.browser_skydive_voice_review
           python -m tests.browser_skydive_real_ocr
           python -m tests.browser_skydive_companion_flow

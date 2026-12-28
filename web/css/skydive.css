@@ -14,7 +14,7 @@
   color:var(--ink);box-shadow:0 13px 58px #0003,0 2px 6px #0001;
   font-size:.87rem;line-height:1.45;
 }
-#skydive.mini {width:min(22rem,calc(100vw - 1rem));padding:.42rem .55rem}
+#skydive.mini {width:min(23rem,calc(100vw - 1rem));padding:.42rem .55rem}
 #skydive.mini :is(.sky-body,header button:first-of-type) {display:none}
 #skydive .sky-ready {display:none;color:var(--muted);font-size:.76rem;white-space:nowrap;margin-inline:.25rem}
 #skydive.mini .sky-ready {display:inline-block}
@@ -142,3 +142,42 @@ body.call-active #call-video .ui-icon {width:1.16rem;height:1.16rem}
 .sky-companion-dialog button,.sky-companion-dialog input,.sky-companion-dialog select {min-height:44px}
 .sky-companion-dialog small {color:var(--muted);overflow-wrap:anywhere}
 .sky-companion-dialog .sky-native-draft {margin:0;overflow-wrap:anywhere}
+
+/* Compact launch and in-app dock: no browser/OS taskbar impersonation.
+   Microphone access requires pressing the compact mic; docking pauses work. */
+#skydive .sky-compact-mic[hidden] {display:none}
+#skydive .sky-compact-mic {
+  border-radius:50%;background:var(--subtle);
+  border:1px solid var(--border);
+}
+#skydive.mini header strong {flex:1;min-width:1.45rem}
+#skydive.mini .sky-brand-text {white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+#skydive.docked {
+  top:auto;bottom:calc(max(.6rem,env(safe-area-inset-bottom)) + var(--sky-dock-lift,0px));left:50%;
+  transform:translateX(-50%);width:min(17rem,calc(100vw - 1rem));
+}
+#skydive.docked header {cursor:default}
+#skydive.docked :is(.sky-compact-mic,.sky-stop,.sky-dock-toggle) {display:none}
+#skydive.docked .sky-brand-text {display:inline}
+@media(max-width:42rem) {
+  #skydive:not(.docked) header .sky-ready {display:none}
+  #skydive:not(.docked) header strong {flex:1;min-width:0}
+  #skydive:not(.docked) header strong .sky-brand-text {display:none}
+  #skydive:not(.docked) header .sky-stop {font-size:0;min-width:44px;padding:0}
+  #skydive:not(.docked) header .sky-stop::before {width:11px;height:11px}
+}
+#skydive.mini:not(.docked) .sky-ready {
+  position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);
+  white-space:nowrap;margin:0;
+}
+#skydive.mini:not(.docked) header .sky-stop {
+  font-size:0;width:2.1rem;padding:0;
+}
+#skydive.mini:not(.docked) header .sky-stop::before {width:11px;height:11px}
+@media(pointer:coarse) {
+  #skydive.mini:not(.docked) header .sky-stop {min-width:44px;min-height:44px}
+}
+#skydive.mini:not(.docked) .sky-brand-text {font-size:.82rem;font-weight:600}
+@media(min-width:24rem) and (max-width:42rem) {
+  #skydive.mini:not(.docked) header strong .sky-brand-text {display:inline;font-size:.72rem}
+}

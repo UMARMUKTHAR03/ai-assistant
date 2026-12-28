@@ -17,12 +17,30 @@
     host.setAttribute("aria-describedby", "sky-scope");
     host.hidden = true;
     const header = node("header");
-    const brand = node("strong", "Skydive");
-    brand.prepend(icon("skydive"));
+    const brand = node("strong");
+    const brandText = node("span", "Skydive", "sky-brand-text");
+    brand.append(icon("skydive"), brandText);
     const readyBadge = node("span", "Ready", "sky-ready");
     readyBadge.setAttribute("role", "status");
     readyBadge.title = "Screen, camera and microphone are off";
-    const minimize = button("Minimize Skydive", ":−", () => collapse(!host.classList.contains("mini")));
+    const compactMic = button("Speak one reviewed action", "mic", () => {
+        if (host.hidden || !host.classList.contains("mini") || host.classList.contains("docked")) return;
+        collapse(false);
+        mode(true);
+        void voice();
+    });
+    compactMic.classList.add("sky-compact-mic");
+    compactMic.setAttribute("aria-describedby", "sky-scope");
+    const minimize = button("Minimize Skydive", ":−", () => {
+        if (host.classList.contains("docked")) {
+            collapse(true, true);
+            minimize.focus({preventScroll:true});
+            return;
+        }
+        collapse(!host.classList.contains("mini"));
+    });
+    const dockButton = button("Dock Skydive", ":⌄", dock);
+    dockButton.classList.add("sky-dock-toggle");
     const stop = prefButton(
         "Stop",
         () => reset("Stopped. Screen, camera and microphone are off."),
@@ -32,8 +50,10 @@
         brand,
         readyBadge,
         button("Skydive settings", "gear", settings),
+        compactMic,
         stop,
         minimize,
+        dockButton,
         button("Close Skydive", "close", () => close(true)),
     );
     const body = node("div", null, "sky-body");
@@ -188,6 +208,9 @@
         sendButton.disabled = false;
     }
     function reset(status) {
+        // The visual follow-up history is transient to this task. Clear it
+        // even when there is no active media source to deliver an end event.
+        history = [];
         window.chatTPGDocumentCompanion?.stop();
         mediaEpoch++;
         cancel();
@@ -211,6 +234,7 @@
         returnFocus = null;
         reset("");
         host.hidden = true;
+        host.classList.remove("docked");
         $("#sky-open").setAttribute("aria-expanded", "false");
         if (restoreFocus === true) {
             (visibleFocusTarget(previous) ? previous : fallbackFocus())?.focus({preventScroll:true});
@@ -224,13 +248,47 @@
         if (Math.abs(rect.left - left) > .5) host.style.left = left + "px";
         if (Math.abs(rect.top - top) > .5) host.style.top = top + "px";
     }
+    function placeDock() {
+        if (host.hidden || !host.classList.contains("docked")) return;
+        host.style.removeProperty("--sky-dock-lift");
+        const rect = host.getBoundingClientRect();
+        let top = rect.top;
+        const obstacles = [...document.querySelectorAll(".phone-tabs, #composer .composer-stack")]
+            .map(el => el.getBoundingClientRect())
+            .filter(r => r.width && r.height && r.left < rect.right && r.right > rect.left)
+            .sort((a,b) => b.top - a.top);
+        for (const obstacle of obstacles) {
+            if (top < obstacle.bottom && top + rect.height > obstacle.top) {
+                top = Math.max(6, obstacle.top - rect.height - 8);
+            }
+        }
+        host.style.setProperty("--sky-dock-lift", Math.max(0, rect.top - top) + "px");
+    }
+    function dock() {
+        if (host.hidden) return;
+        collapse(true);
+        host.removeAttribute("style");
+        host.classList.add("docked");
+        brandText.textContent = "Skydive";
+        minimize.title = "Restore Skydive";
+        minimize.setAttribute("aria-label", minimize.title);
+        readyBadge.textContent = "Paused";
+        placeDock();
+        minimize.focus({preventScroll:true});
+    }
     function collapse(mini, initial = false) {
+        if (host.classList.contains("docked")) {
+            host.classList.remove("docked");
+            host.removeAttribute("style");
+        }
         const focusInBody = body.contains(document.activeElement);
         host.classList.toggle("mini", mini);
+        brandText.textContent = mini ? "Control computer" : "Skydive";
         minimize.textContent = mini ? "+" : "−";
         minimize.title = mini ? "Expand Skydive" : "Minimize Skydive";
         minimize.setAttribute("aria-label", minimize.title);
         minimize.setAttribute("aria-expanded", String(!mini));
+        compactMic.hidden = !mini;
         if (mini) {
             mediaEpoch++;
             lastAction = null;
@@ -251,6 +309,7 @@
             return;
         }
         const first = host.hidden;
+        const wasDocked = host.classList.contains("docked");
         if (first) {
             const focused = document.activeElement;
             returnFocus = focused?.closest("#attachment-menu") ? $("#attach") :
@@ -264,8 +323,8 @@
         $("#sky-open").setAttribute("aria-expanded", "true");
         if (!source.mode) mode(false);
         hints();
-        collapse(first, first);
-        if (first) { host.removeAttribute("style"); minimize.focus({preventScroll:true}); }
+        collapse(first || wasDocked, first);
+        if (first || wasDocked) { host.removeAttribute("style"); minimize.focus({preventScroll:true}); }
     }
     function hints() {
         const photo = Boolean(source.mode);
@@ -377,16 +436,38 @@
         rules.rows = 3;
         rules.placeholder = "For example, give one short step at a time.";
         rules.value = window.prefs.skyRules;
+        const clearTask = prefButton("Clear", () => {
+            d.close();
+            reset("Current Sky Dive task cleared. Screen, camera and microphone are off.");
+            // Clearing from the settings dialog returns focus to a visible control.
+            if (!host.hidden) (host.classList.contains("mini") ? minimize : field).focus({preventScroll:true});
+        });
+        clearTask.disabled = host.hidden;
         d.append(
             prefRow(
                 "Keyboard shortcut",
                 prefSelect("skyKey", [
                     ["Space", "Ctrl + Space"],
+                    ["ShiftSpace", "Ctrl + Shift + Space"],
                     ["KeyJ", "Ctrl + Shift + J"],
                     ["off", "Off"],
                 ]),
+                "Works in this ChatTPG browser tab only. No microphone starts from this shortcut.",
             ),
             prefRow("Read answers aloud", prefSwitch("skySpeech")),
+            prefRow("Voice settings", prefButton("Open", () => {
+                d.close();
+                close(false);
+                showPreferences("voice");
+            }), "Ends this Sky Dive session before opening speech language, microphone and voice settings."),
+            prefRow("Model & API", prefButton("Open", () => {
+                d.close();
+                close(false);
+                window.openProvider();
+            }), "Ends this session. Existing account provider rules determine available models; there is no separate Sky Dive model."),
+            prefRow("Clear current task", clearTask, "Stops this session's capture and clears its draft, reviewed action and temporary frame context. Does not delete saved chats, files or account memory."),
+            prefRow("Mouse speed", "Not available", "Sky Dive does not control the system pointer from the web. The optional Windows companion requires local approval."),
+            prefRow("Type while working", "Review first", "Transcripts remain editable drafts. Automatic typing outside the reviewed actions is not supported."),
             prefButton("Windows document companion", () => {
                 d.close();
                 openDesktopCompanion();
@@ -873,7 +954,7 @@
     };
     let drag;
     header.onpointerdown = (e) => {
-        if (e.target.closest("button")) return;
+        if (host.classList.contains("docked") || e.target.closest("button")) return;
         const r = host.getBoundingClientRect();
         drag = [e.clientX - r.left, e.clientY - r.top];
         header.setPointerCapture(e.pointerId);
@@ -892,8 +973,12 @@
     // The dragged compact card has explicit coordinates. Re-clamp when
     // it expands or grows with a preview/result, not just during dragging.
     new ResizeObserver(clampMovedCard).observe(host);
+    const dockObserver = new ResizeObserver(placeDock);
+    const composer = $("#composer");
+    if (composer) dockObserver.observe(composer);
     window.addEventListener("resize", () => {
         host.removeAttribute("style");
+        placeDock();
     });
     window.addEventListener(
         "keydown",
@@ -901,12 +986,13 @@
             if (e.repeat || e.isComposing || $("dialog[open]")) return;
             if (
                 e.ctrlKey &&
-                !e.altKey &&
-                e.code === window.prefs.skyKey &&
-                e.shiftKey === (e.code === "KeyJ")
+                !e.altKey && !e.metaKey &&
+                ((window.prefs.skyKey === "Space" && e.code === "Space" && !e.shiftKey) ||
+                    (window.prefs.skyKey === "ShiftSpace" && e.code === "Space" && e.shiftKey) ||
+                    (window.prefs.skyKey === "KeyJ" && e.code === "KeyJ" && e.shiftKey))
             ) {
                 e.preventDefault();
-                if (host.hidden) open();
+                if (host.hidden || host.classList.contains("docked")) open();
                 else collapse(!host.classList.contains("mini"));
             }
             if (!host.hidden && e.key === "Escape") {
@@ -926,7 +1012,7 @@
     });
     window.addEventListener("prefchange", () => {
         $("#sky-open").title =
-            "Skydive" + ({ Space: " · Ctrl+Space", KeyJ: " · Ctrl+Shift+J" }[window.prefs.skyKey] || "");
+            "Skydive" + ({ Space: " · Ctrl+Space", ShiftSpace: " · Ctrl+Shift+Space", KeyJ: " · Ctrl+Shift+J" }[window.prefs.skyKey] || "");
     });
     $("#sky-open").onclick = open;
     window.openSkydive = open;

@@ -54,6 +54,7 @@ def main():
     inbox=queue.Queue(maxsize=1)
     results=queue.Queue(maxsize=1)
     ended=threading.Event()
+    hidden_window=threading.Event()
     worker_slot=threading.Lock()
     def reader():
         try:
@@ -61,7 +62,7 @@ def main():
                 packet=read_message(sys.stdin.buffer)
                 if packet=={"stop":True}:
                     break
-                inbox.put_nowait(packet)
+                inbox.put_nowait((packet,hidden_window.is_set()))
         except Exception:
             pass
         finally:
@@ -69,7 +70,7 @@ def main():
     threading.Thread(target=reader,daemon=True).start()
     editor=WindowsEditor()
     root=tk.Tk()
-    root.title("ChatTPG • Local desktop control")
+    root.title("ChatTPG Sky Dive • Local desktop control")
     root.attributes("-topmost",True)
     box=ttk.Frame(root,padding=14); box.pack(fill="both",expand=True)
     ttk.Label(box,text="ChatTPG desktop pilot",font=("Segoe UI",14,"bold")).pack(anchor="w")
@@ -97,6 +98,27 @@ def main():
         state.cancel();reset()
         status.set(text)
         reply({"seq":seq,"ok":ok,"status":text})
+    def review_visible():
+        return root.state() in ("normal", "zoomed") and root.winfo_viewable()
+    def pause():
+        if ended.is_set() or state.suspended: return
+        hidden_window.set()
+        item=state.suspend(); reset()
+        status.set("Paused. Restore this window from the taskbar to request a fresh local review.")
+        if item is not None:
+            reply({"seq":item.seq,"ok":False,"status":"Review canceled because the local window was minimized. Nothing executed."})
+    def sync_visibility():
+        if ended.is_set(): return
+        if not review_visible(): pause()
+        elif state.suspended:
+            state.resume()
+            hidden_window.clear()
+            status.set("Restored. Request a fresh local review; nothing resumes automatically." if target else
+                       "Restored. Select a non-sensitive document to pair.")
+    def minimize():
+        # The OS owns the ordinary taskbar entry. Cancel before calling iconify,
+        # and also watch the real window state for the title-bar minimize control.
+        pause(); root.iconify()
     def refresh():
         nonlocal windows
         windows=editor.targets()
@@ -106,7 +128,7 @@ def main():
     def allow():
         nonlocal target
         i=picker.current()
-        if not 0<=i<len(windows) or ended.is_set(): return
+        if not 0<=i<len(windows) or ended.is_set() or state.suspended or not review_visible(): return
         try: target=editor.verify(windows[i])
         except Refused:
             refresh();return
@@ -125,6 +147,7 @@ def main():
             worker_slot.release()
             raise
     def inspect():
+        if not review_visible(): pause(); return
         item=state.pending
         try:
             state.check(item)
@@ -154,6 +177,7 @@ def main():
         except Exception:
             finish("Could not review that document (Windows snapshot setup). No action taken.")
     def execute():
+        if not review_visible(): pause(); return
         item=state.pending
         try:
             state.check(item)
@@ -180,12 +204,13 @@ def main():
             finish("Document changed, unavailable or operation not permitted. No new attempt made.")
 
     def apply_approved(item,version,marker):
+        if not review_visible(): pause(); return
         try:
             state.check(item)
             if ended.is_set(): return
             state.consume(item)
             # Only a result of the local Approve button reaches apply.
-            msg=editor.apply(item,version,marker,guard=lambda: not ended.is_set() and state.active() and state.now()<item.until)
+            msg=editor.apply(item,version,marker,guard=lambda: not ended.is_set() and not state.suspended and review_visible() and state.active() and state.now()<item.until)
             if item.kind=="find":
                 x,y=marker["x"],marker["y"]
                 msg="Found the requested label near the "+("top","middle","bottom")[min(int(y*3/100),2)]+" "+("left","center","right")[min(int(x*3/100),2)]+"."
@@ -198,13 +223,18 @@ def main():
     review=ttk.Button(bar,text="Review snapshot",command=inspect);review.pack(side="left")
     approve=ttk.Button(bar,text="Approve once",command=execute);approve.pack(side="left")
     deny=ttk.Button(bar,text="Decline",command=lambda:stop() if worker_slot.locked() else finish("Declined. Nothing executed."));deny.pack(side="left")
+    ttk.Button(box,text="Minimize to taskbar (pause)",command=minimize).pack(fill="x",pady=(8,0))
     ttk.Button(box,text="STOP & disconnect (Esc)",command=stop).pack(fill="x",pady=8)
     root.protocol("WM_DELETE_WINDOW",stop);root.bind("<Escape>",lambda ev:stop())
+    # Child-widget Map/Unmap events must not change the review state.
+    root.bind("<Map>",lambda ev:sync_visibility() if ev.widget is root else None)
+    root.bind("<Unmap>",lambda ev:sync_visibility() if ev.widget is root else None)
     reset();refresh()
     def tick():
         nonlocal revision,point
         if ended.is_set() or (not target and monotonic()-opened>=60) or (target and not state.active()):
             stop();return
+        sync_visibility()
         if state.pending and state.now()>=state.pending.until:
             if worker_slot.locked():
                 stop();return
@@ -225,13 +255,16 @@ def main():
                     photo=ImageTk.PhotoImage(img);preview.configure(image=photo);preview.photo=photo
                     status.set(f"Target: {target.product}. {item.kind}: {item.value!r}. Approve only if this is the intended non-sensitive document.")
                     approve.configure(state="normal")
-        try: packet=inbox.get_nowait()
+        try: packet,received_hidden=inbox.get_nowait()
         except queue.Empty: pass
         else:
-            try: item=state.submit(packet)
+            try: item=state.submit(packet,received_hidden=received_hidden)
             except Refused:
                 # Fail closed on protocol, concurrency, replay or unpaired input.
                 stop();return
+            if state.suspended or received_hidden:
+                reply({"seq":item.seq,"ok":False,"status":"Local review paused. Restore the window from the taskbar and request a fresh review."})
+                root.after(70,tick); return
             reset()
             status.set(f"Requested {item.kind}: {item.value!r}. Review one local snapshot, or decline.")
             review.configure(state="normal");deny.configure(state="normal")

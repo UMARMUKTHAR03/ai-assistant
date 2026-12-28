@@ -41,6 +41,37 @@ class ProtocolTests(unittest.TestCase):
         with self.assertRaises(p.Refused): self.s.consume(b)
         self.clock+=p.SESSION_SECONDS
         with self.assertRaises(p.Refused):self.s.submit(self.packet(key,3))
+    def test_minimize_cancels_pending_and_restore_does_not_replay(self):
+        key=self.s.pair(); expiry=self.s.expiry
+        a=self.s.submit(self.packet(key)); self.assertIs(self.s.suspend(),a)
+        self.assertTrue(self.s.suspended);self.assertIsNone(self.s.pending)
+        with self.assertRaises(p.Refused):self.s.consume(a)
+        self.assertIsNone(self.s.suspend())  # repeated OS unmap is harmless
+        b=self.s.submit(self.packet(key,2))
+        self.assertIsNone(self.s.pending)
+        self.assertEqual(b.seq,2)
+        with self.assertRaises(p.Refused):self.s.consume(b)
+        self.s.resume();self.assertFalse(self.s.suspended)
+        self.assertEqual(self.s.expiry,expiry);self.assertIsNone(self.s.pending)
+        for seq in (1,2):
+            with self.assertRaises(p.Refused):self.s.submit(self.packet(key,seq))
+        c=self.s.submit(self.packet(key,3));self.assertIs(self.s.pending,c)
+        self.s.consume(c);self.assertIsNone(self.s.pending)
+    def test_queued_while_hidden_not_reviewed_after_restore(self):
+        key=self.s.pair()
+        self.s.suspend();self.s.resume()
+        received_before_restore=self.s.submit(self.packet(key),received_hidden=True)
+        self.assertIsNone(self.s.pending)
+        with self.assertRaises(p.Refused):self.s.consume(received_before_restore)
+        next_visible=self.s.submit(self.packet(key,2));self.assertIs(self.s.pending,next_visible)
+    def test_hidden_does_not_relax_validation_or_extend_expiry(self):
+        key=self.s.pair(); self.s.suspend()
+        for packet in (self.packet("wrong"),self.packet(key,2),self.packet(key,1,"shell","bad")):
+            with self.assertRaises(p.Refused):self.s.submit(packet)
+        self.assertEqual(self.s.sequence,0);self.assertIsNone(self.s.pending)
+        self.clock+=p.SESSION_SECONDS;self.s.resume()
+        with self.assertRaises(p.Refused):self.s.submit(self.packet(key))
+        self.assertFalse(self.s.active())
     def test_supported_grammar_and_bounded_framing(self):
         for k,v in [("shell","hello"),("enter","hello"),("click","-100,200"),("insert","a\nEnter"),("insert","\x00"),("insert","\u202eabc"),("scroll","123"),("insert","X"*121)]:
             with self.subTest(k=k,v=v),self.assertRaises(p.Refused):p.validate(k,v)
