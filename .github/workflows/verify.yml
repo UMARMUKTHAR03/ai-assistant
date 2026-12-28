@@ -50,6 +50,7 @@ jobs:
           python -m tests.browser_native_navigation
           python -m tests.browser_mobile_saved_header
           python -m tests.browser_workspace_refine
+          python -m tests.browser_general_free_text
           python -m tests.browser_shared_free_image
           python -m tests.browser_sidebar_interactions
           python -m tests.browser_project_appearance
@@ -130,6 +131,7 @@ jobs:
           python -m tests.browser_keyword_search_surface
           python -m tests.browser_openrouter_status
           python -m tests.browser_local_provider_boundary
+          python -m tests.browser_local_extra_byok
           python -m tests.browser_local_ollama_profile
       - name: Verify workspace and guest plugin directory mapping
         run: |

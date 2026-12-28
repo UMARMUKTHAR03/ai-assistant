@@ -1439,7 +1439,7 @@ window.addEventListener("threadchange", () => {
 callOpen.addEventListener("click", async () => {
     const requestedShared=requestSharedTODEntity;requestSharedTODEntity=false;
     if (window.sharedVoiceBusy?.()) { showTurnStatus("Close the reviewed voice turn before starting a call.", true); return; }
-    if (["deepseek","anthropic","groq"].includes(window.personalProvider?.provider) && !activeCall) {
+    if (["deepseek","anthropic","groq","openai-typed","gemini-typed"].includes(window.personalProvider?.provider) && !activeCall) {
         showTurnStatus("Personal API pilot supports typed text only. Disconnect for voice calls.",true);
         return;
     }

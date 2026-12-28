@@ -1,0 +1,240 @@
+"""Default-off verified-email-account shared text panel.
+
+Independent of the allowlisted owner voice/text pilots. All upstream attempts
+reserve the existing durable ledger. No keys, prior saved chat, tools or paid
+fallback. Optional context is explicit, bounded to this ephemeral panel only.
+"""
+from contextlib import closing
+from dataclasses import dataclass, field
+from http.cookies import CookieError, SimpleCookie
+import json
+import re
+import sqlite3
+from threading import Event, Lock, Timer
+from time import monotonic, time
+from backend import storage
+from backend.accounts import digest, workspace_context
+from backend.signup_provisioning import VERIFIED_SESSION_PREFIX
+from backend.shared_free_text import SharedFreeText
+from backend.shared_free_budget import DurableTextBudget
+
+PREFIX='/api/general-free-text/'
+SESSION_SECONDS=600
+PANEL_TURNS=6
+SYSTEM=("You are ChatTPG's independent shared text assistant, not ChatGPT or an OpenAI service. "
+        "Answer briefly and accurately in the user's language. You receive the current message and, only if enabled, "
+        "a few recent messages from this temporary panel. You have no saved history, account data, memories, "
+        "files, web access or tools. Do not claim to have performed actions or accessed information you lack.")
+
+
+def valid_id(value):return type(value) is str and re.fullmatch('[0-9a-f]{32}',value) is not None
+
+
+@dataclass
+class Panel:
+    id:str
+    owner:str
+    login:str
+    email:str
+    recent:bool
+    deadline:float
+    context:list=field(default_factory=list,repr=False)
+    count:int=0
+    active:object=None
+    request:str=''
+    timer:object=None
+    closed:bool=False
+
+
+class GeneralFreeText:
+    def __init__(self, owner_pilot):
+        self.owner_pilot=owner_pilot;self.api=owner_pilot.api;self.budget=owner_pilot.budget;self.provider=self.api.state.provider
+        self.origin,self.host=owner_pilot.origin,owner_pilot.host
+        self.lock=Lock();self.panels={}
+
+    @classmethod
+    def from_env(cls,env,unified,owner_pilot):
+        from groq_adapter import GroqAdapter
+        if not all(env.get(flag)=='1' for flag in ('OXYGEN_GENERAL_FREE_TEXT_PILOT','OXYGEN_GENERAL_FREE_TEXT_ABUSE_REVIEWED','OXYGEN_GROQ_FREE_PLAN_REVIEWED','OXYGEN_GROQ_NO_SPEND_CONFIRMED')):return None
+        if not (unified and owner_pilot and storage.production_ready() and
+                getattr(getattr(unified,'signup_exchange',None),'extended_sessions',False) and
+                type(owner_pilot.budget) is DurableTextBudget and owner_pilot.api is unified.guest_api and
+                owner_pilot.api.state.quota is owner_pilot.budget and type(owner_pilot.api.state.provider) is GroqAdapter):return None
+        return cls(owner_pilot)
+
+    def _authorize(self,h):
+        # Independently require a *current*, verified-email native sign-in, not
+        # an email header, legacy password/phone-only account or relaxed owner pilot.
+        unified=getattr(h.server,'oxygen_unified',None)
+        validator=getattr(unified,'signup_exchange',None)
+        if (not storage.production_ready() or self.api.state.quota is not self.budget or self.api.state.provider is not self.provider or
+            getattr(unified,'origin',None)!=self.origin or not getattr(validator,'extended_sessions',False) or
+            h.headers.get_all('Host')!=[self.host] or h.headers.get_all('Origin')!=[self.origin] or
+            h.headers.get_all('Sec-Fetch-Site') not in (None,['same-origin']) or
+            not (callable(getattr(h.request,'cipher',None)) or self.api.trusted_https_proxy and h.headers.get_all('X-Forwarded-Proto')==['https']) or
+            getattr(h,'personal',None) or h.headers.get_all('X-Oxygen-Provider') not in (None,[''])):return None
+        try:
+            if len(h.headers.get_all('Cookie',[]))!=1:return None
+            token=SimpleCookie(h.headers.get('Cookie',''))['bot_session'].value
+            if (not token.startswith(VERIFIED_SESSION_PREFIX) or digest(token)!=h.session_id or
+                h.headers.get_all('X-Oxygen-Workspace-Context')!=[workspace_context(token)] or
+                not valid_id(h.owner) or h.server.accounts.providers.get(h.session_id,h.owner) is not None):return None
+            project=getattr(validator,'project',None)
+            if not project:return None
+            # Accounts.handle already verifies the real provider session. Recheck
+            # the exact native registry row, session expiry and verified mapping
+            # before dispatch/publication, even if that provider check is cached.
+            with closing(storage.connect(h.server.accounts.db)) as db:
+                row=db.execute('''SELECT a.email FROM accounts a JOIN sessions s ON s.owner=a.id
+                    JOIN oxygen_verified_workspace_session v ON v.digest=s.digest
+                    JOIN oxygen_firebase_native_identity i ON i.project=v.project AND i.uid=v.uid AND i.owner=a.id
+                    WHERE s.digest=? AND a.id=? AND s.expires>? AND v.project=? AND length(a.salt)=0 AND typeof(v.issued)='integer' AND v.issued<=?''',
+                    (h.session_id,h.owner,time(),project,time())).fetchone()
+            return row[0].casefold() if row and isinstance(row[0],str) and re.fullmatch(r'[^\s@]+@[^\s@]+\.[^\s@]+',row[0]) else None
+        except (AttributeError,CookieError,KeyError,sqlite3.Error):return None
+
+    def _detach(self,panel):
+        if self.panels.get(panel.owner) is panel:self.panels.pop(panel.owner,None)
+        panel.closed=True;panel.context.clear()
+        if panel.timer:panel.timer.cancel()
+        if panel.active:panel.active.stopped.set()
+        return panel.active
+    def close(self,panel):
+        with self.lock:active=self._detach(panel)
+        if active:active.break_connection()
+
+    def revoke(self,login,others_for=None):
+        stopped=[]
+        with self.lock:
+            for panel in list(self.panels.values()):
+                if (others_for is None and panel.login==login) or (others_for==panel.owner and panel.login!=login):
+                    turn=self._detach(panel)
+                    if turn:stopped.append(turn)
+        for turn in stopped:turn.break_connection()
+
+    def current(self,panel,h,email):
+        with self.lock:
+            return (self.panels.get(h.owner) is panel and not panel.closed and panel.login==h.session_id and
+                    panel.email==email and monotonic()<panel.deadline)
+
+    def safe_text(self,text):
+        secret=getattr(self.provider,'_credential',None)
+        return (type(text) is str and bool(text.strip()) and type(secret) is str and bool(secret) and secret not in text and
+                not any((ord(c)<32 and c not in '\r\n\t') or 0xd800<=ord(c)<=0xdfff for c in text))
+
+    def handle(self,h):
+        from groq_adapter import ProviderError,MODEL
+        from server import rows,bucket,Turn
+        h.close_connection=True
+        email=self._authorize(h)
+        def error(status,wait=None):
+            return h._json(status,{'error':{400:'Invalid free chat request or missing consent.',403:'Free shared chat is unavailable for this verified sign-in.',409:'Free chat panel or request ended.',429:'Shared free capacity is exhausted or busy. No automatic retry or paid fallback.',503:'Shared free chat unavailable. No automatic fallback.'}[status],**({'retryAfter':wait} if type(wait) is int and wait>0 else {})})
+        if not email:return error(403)
+        op=h.path.rsplit('/',1)[-1]
+        if op=='status':
+            if h.headers.get_all('Content-Length') not in (None,['0']) or h.headers.get_all('Transfer-Encoding') or h.headers.get_all('Content-Encoding'):return error(400)
+            return h._json(200,{'available':True,'model':MODEL,'maxChars':500,'recentPairs':2,'seconds':SESSION_SECONDS,'maxTurns':PANEL_TURNS})
+        try:
+            data=SharedFreeText._read(h)
+            if op=='start':
+                if set(data)!={'sessionId','consent','recent'} or data['consent'] is not True or type(data['recent']) is not bool or not valid_id(data['sessionId']):return error(400)
+                if not h.server.accounts.allow('general-free-start:'+h.owner,4):return error(429,60)
+                active=None;denied=0
+                with self.lock:
+                    prior=self.panels.get(h.owner)
+                    if prior and prior.login!=h.session_id and monotonic()<prior.deadline:
+                        denied=409
+                    else:
+                        if prior:active=self._detach(prior)
+                        if len(self.panels)>=16:
+                            denied=429
+                        else:
+                            panel=Panel(data['sessionId'],h.owner,h.session_id,email,data['recent'],monotonic()+SESSION_SECONDS)
+                            self.panels[h.owner]=panel
+                            panel.timer=Timer(SESSION_SECONDS,self.close,args=(panel,));panel.timer.daemon=True;panel.timer.start()
+                if active:active.break_connection()
+                if denied:return error(denied,60 if denied==429 else None)
+                return h._json(200,{'sessionId':panel.id,'recent':panel.recent,'seconds':SESSION_SECONDS,'remaining':PANEL_TURNS})
+            expected={'sessionId'} if op=='end' else {'sessionId','requestId'} if op=='cancel' else {'sessionId','requestId','message','consent'}
+            if op not in ('end','cancel','send') or set(data)!=expected or not valid_id(data.get('sessionId')) or (op!='end' and not valid_id(data.get('requestId'))):return error(400)
+            with self.lock:panel=self.panels.get(h.owner)
+            if not panel or panel.id!=data['sessionId'] or panel.login!=h.session_id or panel.email!=email:return error(409)
+            if not self.current(panel,h,email):
+                if monotonic()>=panel.deadline:self.close(panel)
+                return error(409)
+            if op=='end':self.close(panel);return h._json(200,{'ended':True})
+            rid=data['requestId']
+            if op=='cancel':
+                with self.lock:
+                    active=panel.active if panel.request==rid else None
+                    if active:active.stopped.set()
+                if active:active.break_connection()
+                return h._json(200,{'stopped':bool(active)})
+            msg=data['message']
+            if data['consent'] is not True or not self.safe_text(msg):return error(400)
+            base=rows(json.dumps({'message':msg,'context':[]}).encode(),system_prompt=SYSTEM)
+        except (ValueError,TypeError,OSError,RecursionError):return error(400)
+        pilot=self
+        class CheckedTurn(Turn):
+            def __init__(self):self.stopped=Event();self.last_auth=0.0
+            def check(self,force=False):
+                if self.stopped.is_set() or not pilot.current(panel,h,email) or h._client_disconnected():raise ProviderError(409,'Panel ended.')
+                if force or monotonic()-self.last_auth>.25:
+                    self.last_auth=monotonic()
+                    if pilot._authorize(h)!=email:raise ProviderError(409,'Panel ended.')
+        turn=CheckedTurn()
+        with self.lock:
+            denied=self.panels.get(h.owner) is not panel or panel.closed or panel.active is not None
+            exhausted=panel.count>=PANEL_TURNS
+            if not denied and not exhausted:panel.active,panel.request=turn,rid
+            context=list(panel.context) if panel.recent and not denied else []
+        if denied:return error(409)
+        if exhausted:self.close(panel);return error(429,60)
+        acquired=[]
+        try:
+            gates=[self.api.workers,self.budget.active]
+            if email in self.owner_pilot.owner_budgets:gates.append(self.owner_pilot.owner_budgets[email])
+            for gate in gates:
+                if not gate.acquire(False):return error(429,30)
+                acquired.append(gate)
+            # Never accept client-supplied history. Drop oldest panel pairs
+            # only when necessary to fit the existing bounded text validator.
+            prompt=base
+            while context:
+                try:prompt=rows(json.dumps({'message':msg,'context':context}).encode(),system_prompt=SYSTEM);break
+                except (ValueError,TypeError):context=context[2:]
+            turn.check(force=True)
+            wait=self.budget.charge(bucket(h.client_address[0]),owner=h.owner,request=rid)
+            if wait:return error(429,wait)
+            with self.lock:
+                denied=panel.closed or panel.active is not turn or turn.stopped.is_set()
+                if not denied:panel.count+=1
+            if denied:return error(409)
+            turn.check(force=True)
+            result=self.provider.complete(prompt,turn,lambda _:None);turn.check(force=True)
+            reply=result.get('reply')
+            # Independent final-result guard, even before transport hardening.
+            if not self.safe_text(reply) or len(reply)>6000 or result.get('model')!=MODEL or result.get('truncated') is True:return error(503)
+            candidate=[]
+            if panel.recent:
+                candidate=(context+[{'role':'user','content':msg.strip()},{'role':'assistant','content':reply.strip()}])[-4:]
+                while candidate:
+                    try:rows(json.dumps({'message':'check','context':candidate}).encode(),system_prompt=SYSTEM);break
+                    except (ValueError,TypeError):candidate=candidate[2:]
+            # Candidate validation may run after the prior registry check.
+            # Recheck immediately before linearizing publication; never query
+            # storage or write to the client socket while holding this lock.
+            turn.check(force=True)
+            with self.lock:
+                denied=(self.panels.get(h.owner) is not panel or panel.closed or panel.active is not turn
+                        or turn.stopped.is_set() or monotonic()>=panel.deadline)
+                if not denied:
+                    panel.context=candidate;panel.active=None;panel.request='';remaining=PANEL_TURNS-panel.count
+            if denied:return error(409)
+            return h._json(200,{'reply':reply.strip(),'model':MODEL,'recentPairsUsed':len(context)//2,'recentPairsRetained':len(candidate)//2,'remaining':remaining})
+        except ProviderError as exc:return error(429,60) if exc.status==429 else error(409) if exc.status==409 else error(503)
+        except (ValueError,TypeError,AttributeError,OSError):return error(503)
+        finally:
+            for gate in reversed(acquired):gate.release()
+            with self.lock:
+                if panel.active is turn:panel.active=None;panel.request=''

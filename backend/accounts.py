@@ -9,8 +9,9 @@ import re
 import secrets
 import sqlite3
 from backend import storage
+from backend.local_images import loopback_origin
 import threading
-from backend.providers import SessionConnections, TEXT_PILOTS, text_pilot_name
+from backend.providers import local_text_byok_enabled, SessionConnections, TEXT_PILOTS, text_pilot_name
 import time
 from urllib.parse import urlsplit
 
@@ -99,8 +100,34 @@ class Accounts:
             self.buckets.move_to_end(key)
             return True
 
+    def session_current(self, session, owner, project=None, email=None):
+        # Do not confuse a still-present provider connection with an active
+        # account login. A vanished/expired row or registry failure is denial.
+        try:
+            with closing(storage.connect(self.db)) as db:
+                if project is not None:
+                    # The Firebase validation cache is not an authorization
+                    # substitute. Require its exact current durable digest,
+                    # project and native uid mapping at every forced check.
+                    now=time.time()
+                    row=db.execute("""SELECT a.email FROM accounts a JOIN sessions s ON s.owner=a.id
+                        JOIN oxygen_verified_workspace_session v ON v.digest=s.digest
+                        JOIN oxygen_firebase_native_identity i ON i.project=v.project AND i.uid=v.uid AND i.owner=a.id
+                        WHERE s.digest=? AND a.id=? AND s.expires>? AND v.project=? AND length(a.salt)=0
+                        AND typeof(v.issued)='integer' AND v.issued>0 AND v.issued<=?""",
+                        (session,owner,now,project,now)).fetchone()
+                    return bool(row and isinstance(row[0],str) and isinstance(email,str) and row[0].isascii()
+                                and len(row[0])<=254 and re.fullmatch(r"[^\s@]+@[^\s@]+\.[^\s@]+",row[0])
+                                and row[0].casefold()==email.casefold())
+                return bool(db.execute("SELECT 1 FROM sessions WHERE digest=? AND owner=? AND expires>?",
+                                       (session,owner,time.time())).fetchone())
+        except Exception:
+            return False
+
     def revoke_session_connections(self, server, session, others_for=None):
         """Invalidate in-flight provider exchanges and installed local keys together."""
+        general=getattr(server,"general_free_text",None)
+        if general:general.revoke(session,others_for=others_for)
         tod=getattr(server,"shared_tod_call",None)
         if tod:tod.revoke(session,others_for=others_for)
         oauth=getattr(server,"hosted_oauth",None)
@@ -244,7 +271,22 @@ class Accounts:
         h.hosted_deepseek = bool(h.hosted_personal_keys and getattr(pilot,"deepseek",False))
         h.hosted_anthropic = bool(h.hosted_personal_keys and getattr(pilot,"anthropic",False))
         h.hosted_groq = bool(h.hosted_personal_keys and getattr(pilot,"groq",False))
-        allowed_text={"deepseek":h.hosted_deepseek,"anthropic":h.hosted_anthropic,"groq":h.hosted_groq}
+        verified_text=getattr(h.server,"hosted_verified_text_api",None)
+        validator=getattr(unified,"signup_exchange",None)
+        h.hosted_verified_text_byok=False
+        h.hosted_verified_text_email=None
+        if (verified_text and unified and not legacy_password and token.startswith(VERIFIED_SESSION_PREFIX)
+                and len(h.headers.get_all("Cookie",[]))==1 and getattr(validator,"extended_sessions",False) is True
+                and verified_text.authorized(h,unified)):
+            project=getattr(validator,"project",None)
+            if project and self.session_current(digest(token),uid,project,email):
+                h.hosted_verified_text_byok=True
+                h.hosted_verified_text_email=email
+        h.local_text_byok = local_text_byok_enabled(h.server)
+        allowed_text={"deepseek":h.hosted_deepseek or h.local_text_byok or h.hosted_verified_text_byok,
+                      "anthropic":h.hosted_anthropic or h.local_text_byok or h.hosted_verified_text_byok,
+                      "groq":h.hosted_groq or h.local_text_byok or h.hosted_verified_text_byok,
+                      "openai-typed":h.hosted_verified_text_byok,"gemini-typed":h.hosted_verified_text_byok}
         if path in ("/auth/password", "/auth/logout-others") and h.command == "POST":
             if not self.allow("security:" + uid, 6):
                 return h._json(429, {"error": "Try again in a minute."})
@@ -270,7 +312,7 @@ class Accounts:
             h._json(200, {"ok":True})
             return False
         if path == "/account.js":
-            body = "window.account=" + json.dumps(dict(name=name, email=email, passwordManagement="local" if legacy_password and not unified else "sign-in-provider", referenceCatalog=bool(unified), driveOAuth=bool(oauth and oauth.authorized("drive",h.oauth_email)), openRouterOAuth=bool(oauth and oauth.authorized("openrouter",h.oauth_email)), hostedPersonalAPI=h.hosted_personal_keys, hostedDeepSeekAPI=h.hosted_deepseek, hostedAnthropicAPI=h.hosted_anthropic, hostedGroqAPI=h.hosted_groq, sessionContext=workspace_context(token), **({"storageKey":"phone-"+uid,"signInMethod":"phone"} if email is None else {}))) + ";"
+            body = "window.account=" + json.dumps(dict(name=name, email=email, passwordManagement="local" if legacy_password and not unified else "sign-in-provider", referenceCatalog=bool(unified), driveOAuth=bool(oauth and oauth.authorized("drive",h.oauth_email)), openRouterOAuth=bool(oauth and oauth.authorized("openrouter",h.oauth_email)), hostedPersonalAPI=h.hosted_personal_keys, hostedDeepSeekAPI=h.hosted_deepseek, hostedAnthropicAPI=h.hosted_anthropic, hostedGroqAPI=h.hosted_groq, localTextBYOK=h.local_text_byok, hostedVerifiedTextBYOK=h.hosted_verified_text_byok, sessionContext=workspace_context(token), **({"storageKey":"phone-"+uid,"signInMethod":"phone"} if email is None else {}))) + ";"
             h._send(200, body.encode(), "text/javascript; charset=utf-8")
             return False
         if path == "/api/session" and h.command == "GET":
@@ -286,7 +328,11 @@ class Accounts:
             (connection.provider in TEXT_PILOTS and allowed_text[connection.provider]) or
             (connection.provider not in TEXT_PILOTS and connection.provider!="openrouter" and (getattr(h.server,"local_personal_keys",False) is True or h.hosted_personal_keys)))) else None
         if path in ("/api/skydive", "/api/chat", "/api/tts", "/api/transcribe", "/api/transcribe/preview") and h.command == "POST":
-            if h.personal and h.hosted_personal_keys and (context is None or h.headers.get_all("Origin") != [pilot.origin] or h.headers.get_all("Sec-Fetch-Site") not in (None,["same-origin"])):
+            if h.personal and ((h.hosted_personal_keys and (context is None or h.headers.get_all("Origin") != [pilot.origin]
+                        or h.headers.get_all("Sec-Fetch-Site") not in (None,["same-origin"]))) or
+                    (h.local_text_byok and (context is None or not loopback_origin(origins[0]) or fetch_sites not in ([],["same-origin"]))) or
+                    (h.hosted_verified_text_byok and h.personal.provider in TEXT_PILOTS and
+                        (context is None or origins!=[verified_text.origin] or fetch_sites not in ([],["same-origin"])))):
                 h.close_connection = True
                 h._json(403, {"error":"Open the assistant from its own site."})
                 return False

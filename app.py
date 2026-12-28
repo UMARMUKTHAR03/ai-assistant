@@ -25,7 +25,7 @@ from urllib.parse import parse_qs, quote, unquote, urlsplit
 from uuid import uuid4
 
 from backend import conversations, content_search, projects, file_privacy, file_trash, providers, screen_guide
-from backend.local_images import visitor_workspace
+from backend.local_images import visitor_workspace, loopback_origin
 from backend import tod_lookup_activity, deepseek_byok
 from backend.assistant_state import AssistantState, AssistantUnavailable, call_uuid, record_activity
 from backend.attachments import (
@@ -106,7 +106,7 @@ PLUGIN_REFERENCE_ASSETS = {
 # Keep public URLs stable. Only serve these bundled scripts and styles.
 for folder, assets in {
     "js": ("appearance-bootstrap", "drive-picker", "account", "chat", "mic", "mic-capture", "call", "profile", "memory",
-           "space", "browser", "shell", "login", "runner", "mobile", "providers", "platform", "vision", "sky-companion", "skydive", "shared-voice", "shared-image", "media-diagnostics", "dot", "study", "reply-tools"),
+           "space", "browser", "shell", "login", "runner", "mobile", "providers", "platform", "vision", "sky-companion", "skydive", "shared-voice", "general-free-text", "shared-image", "media-diagnostics", "dot", "study", "reply-tools"),
     "css": ("styles", "profile", "voice", "space", "browser", "shell", "login", "mobile", "platform", "skydive"),
 }.items():
     for asset in assets:
@@ -573,7 +573,7 @@ class Chat:
 
     def turn(self, content, attachments=(), *, voice=(None, None), progress=None, disconnected=None,
              request_id=None, generation=None, timing=None, reuse_attachments_from=None,
-             edit_message_id=None, thread_id="dot", resolved_thread=None, temporary_context=None, personalized=False, personal=None, visual_frame=None, draft_project="General", draft_project_id=None, study_mode=None, plan_only=False):
+             edit_message_id=None, thread_id="dot", resolved_thread=None, temporary_context=None, personalized=False, personal=None, visual_frame=None, draft_project="General", draft_project_id=None, study_mode=None, plan_only=False, personal_current=None):
         attachments = list(attachments)
         current_text_only=bool(personal and (personal.provider=="openrouter" or personal.provider in providers.TEXT_PILOTS))
         text_provider = providers.text_pilot_name(personal.provider)+" pilot" if personal and personal.provider in providers.TEXT_PILOTS else "OpenRouter free"
@@ -624,6 +624,10 @@ class Chat:
 
         def cancelled():
             return generation != self.state.generation or (disconnected is not None and disconnected())
+
+        def verify_personal_session():
+            if personal_current is not None and not personal_current():
+                raise ReplyCancelled
 
         def check_voice(connection):
             if voice_session is not None and (cancelled() or connection.execute(
@@ -811,6 +815,7 @@ class Chat:
                     options["cancelled"] = cancelled
                 model_started = perf_counter()
                 try:
+                    verify_personal_session()
                     answer = adapter.reply([*context, user], instructions=instructions, **options)
                 finally:
                     if timing is not None:
@@ -820,7 +825,8 @@ class Chat:
             with self.state.lock, closing(storage.connect(self.database)) as connection, connection:
                 self.state.check_generation(generation)
                 check_voice(connection)
-                if request_id is not None and cancelled():
+                verify_personal_session()
+                if (request_id is not None or personal and personal.provider in providers.TEXT_PILOTS) and cancelled():
                     raise ReplyCancelled
                 now_ts = datetime.now(timezone.utc).isoformat()
                 if thread_id == "__temp__":
@@ -1065,14 +1071,20 @@ class Handler(BaseHTTPRequestHandler):
     def _model_status(self):
         if self.personal:
             return self.personal.status(self.chat.state.get_config().get("reasoning", "fast"))
-        return self.chat.adapter.status()
+        status=self.chat.adapter.status()
+        if getattr(self.server,"general_free_text",None) and getattr(self,"owner",None):
+            return {**status,"generalFreeTextConfigured":True}
+        return status
 
     def _allows_personal_keys(self):
         # Set once from launch configuration, never from Host, Origin, or client data.
         return getattr(self.server, "local_personal_keys", False) is True
 
     def _provider_change(self):
-        hosted = getattr(self,"hosted_personal_keys",False) is True
+        hosted_owner = getattr(self,"hosted_personal_keys",False) is True
+        verified_text = getattr(self,"hosted_verified_text_byok",False) is True
+        hosted = hosted_owner or verified_text
+        local_text = providers.local_text_byok_enabled(self.server) and not hosted
         if not self._allows_personal_keys() and not hosted:
             self.close_connection = True  # no need to read any credential-bearing body
             return self._json(403, {"error": "Personal API keys are not available for this sign-in session."})
@@ -1083,27 +1095,66 @@ class Handler(BaseHTTPRequestHandler):
         if origin.scheme != "https" and origin.hostname not in ("localhost", "127.0.0.1", "::1"):
             return self._json(403, {"error": "API connections require HTTPS or localhost."})
         if hosted:
-            pilot = self.server.hosted_personal_api
+            pilot = self.server.hosted_personal_api if hosted_owner else self.server.hosted_verified_text_api
             # The authenticated account gate already validated the supplied context.
             if (self.headers.get_all("Origin") != [pilot.origin] or self.headers.get_all("Sec-Fetch-Site") not in (None,["same-origin"])
                     or self.headers.get_all("X-Oxygen-Workspace-Context") is None):
                 self.close_connection = True
                 return self._json(403, {"error":"Open API settings from its own workspace."})
+        if local_text and (not loopback_origin(self.headers.get("Origin","")) or
+                self.headers.get_all("X-Oxygen-Workspace-Context") is None or
+                self.headers.get_all("Sec-Fetch-Site") not in (None,["same-origin"])):
+            self.close_connection=True
+            return self._json(403,{"error":"Open API settings from the current local account workspace."})
         try:
-            data = self._read_json_body(4096)
+            data = self._read_strict_provider_body() if local_text or verified_text else self._read_json_body(4096)
             # Closing or discarding a credential remains available even after
             # the discovery/connection rate limit is reached.
             cleanup = isinstance(data,dict) and data.get("action") in ("disconnect","discard")
-            if not cleanup and not accounts.allow("provider:" + self.owner, 6 if hosted else 15):
+            if not cleanup and not accounts.allow("provider:" + self.owner, 6 if hosted or local_text else 15):
                 return self._json(429, {"error": "Wait a minute before changing connections again."})
-            result = accounts.providers.change(self.session_id, self.owner, data, hosted=hosted,
+            verified_project=getattr(getattr(getattr(self.server,"oxygen_unified",None),"signup_exchange",None),"project",None) if verified_text else None
+            current=(lambda:(not verified_text or bool(verified_project and storage.production_ready())) and
+                         accounts.session_current(self.session_id,self.owner,verified_project,getattr(self,"hosted_verified_text_email",None))) if local_text or verified_text else None
+            result = accounts.providers.change(self.session_id, self.owner, data, hosted=hosted_owner,local_text=local_text,verified_text=verified_text,current=current,
                                                    allow_deepseek=getattr(self,"hosted_deepseek",False),
                                                    allow_anthropic=getattr(self,"hosted_anthropic",False),
                                                    allow_groq=getattr(self,"hosted_groq",False))
-        except (ValueError, ModelError, RecursionError) as exc:
+            if current is not None and not current():
+                accounts.providers.revoke(self.session_id)
+                return self._json(403,{"error":"The sign-in expired. Reopen API settings."})
+        except (ValueError, ModelError, RecursionError, OSError) as exc:
             message = str(exc) if isinstance(exc, ModelError) or type(exc) is ValueError else "Invalid connection request."
             return self._json(400, {"error": message})
         return self._json(200, result)
+
+    def _read_strict_provider_body(self):
+        # Credential-bearing strict settings requests have exact singleton
+        # framing, a short read deadline, and unique JSON keys.
+        self.close_connection=True
+        lengths=self.headers.get_all("Content-Length",[])
+        if (self.headers.get_all("Content-Type")!=["application/json"] or len(lengths)!=1 or
+                not re.fullmatch("[1-9][0-9]{0,3}",lengths[0]) or int(lengths[0])>4096 or
+                self.headers.get_all("Transfer-Encoding") or self.headers.get_all("Content-Encoding")):
+            raise ValueError("Invalid connection request.")
+        deadline=perf_counter()+5;size=int(lengths[0]);raw=bytearray()
+        while len(raw)<size:
+            remain=deadline-perf_counter()
+            if remain<=0:raise ValueError("Invalid connection request.")
+            self.connection.settimeout(remain)
+            piece=self.rfile.read1(size-len(raw))
+            if not piece:raise ValueError("Invalid connection request.")
+            raw.extend(piece)
+        def unique(pairs):
+            result={}
+            for key,value in pairs:
+                if key in result:raise ValueError("Invalid connection request.")
+                result[key]=value
+            return result
+        try: data=json.loads(raw,object_pairs_hook=unique)
+        except (ValueError,RecursionError):raise ValueError("Invalid connection request.") from None
+        if type(data) is not dict:raise ValueError("Invalid connection request.")
+        return data
 
     def _public_not_found(self, unified):
         """Only a plain, unknown public document navigation; never an auth/API route."""
@@ -1398,6 +1449,12 @@ class Handler(BaseHTTPRequestHandler):
                 self.close_connection=True
                 return self._json(404,{"error":"Shared speech unavailable."})
             return speech.handle(self)
+        if self.path in ("/api/general-free-text/status", "/api/general-free-text/start", "/api/general-free-text/send", "/api/general-free-text/cancel", "/api/general-free-text/end"):
+            general=getattr(self.server,"general_free_text",None)
+            if general is None:
+                self.close_connection=True
+                return self._json(404,{"error":"Shared free chat unavailable."})
+            return general.handle(self)
         if self.path in ("/api/shared-free-text", "/api/shared-free-text/cancel"):
             pilot = getattr(self.server,"shared_free_text",None)
             if pilot is None:
@@ -1487,7 +1544,7 @@ class Handler(BaseHTTPRequestHandler):
         except (AttributeError, RecursionError, ValueError):
             self._json(HTTPStatus.BAD_REQUEST, {"error": "Enter a message to send."})
             return
-        pilot_markers={"deepseek":"deepSeekCurrentTurn","anthropic":"anthropicCurrentTurn","groq":"groqCurrentTurn"}
+        pilot_markers={"deepseek":"deepSeekCurrentTurn","anthropic":"anthropicCurrentTurn","groq":"groqCurrentTurn","openai-typed":"openAITextCurrentTurn","gemini-typed":"geminiTextCurrentTurn"}
         pilot_provider=self.personal.provider if self.personal and self.personal.provider in providers.TEXT_PILOTS else None
         supplied={name for name,marker in pilot_markers.items() if payload.get(marker) is True}
         if supplied and supplied!={pilot_provider}:
@@ -1585,15 +1642,34 @@ class Handler(BaseHTTPRequestHandler):
         timing = {}
         resolved_thread = {"id": thread_id}
         label = "stream" if stream else "reply"
-        def disconnected():
-            if self.personal and self.personal.provider in providers.TEXT_PILOTS:
+        typed_personal=bool(self.personal and self.personal.provider in providers.TEXT_PILOTS)
+        verified_text=bool(getattr(self,"hosted_verified_text_byok",False))
+        verified_project=getattr(getattr(getattr(self.server,"oxygen_unified",None),"signup_exchange",None),"project",None) if verified_text else None
+        checked_at=-1.0
+        session_alive=False
+        def disconnected(force=False):
+            nonlocal checked_at,session_alive
+            if typed_personal:
+                if verified_text and not (verified_project and storage.production_ready()):return True
                 accounts=getattr(self.server,"accounts",None)
                 if not accounts or accounts.providers.get(self.session_id,self.owner) is not self.personal:
                     return True
+                now=perf_counter()
+                # Bounded provider streams can contain many tiny chunks. Keep
+                # repeated registry reads bounded; dispatch/commit/publication
+                # always bypass this cache.
+                if force or now-checked_at>=.25:
+                    session_alive=accounts.session_current(self.session_id,self.owner,verified_project,getattr(self,"hosted_verified_text_email",None))
+                    checked_at=now
+                if not session_alive:return True
             return self._client_disconnected()
+        personal_current=(lambda:not disconnected(True)) if typed_personal else None
         self.log_message("Text send %s started", label)
         if stream:
             def send(event):
+                if typed_personal and ("fragment" in event or "messages" in event) and disconnected(True):
+                    if "fragment" in event:raise ReplyCancelled
+                    event={"error":"Stopped."}
                 self.wfile.write((json.dumps(event) + "\n").encode("utf-8"))
                 self.wfile.flush()
 
@@ -1608,10 +1684,10 @@ class Handler(BaseHTTPRequestHandler):
                 try:
                     messages = self.chat.turn(
                         message, attachments, request_id=request_id, generation=generation,
-                        timing=timing, progress=send, disconnected=self._client_disconnected,
+                        timing=timing, progress=send, disconnected=disconnected,
                         reuse_attachments_from=reuse_from, edit_message_id=edit_message_id,
                         thread_id=thread_id, resolved_thread=resolved_thread, temporary_context=self.temp_history,
-                        personalized=personalized, personal=self.personal, draft_project=draft_project, draft_project_id=draft_project_id, study_mode=study_mode, plan_only=plan_only,
+                        personalized=personalized, personal=self.personal, draft_project=draft_project, draft_project_id=draft_project_id, study_mode=study_mode, plan_only=plan_only, personal_current=personal_current,
                     )
                 except ReplyCancelled:
                     if not self._client_disconnected():
@@ -1637,10 +1713,10 @@ class Handler(BaseHTTPRequestHandler):
         try:
             try:
                 messages = self.chat.turn(message, attachments, request_id=request_id, generation=generation,
-                                          timing=timing, disconnected=self._client_disconnected,
+                                          timing=timing, disconnected=disconnected,
                                           reuse_attachments_from=reuse_from, edit_message_id=edit_message_id,
                                           thread_id=thread_id, resolved_thread=resolved_thread, temporary_context=self.temp_history,
-                                          personalized=personalized, personal=self.personal, draft_project=draft_project, draft_project_id=draft_project_id, study_mode=study_mode, plan_only=plan_only)
+                                          personalized=personalized, personal=self.personal, draft_project=draft_project, draft_project_id=draft_project_id, study_mode=study_mode, plan_only=plan_only,personal_current=personal_current)
             except ReplyCancelled:
                 if not self._client_disconnected():
                     self._json(HTTPStatus.CONFLICT, {"error": "This send was interrupted. Retry when ready."})
@@ -1656,7 +1732,10 @@ class Handler(BaseHTTPRequestHandler):
                     out["temporary"] = True
                 if thread_id == "__draft__":
                     out["conversations"] = self.chat.state.list_conversations()
-                self._json(HTTPStatus.OK, out)
+                if typed_personal and disconnected(True):
+                    self._json(HTTPStatus.CONFLICT,{"error":"This send was interrupted. Sign in to continue."})
+                else:
+                    self._json(HTTPStatus.OK, out)
         except ConnectionError:
             pass
         finally:
@@ -2302,15 +2381,19 @@ def main():
     with ThreadingHTTPServer((args.host, args.port), handler) as server:
         server.accounts = accounts
         server.local_personal_keys = local_personal_keys_allowed(args.host, os.environ)
+        server.local_text_byok = bool(server.local_personal_keys and os.getenv("OXYGEN_LOCAL_TEXT_BYOK")=="1")
         from backend.hosted_oauth import HostedOAuth
         server.hosted_oauth = HostedOAuth.from_env(os.environ)
-        from backend.providers import HostedPersonalAPI
+        from backend.providers import HostedPersonalAPI, HostedVerifiedTextAPI
         server.hosted_personal_api = HostedPersonalAPI.from_env(os.environ)
+        server.hosted_verified_text_api = HostedVerifiedTextAPI.from_env(os.environ)
         if os.getenv("OXYGEN_UNIFIED_ENTRY") == "pilot":
             from backend.unified_runtime import configured_entry
             server.oxygen_unified = configured_entry(ROOT, accounts)
             from backend.shared_free_text import SharedFreeText
             server.shared_free_text = SharedFreeText.from_env(os.environ,server.oxygen_unified,accounts)
+            from backend.general_free_text import GeneralFreeText
+            server.general_free_text=GeneralFreeText.from_env(os.environ,server.oxygen_unified,server.shared_free_text)
             from backend.shared_free_speech import SharedFreeSpeech
             server.shared_free_speech = SharedFreeSpeech.from_env(os.environ,server.oxygen_unified,accounts,server.shared_free_text)
             from backend.shared_tod_call import SharedTODCall

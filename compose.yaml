@@ -16,6 +16,7 @@ services:
       BOT_ACCOUNT_LIMIT: ${BOT_ACCOUNT_LIMIT:-50}
       BOT_MODELS: qwen3:1.7b,qwen3:0.6b
       BOT_CONFIG_KEY: ${BOT_CONFIG_KEY:-}
+      OXYGEN_LOCAL_TEXT_BYOK: ${OXYGEN_LOCAL_TEXT_BYOK:-0}
     volumes:
       - assistant:/data
     depends_on:

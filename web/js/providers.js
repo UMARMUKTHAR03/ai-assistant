@@ -27,9 +27,13 @@
         label.append(select);
         return {label, select};
     };
-    window.openProvider = async () => {
+    window.openProvider = async (forceOAuth = false) => {
         const hosted = window.account?.hostedPersonalAPI === true;
-        if (!hosted && (!document.querySelector('#settings-form[data-local-personal-keys="true"]') || !window.account)) {
+        const verifiedText = window.account?.hostedVerifiedTextBYOK === true;
+        const localText = !hosted && !verifiedText && window.account?.localTextBYOK === true;
+        const strict = hosted || localText || verifiedText;
+        const activeRouter = window.personalProvider?.provider === "openrouter" && window.account?.openRouterOAuth;
+        if (activeRouter || forceOAuth === true && window.account?.openRouterOAuth || !hosted && !verifiedText && (!document.querySelector('#settings-form[data-local-personal-keys="true"]') || !window.account)) {
             if (!window.account?.openRouterOAuth) return openSettingsDialog();
             if (activeCall || capture || pendingTextTurns.size) {
                 prefDialog("Model & API").append(prefNode("p","Finish your call, recording or reply before switching models."));
@@ -122,8 +126,8 @@
         dialog.append(content, info);
         let pending, busy = false;
         const change = async data => {
-            if (busy || (hosted && workspaceSessionBlocked)) return;
-            if (hosted) data.activeRevision = window.personalProvider?.revision || "";
+            if (busy || (strict && workspaceSessionBlocked)) return;
+            if (strict) data.activeRevision = window.personalProvider?.revision || "";
             busy = true;
             content.inert = true;
             info.textContent = data.action === "discover" ? "Getting your models…" : "Updating connection…";
@@ -160,10 +164,10 @@
         const connect = () => {
             discard();
             info.textContent = "Use a restricted API key with a spending limit. Only connect on a host you trust.";
-            const choices=[["openai","OpenAI"], ["gemini","Google Gemini"]];
-            if (hosted && window.account?.hostedDeepSeekAPI === true) choices.push(["deepseek","DeepSeek · text pilot"]);
-            if (hosted && window.account?.hostedAnthropicAPI === true) choices.push(["anthropic","Claude · text pilot"]);
-            if (hosted && window.account?.hostedGroqAPI === true) choices.push(["groq","Groq · text pilot"]);
+            const choices=verifiedText && !hosted ? [["openai-typed","OpenAI · text only"],["gemini-typed","Google Gemini · text only"]] : [["openai","OpenAI"], ["gemini","Google Gemini"]];
+            if (localText || verifiedText || hosted && window.account?.hostedDeepSeekAPI === true) choices.push(["deepseek","DeepSeek · text only"]);
+            if (localText || verifiedText || hosted && window.account?.hostedAnthropicAPI === true) choices.push(["anthropic","Claude · text only"]);
+            if (localText || verifiedText || hosted && window.account?.hostedGroqAPI === true) choices.push(["groq","Groq · text only"]);
             const provider = choose("Provider",choices);
             const label = prefNode("label","API key");
             const key = prefNode("input");
@@ -175,19 +179,20 @@
             const consentLabel = prefNode("label", "I authorize this server to use my key with this provider. Usage may be billed to my provider account.");
             consentLabel.prepend(consent);
             const getModels = prefButton("Get models", () => {
-                if (hosted && !consent.checked) {consent.focus(); return;}
+                if (strict && !consent.checked) {consent.focus(); return;}
                 const value = key.value.trim();
                 if (!value) {key.focus(); return;}
                 key.value = "";
-                change({action:"discover", provider:provider.select.value, key:value, ...(hosted ? {consent:true} : {})});
+                change({action:"discover", provider:provider.select.value, key:value, ...(strict ? {consent:true} : {})});
             }, "primary");
             key.onkeydown = e => { if (e.key === "Enter") getModels.click(); };
-            content.replaceChildren(prefNode("p","Your key goes to this server and the selected provider to list models. The server holds it in memory for this login only, up to six hours after connecting. Sign out or disconnect to remove it."), provider.label, label);
-            if (hosted) content.append(consentLabel);
+            content.replaceChildren(prefNode("p","Enter only the provider-specific API key, never an account password. Your key goes to this independent ChatTPG server and the selected provider to list models. The server holds it in memory for this login only, up to six hours after connecting. Sign out or disconnect to remove it."), provider.label, label);
+            if (strict) content.append(consentLabel);
             content.append(getModels);
+            if (verifiedText && window.account?.openRouterOAuth && !window.personalProvider) content.append(prefButton("OpenRouter free connection",()=>{dialog.close();window.openProvider(true);}));
         };
         const showModels = conn => {
-            const pilotName=({deepseek:"DeepSeek",anthropic:"Claude",groq:"Groq"})[conn.provider];
+            const pilotName=({deepseek:"DeepSeek",anthropic:"Claude",groq:"Groq","openai-typed":"OpenAI","gemini-typed":"Google Gemini"})[conn.provider];
             const model = choose(conn.provider === "openai" ? "OpenAI model" : pilotName ? pilotName+" model" : "Gemini model",
                 conn.models.map(id => [id,id]), conn.model);
             const search = choose("Web search",pilotName ? [["off","Off · text only"]] : [["auto","Auto · current questions"],["always","Always"],["off","Off"]], conn.search);
@@ -200,12 +205,12 @@
             const consent = prefNode("input"); consent.type = "checkbox";
             const consentLabel = prefNode("label", "I authorize the selected provider to receive this content and charge my own account. There is no automatic paid fallback.");
             consentLabel.prepend(consent);
-            if (hosted) content.append(consentLabel);
+            if (strict) content.append(consentLabel);
             const apply = prefButton(pending ? "Connect" : "Save changes", () => {
-                if (hosted && !consent.checked) {consent.focus(); return;}
+                if (strict && !consent.checked) {consent.focus(); return;}
                 change({action: pending ? "connect" : "update", model:model.select.value,
                     search:search.select.value, speech:speech.select.value, revision:conn.revision,
-                    ...(hosted ? {consent:true} : {})});
+                    ...(strict ? {consent:true} : {})});
             }, "primary");
             content.append(apply, prefButton("Use another key",connect));
             if (!pending) content.append(prefButton("Disconnect", () => change({action:"disconnect"})));
@@ -213,7 +218,7 @@
         };
         try {
             const status = await request("/api/status");
-            if (hosted && (status.personal?.revision || "") !== (window.personalProvider?.revision || "")) {
+            if (strict && (status.personal?.revision || "") !== (window.personalProvider?.revision || "")) {
                 content.replaceChildren(prefNode("p","Connection changed. Refresh before switching models."),prefButton("Refresh workspace",()=>location.reload()));
                 info.textContent=""; return;
             }

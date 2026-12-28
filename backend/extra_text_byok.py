@@ -91,7 +91,7 @@ def _status(provider,response):
         raise ModelError(_unavailable(provider))
 
 
-def discover(provider,key):
+def discover(provider,key,cancelled=None):
     headers=_headers(provider,key)
     if not bounds.SLOTS.acquire(blocking=False):
         raise ModelError("Personal text pilots are busy. Try again shortly.")
@@ -103,12 +103,12 @@ def discover(provider,key):
     try:
         with bounds._client() as client:
             for _ in range(MAX_CATALOG_PAGES if provider=="anthropic" else 1):
-                bounds._check(deadline,None)
+                bounds._check(deadline,(lambda:cancelled(True)) if cancelled is not None else None)
                 params={"limit":100} if provider=="anthropic" else {}
                 if cursor:params["after_id"]=cursor
                 with client.stream("GET",BASE[provider]+"/models",headers=headers,params=params) as response:
                     _status(provider,response)
-                    raw=b"".join(bounds._chunks(response,remaining,deadline))
+                    raw=b"".join(bounds._chunks(response,remaining,deadline,cancelled))
                 remaining-=len(raw)
                 body=json.loads(raw)
                 if not isinstance(body,dict) or not isinstance(body.get("data"),list) or len(body["data"])>128:
@@ -134,6 +134,7 @@ def discover(provider,key):
         if not ids:
             raise ModelError(_unavailable(provider))
         return tuple(sorted(ids))
+    except ReplyCancelled:raise
     except (ModelError,httpx.HTTPError,ValueError,TypeError,KeyError,UnicodeError,RecursionError):
         raise ModelError("Could not list compatible "+provider_name(provider)+" models. Check your key and retry.") from None
     finally:

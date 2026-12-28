@@ -1400,6 +1400,9 @@
             models.replaceChildren(pickModel,list);
             if(selection?.reason) models.append(make("small",selection.reason));
             models.append(effortLabel,title,slider,effortScale,details);
+            if(status.generalFreeTextConfigured===true && window.account && !window.personalProvider && window.openGeneralFreeText) {
+                models.append(button("Shared free chat · Qwen",()=>{closeModelMenu(false);window.openGeneralFreeText();}));
+            }
             fitTools(models);
         } catch (error) {models.replaceChildren(make("small",error.message));}
         models.append(button("Model & API settings", () => {closeModelMenu(false); window.openProvider();}));

@@ -13,7 +13,7 @@ import httpx
 from backend.model import (DELIBERATE, ModelError, ReplyCancelled, VoiceTurnCancelled, prepare_prompt,
                            provider_error, vision_inputs)
 from backend.transcribe import TranscriptionError
-from backend import deepseek_byok, extra_text_byok
+from backend import deepseek_byok, extra_text_byok, verified_og_text, storage
 
 OPENAI = "https://api.openai.com/v1"
 GEMINI = "https://generativelanguage.googleapis.com/v1beta"
@@ -22,13 +22,21 @@ OPENROUTER_FREE = "openrouter/free"
 VOICES = ("alloy", "ash", "coral", "echo", "fable", "nova", "onyx", "sage", "shimmer")
 MAX_SESSION = 6 * 60 * 60
 UNVERIFIED = "I couldn't verify this with a live source. Try a more specific question or a different model."
-TEXT_PILOTS = frozenset(("deepseek","anthropic","groq"))
+TEXT_PILOTS = frozenset(("deepseek","anthropic","groq",*verified_og_text.NAMES))
+
+def local_text_byok_enabled(server):
+    # The additional local text connections cannot be activated by a browser,
+    # forwarded header, unified/Render deployment, or an anonymous workspace.
+    return (getattr(server,"local_personal_keys",False) is True
+            and getattr(server,"local_text_byok",False) is True
+            and not getattr(server,"oxygen_unified",None))
+
 
 def text_pilot_name(provider):
-    return "DeepSeek" if provider=="deepseek" else extra_text_byok.provider_name(provider)
+    return ("DeepSeek" if provider=="deepseek" else verified_og_text.NAMES[provider] if provider in verified_og_text.NAMES else extra_text_byok.provider_name(provider))
 
 def text_pilot_only(provider):
-    return deepseek_byok.TEXT_ONLY if provider=="deepseek" else extra_text_byok.text_only(provider)
+    return (deepseek_byok.TEXT_ONLY if provider=="deepseek" else text_pilot_name(provider)+" supports only the current typed text message. Disconnect for files, voice, Sky Dive, tools, Study or Plan." if provider in verified_og_text.NAMES else extra_text_byok.text_only(provider))
 
 
 def api_headers(provider, key):
@@ -47,13 +55,15 @@ def supports_chat(provider, model):
     return model.startswith("gemini-")
 
 
-def discover(provider, key):
+def discover(provider, key, cancelled=None):
     if not isinstance(provider,str):
         raise ValueError("Choose a supported provider.")
     if provider == "deepseek":
-        return deepseek_byok.discover(key)
+        return deepseek_byok.discover(key,cancelled)
     if provider in extra_text_byok.NAMES:
-        return extra_text_byok.discover(provider,key)
+        return extra_text_byok.discover(provider,key,cancelled)
+    if provider in verified_og_text.NAMES:
+        return verified_og_text.discover(provider,key,cancelled)
     if provider not in ("openai", "gemini") or not isinstance(key, str) or not re.fullmatch(r"[!-~]{12,512}", key):
         raise ValueError("Choose OpenAI or Gemini and enter a valid API key.")
     url = (OPENAI if provider == "openai" else GEMINI) + "/models"
@@ -140,6 +150,30 @@ class HostedPersonalAPI:
                     and h.headers.get_all("X-Forwarded-Proto") == ["https"])
 
 
+class HostedVerifiedTextAPI:
+    """Separate current verified-login typed-only mode; never widens owner gate."""
+    def __init__(self,origin):
+        url=urlsplit(origin)
+        if url.scheme!="https" or not url.hostname or url.username or url.password or url.path or url.query or url.fragment:
+            raise ValueError("An exact HTTPS origin is required.")
+        self.origin,self.host=origin,url.netloc
+
+    @classmethod
+    def from_env(cls,env):
+        if (env.get("OXYGEN_HOSTED_VERIFIED_TEXT_BYOK")!="1" or
+                env.get("OXYGEN_HOSTED_VERIFIED_TEXT_BYOK_REVIEWED")!="1" or env.get("OXYGEN_UNIFIED_ENTRY")!="pilot"):
+            return None
+        try:return cls(env.get("BOT_ORIGIN",""))
+        except ValueError:return None
+
+    def authorized(self,h,unified):
+        return bool(storage.production_ready() and getattr(unified,"origin",None)==self.origin
+                    and h.headers.get_all("Host")==[self.host] and h.headers.get_all("Origin") in (None,[self.origin])
+                    and (callable(getattr(h.request,"cipher",None)) or
+                         getattr(getattr(unified,"guest_api",None),"trusted_https_proxy",False)
+                         and h.headers.get_all("X-Forwarded-Proto")==["https"]))
+
+
 @dataclass(frozen=True)
 class _Discovery:
     revision: str = field(default_factory=lambda: secrets.token_hex(12))
@@ -202,12 +236,21 @@ class SessionConnections:
         if data.get("activeRevision") != (active[1].revision if active else ""):
             raise ValueError("The connection expired or changed. Refresh API settings.")
 
-    def change(self, session, owner, data, *, hosted=False, allow_deepseek=False, allow_anthropic=False, allow_groq=False):
+    def change(self, session, owner, data, *, hosted=False, local_text=False, verified_text=False, allow_deepseek=False, allow_anthropic=False, allow_groq=False, current=None):
         if not isinstance(data, dict):
             raise ValueError("Invalid connection request.")
         action = data.get("action")
-        pilot_allowed={"deepseek":allow_deepseek is True,"anthropic":allow_anthropic is True,"groq":allow_groq is True}
-        if hosted:
+        def check_current():
+            if current is not None and not current():
+                self.revoke(session)
+                raise ValueError("The sign-in expired. Reopen API settings.")
+        check_current()
+        strict = bool(hosted or local_text or verified_text)
+        pilot_allowed={"deepseek":bool(local_text or verified_text or hosted and allow_deepseek is True),
+                       "anthropic":bool(local_text or verified_text or hosted and allow_anthropic is True),
+                       "groq":bool(local_text or verified_text or hosted and allow_groq is True),
+                       **{p:bool(verified_text) for p in verified_og_text.NAMES}}
+        if strict:
             allowed = {
                 "discover": {"action","activeRevision","provider","key","consent"},
                 "connect": {"action","activeRevision","revision","model","search","speech","consent"},
@@ -221,26 +264,50 @@ class SessionConnections:
                 raise ValueError("Explicit provider and billing consent is required.")
         if action == "discover":
             provider, key = data.get("provider"), data.get("key")
-            if isinstance(provider,str) and provider in TEXT_PILOTS and not (hosted and pilot_allowed[provider]):
+            if verified_text and not hosted and (not isinstance(provider,str) or provider not in TEXT_PILOTS):
+                raise ValueError("This verified-account connection supports typed text only.")
+            if isinstance(provider,str) and provider in TEXT_PILOTS and not pilot_allowed[provider]:
                 raise ValueError(text_pilot_name(provider)+" pilot is unavailable for this sign-in.")
             marker = _Discovery()
             with self.lock:
-                if hosted: self._check_hosted(session, owner, data)
+                if strict: self._check_hosted(session, owner, data)
                 self._save(session, owner, marker, True)
+            checked_at=-1.0
+            live=True
+            def cancelled(force=False):
+                nonlocal checked_at,live
+                with self.lock:
+                    row=self.entries.get((session,True))
+                    if not row or row[0]!=owner or row[1] is not marker:return True
+                if current is not None and (force or perf_counter()-checked_at>=.25):
+                    live=current();checked_at=perf_counter()
+                    if not live:self.revoke(session)
+                if not live:return True
+                with self.lock:
+                    row=self.entries.get((session,True))
+                    return not row or row[0]!=owner or row[1] is not marker
             try:
-                conn = Connection(provider, key, discover(provider, key), search="off" if hosted else "auto")
+                # An already dispatched catalog GET is not recallable. Stop
+                # reading and never start another page after marker/session
+                # revoke. Keep the existing advanced owner interface unchanged.
+                models=(discover(provider,key,cancelled) if isinstance(provider,str) and provider in TEXT_PILOTS
+                        and (local_text or verified_text) else discover(provider,key))
+                conn = Connection(provider, key, models, search="off" if strict else "auto")
+                check_current()
                 with self.lock:
                     row = self.entries.get((session, True))
                     if not row or row[0] != owner or row[1] is not marker:
                         raise ValueError("The connection expired or changed. Reopen API settings.")
-                    if hosted: self._check_hosted(session, owner, data)
+                    if strict: self._check_hosted(session, owner, data)
                     self._save(session, owner, conn, True)
                 return {"pending": conn.public()}
+            except ReplyCancelled:
+                raise ValueError("The connection expired or changed. Reopen API settings.") from None
             finally:
                 with self.lock:
                     self._remove((session, True), marker.revision)
         with self.lock:
-            if hosted and action != "discard": self._check_hosted(session, owner, data)
+            if strict and action != "discard": self._check_hosted(session, owner, data)
             if action == "disconnect":
                 for index in ((session, True),(session, False)):
                     row = self.entries.get(index)
@@ -258,8 +325,10 @@ class SessionConnections:
             if not row or row[0] != owner or not isinstance(row[1], Connection) or row[1].revision != data.get("revision"):
                 raise ValueError("The connection expired or changed. Reopen API settings.")
             conn = row[1]
+            if verified_text and not hosted and conn.provider not in TEXT_PILOTS:
+                raise ValueError("This verified-account connection supports typed text only.")
             model, search, speech = data.get("model"), data.get("search"), data.get("speech", "")
-            if conn.provider in TEXT_PILOTS and (not (hosted and pilot_allowed[conn.provider]) or search!="off" or speech):
+            if conn.provider in TEXT_PILOTS and (not pilot_allowed[conn.provider] or search!="off" or speech):
                 raise ValueError(text_pilot_name(conn.provider)+" pilot supports text only, without search or provider audio.")
             if model not in conn.models or search not in ("auto", "always", "off"):
                 raise ValueError("Choose an available model and search mode.")
@@ -369,8 +438,11 @@ class PersonalAdapter:
                     or messages[-1].get("images") or not isinstance(messages[-1].get("content"),str)):
                 raise ModelError(text_pilot_only(self.conn.provider))
             started = perf_counter()
-            transport=deepseek_byok if self.conn.provider=="deepseek" else extra_text_byok
+            transport=deepseek_byok if self.conn.provider=="deepseek" else verified_og_text if self.conn.provider in verified_og_text.NAMES else extra_text_byok
             answer = transport.reply(self.conn,messages[-1]["content"],cancelled)
+            if cancelled and cancelled():raise ReplyCancelled
+            if not isinstance(answer,str) or self.conn.key in answer:
+                raise ModelError(text_pilot_name(self.conn.provider)+" did not return a complete supported response.")
             if progress:
                 progress({"effort":"fast","fragment":answer,
                           "modelCompleteMs":round((perf_counter()-started)*1000)})

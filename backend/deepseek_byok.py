@@ -104,14 +104,15 @@ def _headers(key):
     return {"Authorization":"Bearer "+key,"Accept-Encoding":"identity"}
 
 
-def discover(key):
+def discover(key,cancelled=None):
     headers = _headers(key)
     if not SLOTS.acquire(blocking=False):
         raise ModelError("DeepSeek is busy. Try again shortly.")
     deadline = monotonic()+DEADLINE
     try:
+        _check(deadline,(lambda:cancelled(True)) if cancelled is not None else None)
         with _client() as client, client.stream("GET",BASE+"/models",headers=headers) as response:
-            return _catalog(b"".join(_chunks(response,MAX_CATALOG_BYTES,deadline)),key)
+            return _catalog(b"".join(_chunks(response,MAX_CATALOG_BYTES,deadline,cancelled)),key)
     except (httpx.HTTPError,ValueError,TypeError,KeyError,UnicodeError,RecursionError):
         raise ModelError("Could not list DeepSeek models. Check the key and try again.") from None
     finally:

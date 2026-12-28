@@ -450,7 +450,7 @@ async function sendChatMessage(turn) {
             const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(TEXT_REPLY_TIMEOUT)]);
             const openRouter=window.personalProvider?.provider==="openrouter";
             const pilotProvider=window.personalProvider?.provider;
-            const pilotName=({deepseek:"DeepSeek",anthropic:"Claude",groq:"Groq"})[pilotProvider];
+            const pilotName=({deepseek:"DeepSeek",anthropic:"Claude",groq:"Groq","openai-typed":"OpenAI","gemini-typed":"Google Gemini"})[pilotProvider];
             const textOnly=openRouter||Boolean(pilotName);
             if(textOnly && (turn.attachments?.length || turn.reuseAttachmentsFrom || turn.editMessageId || turn.studyMode || turn.planOnly))
                 throw new Error((pilotName?pilotName+" pilot":"OpenRouter free")+" sends only the current typed message. Disconnect for files, editing, Study or Plan.");
@@ -460,6 +460,8 @@ async function sendChatMessage(turn) {
                 deepSeekCurrentTurn: pilotProvider==="deepseek" ? true : undefined,
                 anthropicCurrentTurn: pilotProvider==="anthropic" ? true : undefined,
                 groqCurrentTurn: pilotProvider==="groq" ? true : undefined,
+                openAITextCurrentTurn: pilotProvider==="openai-typed" ? true : undefined,
+                geminiTextCurrentTurn: pilotProvider==="gemini-typed" ? true : undefined,
                 attachments: turn.attachments,
                 requestId: turn.id,
                 generation,
@@ -2440,7 +2442,7 @@ form.addEventListener("submit", async (event) => {
     const rawMessage = input.value.trim();
     const files = [...selectedFiles];
     const openRouter=window.personalProvider?.provider==="openrouter";
-    const pilotName=({deepseek:"DeepSeek",anthropic:"Claude",groq:"Groq"})[window.personalProvider?.provider];
+    const pilotName=({deepseek:"DeepSeek",anthropic:"Claude",groq:"Groq","openai-typed":"OpenAI","gemini-typed":"Google Gemini"})[window.personalProvider?.provider];
     const textOnly=openRouter||Boolean(pilotName);
     if(textOnly && (activeReplyQuote || files.length || window.planForThisTurn?.() === true)){
         showTurnStatus((pilotName?pilotName+" pilot":"OpenRouter free")+" sends only your current typed text. Remove the quote/files or turn off Plan, or disconnect this provider.",true);

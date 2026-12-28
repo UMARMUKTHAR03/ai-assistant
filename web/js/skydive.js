@@ -281,7 +281,7 @@
     }
     function open() {
         if (window.sharedVoiceBusy?.()) { showTurnStatus("Close the reviewed voice turn first.", true); return; }
-        if (["deepseek","anthropic","groq"].includes(window.personalProvider?.provider)) {
+        if (["deepseek","anthropic","groq","openai-typed","gemini-typed"].includes(window.personalProvider?.provider)) {
             showTurnStatus("Personal API pilot supports typed text only. Disconnect for Sky Dive.",true);
             return;
         }
