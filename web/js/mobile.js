@@ -10,8 +10,8 @@
     };
     const shapes = {
         home:'<path d="M3 10 12 3l9 7v9a2 2 0 0 1-2 2h-4v-7H9v7H5a2 2 0 0 1-2-2Z"/>',
-        dot:'<use href="#icon-dod-launcher"/>',
-        more:'<circle cx="7" cy="7" r="3.3"/><circle cx="17" cy="7" r="3.3"/><circle cx="7" cy="17" r="3.3"/><circle cx="17" cy="17" r="3.3"/>',
+        dot:'<use href="#icon-sidebar-tod"/>',
+        more:'<use href="#icon-sidebar-more-dots"/>',
         folder:'<path d="M3 5q0-1 2-1h5l2 3h8q1 0 1 2v9q0 2-2 2H5q-2 0-2-2ZM3 10h18"/>',
         photo:'<rect x="3" y="3" width="18" height="18" rx="5"/><circle cx="9" cy="9" r="2"/><path d="m4 18 6-5 3 3 4-5 4 4"/>',
         clock:'<circle cx="12" cy="12" r="9"/><path d="M12 6v6l-3 4"/>',
@@ -40,12 +40,12 @@
         return el;
     }
     const actions = {
-        Space:["space","#e9af10",()=>openSpaceView("Suggested")],
+        Space:["sidebar-space-stack","#e9af10",()=>openSpaceView("Suggested")],
         Projects:["folder","#17a8ed",()=>window.openProjects()],
         Images:["photo","#1e9df4",()=>openSpaceView("Images")],
         Scheduled:["clock","#9956eb",()=>$("#more-tasks-btn").click()],
         Codex:["code","#3074ff",()=>$("#more-coding-btn").click()],
-        Plugins:["plugins","#10b99a",()=>sidebarPluginsBtn.click()],
+        Plugins:["sidebar-plugins-tiles","#10b99a",()=>sidebarPluginsBtn.click()],
         Customize:["sliders","#9956eb",()=>showPreferences("personalization")],
         Sites:["sidebar","#17a8ed",()=>openSpaceView("Sites")],
         Memory:["bulb","#e09521",()=>$("#more-memory-btn").click()],

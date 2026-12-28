@@ -111,6 +111,12 @@ body.chat-thread-mode .message-timestamp {display:none}
 .model-select {left:auto; right:min(6rem,10%); width:min(18rem,85%); border-radius:1rem}
 .model-select small {white-space:normal; padding:.4rem .65rem; color:var(--muted); overflow-wrap:anywhere}
 .model-select button {white-space:normal; overflow-wrap:anywhere}
+.model-select .model-choice-row {display:flex;align-items:center;justify-content:space-between;gap:.5rem;text-align:start}
+.model-select .model-choice-row span {min-width:0;overflow-wrap:anywhere}
+.model-select .model-choice-row .ui-icon {width:1rem;height:1rem;flex:none;color:var(--muted)}
+.model-select .model-choice-row[aria-current=true] .ui-icon {color:inherit}
+.model-select .model-choice-disclosure[aria-expanded=true] .ui-icon {transform:rotate(90deg)}
+
 #attachment-menu button {display:flex; align-items:center; gap:.68rem; min-width:0; font-size:.86rem; border-radius:.75rem; padding:.53rem .72rem}
 #attachment-menu #project-files-tool[hidden] {display:none}
 #attachment-menu button:hover, #attachment-menu button:focus-visible {background:var(--hover-bg)}

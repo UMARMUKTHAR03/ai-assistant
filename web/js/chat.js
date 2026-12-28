@@ -1672,7 +1672,7 @@ function messageElement(message, index) {
                 replyToMessage(content);
             }));
             if (role === "assistant" && id && window.oxygenReplyTools?.validSource()) {
-                const saveNote = makeActionButton("#icon-space", "Save reply to Space", event => {
+                const saveNote = makeActionButton("#icon-sidebar-space-stack", "Save reply to Space", event => {
                     window.oxygenReplyTools.reviewNote(content, event.currentTarget);
                 });
                 saveNote.dataset.saveNote = "";

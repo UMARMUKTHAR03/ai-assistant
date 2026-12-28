@@ -1855,7 +1855,7 @@ const prefPicker = prefButton("Settings categories", () => {
 prefPicker.id = "settings-category-picker";
 prefPicker.setAttribute("aria-controls",prefCategoryList.id);
 const prefPickerMedia = matchMedia("(max-width:48rem)");
-const settingsIcons = {profile:"settings-person",notifications:"settings-bell",security:"lock",account:"settings-person",storage:"settings-usage",general:"gear",appearance:"settings-appearance",voice:"audio",personalization:"sliders",keyboard:"account-keyboard",archived:"archive",files:"space",privacy:"settings-shield",plugins:"plugins",browser:"site",coding:"settings-code",help:"account-help"};
+const settingsIcons = {profile:"settings-person",notifications:"settings-bell",security:"lock",account:"settings-person",storage:"settings-usage",general:"gear",appearance:"settings-appearance",voice:"audio",personalization:"sliders",keyboard:"account-keyboard",archived:"archive",files:"space",privacy:"settings-shield",plugins:"sidebar-plugins-tiles",browser:"site",coding:"settings-code",help:"account-help"};
 function setSettingsPicker(open) {
     prefNav.classList.toggle("category-expanded",open);
     prefPicker.setAttribute("aria-expanded",String(open));

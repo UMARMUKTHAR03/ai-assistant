@@ -63,6 +63,7 @@ jobs:
           python -m tests.browser_workspace_surface_geometry
           python -m tests.browser_signed_wide_shell
           python -m tests.browser_signed_shell_reference
+          python -m tests.browser_signed_in_icon_consistency
           python -m tests.browser_workspace_status_lifecycle
           python -m tests.browser_rail_account_focus
           python -m tests.browser_settings_search

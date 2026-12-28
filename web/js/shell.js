@@ -1121,7 +1121,7 @@
     window.syncAttachmentChoices();
     window.addEventListener("threadchange", window.syncAttachmentChoices);
     window.addEventListener("resize", window.syncAttachmentChoices);
-    tool("Add Space files", "Browse and search your files", "space", pick);
+    tool("Add Space files", "Browse and search your files", "sidebar-space-stack", pick);
     const projectFileTool = tool("Project files", "Link, remove or attach files in this project", "space", () => {
         const project=activeProject(), epoch=threadEpoch, thread=activeThreadId;
         if (!project) throw Error("Choose a project first.");
@@ -1382,16 +1382,20 @@
             list.id = "configured-model-options";
             const selection=status.localOllamaSelection;
             const localChoice=selection?.automatic && selection?.manualRequired ? "Choose installed model" : status.model || status.provider || "Model";
-            const pickModel = button(localChoice + "  ›",()=>{
+            const pickModel = button("",()=>{
                 list.hidden=!list.hidden;
                 pickModel.setAttribute("aria-expanded",String(!list.hidden));
                 fitTools(models);
-            });
+            },"model-choice-row model-choice-disclosure");
+            pickModel.append(make("span",localChoice),icon("chevron-right"));
             pickModel.setAttribute("aria-controls",list.id);
             pickModel.setAttribute("aria-expanded","false");
             for (const id of status.installedOllamaModels || []) {
                 if (window.account && status.provider !== "ollama") break;
-                list.append(button(id + (id === status.model ? " ✓" : ""), () => configure({provider:"ollama", ollama_model:id,reasoning:"fast"})));
+                const option=button("",() => configure({provider:"ollama", ollama_model:id,reasoning:"fast"}),"model-choice-row");
+                option.append(make("span",id));
+                if(id===status.model){option.append(icon("check"));option.setAttribute("aria-current","true");}
+                list.append(option);
             }
             if (!list.children.length) list.append(make("small",status.message || "Only one configured model."));
             const effortLabel = make("span","Response effort","model-effort-label");
@@ -1429,7 +1433,7 @@
     const pluginsBtn = button("Plugins", () => sidebarPluginsBtn.click());
     const tasksBtn = button("Tasks", () => $("#more-tasks-btn").click());
     filesBtn.prepend(icon("space"));
-    pluginsBtn.prepend(icon("plugins"));
+    pluginsBtn.prepend(icon("sidebar-plugins-tiles"));
     tasksBtn.prepend(icon("check"));
     // Store timestamps and conversation references only. Content remains in the account database.
     window.recordWork = (turn, status, thread) => {
@@ -1524,7 +1528,7 @@
     moreTools.id = "more-composer-tools";
     moreTools.setAttribute("aria-controls",secondaryTools.id);
     moreTools.setAttribute("aria-expanded","false");
-    moreTools.append(icon("more"),make("span","More tools","tool-name"),icon("chevron-right"));
+    moreTools.append(icon("sidebar-more-dots"),make("span","More tools","tool-name"),icon("chevron-right"));
     attachmentMenu.append(moreTools,secondaryTools);
     window.resetAdditionalTools=()=>setMoreTools(false);
     window.positionAdditionalTools=positionAdditionalTools;
@@ -1596,7 +1600,7 @@
             void check.then(()=>{if (!attachmentMenu.hidden && !workspaceSessionBlocked)draw()});
         }
     };
-    tool("Plugins and integrations","Browse ChatTPG tools and check availability","plugins",()=>pluginsBtn.click());
+    tool("Plugins and integrations","Browse ChatTPG tools and check availability","sidebar-plugins-tiles",()=>pluginsBtn.click());
     // Chat/Work layout remains in Settings > General; it isn't another workspace.
     workBar.append(projectBtn,filesBtn,pluginsBtn,historyBtn,tasksBtn);
     $(".composer-stack").after(workBar);
