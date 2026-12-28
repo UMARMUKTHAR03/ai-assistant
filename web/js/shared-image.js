@@ -73,6 +73,12 @@
         "Shared free images unavailable. No automatic retry or fallback.";
     async function bytes(response,cap,t,op){
         const length=response.headers.get("content-length");
+        const coding=response.headers.get("content-encoding");
+        const identity=coding===null||coding.trim().toLowerCase()==="identity";
+        // Fetch transparently decodes HTTP content codings. The wire length
+        // cannot be compared to the decoded stream, which has its own hard
+        // byte cap below. Unknown/stacked encodings remain unsupported.
+        if(!identity&&!/^(gzip|deflate|br|zstd)$/i.test(coding.trim()))throw Error("Unsupported image tool response encoding.");
         if(length!==null&&(!/^\d+$/.test(length)||Number(length)>cap))throw Error("Response exceeds the image tool limit.");
         if(!response.body)throw Error("Image tool response unavailable.");
         const reader=response.body.getReader(),parts=[];
@@ -87,7 +93,7 @@
                 parts.push(value);
             }
         }finally{reader.releaseLock();}
-        if(!size||(length!==null&&Number(length)!==size))throw Error("Incomplete image tool response.");
+        if(!size||(identity&&length!==null&&Number(length)!==size))throw Error("Incomplete image tool response.");
         const data=new Uint8Array(size);
         let pos=0;for(const part of parts){data.set(part,pos);pos+=part.byteLength;}
         return data;

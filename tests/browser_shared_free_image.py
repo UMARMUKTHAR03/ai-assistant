@@ -1,8 +1,13 @@
 """Signed-in image chooser: real local auth plus synthetic same-origin provider replies."""
+import gzip
 import io
 import json
+import os
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+from threading import Thread
 from PIL import Image
-from playwright.sync_api import expect
+from playwright.sync_api import expect, sync_playwright
 from tests import browser_workspace_entry as entry
 
 PREFIX="/api/shared-free-image/"
@@ -177,6 +182,81 @@ def exercise(page,width,height,touch):
     page.wait_for_function("()=>window.account?.name==='Second image fixture'&&!document.querySelector('#message').disabled")
     print(f"PASS {width}: no requests on decline; real off + ineligible/mismatched + available; prompt-only consent; quota/wrong MIME/magic/size/dimensions; exact ephemeral PNG and download; Stop/close cancel and revoke; Images entry; account replacement rejects late output",flush=True)
 
+def exercise_http_encoding():
+    """Real loopback HTTP wire framing; no live provider, no image generation."""
+    eligible={"available":True,"provider":"Cloudflare Workers AI","model":"FLUX.1 schnell","promptOnly":True,"persistent":False}
+    plain=json.dumps(eligible).encode()
+    packed=gzip.compress(plain,compresslevel=1,mtime=0)
+    assert len(packed)!=len(plain)
+    large=gzip.compress(json.dumps({**eligible,"padding":"x"*5000}).encode(),mtime=0)
+    assert len(large)<4096
+    # Identity size must still match, but gzip Content-Length describes wire
+    # bytes, not the decoded Fetch stream. Test actual Chromium decoding, not
+    # Route.fulfill() with a synthetic already-decoded response.
+    scenarios=[
+        ("identity",plain,None,len(plain),True),
+        ("no length",plain,None,None,True),
+        ("gzip",packed,"gzip",len(packed),True),
+        ("gzip no length",packed,"gzip",None,True),
+        ("decoded limit",large,"gzip",len(large),False),
+        ("invalid gzip",b"not gzip","gzip",8,False),
+        ("truncated identity",plain,None,len(plain)+1,False),
+    ]
+    js=(Path(__file__).resolve().parents[1]/"web/js/shared-image.js").read_bytes()
+    html=b'''<!doctype html><meta charset=utf-8><button id=open>Open</button><script>
+window.account={email:'fixture@example.test',name:'Image fixture',sessionContext:'synthetic-context'};
+const workspaceSessionContext=window.account.sessionContext;
+let workspaceSessionBlocked=false,threadEpoch=1,workspaceViewEpoch=1;
+const workspaceFetch=(path,opts)=>fetch(path,{...opts,headers:{...opts.headers,'X-Oxygen-Workspace-Context':workspaceSessionContext}});
+</script><script src=/shared-image.js></script><script>
+document.getElementById('open').onclick=()=>window.openSharedImagePicker();</script>'''
+    state={"scenario":None,"hits":[]}
+    class Fixture(BaseHTTPRequestHandler):
+        def log_message(self,*args):pass
+        def do_GET(self):
+            if self.path not in ("/","/shared-image.js"):
+                self.send_error(404);return
+            data,ctype=(js,"text/javascript") if self.path=="/shared-image.js" else (html,"text/html")
+            self.send_response(200);self.send_header("Content-Type",ctype)
+            self.send_header("Content-Length",str(len(data)));self.end_headers();self.wfile.write(data)
+        def do_POST(self):
+            if (self.path!=PREFIX+"status" or self.headers.get("Content-Length","0")!="0" or
+                    self.headers.get("X-Oxygen-Workspace-Context")!="synthetic-context"):
+                state["hits"].append("unexpected request");self.send_error(400);return
+            name,data,encoding,length,_=state["scenario"]
+            state["hits"].append(name)
+            self.send_response(200);self.send_header("Content-Type","application/json; charset=utf-8")
+            if encoding is not None:self.send_header("Content-Encoding",encoding)
+            if length is not None:self.send_header("Content-Length",str(length))
+            self.end_headers();self.wfile.write(data)
+    server=ThreadingHTTPServer(("127.0.0.1",0),Fixture)
+    Thread(target=server.serve_forever,daemon=True).start()
+    origin=f"http://127.0.0.1:{server.server_port}"
+    try:
+        with sync_playwright() as pw:
+            browser=pw.chromium.launch(executable_path=os.getenv("OXYGEN_TEST_CHROMIUM"),args=["--disable-background-networking"])
+            try:
+                ctx=browser.new_context(service_workers="block")
+                ctx.route("**/*",lambda r:r.continue_() if r.request.url.startswith(origin+"/") else r.abort())
+                page=ctx.new_page();page.goto(origin)
+                for scenario in scenarios:
+                    state["scenario"]=scenario
+                    name,_,_,_,ok=scenario
+                    page.locator("#open").click()
+                    dlg=page.get_by_role("dialog",name="Create image",exact=True)
+                    dlg.get_by_role("checkbox").check()
+                    dlg.get_by_role("button",name="Check availability").click()
+                    expect(dlg.get_by_role("status")).to_contain_text("Available for this sign-in" if ok else "unavailable")
+                    expect(dlg.get_by_role("button",name="Generate",exact=True)).to_be_disabled()
+                    dlg.get_by_role("button",name="Close",exact=True).click()
+                    print(f"PASS real HTTP {name}: {'available' if ok else 'fail closed'}; empty status only",flush=True)
+                ctx.close()
+            finally:browser.close()
+        assert state["hits"]==[item[0] for item in scenarios]
+    finally:
+        server.shutdown();server.server_close()
+
 if __name__=="__main__":
+    exercise_http_encoding()
     entry.exercise=exercise
     entry.run(((1363,936,False),(390,844,True)))
