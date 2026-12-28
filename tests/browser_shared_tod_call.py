@@ -12,6 +12,7 @@ from backend.transcribe import TestTranscriptionAdapter,TranscriptionJobs
 from tests.browser_assistant_controls import MEDIA,Quiet,ready
 
 PREFIX='/api/shared-tod-call/'
+SPEECH_STATUS='/api/shared-free-voice/status'
 
 def audio():
     b=io.BytesIO()
@@ -26,7 +27,39 @@ FIXTURE="""()=>{
         if(!current())throw Error('inactive');fx.micStarts++;fx.samples=samples;
         device.stream={getTracks:()=>[{stop:()=>fx.micStops++}]};
     };
-    callVoice=()=>null;
+    fx.deviceMode='none';fx.deviceAttempts=0;fx.deviceCancels=0;fx.deviceStarts=0;
+    callVoice=()=>fx.deviceMode==='none'?null:{localService:true,lang:'ta-IN',voiceURI:'fixture-ta'};
+    window.SpeechSynthesisUtterance=function(text){this.text=text;};
+    window.speechSynthesis.cancel=()=>{fx.deviceCancels++;if(fx.cancelFails){fx.cancelFails=false;throw Error('fixture cancel refused');}};
+    window.speechSynthesis.speak=utterance=>{
+        fx.deviceAttempts++;fx.deviceUtterance=utterance;fx.deviceError=utterance.onerror;
+        const err=(error,charIndex=0,elapsedTime=0)=>({error,charIndex,elapsedTime});
+        switch(fx.deviceMode){
+        case 'success':fx.deviceStarts++;utterance.onstart();utterance.onend();break;
+        case 'voice-unavailable':case 'language-unavailable':case 'synthesis-unavailable':
+            utterance.onerror(err(fx.deviceMode));break;
+        case 'partial':fx.deviceStarts++;utterance.onstart();utterance.onerror(err('voice-unavailable'));break;
+        case 'boundary':utterance.onboundary();utterance.onerror(err('voice-unavailable'));break;
+        case 'nonzero-char':utterance.onerror(err('voice-unavailable',1,0));break;
+        case 'nonzero-time':utterance.onerror(err('language-unavailable',0,.2));break;
+        case 'unknown-progress':utterance.onerror({error:'voice-unavailable'});break;
+        case 'still-speaking':
+            Object.defineProperty(window.speechSynthesis,'speaking',{value:true,configurable:true});
+            try{utterance.onerror(err('voice-unavailable'));}finally{delete window.speechSynthesis.speaking;}break;
+        case 'cancel-refused':fx.cancelFails=true;utterance.onerror(err('voice-unavailable'));break;
+        case 'generic':utterance.onerror(err('synthesis-failed'));break;
+        case 'denied':utterance.onerror(err('not-allowed'));break;
+        case 'interrupted':utterance.onerror(err('interrupted'));break;
+        case 'exception':throw Error('fixture failed');
+        case 'hold':break;
+        default:throw Error('unexpected device mode '+fx.deviceMode);
+        }
+    };
+    const realSetTimeout=window.setTimeout;
+    window.setTimeout=(fn,ms,...args)=>{
+        if(fx.fakePlaybackTimeout&&ms===25000){fx.timeoutPlayback=fn;}
+        return realSetTimeout(fn,ms,...args);
+    };
     HTMLMediaElement.prototype.play=function(){
         if(this===activeCall?.player){fx.plays++;this.onplaying?.();queueMicrotask(()=>this.onended?.());}
         return Promise.resolve();
@@ -39,6 +72,14 @@ FIXTURE="""()=>{
             const sid=JSON.parse(opts.body).session;
             return new Promise(resolve=>fx.finishStart=()=>resolve(new Response(JSON.stringify({session:sid,seconds:180,turns:3,maxAudioSeconds:20}),{headers:{'Content-Type':'application/json'}})));
         }
+        if(path==='/api/shared-tod-call/local-speech'&&fx.deferLocal){
+            fx.deferLocal=false;fx.localSignal=opts.signal;
+            return original(path,opts).then(response=>new Promise(resolve=>fx.finishLocal=()=>resolve(response)));
+        }
+        if(path==='/api/shared-tod-call/turn'&&fx.holdReply){
+            fx.holdReply=false;fx.replySignal=opts.signal;
+            return original(path,opts).then(response=>new Promise(resolve=>fx.finishReply=()=>resolve(response)));
+        }
         if(path==='/api/shared-tod-call/turn'&&fx.defer){
             fx.defer=false;fx.lateSignal=opts.signal;fx.lateRequest=opts.headers['X-Shared-Call-Request'];
             return new Promise(resolve=>fx.finishLate=()=>resolve(new Response(JSON.stringify({outcome:'reply',transcript:'late private words',reply:'late reply',remaining:1}),{headers:{'Content-Type':'application/json'}})));
@@ -47,14 +88,25 @@ FIXTURE="""()=>{
     };
 }"""
 
-def exercise(browser,origin):
-    ctx=browser.new_context(viewport={'width':1363,'height':936},service_workers='block');ctx.add_init_script(MEDIA)
-    events=[];errors=[];forbidden=[];consent=[False];limit=[False]
+def exercise(browser,origin,viewport=(1363,936)):
+    mobile=viewport[0]<500
+    ctx=browser.new_context(viewport={'width':viewport[0],'height':viewport[1]},has_touch=mobile,service_workers='block');ctx.add_init_script(MEDIA)
+    events=[];errors=[];forbidden=[];consent=[False];limit=[False];owner_denied=[False]
     def route(r):
         url=r.request.url
         if not url.startswith(origin+'/'):
             forbidden.append(url);return r.abort()
         p=url.removeprefix(origin);req=r.request
+        if p==SPEECH_STATUS:
+            assert req.method=='POST' and req.headers.get('x-oxygen-workspace-context') and not req.post_data_buffer
+            assert 'x-shared-voice-consent' not in req.headers and 'x-shared-voice-request' not in req.headers
+            # Use real outer cookie/context authorization even in this legacy
+            # synthetic account fixture; only then stub native pilot readiness.
+            actual=r.fetch()
+            if actual.status==401:return r.fulfill(response=actual)
+            assert actual.status==404,actual.status
+            if owner_denied[0]:return r.fulfill(status=403,json={'error':'Shared speech unavailable for this sign-in.'})
+            return r.fulfill(json={'available':True,'transcription':True,'reviewedText':True,'ttsLanguages':['en','ar']})
         if p.startswith(PREFIX):
             op=p.removeprefix(PREFIX);events.append((op,req.headers,req.post_data_buffer))
             assert req.headers.get('x-oxygen-workspace-context') and req.method=='POST'
@@ -67,7 +119,11 @@ def exercise(browser,origin):
                     assert (w.getnchannels(),w.getsampwidth(),w.getframerate())==(1,2,16000) and 4800<=w.getnframes()<=320000
                 if limit[0]:return r.fulfill(status=429,json={'error':'limit'})
                 return r.fulfill(json={'outcome':'reply','transcript':'Synthetic first speech','reply':'வணக்கம்','remaining':2})
-            if op=='local-speech':return r.fulfill(content_type='audio/wav',body=audio())
+            if op=='local-speech':
+                assert not req.post_data_buffer and len(req.headers['x-shared-call-request'])==32
+                turn=next(h for op,h,_ in reversed(events[:-1]) if op=='turn')
+                assert all(req.headers[k]==turn[k] for k in ('x-shared-call-session','x-shared-call-request'))
+                return r.fulfill(content_type='audio/wav',body=audio())
             if op in ('cancel','end'):return r.fulfill(json={'stopped':True,'ended':True})
             raise AssertionError(op)
         if p in ('/api/chat','/api/transcribe','/api/tts') and req.method=='POST':
@@ -76,13 +132,30 @@ def exercise(browser,origin):
     ctx.route('**/*',route)
     assert ctx.request.post(origin+'/auth/register',headers={'Origin':origin},data={'name':'Synthetic TOD owner','email':secrets.token_hex(7)+'@example.org','password':secrets.token_urlsafe(18)}).ok
     p=ctx.new_page();p.on('pageerror',lambda e:errors.append(str(e)));p.on('dialog',lambda d:d.accept() if consent[0] else d.dismiss())
+    def act(control):control.tap() if mobile else control.click()
+    def sidebar(selector):
+        # The full Plugins view has its own visible mobile Back to chat action.
+        if mobile and p.locator('#plugins-view-back').is_visible():act(p.locator('#plugins-view-back'))
+        if mobile and not p.evaluate("document.body.classList.contains('mobile-sidebar-open')"):act(p.locator('#sidebar-toggle'))
+        act(p.locator(selector))
     p.goto(origin,wait_until='domcontentloaded');ready(p,'window.account && workspaceSessionContext && !input.disabled && micConfig?.ready');p.evaluate(FIXTURE)
-    p.locator('#dot-mode-btn').click();ready(p,'activeThreadId==="dot" && !chatSurface.hidden')
+    sidebar('#dot-mode-btn');ready(p,'activeThreadId==="dot" && !chatSurface.hidden')
+    menu=p.locator('#assistant-menu')
+    act(menu.locator('summary'))
+    choices=p.locator('#shared-voice-options')
+    expect(choices).to_be_hidden()
     p.evaluate('micConfig={...micConfig,sharedTODCallConfigured:true};window.syncSharedTODEntry()')
+    expect(choices).to_be_visible()
+    expect(choices.locator('#shared-tod-call-entry')).to_have_text('Call (up to 3 turns)')
+    expect(choices.locator('#shared-voice-entry')).to_be_hidden()
+    p.evaluate('micConfig={...micConfig,sharedSpeechPilotConfigured:true};window.syncSharedVoiceEntry()')
+    expect(choices.locator('#shared-voice-entry')).to_be_visible()
+    expect(choices.locator('#shared-voice-entry')).to_have_text('Review one voice message')
+    assert not events and p.evaluate('fx.micStarts')==0
     def start():
         menu=p.locator('#assistant-menu')
-        if not menu.evaluate('(el)=>el.open'):menu.locator('summary').click()
-        menu.locator('#shared-tod-call-entry').click()
+        if not menu.evaluate('(el)=>el.open'):act(menu.locator('summary'))
+        act(menu.locator('#shared-tod-call-entry'))
     start();assert not events and p.evaluate('fx.micStarts')==0
     consent[0]=True
     p.evaluate('fx.deferStart=true');start();ready(p,'fx.finishStart')
@@ -98,31 +171,106 @@ def exercise(browser,origin):
     assert p.evaluate('!activeCall && fx.micStarts===0')
     p.wait_for_timeout(200);events.clear()
     start();ready(p,'activeCall?.sharedTOD && activeCall.phase==="Listening"')
+    assert p.evaluate('document.querySelector("#shared-voice-options").hidden'), "Do not show new voice modes while connected"
     assert p.evaluate('callBackground.disabled && !activeCall.background && document.querySelector("#call-video").disabled')
     p.evaluate('fx.speakTurn()');ready(p,'activeCall?.phase==="Listening" && activeCall.lines.length===2 && fx.micStarts>=2')
     assert [e[0] for e in events][:3]==['start','turn','local-speech']
     assert p.evaluate('fx.plays')==1
     p.evaluate('fx.defer=true;fx.speakTurn()');ready(p,'fx.finishLate')
-    p.locator('#call-mute').click();ready(p,'activeCall.muted && fx.lateSignal.aborted && !activeCall.device')
+    act(p.locator('#call-mute'));ready(p,'activeCall.muted && fx.lateSignal.aborted && !activeCall.device')
     p.evaluate('fx.finishLate()');p.wait_for_timeout(200)
     assert p.evaluate('activeCall.lines.length')==2
     ready(p,'activeCall.muted')
     assert any(op=='cancel' and h.get('x-shared-call-request')==p.evaluate('fx.lateRequest') for op,h,_ in events)
-    p.locator('#call-mute').click();ready(p,'!activeCall.muted && activeCall.phase==="Listening"')
+    act(p.locator('#call-mute'));ready(p,'!activeCall.muted && activeCall.phase==="Listening"')
     limit[0]=True;p.evaluate('fx.speakTurn()');ready(p,'!activeCall')
     expect(p.locator('#turn-status')).to_contain_text('Shared call limit reached')
     limit[0]=False;start();ready(p,'activeCall?.sharedTOD && activeCall.phase==="Listening"')
-    p.locator('#sidebar-plugins-btn').click();ready(p,'!activeCall && chatSurface.hidden')
+    sidebar('#sidebar-plugins-btn');ready(p,'!activeCall && chatSurface.hidden')
     p.wait_for_timeout(200);assert sum(op=='end' for op,_,_ in events)>=2
+    # Real shared call entry/turn with synthetic device availability. The
+    # fallback must speak the same Tamil reply via empty, same-request server
+    # local retrieval; it is not another STT, LLM, or external TTS attempt.
+    sidebar('#dot-mode-btn');ready(p,'activeThreadId==="dot" && !chatSurface.hidden')
+    def begin(mode):
+        events.clear();p.evaluate('(mode)=>{fx.deviceMode=mode;fx.deviceUtterance=null;fx.deviceError=null;fx.finishLocal=null;fx.timeoutPlayback=null;}',mode)
+        start();ready(p,'activeCall?.sharedTOD && activeCall.phase==="Listening"')
+        before=p.evaluate('({plays:fx.plays,device:fx.deviceAttempts,starts:fx.deviceStarts})')
+        p.evaluate('fx.speakTurn()')
+        ready(p,'fx.deviceAttempts>'+str(before['device']))
+        return before
+    def finish():
+        act(p.locator('#call-end'));ready(p,'!activeCall');p.wait_for_timeout(100)
+    def count(op):return sum(e[0]==op for e in events)
+    for mode in ('success','voice-unavailable','language-unavailable','synthesis-unavailable'):
+        before=begin(mode)
+        ready(p,'activeCall?.phase==="Listening" && activeCall.lines.length===2')
+        eligible=mode!='success'
+        assert count('turn')==1 and count('local-speech')==int(eligible),(mode,events)
+        assert p.evaluate('fx.deviceUtterance.lang')=='ta-IN' and p.evaluate('fx.deviceUtterance.text')=='வணக்கம்'
+        assert p.evaluate('fx.plays')==before['plays']+int(eligible)
+        assert p.evaluate('fx.deviceStarts')==before['starts']+int(not eligible)
+        finish()
+    for mode in ('partial','boundary','nonzero-char','nonzero-time','unknown-progress','still-speaking','cancel-refused','generic','denied','interrupted','exception'):
+        before=begin(mode)
+        ready(p,'!activeCall')
+        assert count('turn')==1 and count('local-speech')==0,(mode,events)
+        assert p.evaluate('fx.plays')==before['plays'],mode
+        expect(p.locator('#turn-status')).to_contain_text('Local device playback could not be stopped' if mode=='cancel-refused' else 'Local device playback failed')
+        p.wait_for_timeout(100)
+    p.evaluate('fx.fakePlaybackTimeout=true');before=begin('hold');ready(p,'fx.timeoutPlayback')
+    p.evaluate('fx.timeoutPlayback();fx.fakePlaybackTimeout=false');ready(p,'!activeCall')
+    assert count('local-speech')==0 and p.evaluate('fx.plays')==before['plays']
+    expect(p.locator('#turn-status')).to_contain_text('timed out')
+    before=begin('hold');act(p.locator('#call-mute'));ready(p,'activeCall?.muted && !activeCall.work')
+    p.evaluate("fx.deviceError({error:'voice-unavailable',charIndex:0,elapsedTime:0})")
+    p.wait_for_timeout(100);assert count('local-speech')==0 and p.evaluate('fx.plays')==before['plays']
+    finish()
+    p.evaluate('fx.deferLocal=true');before=begin('voice-unavailable');ready(p,'fx.finishLocal')
+    assert count('local-speech')==1
+    finish();assert p.evaluate('fx.localSignal.aborted')
+    p.evaluate('fx.finishLocal()');p.wait_for_timeout(100)
+    assert p.evaluate('fx.plays')==before['plays'] and count('local-speech')==1
     # Re-enter TOD after leaving the shared call, then an account-change signal
     # stops a foreground listening microphone before any newly authenticated use.
-    p.locator('#dot-mode-btn').click();ready(p,'activeThreadId==="dot" && !chatSurface.hidden')
+    sidebar('#dot-mode-btn');ready(p,'activeThreadId==="dot" && !chatSurface.hidden')
     start();ready(p,'activeCall?.sharedTOD && activeCall.phase==="Listening"')
     before=p.evaluate('fx.micStops')
     p.evaluate("window.dispatchEvent(new StorageEvent('storage',{key:'chattpg-workspace-changed',newValue:'fixture-account-change-listening'}))")
     ready(p,'!activeCall && fx.micStops>'+str(before))
+    # Actual replacement cookie, no storage event. First hold completed reply
+    # before any publication; then separately hold the local WAV before audio.
+    def replace_account():
+        assert ctx.request.post(origin+'/auth/register',headers={'Origin':origin},data={'name':'Replacement','email':secrets.token_hex(7)+'@example.org','password':secrets.token_urlsafe(18)}).ok
+    def reset_page():
+        owner_denied[0]=False
+        replace_account();p.goto(origin,wait_until='domcontentloaded');ready(p,'window.account && workspaceSessionContext && !input.disabled && micConfig?.ready');p.evaluate(FIXTURE)
+        sidebar('#dot-mode-btn');ready(p,'activeThreadId==="dot" && !chatSurface.hidden')
+        p.evaluate('micConfig={...micConfig,sharedTODCallConfigured:true};window.syncSharedTODEntry()')
+    # Native owner eligibility can disappear while the ordinary cookie remains
+    # valid. Both held reply and held WAV must be dropped on the exact status403.
+    reset_page();p.evaluate("fx.deviceMode='success';fx.holdReply=true")
+    start();ready(p,'activeCall?.sharedTOD && activeCall.phase==="Listening"');p.evaluate('fx.speakTurn()');ready(p,'fx.finishReply')
+    assert ctx.request.get(origin+'/api/session',headers={'X-Oxygen-Workspace-Context':p.evaluate('workspaceSessionContext')}).status==200
+    owner_denied[0]=True;p.evaluate('fx.finishReply()');ready(p,'!activeCall && !workspaceSessionBlocked')
+    assert p.evaluate('fx.deviceAttempts===0 && fx.plays===0')
+    expect(p.locator('#turn-status')).to_contain_text('session could not be confirmed')
+    reset_page();p.evaluate('fx.deferLocal=true');before=begin('voice-unavailable');ready(p,'fx.finishLocal')
+    assert ctx.request.get(origin+'/api/session',headers={'X-Oxygen-Workspace-Context':p.evaluate('workspaceSessionContext')}).status==200
+    owner_denied[0]=True;p.evaluate('fx.finishLocal()');ready(p,'!activeCall && !workspaceSessionBlocked')
+    assert p.evaluate('fx.plays')==before['plays'] and count('local-speech')==1
+    expect(p.locator('#turn-status')).to_contain_text('session could not be confirmed')
+    # Actual replacement cookie, even without a storage event, still fails the
+    # real outer context authorization of the mocked status route.
+    reset_page();p.evaluate("fx.deviceMode='success';fx.holdReply=true")
+    start();ready(p,'activeCall?.sharedTOD && activeCall.phase==="Listening"');p.evaluate('fx.speakTurn()');ready(p,'fx.finishReply')
+    replace_account();p.evaluate('fx.finishReply()');ready(p,'!activeCall && workspaceSessionBlocked')
+    assert p.evaluate('fx.deviceAttempts===0 && fx.plays===0')
+    reset_page();p.evaluate('fx.deferLocal=true');before=begin('voice-unavailable');ready(p,'fx.finishLocal')
+    replace_account();p.evaluate('fx.finishLocal()');ready(p,'!activeCall && workspaceSessionBlocked')
+    assert p.evaluate('fx.plays')==before['plays'] and count('local-speech')==1
     assert not forbidden and not errors,(forbidden,errors)
-    ctx.close();print('PASS: consent denied no mic/network, late setup cap, account-change setup/capture cancellation, short hosted turns, local-only playback, mute/late cancel, quota end, foreground navigation stop. Synthetic source only.',flush=True)
+    ctx.close();print(f'PASS {viewport[0]}x{viewport[1]}: consent denied no mic/network, late setup cap, account-change setup/capture cancellation, short hosted turns, local-only playback, mute/late cancel, quota end, foreground navigation stop, definitive pre-start local-only fallback, no duplicate/uncertain playback, mute/end and exact native-owner denial and actual replaced-cookie stale speech suppression. Synthetic source only.',flush=True)
 
 if __name__=='__main__':
     with TemporaryDirectory() as tmp,sync_playwright() as pw:
@@ -131,5 +279,6 @@ if __name__=='__main__':
         Thread(target=server.serve_forever,daemon=True).start();origin=f'http://127.0.0.1:{server.server_port}'
         try:
             browser=pw.chromium.launch(executable_path=os.getenv('OXYGEN_TEST_CHROMIUM'),args=['--disable-background-networking'])
-            exercise(browser,origin);browser.close()
+            for viewport in ((1363,936),(390,844)):exercise(browser,origin,viewport)
+            browser.close()
         finally:server.shutdown();server.server_close()

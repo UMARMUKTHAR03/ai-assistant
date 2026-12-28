@@ -13,7 +13,7 @@ from tempfile import TemporaryDirectory
 from pathlib import Path
 from secrets import token_urlsafe
 
-from tests.browser_assistant_controls import reveal_sky_tools
+from tests.browser_assistant_controls import reveal_sky_tools, open_sky_tools
 from playwright.sync_api import expect,sync_playwright
 from scripts.skydive_prepare_local_qa import prepare, LOCAL, QA_ID
 
@@ -85,7 +85,7 @@ def run():
             sky=page.locator("#skydive")
             assert page.evaluate("companionFixture.connections.length")==0
             page.locator("#sky-open").click()
-            reveal_sky_tools(sky).get_by_role("button",name="Expand Skydive").click()
+            open_sky_tools(page)
             assert page.evaluate("companionFixture.connections.length")==0
             def enter(product):
                 sky.get_by_role("button",name="Windows companion",exact=True).click()
@@ -161,7 +161,7 @@ def run():
             }""")
             field=sky.get_by_role("textbox",name="Ask Skydive")
             sendSky=sky.get_by_role("button",name="Send to Skydive")
-            mic=sky.get_by_role("button",name="Speak to Skydive")
+            mic=sky.locator("#sky-mic")
             result=sky.locator(".sky-result")
             def speak_fixture(text,outcome="transcript"):
                 speech.update(text=text,outcome=outcome)
@@ -215,8 +215,7 @@ def run():
             opened.close()
             # A real external browser tab can hide/stop the original panel.
             if not sky.is_visible():page.locator("#sky-open").click()
-            compact=sky.get_by_role("button",name="Expand Skydive")
-            if compact.is_visible():reveal_sky_tools(sky);compact.click()
+            if sky.locator(".sky-body").is_hidden():open_sky_tools(page)
             speak_fixture("Find BLUEBIRD")
             before=page.evaluate("companionFixture.posts.length")
             prior_connections=page.evaluate("companionFixture.connections.length")
@@ -279,7 +278,7 @@ def run():
             mp.locator(".phone-tabs").get_by_role("button",name="More",exact=True).tap()
             mp.locator(".phone-grid").get_by_role("button",name="Skydive",exact=True).tap()
             ms=mp.locator("#skydive")
-            reveal_sky_tools(ms).get_by_role("button",name="Expand Skydive").tap()
+            open_sky_tools(mp)
             ms.get_by_role("button",name="Windows companion",exact=True).tap()
             md=mp.get_by_role("dialog",name="Windows document companion")
             md.get_by_role("button",name="Connect Windows companion").tap()

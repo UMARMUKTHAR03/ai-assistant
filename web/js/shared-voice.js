@@ -9,13 +9,14 @@
     let openTurn = null;
     const configured = () => Boolean(window.account && workspaceSessionContext && micConfig?.sharedSpeechPilotConfigured &&
         !window.personalProvider && !workspaceSessionBlocked);
-    const entry = prefButton("Shared voice (one reviewed turn)", () => {
+    const entry = prefButton("Review one voice message", () => {
         document.querySelector("#assistant-menu").open = false;
         open({scope:"tod", seconds:60});
     });
     entry.id = "shared-voice-entry";
     entry.hidden = true;
-    document.querySelector("#assistant-action-options").append(entry);
+    entry.title = "Record one turn, then review the draft before sending.";
+    (document.querySelector("#shared-voice-options") || document.querySelector("#assistant-action-options")).append(entry);
     window.sharedVoiceConfigured = configured;
     window.syncSharedVoiceEntry = () => {
         entry.hidden = !configured();

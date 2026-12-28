@@ -7,7 +7,7 @@ import secrets
 from tempfile import TemporaryDirectory
 from threading import Thread
 from PIL import Image, ImageDraw
-from tests.browser_assistant_controls import reveal_sky_tools
+from tests.browser_assistant_controls import reveal_sky_tools, open_sky_tools
 from playwright.sync_api import expect, sync_playwright
 from tests.browser_assistant_controls import Quiet, MEDIA, CONTROLS, ready
 from app import Chat, ThreadingHTTPServer
@@ -105,7 +105,7 @@ def exercise(browser,origin,width,height):
         go(loc(".phone-tabs").get_by_role("button",name="More",exact=True))
         go(loc(".phone-grid").get_by_role("button",name="Skydive",exact=True))
     else:
-        go(loc("#attach"));go(loc("#attachment-menu").get_by_role("button",name="Skydive"))
+        go(loc("#sky-open"))
     sky=loc("#skydive");expect(sky).to_be_visible();inside(sky)
     expect(sky.locator(".sky-ready")).to_have_text("Ready")
     expect(sky.get_by_role("button",name="Stop and hide composer",exact=True)).to_be_attached()
@@ -113,22 +113,22 @@ def exercise(browser,origin,width,height):
     expect(sky.get_by_role("button",name="Screen",exact=True)).to_be_hidden()
     assert page.evaluate("fx.screenCalls===0 && fx.micStarts===0")
     proof("sky-ready")
-    go(reveal_sky_tools(sky).get_by_role("button",name="Expand Skydive"));inside(sky)
+    open_sky_tools(page);inside(sky)
     proof("sky-entry")
     screen=sky.get_by_role("button",name="Screen",exact=True)
     go(screen);expect(sky.locator(".sky-result")).to_contain_text("Waiting for your browser")
     proof("sky-consent")
     go(sky.get_by_role("button",name="Minimize Skydive"))
     page.evaluate("fx.grants[0]()");ready(page,"fx.streams.length===1 && fx.streams[0].stops===1")
-    go(reveal_sky_tools(sky).get_by_role("button",name="Expand Skydive"))
+    open_sky_tools(page)
     expect(sky.locator(".sky-result")).to_contain_text("microphone are off")
     expect(sky.get_by_role("button",name="Guide me")).to_be_visible()
     expect(sky.get_by_role("button",name="ChatTPG actions")).to_be_visible()
     field=sky.get_by_label("Ask Skydive")
-    go(sky.get_by_role("button",name="Speak to Skydive"))
+    go(sky.locator("#sky-mic"))
     ready(page,"fx.micStarts===1")
     page.evaluate("fx.samples(new Float32Array(16000).fill(.12))")
-    go(sky.get_by_role("button",name="Speak to Skydive"))
+    go(sky.locator("#sky-mic"))
     expect(field).to_have_value(TEST_TRANSCRIPT,timeout=15000)
     expect(sky.locator(".sky-result")).to_contain_text("Check the words and press send")
     assert not requests and page.evaluate("fx.micStops===1")
@@ -197,7 +197,7 @@ def exercise(browser,origin,width,height):
     assert page.evaluate("window.prefs.theme")==previous_theme
     go(review);ready(page,"window.prefs.theme==='dark'")
     expect(sky).to_have_class("mini")
-    go(reveal_sky_tools(sky).get_by_role("button",name="Expand Skydive"))
+    open_sky_tools(page)
     go(sky.get_by_role("button",name="Close Skydive"));expect(sky).to_be_hidden()
     assert not errors and not outside,(errors,outside)
     ctx.close();print(f"PASS {width}x{height}: authenticated frame, unavailable/retry, hosted controls, pane/end, sharing/minimize, reviewed dictation, actual synthetic MediaStream frame review, explicit still frame/marker/stop, confirmed local actions; no external traffic",flush=True)

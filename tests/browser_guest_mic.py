@@ -90,7 +90,7 @@ def exercise(page):
             ev("sim.denyMic=false")
             mic.click()
         expect(box).to_have_attribute("data-phase","recording")
-        expect(page.locator("#public-mic-live-label")).to_have_text("Live draft")
+        expect(page.locator("#public-mic-live-label")).to_have_text("Live draft off")
         expect(wave).to_have_attribute("aria-pressed","false")
         for ctl in (wave,stop,cancel):
             rect=ctl.bounding_box()
@@ -167,23 +167,20 @@ def exercise(page):
     wave.click()
     ev("sim.ack();sim.audio(40960*3,.25);sim.deliver()")
     assert n()==6
-    for i in range(3):
-        # Response.json() and the controller's finally/re-drain are async.
-        # Wait for the *next* request before replying; otherwise a slow
-        # browser may resolve the same already-settled fetch twice.
-        ev(f"sim.reply({5+i},'part')")
-        ev("sim.audio(100000*3,.25);sim.deliver()")
-        page.wait_for_function(f"() => sim.calls.length === {7+i}")
-        assert n()==7+i
-    assert n()==9
-    ev("sim.reply(8,'part')")
+    # At most two live drafts, leaving room within the shared STT minute
+    # budget for one final attempt (other callers may still consume it).
+    ev("sim.reply(5,'part')")
+    ev("sim.audio(100000*3,.25);sim.deliver()")
+    page.wait_for_function("() => sim.calls.length === 7")
+    assert n()==7
+    ev("sim.reply(6,'part')")
     expect(wave).to_be_disabled()
     expect(page.locator("#public-mic-live-label")).to_have_text("Limit reached")
-    ev("sim.audio(650000*3,.25);sim.deliver();sim.flush()")
+    ev("sim.audio(960000*3,.25);sim.deliver();sim.flush()")
     expect(box).to_have_attribute("data-phase","capped")
-    assert n()==9  # Recording limit alone cannot send the final clip.
+    assert n()==7  # Recording limit alone cannot send the final clip.
     stop.click()
-    assert n()==10 and ev("sim.calls.at(-1).samples.byteLength===1920000")
+    assert n()==8 and ev("sim.calls.at(-1).samples.byteLength===1920000")
     cancel.click()
     expect(field).to_have_value("my edited text")
     assert ev("sim.stops===6 && sim.calls.every(c=>c.options.credentials==='omit' && c.options.redirect==='error')")
@@ -211,29 +208,63 @@ def continuous_preview(page):
     assert ev("sim.calls[1].samples.every(x=>x===0||x===12288)")
     ev("sim.reply(1,'I am fine.')")
     expect(field).to_have_value("Typed: How are you? I am fine.")
-    wave.click()
-    ev("sim.audio(16000*3,-.5);sim.deliver()")  # Explicit OFF.
-    wave.click()
-    ev("sim.ack();sim.audio(46080*3,.5);sim.deliver()")
-    assert ev("sim.calls.length")==3, "OFF→ON must restore first-clip latency, not wait six seconds."
-    assert ev("sim.calls[2].samples.every(x=>x===16384)")
-    ev("sim.reply(2,'Next level.')")
-    expect(field).to_have_value("Typed: How are you? I am fine. Next level.")
-    ev("sim.audio(14000*3,.625);sim.audio(20000*3,0);sim.deliver()")
-    assert ev("sim.calls.length")==4
-    ev("sim.calls[3].resolve(new Response(null,{status:429}))")
-    expect(status).to_contain_text("limit reached")
     expect(wave).to_be_disabled()
     expect(wave).to_have_attribute("aria-pressed","false")
+    expect(status).to_contain_text("limit reached")
+    ev("sim.audio(16000*3,-.5);sim.deliver()")
     ev("sim.audio(120000*3,.25);sim.deliver()")
-    assert ev("sim.calls.length")==4
+    assert ev("sim.calls.length")==2
     stop.click()
     ev("sim.flush()")
-    assert ev("sim.calls.length===5 && sim.calls[4].url==='/v1/mic' && sim.calls[4].samples.includes(-24576) && sim.calls[4].samples.includes(-16384)")
-    ev("sim.reply(4,'Hello. How are you? I am fine. Next level. I am the best.')")
+    assert ev("sim.calls.length===3 && sim.calls[2].url==='/v1/mic' && sim.calls[2].samples.includes(-24576) && sim.calls[2].samples.includes(-16384)")
+    ev("sim.reply(2,'Hello. How are you? I am fine. Next level. I am the best.')")
     expect(field).to_have_value("Typed: Hello. How are you? I am fine. Next level. I am the best.")
-    assert ev("sim.calls.length")==5
+    assert ev("sim.calls.length")==3
 
+
+def explicit_live_start(page):
+    field=page.locator("#prompt");mic=page.locator("#dictate");wave=page.locator("#public-mic-wave")
+    field.fill("Keep typed");mic.click()
+    expect(page.locator("#guest-mic-permission")).to_be_visible()
+    assert page.evaluate("sim.permissions===0&&sim.calls.length===0")
+    page.locator("#guest-mic-permission-live").click()
+    expect(wave).to_have_attribute("aria-pressed","true")
+    page.evaluate("sim.audio(51200*3,.25);sim.deliver()")
+    assert page.evaluate("sim.calls.length===1&&sim.calls[0].url==='/v1/mic-draft'")
+    page.evaluate("sim.reply(0,'Known partial')")
+    expect(field).to_have_value("Keep typed Known partial")
+    page.locator("#public-mic-stop").click();page.evaluate("sim.flush()")
+    assert page.evaluate("sim.calls.length===2 && sim.calls[1].url==='/v1/mic'")
+    page.evaluate("sim.calls[1].resolve(new Response(null,{status:429}))")
+    expect(field).to_have_value("Keep typed")
+    expect(page.locator("#public-mic-transcript")).to_have_value("Known partial")
+    expect(page.locator("#public-mic-status")).to_contain_text("partial draft")
+    assert page.evaluate("sim.calls.length===2")
+    # Next explicitly approved tab recording: Stop while the single live
+    # worker is busy must release capture, then submit one final after the
+    # bounded preview resolves, rather than cross-racing the provider slot.
+    mic.click();expect(wave).to_have_attribute("aria-pressed","true")
+    page.evaluate("sim.audio(51200*3,.25);sim.deliver()")
+    assert page.evaluate("sim.calls.length===3")
+    page.locator("#public-mic-stop").click();page.evaluate("sim.flush()")
+    assert page.evaluate("sim.calls.length===3")
+    page.evaluate("sim.reply(2,'Earlier partial')")
+    page.wait_for_function("() => sim.calls.length===4")
+    assert page.evaluate("sim.calls[3].url==='/v1/mic'")
+    page.evaluate("sim.reply(3,'Authoritative final')")
+    expect(field).to_have_value("Keep typed Authoritative final")
+    # Even a fixture transport that ignores AbortSignal cannot pin the final
+    # indefinitely. Deadline abort retires preview, then one final proceeds.
+    mic.click();expect(wave).to_have_attribute("aria-pressed","true")
+    page.evaluate("sim.audio(51200*3,.25);sim.deliver()")
+    assert page.evaluate("sim.calls.length===5")
+    page.locator("#public-mic-stop").click();page.evaluate("sim.flush()")
+    assert page.evaluate("sim.calls.length===5")
+    page.clock.fast_forward(22010)
+    page.wait_for_function("() => sim.calls.length===6")
+    assert page.evaluate("sim.calls[4].options.signal.aborted && sim.calls[5].url==='/v1/mic'")
+    page.evaluate("sim.reply(4,'Stale timed out preview');sim.reply(5,'Bounded final')")
+    expect(field).to_have_value("Keep typed Authoritative final Bounded final")
 
 def transport_preview(page, observed):
     # Real Chromium fetch with a simulated first-party network response. This page carries
@@ -414,6 +445,8 @@ def run():
             continuous_preview(page)
             transport_preview(page,observed)
             voice_turns(page,observed)
+            page.reload()
+            explicit_live_start(page)
             assert not errors,errors
             assert not denied,denied
             ctx.close()

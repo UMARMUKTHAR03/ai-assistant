@@ -4,7 +4,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from threading import Thread
 import os,secrets
-from tests.browser_assistant_controls import reveal_sky_tools
+from tests.browser_assistant_controls import reveal_sky_tools, open_sky_tools
 from playwright.sync_api import expect,sync_playwright
 from tests.browser_assistant_controls import call_options, MEDIA,CONTROLS,Quiet,ready
 from app import Chat,ThreadingHTTPServer
@@ -37,7 +37,7 @@ def exercise(browser,origin,phone):
         nav=p.locator('.phone-tabs');act(btn(nav,'More'));act(btn(p.locator('.phone-grid'),'Skydive'))
     else:
         act(p.locator('#attach'));act(p.locator('#attachment-menu').get_by_role('button',name='Skydive'))
-    sky=p.locator('#skydive');act(btn(reveal_sky_tools(sky),'Expand Skydive'));act(btn(sky,'Camera'))
+    sky=p.locator('#skydive');open_sky_tools(p);act(btn(sky,'Camera'))
     expect(sky.locator('.sky-stage small')).to_have_text('Rear camera · local preview')
     p.evaluate('fx.cameraTracks.at(-1).onended()');expect(sky.locator('.sky-stage')).to_be_hidden()
     act(btn(sky,'Close Skydive'))

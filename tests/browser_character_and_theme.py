@@ -1,6 +1,7 @@
 """Real signed-in local UI: character choices and single four-mode theme control."""
 from pathlib import Path
 import os
+import json
 from tests.browser_sidebar_navigation import sidebar_target
 from playwright.sync_api import expect
 from backend.assistant_state import AVATARS
@@ -74,7 +75,7 @@ def exercise(page,w,h,touch):
     if picker.is_visible():picker.click()
     l('[data-settings-cat=appearance]').click()
     content=l("#full-settings-content")
-    modes=content.get_by_role("group",name="Theme",exact=True)
+    modes=content.get_by_role("group",name="Color mode",exact=True)
     expect(modes.get_by_role("button")).to_have_count(4)
     expect(content.locator("select[data-browser-theme]")).to_have_count(0)
     expect(content.get_by_role("combobox",name="High contrast mode")).to_be_visible()
@@ -97,6 +98,80 @@ def exercise(page,w,h,touch):
             assert page.evaluate("getComputedStyle(document.documentElement).backgroundColor")==root_color
             expect(l(".chat")).to_have_css("background-color",chat_color)
         if OUT and mode=="black":page.screenshot(path=str(OUT/f"{w}-theme-black.png"))
+    # Copy only appearance keys and verify that pasted arbitrary settings
+    # cannot change account data. Review is read-only; Apply is explicit.
+    content.get_by_role("button",name="Copy",exact=True).click()
+    dialog=page.get_by_role("dialog",name="Copy theme",exact=True)
+    data=json.loads(dialog.get_by_role("textbox",name="Appearance preset").input_value())
+    assert set(data)=={"version","theme","contrast","accent","background","foreground","typeface","motion","messageSize","codeSize"}
+    page.evaluate("Object.defineProperty(navigator, 'clipboard', {configurable:true,value:{writeText:async value=>{window.fixtureCopiedPreset=value;}}})")
+    dialog.get_by_role("button",name="Copy preset",exact=True).click()
+    expect(dialog).to_contain_text("Copied.")
+    assert json.loads(page.evaluate("window.fixtureCopiedPreset"))==data
+    dialog.get_by_role("button",name="Close",exact=True).click()
+    content.get_by_role("button",name="Import",exact=True).click()
+    dialog=page.get_by_role("dialog",name="Import theme",exact=True)
+    area=dialog.get_by_role("textbox",name="Appearance preset")
+    apply=dialog.get_by_role("button",name="Apply reviewed theme",exact=True)
+    review=dialog.get_by_role("button",name="Review preset",exact=True)
+    before=page.evaluate("JSON.stringify(window.prefs)")
+    area.fill(json.dumps({**data,"api_key":"synthetic-should-not-save"}));review.click()
+    expect(apply).to_be_disabled();expect(dialog).to_contain_text("Invalid appearance preset")
+    assert page.evaluate("JSON.stringify(window.prefs)")==before
+    new={**data,"theme":"black","accent":"Green"}
+    area.fill(json.dumps(new));review.click();expect(apply).to_be_enabled()
+    assert page.evaluate("JSON.stringify(window.prefs)")==before
+    area.fill(json.dumps({**new,"background":"url(https://example.test/)"}));review.click()
+    expect(apply).to_be_disabled()
+    area.fill(json.dumps(new));review.click()
+    expect(apply).to_be_enabled()
+    if OUT:page.screenshot(path=str(OUT/f"{w}-theme-reviewed-import.png"))
+    # A dismissed review changes nothing.
+    dialog.get_by_role("button",name="Close",exact=True).click()
+    assert page.evaluate("JSON.stringify(window.prefs)")==before
+    content.get_by_role("button",name="Import",exact=True).click()
+    dialog=page.get_by_role("dialog",name="Import theme",exact=True)
+    dialog.get_by_role("textbox",name="Appearance preset").fill(json.dumps(new))
+    dialog.get_by_role("button",name="Review preset",exact=True).click()
+    def reject(route):
+        if route.request.method=="POST":
+            return route.fulfill(status=400,content_type="application/json",body='{"error":"Synthetic rejection"}')
+        return route.continue_()
+    page.route("**/api/settings",reject)
+    dialog.get_by_role("button",name="Apply reviewed theme",exact=True).click()
+    expect(dialog).to_contain_text("Synthetic rejection")
+    assert page.evaluate("JSON.stringify(window.prefs)")==before
+    assert page.evaluate("document.documentElement.dataset.theme")=="light"
+    page.unroute("**/api/settings",reject)
+    dialog.get_by_role("button",name="Review preset",exact=True).click()
+    dialog.get_by_role("button",name="Apply reviewed theme",exact=True).click()
+    expect(dialog).to_have_count(0)
+    expect(modes.get_by_role("button",name="Pure black")).to_have_attribute("aria-pressed","true")
+    page.evaluate("async()=>{await prefQueue;}")
+    assert page.evaluate("window.prefs.accent")=="Green"
+    page.reload();page.wait_for_function("()=>window.account&&window.prefs?.accent==='Green'&&document.documentElement.dataset.theme==='black'")
+    nav("#account-settings");picker=l("#settings-category-picker")
+    if picker.is_visible() and picker.get_attribute("aria-expanded")!="true":picker.click()
+    l('[data-settings-cat=appearance]').click()
+    expect(content.get_by_role("group",name="Color mode").get_by_role("button",name="Pure black")).to_have_attribute("aria-pressed","true")
+    expect(content.get_by_role("combobox",name="Accent")).to_have_value("Green")
+    if OUT:page.screenshot(path=str(OUT/f"{w}-theme-imported-black.png"))
+    # Simulate a previously persisted malformed visual value (the current
+    # backend allows older arbitrary strings). The export must fail closed,
+    # not expose a private-looking marker, URL, or parser input to copy.
+    poison="https://example.test/private-synthetic-marker"
+    page.evaluate("value=>prefPost('/api/settings',{ui_prefs_patch:{background:value}})",poison)
+    page.reload();page.wait_for_function("value=>window.account&&window.prefs?.background===value",arg=poison)
+    nav("#account-settings");picker=l("#settings-category-picker")
+    if picker.is_visible() and picker.get_attribute("aria-expanded")!="true":picker.click()
+    l('[data-settings-cat=appearance]').click()
+    content.get_by_role("button",name="Copy",exact=True).click()
+    dialog=page.get_by_role("dialog",name="Copy theme",exact=True)
+    expect(dialog).to_contain_text("Could not copy this appearance preset")
+    expect(dialog).not_to_contain_text("private-synthetic-marker")
+    expect(dialog.locator("textarea")).to_have_count(0)
+    expect(dialog.get_by_role("button",name="Copy preset",exact=True)).to_have_count(0)
+    dialog.get_by_role("button",name="Close",exact=True).click()
     assert not errors,errors
     print(f"PASS {w}x{h}: all 24 bundled avatars, 7 restored options, save/reload/cancel/upload, four accessible theme choices and System light/Black",flush=True)
 

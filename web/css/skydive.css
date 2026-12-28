@@ -179,7 +179,8 @@ body.call-active #call-video .ui-icon {width:1.16rem;height:1.16rem}
 #skydive.mini:hover .sky-quick-tools,
 #skydive.mini .sky-quick-tools:focus-within,
 #skydive.mini:has(input:focus) .sky-quick-tools,
-#skydive.mini:has(button:focus-visible) .sky-quick-tools {opacity:1;pointer-events:auto}
+#skydive.mini:has(button:focus-visible) .sky-quick-tools,
+#skydive.mini:is([data-mic-state=permission],[data-mic-state=recording],[data-mic-state=held],[data-mic-state=transcribing]) .sky-quick-tools {opacity:1;pointer-events:auto}
 #skydive.mini .sky-quick-tools button {
   width:32px;min-height:30px;border-radius:1rem;padding:0;color:white;background:#414347;
   box-shadow:0 2px 6px #0003;font-size:1.05rem;
@@ -200,9 +201,26 @@ body.call-active #call-video .ui-icon {width:1.16rem;height:1.16rem}
 @media(pointer:coarse) {
   #skydive.mini {top:calc(4rem + env(safe-area-inset-top,0px))}
   /* The header's navigation and temporary-chat buttons sit at the edges. */
-  #skydive.mini .sky-quick-tools {right:calc(50% - 46px)}
+  #skydive.mini .sky-quick-tools {right:calc(50% - 22px);opacity:1;pointer-events:auto}
   #skydive.mini .sky-quick-tools button {width:44px;height:44px}
 }
 @media(prefers-reduced-motion:reduce) {
   #skydive.mini .sky-quick-tools {transition:none}
 }
+
+
+/* Small status text, not a separate permission/recording popup. The real
+   browser consent remains independent; only an actual grant turns red. */
+#skydive.mini:is([data-mic-state=permission],[data-mic-state=recording],[data-mic-state=held],[data-mic-state=transcribing]) .sky-result:not(:empty) {
+  margin:.25rem auto 0;padding:.2rem .5rem;background:transparent;color:var(--ink);
+  border:0;border-radius:0;box-shadow:none;text-align:center;font-size:.79rem;line-height:1.35;
+}
+#skydive.mini[data-mic-state=permission] #sky-mic {background:#56585c;color:#fff}
+#skydive.mini[data-mic-state=held] #sky-mic,
+#skydive.mini[data-mic-state=transcribing] #sky-mic {background:#56585c;color:#fff}
+
+/* A short viewport can place the explicit attachment menu under a dragged
+   or centered idle composer. Yield that menu's stacking while idle only.
+   Pending/active/held/transcribing and a reviewed action retain topmost
+   Stop/Cancel controls; the draft itself is never hidden or reset. */
+body:has(#attachment-menu:not([hidden])) #skydive.mini[data-mic-state=idle]:not(:has(.sky-result :is(button,a))) {z-index:2}

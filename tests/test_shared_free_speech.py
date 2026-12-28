@@ -129,6 +129,19 @@ class SpeechHTTPTests(unittest.TestCase):
         self.assertFalse(self.a.get('/api/mic').json()['sharedSpeechPilotConfigured'])
         self.assertEqual(self.a.post(ROUTE+'status').status_code,404)
 
+    def test_status_denies_revoked_native_registry_even_with_cached_login(self):
+        self.prepare()
+        self.assertEqual(self.a.get('/api/session').status_code,200)
+        self.assertEqual(self.a.post(ROUTE+'status').status_code,200)
+        with sqlite3.connect(self.accounts.db) as db:
+            db.execute("DELETE FROM oxygen_verified_workspace_session WHERE uid='first'")
+        self.assertEqual(self.a.get('/api/session').status_code,200)
+        self.assertEqual(self.a.post(ROUTE+'status').status_code,403)
+        self.transport.stt.assert_not_called();self.transport.tts.assert_not_called()
+        with sqlite3.connect(self.accounts.db) as db:
+            self.assertEqual(db.execute('SELECT count(*) FROM oxygen_shared_voice_reservations_v1').fetchone()[0],0)
+            self.assertEqual(db.execute('SELECT count(*) FROM oxygen_shared_text_reservations_v1').fetchone()[0],0)
+
     def test_default_off_and_invalid_activation(self):
         self.prepare()
         self.assertFalse(self.api.workspace_dictation)

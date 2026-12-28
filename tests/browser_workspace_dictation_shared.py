@@ -30,6 +30,8 @@ def exercise(page, calls, mode, touch, width, height):
     expect(loc("#mic-status")).to_contain_text("without consent")
     assert page.evaluate("capture===null && !fx.streams.length") and not calls
     page.evaluate("micConfig={...micConfig,ready:true};syncDictationUI()")
+    # Explicit OFF preference retains the existing manual local toggle test.
+    page.evaluate("window.prefs.liveTranscript=false")
     # Declining external audio keeps server-local route, no Groq request.
     page.once("dialog",lambda d:d.dismiss())
     act(mic);page.wait_for_function("() => (capture?.phase==='recording' && !capture.sharedFree)")
@@ -40,7 +42,7 @@ def exercise(page, calls, mode, touch, width, height):
     page.once("dialog",lambda d:d.accept())
     field.fill("Typed")
     act(mic);page.wait_for_function("() => (capture?.phase==='recording' && capture.sharedFree)")
-    expect(loc("#dictation-preview-state")).to_be_hidden()
+    expect(loc("#dictation-preview-state")).to_have_text("Live draft off")
     expect(wave).to_have_attribute("aria-pressed","false")
     act(wave);expect(wave).to_have_attribute("aria-pressed","true")
     page.evaluate("capture.lastPreviewAt=performance.now()-3000;fx.samples(fx.rate*6,.12)")

@@ -60,7 +60,7 @@ def run():
                 if not touch:
                     assert side.bounding_box()["width"]==260,side.bounding_box()
                     assert side.evaluate("e=>getComputedStyle(e).getPropertyValue('--sidebar-bg').trim()")=="#fafafa"
-                a=recents.bounding_box();b=footer.bounding_box()
+                lower=side.locator("#sidebar-lower-scroll");a=lower.bounding_box();b=footer.bounding_box()
                 assert a["y"]+a["height"]<=b["y"]+1,(a,b)
                 for name,list_selector in [("projects","#project-list"),("recents","#thread-list")]:
                     trigger=side.locator(f"#{name}-toggle-btn"); listing=side.locator(list_selector)
@@ -165,10 +165,10 @@ def run():
                 page.reload(wait_until="domcontentloaded");page.wait_for_function("() => window.projectCatalog?.length===2 && window.account");sidebar()
                 listing=side.locator("#thread-list")
                 expect(listing.locator(".thread-row")).to_have_count(28)
-                listing.evaluate("e=>e.scrollTop=0")
-                expect(listing).to_have_class("thread-list has-scroll-fade")
-                assert listing.evaluate("e=>getComputedStyle(e).maskImage.includes('linear-gradient')")
-                a=listing.bounding_box();b=footer.bounding_box()
+                lower.evaluate("e=>e.scrollTop=0")
+                expect(lower).to_have_class("sidebar-lower-scroll has-scroll-fade")
+                assert lower.evaluate("e=>getComputedStyle(e).maskImage.includes('linear-gradient')")
+                a=lower.bounding_box();b=footer.bounding_box()
                 assert a["height"]>= (44 if touch else 35),a
                 assert a["y"]+a["height"]<=b["y"]+1,(a,b)
                 # Footer intentionally has only the profile and Sky Dive launcher.
@@ -180,8 +180,8 @@ def run():
                 expect(row.get_by_role("button",name="Usage",exact=True)).to_have_count(0)
                 evidence=os.getenv("OXYGEN_SIDEBAR_EVIDENCE")
                 if evidence:page.screenshot(path=str(Path(evidence)/f"sidebar-history-{w}.png"))
-                listing.evaluate("e=>e.scrollTop=e.scrollHeight")
-                expect(listing).to_have_class("thread-list")
+                lower.evaluate("e=>e.scrollTop=e.scrollHeight")
+                expect(lower).to_have_class("sidebar-lower-scroll")
                 end=footer.bounding_box()
                 assert end==b,(b,end)
                 act(row.locator("#account-menu-trigger"))

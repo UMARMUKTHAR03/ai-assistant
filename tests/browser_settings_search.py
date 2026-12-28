@@ -40,7 +40,7 @@ def exercise(p, width, height, touch):
     expect(p.locator('[data-settings-cat="voice"]')).to_be_focused()
     p.keyboard.press("Enter")
     expect(content.get_by_role("heading", name="Voice", exact=True)).to_be_visible()
-    live = content.get_by_role("switch", name="Live transcription")
+    live = content.get_by_role("switch", name="Always show live transcription")
     expect(live).to_be_visible()
     desired = not live.is_checked()
     live.click()
@@ -51,6 +51,13 @@ def exercise(p, width, height, touch):
     assert parsed["liveTranscript"] is desired
 
     search.fill("parental controls")
+    expect(p.locator('[data-settings-cat="parental"]')).to_be_visible()
+    expect(p.locator(".settings-search-status")).to_have_text("1 matching category")
+    search.press("Enter")
+    expect(content.get_by_role("heading", name="Parental controls", exact=True)).to_be_visible()
+    expect(content).to_contain_text("Unavailable")
+    expect(content.locator("input")).to_have_count(0)
+    search.fill("nothing matches fixture xyz")
     expect(p.get_by_text("No matching settings.")).to_be_visible()
     assert p.locator("[data-settings-cat]:visible").count() == 0
     search.press("Escape")

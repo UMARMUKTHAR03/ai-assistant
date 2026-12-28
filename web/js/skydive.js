@@ -29,9 +29,10 @@
     const quickTools = node("div", null, "sky-quick-tools");
     const quickSurface = node("div", null, "sky-quick-surface");
     const hideButton = button("Stop and hide composer", "close", hideComposer);
-    const expandQuick = button("Expand Skydive", ":⋯", () => collapse(false));
-    expandQuick.title = "More Sky Dive tools";
-    quickTools.append(expandQuick, hideButton);
+    // The launcher is the compact composer. Advanced source selection is a
+    // separate, explicitly opened tool (attachment menu or settings), never
+    // a second button on the composer.
+    quickTools.append(hideButton);
     const minimize = button("Minimize Skydive", ":−", () => collapse(true));
     const stop = prefButton(
         "Stop",
@@ -49,8 +50,6 @@
     const body = node("div", null, "sky-body");
     body.id = "sky-body";
     minimize.setAttribute("aria-controls", body.id);
-    expandQuick.setAttribute("aria-controls", body.id);
-    expandQuick.setAttribute("aria-expanded", "false");
     const tabs = node("div", null, "sky-tabs");
     const ask = prefButton("Guide me", () => mode(false));
     const act = prefButton("ChatTPG actions", () => mode(true));
@@ -137,6 +136,7 @@
     field.maxLength = 4000;
     field.setAttribute("aria-label", "Ask Skydive");
     const micButton = button("Speak to Skydive", "mic", voice);
+    micButton.id = "sky-mic";
     micButton.setAttribute("aria-describedby", "sky-scope");
     const sendButton = button("Send to Skydive", ":↑", () => {});
     sendButton.type = "submit";
@@ -197,10 +197,10 @@
         sendButton.removeAttribute("aria-busy");
         clearMark();
         const heldMic = Boolean(recording);
-        if (recording) { releaseMic(recording); recording.chunks = []; }
+        if (recording) { clearTimeout(recording.holdTimer); releaseSkyMic(recording); recording.chunks = []; }
         recording = null;
         if (heldMic && !workspaceSessionBlocked) syncDictationUI();
-        micButton.setAttribute("aria-pressed", "false");
+        syncMicButton();
         sendButton.disabled = false;
     }
     function reset(status) {
@@ -279,13 +279,19 @@
         else field.focus({preventScroll:true});
         clampMovedCard();
     }
-    function open() {
+    function openComposer(tools) {
         if (window.sharedVoiceBusy?.()) { showTurnStatus("Close the reviewed voice turn first.", true); return; }
         if (["deepseek","anthropic","groq","openai-typed","gemini-typed"].includes(window.personalProvider?.provider)) {
             showTurnStatus("Personal API pilot supports typed text only. Disconnect for Sky Dive.",true);
             return;
         }
         if (workspaceSessionBlocked) return;
+        if (tools && activeCall) {
+            const message="Your call is active. End the call before opening Sky Dive visual tools.";
+            if (host.hidden) showTurnStatus(message,true);
+            else result.textContent=message;
+            return;
+        }
         const first = host.hidden;
         if (first) {
             const focused = document.activeElement;
@@ -296,14 +302,20 @@
         closeMobileSidebar();
         closeSidebarPopovers();
         prefMenu.hidden = true;
-        if (!first) { host.focus({preventScroll:true}); return; }
+        if (!first) {
+            if (host.classList.contains("mini") === tools) collapse(!tools);
+            else host.focus({preventScroll:true});
+            return;
+        }
         host.hidden = false;
         host.removeAttribute("style");
         $("#sky-open").dataset.composer = "open";
         $("#sky-open").setAttribute("aria-expanded", "true");
         mode(false);
-        collapse(true, true);
+        collapse(!tools, true);
     }
+    function open() { openComposer(false); }
+    function openTools() { openComposer(true); }
     function hints() {
         sharedSpeech.hidden = !window.sharedVoiceConfigured?.();
         const photo = Boolean(source.mode);
@@ -326,7 +338,7 @@
             );
         const compact = host.classList.contains("mini");
         field.setAttribute("aria-label", compact ? "Control computer" : "Ask Skydive");
-        if (compact) field.setAttribute("aria-description", "Type a request and press Enter for review. Focus this field or hover over it for More tools and Stop and hide composer.");
+        if (compact) field.setAttribute("aria-description", "Type a request and press Enter for review. Focus this field or hover over it for Stop and hide composer.");
         else field.removeAttribute("aria-description");
         field.placeholder = compact ? "Control computer" : photo
             ? "Ask about this frame"
@@ -340,8 +352,23 @@
             :  "Review actions before opening ChatTPG tools, supported public links or the optional Windows document companion for reviewed Notepad tasks. Other apps are guidance only. " +
               (perform ? "Tap Speak one action to record once. A pause stops and transcribes for review; nothing runs automatically. " : "") +
               (matchMedia("(pointer:coarse)").matches ? "Tap Stop to stop." : "Choose Stop or press Esc twice to stop.");
-        micButton.title = compact ? "Speak one reviewed action" : perform && !photo ? "Speak one action" : "Speak to Skydive";
-        micButton.setAttribute("aria-label", micButton.title);
+        syncMicButton();
+    }
+    function syncMicButton() {
+        const compact=host.classList.contains("mini");
+        const state=recording ? (recording.held ? "held" : recording.ready ? "recording" : "permission") :
+            speechWork ? "transcribing" : "idle";
+        const label=state==="permission" ? "Cancel microphone permission" :
+            state==="recording" ? "Stop recording and review" :
+            state==="held" ? "Review recorded instruction" :
+            state==="transcribing" ? "Cancel transcription" :
+            compact ? "Speak one reviewed action" : perform && !source.mode ? "Speak one action" : "Speak to Skydive";
+        host.dataset.micState=state;
+        micButton.title=label;
+        micButton.setAttribute("aria-label",label);
+        micButton.setAttribute("aria-pressed",String(state==="recording"));
+        micButton.replaceChildren(icon(state==="recording" ? "stop" : state==="held" ? "send" :
+            state==="transcribing" ? "close" : "mic"));
     }
     function mode(value) {
         if (perform !== value && (recording || speechWork || reviewedCommand || lastAction)) {
@@ -438,6 +465,11 @@
                 "Works in this ChatTPG browser tab only. No microphone starts from this shortcut.",
             ),
             prefRow("Read answers aloud", prefSwitch("skySpeech")),
+            prefRow("Visual guidance", prefButton("Open visual tools", () => {
+                d.close();
+                if (document.querySelector("#full-settings-view:not([hidden])")) closeSpaceView();
+                openTools();
+            }), "Opens a separate source-selection surface. No screen, camera or microphone starts."),
             prefRow("Voice settings", prefButton("Open", () => {
                 d.close();
                 close(false);
@@ -483,6 +515,7 @@
     const ACTION_PAUSE_FRAMES = Math.round(1.25 * MIC_SAMPLE_RATE);
     const ACTION_ONSET_FRAMES = Math.round(0.2 * MIC_SAMPLE_RATE);
     const SKY_MAX_FRAMES = 20 * MIC_SAMPLE_RATE;
+    const SKY_COMPACT_LIMIT_MS = 20_000, SKY_HOLD_LIMIT_MS = 30_000;
     // Extra quiet-input evidence is for an explicit local diagnostic only.
     const LOCAL_DIAGNOSTIC_RMS = 0.003;
     const LOCAL_DIAGNOSTIC_FRAMES = Math.round(0.35 * MIC_SAMPLE_RATE);
@@ -519,15 +552,82 @@
     function voiceContextCurrent(session) {
         return !workspaceSessionBlocked && !document.hidden && !host.hidden &&
             !activeCall && host.classList.contains("mini") === session.compact && window.account === session.account &&
+            session.ownerContext === workspaceSessionContext && session.ownerContext === window.account?.sessionContext &&
+            session.owner === window.account?.storageKey &&
+            session.providerRevision === (window.personalProvider?.revision || null) &&
+            session.providerName === (window.personalProvider?.provider || null) &&
             perform === session.perform && source.mode === session.sourceMode &&
-            (!session.oneAction || Boolean(window.account));
+            (!session.oneAction || Boolean(window.account && session.ownerContext));
+    }
+    function releaseSkyMic(session) {
+        clearTimeout(session.deadlineTimer);
+        session.deadlineTimer = null;
+        releaseMic(session);
+    }
+    function compactExpired(session) {
+        return session.compact && performance.now() >= session.deadline;
+    }
+    function discardHeldRecording(session) {
+        if (recording !== session || !session.held) return;
+        cancel();
+        result.textContent = "Recording discarded. Tap the mic to start again.";
+    }
+    function expireCompactRecording(session) {
+        if (recording !== session || session.held || !session.compact) return;
+        const remaining = session.deadline - performance.now();
+        if (remaining > 0) {
+            clearTimeout(session.deadlineTimer);
+            session.deadlineTimer = setTimeout(() => expireCompactRecording(session),remaining);
+            return;
+        }
+        // The consent-anchored wall deadline applies even if permission is
+        // pending, the worklet stalls, or zero PCM frames are delivered.
+        // Leave no review button for an unfinished setup or empty recording.
+        if (voiceContextCurrent(session) && session.ready && session.frames && field.value === session.baseDraft) {
+            holdCompactRecording(session);
+        } else {
+            cancel();
+            result.textContent = "20-second limit reached. Mic off. No audio available for review.";
+        }
+    }
+    function recordingCurrent(session) {
+        if (recording !== session || session.held) return false;
+        if (compactExpired(session)) {
+            expireCompactRecording(session);
+            return false;
+        }
+        return voiceContextCurrent(session);
+    }
+    async function verifyVoiceSession(session,controller,current) {
+        if (!current()) return false;
+        // Local single-user visual guidance has no account cookie. Compact
+        // reviewed actions always require the signed-in session above.
+        if (!session.account) return !session.ownerContext && !session.oneAction;
+        if (!session.ownerContext) return false;
+        try {
+            // Check the actual cookie against the captured document context
+            // after STT, not just the stale account object. The shared bounded
+            // same-origin request helper sends no dictation/provider payload.
+            const data = await boundedDictationRequest("/api/session",{method:"GET",cache:"no-store",
+                credentials:"same-origin",redirect:"error"},5000,controller.signal,"Sky Dive session could not be confirmed.");
+            return data?.ok === true && current();
+        } catch { return false; }
     }
     async function finishVoice(session, explicitStop = false) {
         if (recording !== session) return;
+        if (session.held && performance.now() >= session.holdDeadline) {
+            discardHeldRecording(session);
+            return;
+        }
+        if (!session.held && compactExpired(session)) {
+            expireCompactRecording(session);
+            return;
+        }
         recording = null;
-        releaseMic(session);
+        clearTimeout(session.holdTimer);
+        releaseSkyMic(session);
         if (!workspaceSessionBlocked) syncDictationUI();
-        micButton.setAttribute("aria-pressed", "false");
+        syncMicButton();
         if (!voiceContextCurrent(session) || field.value !== session.baseDraft) {
             session.chunks = [];
             return;
@@ -543,11 +643,17 @@
             return;
         }
         const controller = (active = speechWork = new AbortController());
+        syncMicButton();
         result.textContent = localDiagnostic ? "Checking quiet input locally. No action will be proposed." : session.oneAction ? "Transcribing for review…" : "Transcribing…";
-        const current = () => active === controller && speechWork === controller &&
+        const current = () => active === controller && speechWork === controller && !controller.signal.aborted &&
             voiceContextCurrent(session) && field.value === session.baseDraft;
         try {
             const data = await transcribeRecording(session, controller.signal, {localDiagnostic});
+            if (!current()) return;
+            if (!await verifyVoiceSession(session,controller,current)) {
+                if (current()) result.textContent = "Workspace session could not be confirmed. No transcript shown.";
+                return;
+            }
             if (!current()) return;
             const text = data.outcome && data.outcome !== "transcript" ? "" : data.text?.trim();
             if (!text) {
@@ -569,15 +675,27 @@
             else result.textContent = localDiagnostic ? "Local diagnostic draft only. Check the words and press send to request review." : "Check the words and press send.";
             field.focus({preventScroll:true});
         } catch (e) {
-            if (current()) result.textContent = e.message;
+            if (current()) result.textContent = "Transcription did not complete. No transcript shown.";
         } finally {
             session.chunks = [];
             if (active === controller) active = null;
             if (speechWork === controller) speechWork = null;
+            syncMicButton();
         }
     }
+    function holdCompactRecording(session) {
+        if (recording!==session || session.held) return;
+        session.held=true;
+        // The hard cap stops the real track. A capped compact recording is
+        // retained briefly in RAM only; do not automatically transcribe it.
+        releaseSkyMic(session);
+        syncMicButton();
+        result.textContent="20-second limit reached. Mic off. Tap Review; nothing sent.";
+        session.holdDeadline = performance.now() + SKY_HOLD_LIMIT_MS;
+        session.holdTimer=setTimeout(()=>discardHeldRecording(session),SKY_HOLD_LIMIT_MS);
+    }
     function voiceSamples(session, samples) {
-        if (recording !== session || !voiceContextCurrent(session) || !samples.length) return;
+        if (!recordingCurrent(session) || !samples.length) return;
         const chunk = samples.subarray(0, SKY_MAX_FRAMES - session.frames);
         if (!chunk.length) return;
         session.chunks.push(chunk);
@@ -591,7 +709,9 @@
             session.quietEvidence = Math.max(session.quietEvidence || 0, session.quietRun);
             if (session.ready && session.frames - (session.levelFeedbackFrames || 0) >= MIC_SAMPLE_RATE / 2) {
                 session.levelFeedbackFrames = session.frames;
-                result.textContent = "Mic on. " + voiceInputFeedback(rms, session.noise, session.heardSpeech);
+                result.textContent = session.compact ?
+                    (rms >= Math.max(0.008,session.noise*3) ? "Mic on. Input detected. Tap Stop to review." : "Mic on. Input quiet. Tap Stop when finished.") :
+                    "Mic on. " + voiceInputFeedback(rms, session.noise, session.heardSpeech);
             }
             if (rms >= Math.max(0.008, session.noise * 3)) {
                 session.voiced += chunk.length;
@@ -601,18 +721,24 @@
                 session.voiced = Math.max(0, session.voiced - chunk.length / 2);
                 session.noise += 0.02 * (rms - session.noise);
             }
-            if (session.heardSpeech && session.frames - session.lastVoice >= ACTION_PAUSE_FRAMES) {
+            if (!session.compact && session.heardSpeech && session.frames - session.lastVoice >= ACTION_PAUSE_FRAMES) {
                 void finishVoice(session);
                 return;
             }
         }
         // Silence by itself never uploads in one-action mode, even at the
         // recording cap. A spoken turn is always bounded.
-        if (session.frames >= SKY_MAX_FRAMES) void finishVoice(session);
+        if (session.frames >= SKY_MAX_FRAMES) {
+            if (session.compact) holdCompactRecording(session);
+            else void finishVoice(session);
+        }
     }
     async function voice() {
         if (recording) {
-            await finishVoice(recording, true);
+            if (!recording.ready && !recording.held) {
+                cancel();
+                result.textContent = "Microphone setup canceled.";
+            } else await finishVoice(recording, true);
             return;
         }
         if (speechWork) {
@@ -623,7 +749,7 @@
         const compact = host.classList.contains("mini");
         const oneAction = (compact || perform) && !source.mode;
         if (workspaceSessionBlocked || document.hidden || host.hidden ||
-            (oneAction && !window.account)) {
+            (oneAction && (!window.account || !workspaceSessionContext || window.account.sessionContext !== workspaceSessionContext))) {
             result.textContent = "Sign in and open Skydive to record an action.";
             return;
         }
@@ -636,33 +762,38 @@
         const session = (recording = {
             chunks: [], frames: 0, ready: false, voiced: 0, lastVoice: 0, heardSpeech: false, noise: 0.0025,
             compact, oneAction, perform, sourceMode: source.mode, account: window.account, baseDraft: field.value,
+            ownerContext: workspaceSessionContext, owner: window.account?.storageKey,
+            providerRevision: window.personalProvider?.revision || null, providerName: window.personalProvider?.provider || null,
             localSpeech: micConfig?.cloud === false, quietRun: 0, quietEvidence: 0,
-            language: (window.prefs?.speechLanguage || "").split("-")[0]
+            language: (window.prefs?.speechLanguage || "").split("-")[0],
+            deadline: compact ? performance.now() + SKY_COMPACT_LIMIT_MS : null
         });
+        if (compact) session.deadlineTimer = setTimeout(() => expireCompactRecording(session),SKY_COMPACT_LIMIT_MS);
         syncDictationUI();
         result.textContent = "Waiting for microphone access. Tap again to cancel.";
-        micButton.setAttribute("aria-pressed", "true");
+        syncMicButton();
         try {
             await openMicrophone(
                 session,
-                () => recording === session && voiceContextCurrent(session),
+                () => recordingCurrent(session),
                 (samples) => voiceSamples(session, samples),
                 () => {
-                    if (recording === session) {
+                    if (recording === session && !session.held) {
                         cancel();
                         result.textContent = "Microphone stopped. Tap Speak to record again.";
                     }
                 },
                 {requireSelectedDevice: true},
             );
-            if (recording === session && voiceContextCurrent(session)) {
+            if (recordingCurrent(session)) {
                 session.ready = true;
-                result.textContent = oneAction
-                    ? "Mic on. Speak one action; a pause transcribes for review. Tap again to stop."
-                    : "Mic on. Tap again to transcribe.";
+                syncMicButton();
+                result.textContent = compact ? "Mic on. Speak one instruction. Tap Stop to review." :
+                    oneAction ? "Mic on. Speak one action; a pause transcribes for review. Tap again to stop." :
+                    "Mic on. Tap again to transcribe.";
             }
         } catch (e) {
-            if (recording === session) {
+            if (recording === session && !session.held) {
                 cancel();
                 result.textContent = e.name === "NotAllowedError" ? "Allow microphone access to speak." :
                     ((e.name === "OverconstrainedError" || e.name === "NotFoundError") && window.prefs?.microphone ?
@@ -994,7 +1125,8 @@
             ) {
                 e.preventDefault();
                 if (host.hidden) open();
-                else collapse(!host.classList.contains("mini"));
+                else if (host.classList.contains("mini")) hideComposer();
+                else collapse(true);
             }
             if (!host.hidden && e.key === "Escape") {
                 const now = Date.now();
@@ -1021,6 +1153,7 @@
     syncLauncherShortcut();
     $("#sky-open").onclick = open;
     window.openSkydive = open;
+    window.openSkydiveTools = openTools;
     window.closeSkydive = close;
     window.skydiveMicActive = () => Boolean(recording);
     window.syncSkySharedVoice = () => { sharedSpeech.hidden = !window.sharedVoiceConfigured?.(); };

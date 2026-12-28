@@ -12,10 +12,10 @@
   const mode=document.body.dataset.publicMicMode;
   if(!["final","draft"].includes(mode))return;
   const pcmMax=1920000, pcmMin=9600, duration=60000, firstDraftBytes=81920,
-    nextDraftBytes=192000, draftLimit=4, speechWait=18000;
+    nextDraftBytes=192000, draftLimit=2, speechWait=22000;
   if (location.origin !== frontend || worklet.origin !== frontend) return;
   const Audio = window.AudioContext || window.webkitAudioContext;
-  let session = null, permissionAcknowledged=false;
+  let session = null, permissionAcknowledged=false, liveForTab=false;
   // A rolling waveform of actual local PCM amplitude. It never requests or
   // transmits audio and does not depend on the separate preview-upload opt-in.
   const meter=wave.querySelector("span"), meterSize=64;
@@ -43,7 +43,10 @@
     privacyPanel.hidden=true;mic.setAttribute("aria-expanded","false");
     if(focus)mic.focus({preventScroll:true});
   }
-  if(mode==="final") id("guest-mic-permission-copy").textContent="Stop sends your recording to Groq for transcription. You can edit the transcript before sending.";
+  if(mode==="final") {
+    id("guest-mic-permission-copy").textContent="Stop sends your recording to Groq for transcription. You can edit the transcript before sending.";
+    id("guest-mic-permission-live").hidden=true;
+  }
   id("guest-mic-permission-cancel").onclick=()=>closeConsent(true);
   privacyPanel.addEventListener("keydown",event=>{
     if(event.key!=="Escape")return;
@@ -51,7 +54,13 @@
   });
   id("guest-mic-permission-ok").onclick=()=>{
     if(privacyPanel.hidden || session)return;
-    permissionAcknowledged=true; closeConsent(); beginCapture(null);
+    permissionAcknowledged=true;liveForTab=false;closeConsent();beginCapture(null);
+  };
+  id("guest-mic-permission-live").onclick=()=>{
+    if(mode!=="draft"||privacyPanel.hidden||session)return;
+    // The visible button specifically approves live clip uploads before
+    // microphone capture for this tab. No draft bytes precede that consent.
+    permissionAcknowledged=true;liveForTab=true;closeConsent();beginCapture(null,true);
   };
 
   const consentText=id("public-mic-consent-text");
@@ -87,7 +96,7 @@
     const liveLabel=id("public-mic-live-label");
     if(liveLabel){
       liveLabel.hidden=mode!=="draft";
-      liveLabel.textContent=wave.disabled&&session?.drafts>=draftLimit?"Limit reached":session?.live?"Live draft on":"Live draft";
+      liveLabel.textContent=wave.disabled&&session?.drafts>=draftLimit?"Limit reached":session?.live?"Live draft on":"Live draft off";
     }
     stop.setAttribute("aria-label",phase==="capped"?"Transcribe recording":"Stop and transcribe");
     stop.title=stop.getAttribute("aria-label");
@@ -164,6 +173,23 @@
       cache:"no-store",referrer:same?"/":"",referrerPolicy:same?"same-origin":"no-referrer",
       headers:{"Content-Type":"application/octet-stream"},body:bytes,signal});
   };
+  async function speechResponse(url,bytes,ctrl) {
+    if(ctrl.signal.aborted)throw new DOMException("Cancelled","AbortError");
+    let onAbort;
+    const aborted=new Promise((_,reject)=>{
+      onAbort=()=>reject(new DOMException("Cancelled or timed out","AbortError"));
+      ctrl.signal.addEventListener("abort",onAbort,{once:true});
+    });
+    const timer=setTimeout(()=>ctrl.abort(),speechWait);
+    // Even a response body (or noncooperative request) cannot keep a stopped
+    // recording waiting forever. The real fetch also receives the abort.
+    try {
+      return await Promise.race([aborted,(async()=>{
+        const response=await postSpeech(url,bytes,ctrl.signal);
+        return {response,data:response.ok?await response.json():null};
+      })()]);
+    } finally {clearTimeout(timer);ctrl.signal.removeEventListener("abort",onAbort);}
+  }
   function draftClip(s) {
     // New opt-in epochs use the fast first window. Subsequent uninterrupted speech is
     // batched to conserve the existing quota; a natural pause releases short phrases sooner.
@@ -193,28 +219,30 @@
     if(!bytes)return;
     s.cursor+=bytes.length;s.firstInEpoch=false;
     s.drafts++;s.sentAudio=true;
-    const ctrl=s.draftCtrl=new AbortController(), timer=setTimeout(()=>ctrl.abort(),speechWait);
+    const ctrl=s.draftCtrl=new AbortController();
     try {
-      const response=await postSpeech(api+"-draft",bytes,ctrl.signal);
-      if(session!==s||s.phase!=="recording"||s.draftCtrl!==ctrl)return;
+      const {response,data}=await speechResponse(api+"-draft",bytes,ctrl);
+      if(session!==s||!["recording","stopping"].includes(s.phase)||s.draftCtrl!==ctrl)return;
       if(!response.ok) {
         if(response.status===429)s.drafts=draftLimit;
-        pauseDraft(s,response.status===429?"Preview limit reached."
+        if(s.phase==="recording")pauseDraft(s,response.status===429?"Preview limit reached."
           :"Preview unavailable.");
         return;
       }
-      const data=await response.json();
-      if(session!==s||s.phase!=="recording"||s.draftCtrl!==ctrl)return;
+      if(session!==s||!["recording","stopping"].includes(s.phase)||s.draftCtrl!==ctrl)return;
       if(typeof data.text!=="string"||!data.text.trim()||data.text.length>4000){
-        render("recording","No words recognized in this live clip. Stop for the final transcript.");
+        if(s.phase==="recording")render("recording","No words recognized in this live clip. Stop for the final transcript.");
         return;
       }
       const combined=s.interim+(s.interim?" ":"")+data.text.trim();
       if(combined.length>field.maxLength && field.maxLength>=0){
-        render("recording","Preview is too long.");
+        if(s.phase==="recording")render("recording","Preview is too long.");
         return;
       }
       s.interim=combined;
+      // A just-completed preview can be retained as a genuine partial if the
+      // final fails, but never update the composer after Stop.
+      if(s.phase==="stopping")return;
       const next=s.base+(s.base&&!/\s$/.test(s.base)?" ":"")+combined;
       if(s.edited||field.value!==s.applied){
         render("recording","Your edits were kept. Stop to review the final transcript separately.");
@@ -232,15 +260,26 @@
       if(session===s&&s.phase==="recording"&&s.draftCtrl===ctrl)
         pauseDraft(s,"Preview unavailable.");
     }finally{
-      clearTimeout(timer);
       if(s.draftCtrl===ctrl){
         s.draftCtrl=null;
         if(session===s&&s.phase==="recording"&&s.live){
           if(s.drafts>=draftLimit)pauseDraft(s,"Preview limit reached.");
-          else void draft(s); // Drain audio received in flight, even if no further frame arrives.
+          else scheduleDraft(s); // Drain audio received in flight even if no more frame arrives.
         }
       }
     }
+  }
+  function scheduleDraft(s) {
+    if(s.draftCtrl||s.phase!=="recording")return;
+    s.draftPromise=draft(s);
+  }
+  function keepPartial(s,message) {
+    revertInterim(s);
+    if(!s.voice && s.interim.trim()){
+      transcript.value=s.interim;
+      id("public-mic-result").hidden=false;
+      end(s,message+" Earlier recognized live text is shown separately; it is only a partial draft.");
+    }else end(s,message);
   }
   async function transcribe(s) {
     if(session!==s||s.phase==="transcribing")return;
@@ -251,33 +290,39 @@
     s.phase="transcribing";
     render("transcribing","Transcribing…",true);
     if(!s.voice)cancel.focus({preventScroll:true});
-    s.networkTimer=setTimeout(()=>s.ctrl.abort(),speechWait);
     try{
       s.sentAudio=true;
-      const response=await postSpeech(api,bytes,s.ctrl.signal);
+      const {response,data}=await speechResponse(api,bytes,s.ctrl);
       if(session!==s)return;
       if(response.status===429){
-        revertInterim(s);
-        end(s,(s.voice?"Voice transcription is temporarily limited. ":"Dictation is temporarily limited. Your typed draft was kept. ")+publicPreviewLimitHint(response));
+        keepPartial(s,(s.voice?"Voice transcription is temporarily limited. ":"Dictation is temporarily limited. Your typed draft was kept. ")+publicPreviewLimitHint(response));
         return;
       }
       if(!response.ok)throw Error();
-      const data=await response.json();
       if(session!==s)return;
-      if(typeof data.text!=="string" || !data.text.trim() || data.text.length>4000)throw Error();
+      if(typeof data?.text!=="string" || data.text.length>4000)throw Error();
+      if(!data.text.trim()){
+        keepPartial(s,"Audio was captured, but no words were recognized. Try a shorter phrase.");
+        return;
+      }
       applyTranscript(s,data.text.trim());
     }catch{
       if(session===s){
-        revertInterim(s);
-        end(s,s.ctrl.signal.aborted
+        keepPartial(s,s.ctrl.signal.aborted
           ?(s.voice?"Voice transcription timed out.":"Transcription timed out. Your draft was kept.")
           :(s.voice?"Could not transcribe this voice turn.":"Could not transcribe this recording. Your draft was kept."));
       }
     }
   }
-  function finishCapture(s) {
-    if(session!==s||s.phase!=="stopping")return;
+  async function finishCapture(s) {
+    if(session!==s||s.phase!=="stopping"||s.finishing)return;
+    s.finishing=true;
     release(s);
+    // The guarded guest adapter shares one durable speech worker. Allow the
+    // already authorized bounded draft to finish before the single final,
+    // instead of racing it and immediately losing the user's final to busy.
+    if(s.draftPromise)await s.draftPromise;
+    if(session!==s||s.phase!=="stopping")return;
     if(!s.atCap || s.voice?.autoStop && s.voiceSamples>=2560){void transcribe(s);return;}
     if(s.voice?.autoStop){end(s,"No speech detected. No audio was sent.");return;}
     if(s.size<pcmMin){end(s,"No usable audio was recorded.");return;}
@@ -293,7 +338,8 @@
     if(session!==s||s.phase!=="recording")return;
     s.phase="stopping";
     s.atCap=atCap;
-    s.draftCtrl?.abort();s.draftCtrl=null;
+    // Stop ends capture immediately, but doesn't race an already sent
+    // bounded preview. Cancel still aborts/discards it without a final.
     clearTimeout(s.recordTimer);
     render("stopping","Finishing the recording…",true);
     s.node.port.postMessage("flush");
@@ -349,14 +395,14 @@
           }
         }
         if(s.size>=pcmMax&&s.phase==="recording")stopCapture(s,true);
-        else void draft(s);
+        else scheduleDraft(s);
       };
       const mute=s.ctx.createGain();mute.gain.value=0;
       s.ctx.createMediaStreamSource(stream).connect(node).connect(mute).connect(s.ctx.destination);
       clearTimeout(s.setupTimer);
       s.phase="recording";
       render("recording",mode==="draft"
-        ?"Recording here. Tap the waveform to send short clips to Groq, or press Stop for the final transcript."
+        ?(s.live?"Live draft on. Up to two short clips; Stop sends the final recording.":"Recording here. Tap the waveform to send short clips to Groq, or press Stop for the final transcript.")
         :"Recording here. Press Stop to send for transcription.",true);
       s.recordTimer=setTimeout(()=>stopCapture(s,true),duration);
       if(s.voice?.autoStop)s.idleTimer=setTimeout(()=>{
@@ -385,12 +431,15 @@
       privacyPanel.hidden=false;mic.setAttribute("aria-expanded","true");
       id("guest-mic-permission-ok").focus({preventScroll:true});return;
     }
-    beginCapture(null);
+    beginCapture(null,liveForTab);
   },true);
-  function beginCapture(voice){
+  function beginCapture(voice,initialLive=false){
     closeConsent();resetMeter();
+    // An explicit pre-capture consent may approve the initial sample from
+    // byte zero. Later waveform toggles still require matching epoch markers.
+    const live=Boolean(!voice&&initialLive&&mode==="draft");
     const s=session={voice,phase:"starting",ctrl:new AbortController(),base:field.value,applied:field.value,edited:false,writing:false,parts:[],size:0,
-      live:false,epoch:0,drafts:0,cursor:null,interim:"",sentAudio:false,draftCtrl:null,voiceSamples:0,quietSamples:0};
+      live,epoch:0,drafts:0,cursor:live?0:null,firstInEpoch:live,interim:"",sentAudio:false,draftCtrl:null,voiceSamples:0,quietSamples:0};
     void capture(s);
   }
   if(document.body.dataset.guestAuth){
@@ -412,6 +461,9 @@
     const s=session;
     if(mode!=="draft"||s?.phase!=="recording"||(!s.live&&s.drafts>=draftLimit))return;
     s.live=!s.live;
+    // Turning off live drafts cancels the tab's earlier live preference.
+    // A later waveform opt-in applies only to this recording.
+    if(!s.live)liveForTab=false;
     s.cursor=null;
     ++s.epoch;
     if(s.live){s.firstInEpoch=true;s.node.port.postMessage({type:"draft-boundary",epoch:s.epoch});}

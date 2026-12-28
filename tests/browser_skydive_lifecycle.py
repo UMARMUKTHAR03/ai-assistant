@@ -10,7 +10,7 @@ import secrets
 from tempfile import TemporaryDirectory
 from threading import Thread
 
-from tests.browser_assistant_controls import reveal_sky_tools
+from tests.browser_assistant_controls import reveal_sky_tools, open_sky_tools
 from playwright.sync_api import expect, sync_playwright
 
 from app import Chat, ThreadingHTTPServer
@@ -57,10 +57,9 @@ def exercise(browser, origin, width, height):
     sky = loc("#skydive")
     result = sky.locator(".sky-result")
     ask = sky.get_by_label("Ask Skydive")
-    compact = sky.get_by_role("button", name="Expand Skydive")
     close = sky.get_by_role("button", name="Close Skydive")
     stop = sky.get_by_role("button", name="Stop", exact=True)
-    mic = sky.get_by_role("button", name="Speak to Skydive")
+    mic = sky.locator("#sky-mic")
 
     hide = sky.get_by_role("button", name="Stop and hide composer")
     quick_field = sky.get_by_role("textbox",name="Control computer")
@@ -73,7 +72,8 @@ def exercise(browser, origin, width, height):
             go(loc("#sky-open"))
         expect(sky).to_be_visible()
         expect(sky).to_be_focused()
-        expect(compact).to_have_attribute("aria-expanded", "false")
+        expect(sky).to_have_class("mini")
+        expect(sky.get_by_role("button",name="Expand Skydive")).to_have_count(0)
 
     def inside():
         ready(page, """(()=>{const r=document.querySelector('#skydive').getBoundingClientRect();
@@ -104,7 +104,8 @@ def exercise(browser, origin, width, height):
     enter()
     # The idle reference has exactly the editable field and mic (not a row
     # of decorative mock controls). The ordinary app launcher restores it.
-    compact_mic = sky.get_by_role("button", name="Speak one reviewed action")
+    compact_mic = sky.locator("#sky-mic")
+    expect(compact_mic).to_have_accessible_name("Speak one reviewed action")
     expect(quick_field).to_be_visible()
     expect(quick_field).to_have_attribute("placeholder","Control computer")
     expect(compact_mic).to_be_visible()
@@ -114,7 +115,8 @@ def exercise(browser, origin, width, height):
     assert 47<=geom["height"]<=54 and geom["width"]<=360 and abs(geom["x"]+geom["width"]/2-width/2)<2
     assert sky.locator("form").evaluate("f=>getComputedStyle(f).backgroundColor")== "rgb(61, 63, 67)"
     assert 0<=quick_field.bounding_box()["x"]<compact_mic.bounding_box()["x"]<width
-    assert sky.locator(".sky-quick-tools").evaluate("e=>getComputedStyle(e).pointerEvents")== "none"
+    assert sky.locator(".sky-quick-tools").evaluate("e=>getComputedStyle(e).pointerEvents")== ("auto" if phone else "none")
+    expect(sky.locator(".sky-quick-tools button")).to_have_count(1)
     page.keyboard.press("Tab")
     expect(quick_field).to_be_focused()
     assert sky.locator("form").evaluate("e=>getComputedStyle(e).outlineStyle")!="none"
@@ -140,7 +142,7 @@ def exercise(browser, origin, width, height):
     expect(quick_field).to_have_value("")
     expect(loc("#sky-open")).to_have_attribute("data-composer","open")
     expect(result).to_be_empty()
-    reveal_sky_tools(sky);go(compact);go(close)
+    open_sky_tools(page);go(close)
     expect(sky).to_be_hidden()
     assert loc("#sky-open").get_attribute("data-composer") is None
     enter()
@@ -151,16 +153,20 @@ def exercise(browser, origin, width, height):
     page.mouse.move(width - 2, height - 2, steps=8)
     page.mouse.up()
     inside()
-    reveal_sky_tools(sky);go(compact)
+    # The separate visual-tool entry is not on the dragged composer. Stop and
+    # hide it before opening the real attachment-menu tool.
+    reveal_sky_tools(sky);go(hide)
+    open_sky_tools(page)
     expect(ask).to_be_focused()
     inside()
     proof("drag-expanded")
     # Minimize from the question with the keyboard, restoring reachable focus.
     page.keyboard.press("Control+Space")
-    expect(compact).to_be_visible()
+    expect(sky).to_have_class("mini")
+    expect(sky.locator(".sky-quick-tools button")).to_have_count(1)
     expect(sky).to_be_focused()
     assert page.evaluate("fx.micStarts===0 && fx.screenCalls===0")
-    reveal_sky_tools(sky);go(compact)
+    open_sky_tools(page)
 
     # A delayed permission grant must not claim microphone capture prematurely;
     # cancellation ends it without sending anything or overwriting the question.
@@ -182,7 +188,11 @@ def exercise(browser, origin, width, height):
     go(compact_mic)
     expect(sky).to_have_class("mini")
     expect(result).to_contain_text("Waiting for microphone access")
-    reveal_sky_tools(sky);go(hide)
+    expect(compact_mic).to_have_accessible_name("Cancel microphone permission")
+    expect(compact_mic).to_have_attribute("aria-pressed","false")
+    assert sky.locator(".sky-quick-tools").evaluate("e=>getComputedStyle(e).pointerEvents")=="auto"
+    proof("compact-permission")
+    go(hide)
     expect(sky).to_be_hidden()
     page.evaluate("fx.grantMic()")
     ready(page, "fx.lateMicStops===1 && fx.micStarts===0 && !window.skydiveMicActive()")
@@ -193,7 +203,11 @@ def exercise(browser, origin, width, height):
     # transcription after hiding cannot restore a draft or run a command.
     go(compact_mic);page.evaluate("fx.grantMic()")
     expect(result).to_contain_text("Mic on.")
-    page.evaluate("fx.samples(new Float32Array(16000).fill(.12))")
+    expect(compact_mic).to_have_accessible_name("Stop recording and review")
+    expect(compact_mic).to_have_attribute("aria-pressed","true")
+    proof("compact-mic-active")
+    page.evaluate("fx.samples(new Float32Array(16000).fill(.12));fx.samples(new Float32Array(32000).fill(0))")
+    assert page.evaluate("window.skydiveMicActive()") and quick_field.input_value()==""
     go(compact_mic)
     expect(quick_field).to_have_value(TEST_TRANSCRIPT, timeout=15000)
     expect(sky).to_have_class("mini")
@@ -226,14 +240,14 @@ def exercise(browser, origin, width, height):
     expect(result.get_by_role("link")).to_have_count(0)
     go(compact_mic)
     expect(result).to_contain_text("already in use")
-    reveal_sky_tools(sky);go(compact)
+    open_sky_tools(page)
     expect(sky).to_have_class("mini")
     expect(quick_field).to_have_value("Open YouTube")
     reveal_sky_tools(sky);go(hide)
     assert page.evaluate("activeCall.phase==='Listening' && fx.micStarts===fx.beforeCallMic && !window.skydiveMicActive()")
     page.evaluate("activeCall=null")
     enter()
-    reveal_sky_tools(sky);go(compact)
+    open_sky_tools(page)
     go(sky.get_by_role("button", name="Guide me"))
     ask.fill("Keep this question.")
     go(mic)
@@ -370,9 +384,10 @@ def exercise(browser, origin, width, height):
         # Composer Plus is a distinct desktop entry and must have a reachable
         # return focus even though its menu is no longer visible.
         go(loc("#attach"))
-        go(loc("#attachment-menu").get_by_role("button", name="Skydive"))
-        expect(sky).to_be_focused()
-        reveal_sky_tools(sky);go(compact);go(close)
+        go(loc("#attachment-menu").get_by_role("button", name="Skydive visual tools", exact=True))
+        expect(sky.locator(".sky-body")).to_be_visible()
+        expect(ask).to_be_focused()
+        go(close)
         expect(loc("#attach")).to_be_focused()
         go(loc("#mic"))
         ready(page, "capture?.phase==='starting'")
@@ -380,12 +395,14 @@ def exercise(browser, origin, width, height):
         ready(page, "capture?.phase==='recording'")
         starts = page.evaluate("fx.micStarts")
         go(loc("#sky-open"))
-        reveal_sky_tools(sky);go(compact)
+        expect(sky).to_have_class("mini")
+        # Normal dictation deliberately hides the attachment menu. The real
+        # compact launcher remains available and must refuse a second mic.
         go(mic)
         expect(result).to_contain_text("Microphone unavailable or already in use")
         assert page.evaluate("capture?.phase==='recording' && !window.skydiveMicActive()")
         assert page.evaluate("fx.micStarts") == starts
-        go(close)
+        reveal_sky_tools(sky);go(hide)
         go(loc("#dictation-cancel"))
         assert page.evaluate("!capture && fx.micStarts===fx.micStops")
     assert not blocked and not errors, (blocked, errors)

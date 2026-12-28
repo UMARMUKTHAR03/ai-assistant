@@ -56,11 +56,12 @@ def exercise(page, width, height, touch):
     field.fill("Keep this")
     act(mic)
     page.wait_for_function("capture?.phase==='recording'")
-    expect(wave).to_have_attribute("aria-pressed","false")
-    expect(loc("#dictation-preview-state")).to_be_hidden()
-    expect(field).to_be_hidden()
-    act(wave);expect(wave).to_have_attribute("aria-pressed","true")
+    expect(wave).to_have_attribute("aria-pressed","true")
+    expect(loc("#dictation-preview-state")).to_have_text("Live draft on")
     expect(field).to_be_visible()
+    # The saved switch controls future recordings. Remaining cases exercise
+    # the explicit toggle from OFF, not the old incorrect default.
+    page.evaluate("window.prefs.liveTranscript=false")
     page.evaluate("fx.phrase()")
     expect(field).to_have_value("Keep this "+TEST_TRANSCRIPT,timeout=25000)
     assert page.evaluate("capture?.phase==='recording' && !fx.streams.at(-1).stopped")

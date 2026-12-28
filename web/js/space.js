@@ -35,7 +35,9 @@ function modal(title){
     d.showModal();
     return d;
 }
-const categories=['Suggested','All','Spaces','Pages','Slides','Sheets','Images','Sites','Favorites','Audio','Videos','Trash'];
+const primaryCategories=['Suggested','All','Spaces','Pages','Slides','Sheets','Images','Sites'];
+const additionalCategories=['Favorites','Audio','Videos','Trash'];
+const categories=[...primaryCategories,...additionalCategories];
 let state={files:[],folders:[]},trash={files:[],retentionDays:30},category='Suggested',folder='',grid=false,order='Recently modified',q='',imageOrigin='all',fileOrigin='all';
 let listSerial=0,loadState='idle';
 const ext=f=>f.name.split('.').pop().toLowerCase();
@@ -55,7 +57,7 @@ function show(view){
     $('.chat').hidden=true;
     view.hidden=false;
 }
-space.innerHTML='<header><h2>Space</h2><input type="search" placeholder="Search" aria-label="Search files"></header><nav></nav><div class="ws-results"></div>';
+space.innerHTML='<header><h2>Space</h2><label class="ws-search-field"><svg class="ui-icon" aria-hidden="true"><use href="#icon-search"/></svg><input type="search" placeholder="Search" aria-label="Search files"></label></header><nav aria-label="Space filters and views"></nav><div class="ws-results"></div>';
 const header=space.querySelector('header'),nav=space.querySelector('nav'),results=space.querySelector('.ws-results');
 const search=header.querySelector('input');
 search.oninput=()=>{q=search.value;if(loadState==='ready')render()};
@@ -63,9 +65,29 @@ const createBtn=btn(header,'Create',event=>createMenu(event.currentTarget),'Crea
 createBtn.setAttribute('aria-haspopup','dialog');
 createBtn.setAttribute('aria-expanded','false');
 btn(header,'×',()=>closeSpaceView(),'Back to chat');
-const tabs=el('div',null,nav,'ws-tabs');
-for(const c of categories)btn(tabs,c,async()=>{category=c;folder='';imageOrigin='all';fileOrigin='all';syncControls();if(c==='Trash'||loadState!=='ready')await loadView();else render()});
-const imageFilter=el('select',null,nav,'ws-image-source');
+const primaryRow=el('div',null,nav,'ws-primary-row');
+const tabs=el('div',null,primaryRow,'ws-tabs');
+const viewControls=el('div',null,primaryRow,'ws-layout-toggle');
+viewControls.setAttribute('role','group');
+viewControls.setAttribute('aria-label','View layout');
+const secondaryRow=el('div',null,nav,'ws-secondary-row');
+const extraTabs=el('div',null,secondaryRow,'ws-extra-tabs');
+function categoryButton(parent,c){
+    const button=btn(parent,c,async()=>{category=c;folder='';imageOrigin='all';fileOrigin='all';syncControls();if(c==='Trash'||loadState!=='ready')await loadView();else render()});
+    button.dataset.spaceCategory=c;
+    return button;
+}
+primaryCategories.forEach(c=>categoryButton(tabs,c));
+// This visible option is not a recording integration. It must never request
+// microphone/calendar access or manufacture meeting items.
+const meetings=btn(tabs,'Meetings',()=>{
+    const d=modal('Meetings unavailable');
+    el('p','Meeting records are not supported in ChatTPG. No microphone or calendar access is requested.',d);
+});
+meetings.setAttribute('aria-haspopup','dialog');
+additionalCategories.forEach(c=>categoryButton(extraTabs,c));
+const filters=el('div',null,secondaryRow,'ws-filters');
+const imageFilter=el('select',null,filters,'ws-image-source');
 imageFilter.setAttribute('aria-label','Image source');
 for(const [value,label] of [['all','All images'],['created','Your creations'],['uploaded','Uploads'],['unknown','Source unknown']])
     imageFilter.add(new Option(label,value));
@@ -73,21 +95,34 @@ imageFilter.hidden=true;
 imageFilter.onchange=()=>{imageOrigin=imageFilter.value;if(loadState==='ready')render()};
 const imageKind=f=>['created','uploaded'].includes(f.fileKind)?f.fileKind:'unknown';
 const imageLabel=f=>({created:'Created',uploaded:'Uploaded',unknown:'Source unknown'})[imageKind(f)];
-const sourceFilter=el('select',null,nav,'ws-file-source');
+const sourceFilter=el('select',null,filters,'ws-file-source');
 sourceFilter.setAttribute('aria-label','File source');
 for(const [value,label] of [['all','All sources'],['created','Created'],['uploaded','Uploaded'],['unknown','Source unknown']])
     sourceFilter.add(new Option(label,value));
 sourceFilter.onchange=()=>{fileOrigin=sourceFilter.value;if(loadState==='ready')render()};
 
-btn(nav,'≡',()=>{
+btn(filters,'≡',()=>{
     const d=modal('Sort files');
     for(const x of ['Recently modified','Last opened','Name','Size','Oldest'])btn(d,x,()=>{order=x;d.close();render()});
-},'Sort');
-const gridBtn=btn(nav,'⊞',()=>{grid=true;render()},'Grid view');
-const listBtn=btn(nav,'☷',()=>{grid=false;render()},'List view');
+},'Sort','ws-sort');
+function viewButton(label,click,path){
+    const button=btn(viewControls,'',click,label);
+    // Common grid/list interface symbols; fixed, locally drawn geometry only.
+    const ns='http://www.w3.org/2000/svg';
+    const svg=document.createElementNS(ns,'svg');
+    svg.setAttribute('viewBox','0 0 24 24');
+    svg.setAttribute('aria-hidden','true');
+    svg.classList.add('ui-icon');
+    const shape=document.createElementNS(ns,'path');
+    shape.setAttribute('d',path);
+    svg.append(shape);button.append(svg);
+    return button;
+}
+const gridBtn=viewButton('Grid view',()=>{grid=true;render()},'M4 4h6v6H4zM14 4h6v6h-6zM4 14h6v6H4zM14 14h6v6h-6z');
+const listBtn=viewButton('List view',()=>{grid=false;render()},'M4 6h2m4 0h10M4 12h2m4 0h10M4 18h2m4 0h10');
 function syncControls(){
-    Array.from(tabs.children).forEach(b=>{
-        const active=b.textContent===category;b.classList.toggle('chosen',active);b.setAttribute('aria-pressed',String(active));
+    nav.querySelectorAll('[data-space-category]').forEach(b=>{
+        const active=b.dataset.spaceCategory===category;b.classList.toggle('chosen',active);b.setAttribute('aria-pressed',String(active));
     });
     listBtn.classList.toggle('chosen',!grid);
     gridBtn.classList.toggle('chosen',grid);

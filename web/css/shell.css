@@ -15,14 +15,25 @@ body {
 }
 .sidebar {padding: .35rem .45rem; gap: .38rem}
 .sidebar-top {padding-inline: .15rem}
-.sidebar-top .sidebar-brand {background: none; color: var(--ink); padding: .38rem; gap: .4rem; font-size: 1.1rem; align-items: center}
-.sidebar-brand .ui-icon {width: .75rem; height: .75rem; transform: rotate(90deg); color: var(--muted)}
+.sidebar-top .sidebar-brand {
+  background:none;color:var(--ink);padding-block:0;padding-inline:3px 6px;gap:.4rem;justify-content:space-between;align-items:center;
+  width:112px;min-height:32px;border-radius:8px;font-size:18px;font-weight:700;line-height:22px;letter-spacing:.015em;
+}
+.sidebar-brand .ui-icon {width:14px;height:14px;flex:none;transform:rotate(90deg);color:var(--muted)}
 .sidebar-top .sidebar-brand:hover {background: var(--subtle)}
 .sidebar-top .app-modes {top: 3rem; left: .6rem}
 .sidebar-nav {gap: 0}
 .sidebar-item, .thread-select {font-weight: 420; font-size: .875rem; min-height: 2.2rem}
 .sidebar-item {gap:.45rem;border-radius:8px;font-family:inherit}
 :root[data-theme=black] .sidebar-nav .sidebar-item.is-active {background:rgb(255 255 255 / 10%)}
+/* The supplied Black reference uses #bebebe for idle navigation and
+   #ededed for the selected row. Other themes derive an accessible neutral
+   shade from their own palette; high contrast keeps the full ink colour. */
+.sidebar-nav {--sidebar-nav-idle:color-mix(in srgb,var(--ink) 70%,var(--muted))}
+:root[data-theme=black] .sidebar-nav {--sidebar-nav-idle:#bebebe}
+:root[data-contrast=On] .sidebar-nav {--sidebar-nav-idle:var(--ink)}
+@media(prefers-contrast:more){:root[data-contrast=System] .sidebar-nav {--sidebar-nav-idle:var(--ink)}}
+#sidebar .sidebar-nav .sidebar-item:not(.is-active,[aria-current=page],:hover,:focus-visible,[aria-expanded=true]) {color:var(--sidebar-nav-idle)}
 :root[data-theme=black][data-contrast=On] {--muted:var(--ink)}
 @media(prefers-contrast:more){:root[data-theme=black][data-contrast=System] {--muted:var(--ink)}}
 .sidebar-item.is-active {background: color-mix(in srgb,var(--ink) 10%,transparent); font-weight: 480}
@@ -287,7 +298,6 @@ body.chat-thread-mode .message.user:not(:hover,:focus-within) .message-actions {
 @media(min-width:65rem) {
   .app-shell {grid-template-columns:clamp(15rem,19.4vw,18rem) minmax(0,1fr)}
   .sidebar-item,.thread-select {min-height:1.95rem;font-size:.83rem}
-  .sidebar-top .sidebar-brand {font-size:1rem}
   .composer-stack {min-height:2.8rem;padding:.32rem;gap:.16rem}
   .composer-stack .composer-icon {width:2rem;height:2rem}
   #message {font-size:.9rem;padding-block:.2rem}
@@ -368,7 +378,9 @@ body:not(.chat-thread-mode) #composer-model-pill {display:none}
 @media (min-width:42.01rem) {
   body.phone-home.is-empty-home .composer {--reading-width:48rem}
   body.phone-home.is-empty-home .home-hero h1 {font-size:1.5rem;line-height:1.375}
-  body.phone-home.is-empty-home .home-suggestions {inset-inline:0;gap:.25rem}
+  body.phone-home.is-empty-home:not(.work-home,.temp-home) .home-suggestions {
+    inset-inline:clamp(1rem,4vw,2rem);max-width:48rem;margin-inline:auto;gap:.25rem;
+  }
   body.phone-home.is-empty-home .home-suggestions button {min-height:3.25rem;padding:.68rem 1rem;font-size:1rem}
   body.phone-home.is-empty-home .composer-icon,
   body.phone-home.is-empty-home #temp-chat-btn {min-height:36px;min-width:36px}
@@ -651,7 +663,7 @@ body.sidebar-collapsed .sidebar-space-wrap #sidebar-space-btn {padding:0}
 #project-sort-menu .organize-group-trigger .ui-icon {width:.9rem;height:.9rem}
 #project-sort-menu .project-sort-submenu {position:fixed;inset:auto;width:min(11.5rem,calc(100vw - 16px));box-shadow:0 8px 26px #0002;z-index:58}
 #project-sort-menu .project-sort-submenu.organize-submenu-inline {position:static;inset:auto;width:100%;min-width:0;box-shadow:none;margin-block:.1rem}
-.thread-list.has-scroll-fade {-webkit-mask-image:linear-gradient(to bottom,#000 calc(100% - 18px),transparent);mask-image:linear-gradient(to bottom,#000 calc(100% - 18px),transparent)}
+.sidebar-lower-scroll.has-scroll-fade {-webkit-mask-image:linear-gradient(to bottom,#000 calc(100% - 18px),transparent);mask-image:linear-gradient(to bottom,#000 calc(100% - 18px),transparent)}
 @media(max-width:42rem),(pointer:coarse){#project-sort-menu {overflow:auto;overscroll-behavior:contain}}
 
 /* Reference-sized navigation, neutral without changing the app's existing
@@ -698,7 +710,7 @@ body.sidebar-collapsed .sidebar-space-wrap #sidebar-space-btn {padding:0}
      opener at (8,8). Leave other rail controls' usable hit targets intact. */
   /* Interpolate between the two independently observed desktop sizes.
      Do not make this a global 312px rail or apply it to tablets. */
-  body:not(.sidebar-collapsed) .app-shell {grid-template-columns:clamp(260px, calc(22vw - 40px), 312px) minmax(0,1fr)}
+  body:not(.sidebar-collapsed) .app-shell {--expanded-rail-width:clamp(260px, calc(22vw - 40px), 312px);grid-template-columns:var(--expanded-rail-width) minmax(0,1fr)}
   body.sidebar-collapsed .app-shell {grid-template-columns:52px minmax(0,1fr)}
   body.sidebar-collapsed .sidebar {padding-block-start:8px}
   body.sidebar-collapsed .sidebar-top {padding:0;width:36px;height:36px;justify-content:center}
@@ -706,11 +718,12 @@ body.sidebar-collapsed .sidebar-space-wrap #sidebar-space-btn {padding:0}
   body.sidebar-collapsed #sidebar-close-btn {width:36px;height:36px}
   body:not(.sidebar-collapsed) .sidebar {padding:8px 6px .35rem}
   body:not(.sidebar-collapsed) .sidebar-top {padding:0;height:36px}
+  body:not(.sidebar-collapsed) .sidebar-top .sidebar-brand {margin-inline-start:4px}
   body:not(.sidebar-collapsed) .sidebar-top-icons {gap:0;margin-inline-end:-1px}
   body:not(.sidebar-collapsed) .sidebar-top-icons .icon-btn {width:36px;height:36px}
   body:not(.sidebar-collapsed) .sidebar-nav {margin:10px 9px 0 0;gap:1px}
   body:not(.sidebar-collapsed) .app-shell .sidebar-nav .sidebar-item {
-    min-height:35px;height:35px;font-size:14px;line-height:20px;font-weight:400;padding:6px 8px 6px 10px;
+    min-height:35px;height:35px;font-size:14px;line-height:20px;font-weight:400;padding:6px 8px 6px 10px;gap:6px;
   }
   body:not(.sidebar-collapsed) .sidebar-space-wrap #sidebar-space-btn {flex:0 1 calc(100% - 8px)}
   #sidebar-more-menu {padding:9px;width:188px;gap:0}
@@ -730,4 +743,49 @@ body.sidebar-collapsed .sidebar-space-wrap #sidebar-space-btn {padding:0}
   .thread-context-menu .menu-divider {margin:8px 3px;border-top-width:1px}
   #project-sort-menu {width:180px;padding:9px;gap:0}
   #project-sort-menu > .organize-group-trigger {height:36px;min-height:36px;font-size:14px;line-height:20px;font-weight:400}
+}
+
+
+/* The original observed sidebar scroll begins below the two always-visible
+   primary destinations. One bounded lower region owns the scrollbar; keep
+   project/history actions and the profile/launcher footer independent. */
+#sidebar {overflow:hidden}
+.sidebar-lower-scroll {
+  min-width:0;min-height:0;flex:1 1 auto;display:flex;flex-direction:column;
+  gap:.38rem;margin-block-start:calc(-.38rem + 1px);overflow-y:auto;overflow-x:hidden;
+  scrollbar-width:thin;scrollbar-gutter:stable;scrollbar-color:var(--border) transparent;
+  overscroll-behavior:contain;
+}
+.sidebar-lower-scroll:focus-visible {outline:1px solid var(--muted);outline-offset:-1px}
+.sidebar-lower-scroll .sidebar-secondary-nav {flex:none;margin-block-start:0}
+.sidebar-lower-scroll .projects-section,.sidebar-lower-scroll .recents-section {
+  flex:none;max-height:none;min-height:0;overflow:visible;
+}
+.sidebar-lower-scroll .project-list,.sidebar-lower-scroll .thread-list {
+  flex:none;max-height:none;overflow:visible;
+}
+body.sidebar-collapsed .sidebar-lower-scroll {scrollbar-gutter:auto;width:100%}
+@media(min-width:42.01rem) and (pointer:fine) {
+  body:not(.sidebar-collapsed) #sidebar .sidebar-lower-scroll {margin-inline-end:-.45rem;padding-inline-end:.45rem}
+}
+@media(min-width:65rem) and (pointer:fine) {
+  body:not(.sidebar-collapsed) #sidebar .sidebar-primary-nav {
+    margin-inline:-3px auto;width:calc(var(--expanded-rail-width) - 23px);
+  }
+  body:not(.sidebar-collapsed) #sidebar .sidebar-lower-scroll {
+    margin-inline:-6px;padding-inline:3px 0;
+  }
+  body:not(.sidebar-collapsed) #sidebar .sidebar-secondary-nav {
+    margin-inline:0;margin-block-start:0;width:calc(var(--expanded-rail-width) - 23px);
+  }
+  body:not(.sidebar-collapsed) #sidebar .sidebar-lower-scroll :is(.projects-section,.recents-section) {margin-inline:3px 6px}
+  body:not(.sidebar-collapsed) .app-shell #sidebar .sidebar-nav .sidebar-item {gap:7px}
+}
+@media(max-width:42rem) and (max-height:650px){
+  .sidebar-lower-scroll {gap:.15rem;margin-block-start:calc(-.15rem + 1px)}
+}
+@media(min-width:42.01rem) and (max-height:32rem) {
+  body:not(.sidebar-collapsed) #sidebar {gap:.15rem;padding-block-start:.15rem}
+  body:not(.sidebar-collapsed) #sidebar .sidebar-lower-scroll {gap:.15rem;margin-block-start:calc(-.15rem + 1px)}
+  body:not(.sidebar-collapsed) #sidebar .recents-header {margin-top:.1rem;padding-block:0}
 }

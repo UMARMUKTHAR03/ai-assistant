@@ -489,11 +489,17 @@ body.call-active .dot-call-secondary-menu #call-manual {font-size:.78rem;white-s
   box-sizing:border-box;display:grid;justify-items:center;gap:.5rem;
   width:13.875rem;max-width:calc(100vw - 2rem);margin:.2rem auto 0;padding:1rem .9375rem;
   border-radius:2.5rem;background:#fff;color:#191b1e;pointer-events:auto;
+  cursor:grab;touch-action:none;user-select:none;
 }
 #tod-center-call-dock .joined-call-name {
   max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;
-  font-size:1.35rem;line-height:1.25;font-weight:600;
+  font-size:1.35rem;line-height:1.25;font-weight:600;cursor:grab;
 }
+#tod-center-call-dock .joined-call-name:focus-visible {outline:3px solid #175cbe;outline-offset:2px;border-radius:.25rem}
+#tod-center-call-dock .call-controls button {cursor:pointer}
+#shared-voice-options[hidden] {display:none!important}
+#shared-voice-options {display:grid;gap:.12rem;min-width:0;border-top:1px solid var(--line);padding-top:.25rem;margin-top:.25rem}
+#shared-voice-options .shared-voice-options-heading {padding:.25rem .6rem;color:var(--muted);font-size:.72rem}
 #tod-center-call-dock .call-controls {
   width:100%;display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:.75rem;
 }

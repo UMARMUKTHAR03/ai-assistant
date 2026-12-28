@@ -19,6 +19,10 @@ const PREVIEW_INTERVAL_MS = 1600;
 const DICTATION_PREVIEW_TIMEOUT_MS = 18000;
 const DICTATION_CHUNK_TIMEOUT_MS = 45000;
 const DICTATION_FINISH_TIMEOUT_MS = 60000;
+const OWNER_SPEECH = "/api/shared-free-voice/";
+const OWNER_SPEECH_TIMEOUT_MS = 24000;
+const OWNER_PREVIEW_MIN_FRAMES = Math.round(2.5 * MIC_SAMPLE_RATE);
+const OWNER_LANGUAGES = new Set(["auto","ar","en","es","fr","hi","ja","ta","te","zh"]);
 const MIN_DICTATION_PEAK = 64 / 32768;
 const WAVE_BARS = 48;
 const AudioContextClass = window.AudioContext || window.webkitAudioContext;
@@ -30,7 +34,77 @@ let cloudApproved = false;
 // toggle that promises live text or dispatch additional paid requests.
 const normalChatDictation = () => activeThreadId !== "dot" && !document.querySelector(".chat")?.hidden;
 const sharedDictationAvailable = () => Boolean(micConfig?.sharedFreeDictation && normalChatDictation() && !micConfig.cloud);
-const liveDictationAvailable = () => Boolean(capture?.sharedFree || (micConfig?.ready && !micConfig.cloud));
+const ownerDictationConfigured = () => Boolean(micConfig?.sharedSpeechPilotConfigured && window.account &&
+    workspaceSessionContext && !window.personalProvider && !workspaceSessionBlocked);
+const liveDictationAvailable = () => Boolean(capture?.ownerShared || capture?.sharedFree || (micConfig?.ready && !micConfig.cloud));
+const livePreference = () => window.prefs?.liveTranscript !== false;
+const dictationContextCurrent = session => capture===session && session.ownerAccount===window.account &&
+    session.ownerContext===workspaceSessionContext && (!session.ownerAccount || session.ownerContext===window.account?.sessionContext) &&
+    session.ownerThread===activeThreadId && session.ownerEpoch===threadEpoch &&
+    session.ownerGeneration===assistantGeneration && !workspaceSessionBlocked &&
+    session.providerRevision===(window.personalProvider?.revision||null) &&
+    session.providerName===(window.personalProvider?.provider||null) &&
+    !assistantPaused && !document.hidden && !document.querySelector(".chat")?.hidden;
+const ownerDictationCurrent = session => dictationContextCurrent(session) && !window.personalProvider;
+async function verifyDictationContext(session,signal) {
+    if(!dictationContextCurrent(session)||signal.aborted)return false;
+    if(!session.ownerAccount||!session.ownerContext)return true; // local single-user, no account cookie
+    try {
+        // Local/default-on and legacy previews also need a current-cookie
+        // check before visible text, not merely the static old page context.
+        const data=await boundedDictationRequest("/api/session",{method:"GET",cache:"no-store"},
+            5000,signal,"Dictation session could not be confirmed.");
+        return data?.ok===true&&dictationContextCurrent(session)&&!signal.aborted;
+    }catch{return false;}
+}
+const ownerSpeechId = () => Array.from(crypto.getRandomValues(new Uint8Array(16)),n=>n.toString(16).padStart(2,"0")).join("");
+function ownerPreviewConsent() {
+    return window.confirm("Allow one short live draft (up to 6 seconds) to be sent to shared free Groq Whisper? The final recording is sent only on Stop. Shared speech permits at most two owner attempts per hour; capacity may end sooner. No paid fallback.");
+}
+async function ownerSpeechEligible(session, signal) {
+    try {
+        const data=await boundedDictationRequest(OWNER_SPEECH+"status",{method:"POST"},
+            5000,signal,"Shared speech eligibility could not be confirmed.");
+        return ownerDictationCurrent(session)&&!signal.aborted&&data?.available===true&&
+            data.transcription===true&&data.reviewedText===true;
+    } catch {return false;}
+}
+async function ownerDictationRequest(session,wav,signal) {
+    const rid=ownerSpeechId();
+    const same=()=>ownerDictationCurrent(session)&&!signal.aborted;
+    try {
+        if(!same())throw new DOMException("Dictation cancelled.","AbortError");
+        const data=await boundedDictationRequest(OWNER_SPEECH+"transcribe",{
+            method:"POST",headers:{"Content-Type":"audio/wav","X-Shared-Voice-Request":rid,
+                "X-Shared-Voice-Consent":"1","X-Speech-Language":OWNER_LANGUAGES.has(session.language)?session.language:"auto"},
+            body:wav,
+        },OWNER_SPEECH_TIMEOUT_MS,signal,"Shared transcription timed out.");
+        if(!same())throw new DOMException("Dictation cancelled.","AbortError");
+        // The actual HttpOnly cookie may have changed without a storage event.
+        // Recheck the current exact owner before displaying any model text.
+        if(!await ownerSpeechEligible(session,signal)){
+            if(same())cancelMic("Shared speech sign-in could not be confirmed. No transcript shown.",false);
+            throw new DOMException("Dictation cancelled.","AbortError");
+        }
+        if(!same())throw new DOMException("Dictation cancelled.","AbortError");
+        if(data?.outcome==="transcript" && (data.model!=="whisper-large-v3" ||
+            typeof data.text!=="string" || !data.text.trim() || data.text.length>2000 ||
+            /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f-\u009f]/.test(data.text) || /[\uD800-\uDFFF]/u.test(data.text)))
+            throw Error("Invalid shared transcript.");
+        if(!["transcript","no-speech","no-signal"].includes(data?.outcome))throw Error("Invalid shared transcript.");
+        return data;
+    } catch(error) {
+        // Cancel the exact scoped request, never dispatch another provider.
+        // The server also refuses a changed cookie/session; no quota refund.
+        if(session.ownerAccount===window.account && session.ownerContext===workspaceSessionContext &&
+            session.ownerContext===window.account?.sessionContext && !workspaceSessionBlocked&&!window.personalProvider)
+            workspaceFetch(OWNER_SPEECH+"cancel",{method:"POST",headers:{"X-Shared-Voice-Request":rid}}).catch(()=>{});
+        if(signal.aborted||!ownerDictationCurrent(session))throw new DOMException("Dictation cancelled.","AbortError");
+        const message=error.status===429?"Shared speech limit reached. No automatic retry or fallback.":
+            "Shared speech did not complete. No automatic retry or fallback.";
+        throw Object.assign(Error(message),{status:error.status});
+    }
+}
 function dictationProviderHeaders(session) {
     return {...voiceHeaders(), "X-Speech-Language": session.language,
         ...(session.sharedFree ? {"X-Workspace-Dictation":"groq-free-v1"} : {})};
@@ -57,7 +131,7 @@ function allowTranscription() {
 }
 
 function rememberClip(wav, session) {
-    if (activeThreadId === "__temp__") return null;
+    if (activeThreadId === "__temp__" || session.ownerShared) return null;
     const clip = { wav, at: new Date(), text: "", sharedFree:session.sharedFree, language:session.language };
     voiceClips.unshift(clip);
     voiceClips.length = Math.min(voiceClips.length, 5);
@@ -154,18 +228,22 @@ function showPreviewIssue(session, message, seconds=0) {
 function syncDictationUI() {
     const active = capture !== null;
     const transcribing = capture?.phase === "transcribing";
-    const ready = Boolean((micConfig?.ready || sharedDictationAvailable()) && micSupported);
+    const ready = Boolean((micConfig?.ready || sharedDictationAvailable() || ownerDictationConfigured()) && micSupported);
     dictationBar.hidden = !active;
     mic.hidden = active || window.prefs?.dictation === false;
     // A stopped recording no longer has a waveform. Keep one genuine
     // processing status and Cancel available until the bounded final arrives.
     dictationBar.classList.toggle("has-live-preview", Boolean(capture?.liveEnabled || transcribing));
-    dictationWave.hidden = !active || transcribing;
+    dictationWave.hidden = !active || transcribing || capture?.phase==="held";
     dictationWave.setAttribute("aria-pressed", String(Boolean(capture?.liveEnabled && !transcribing)));
     dictationWave.setAttribute("aria-disabled", String(capture?.phase !== "recording" || !liveDictationAvailable()));
     if (dictationPreviewState) {
-        dictationPreviewState.hidden = !transcribing && capture?.phase !== "starting";
-        dictationPreviewState.textContent = transcribing ? "Transcribing…" : capture?.phase === "starting" ? "Starting…" : "";
+        dictationPreviewState.hidden = !active;
+        dictationPreviewState.textContent = transcribing ? "Transcribing…" : capture?.phase === "starting" ?
+            (capture.checkingSpeech ? "Checking speech…" : "Starting…") :
+            capture?.phase==="held" ? "Stop to transcribe" :
+            capture?.previewPending ? "Live draft…" : capture?.ownerShared && capture.ownerPreviewUsed ? "Preview used" :
+            capture?.liveEnabled ? "Live draft on" : liveDictationAvailable() ? "Live draft off" : "Stop to transcribe";
     }
     const hint = capture?.phase === "starting" ? "Waiting for microphone permission"
         : !liveDictationAvailable() ? "Live preview unavailable for this transcription provider. Stop to transcribe."
@@ -177,7 +255,7 @@ function syncDictationUI() {
     dictationConfirm.hidden = !active || transcribing;
     mic.disabled = !ready || active || otherCaptureOwnsMicrophone();
     dictationCancel.disabled = !active;
-    dictationConfirm.disabled = capture?.phase !== "recording";
+    dictationConfirm.disabled = !["recording","held"].includes(capture?.phase);
     if (typeof resizeComposer === "function") resizeComposer();
     if (typeof syncSendButton === "function") syncSendButton();
 }
@@ -422,26 +500,35 @@ async function enqueueLivePreview(session) {
         session.pendingChunks || dictationDraftChanged(session) || (session.previewRetryAt || 0)>performance.now()) {
         return;
     }
+    if(session.ownerShared && (!session.ownerPreviewApproved || session.ownerPreviewUsed))return;
     const startFrame = session.previewOffset;
-    const windowFrames = session.sharedFree ? 6*MIC_SAMPLE_RATE : PREVIEW_WINDOW_FRAMES;
+    const windowFrames = (session.sharedFree || session.ownerShared) ? 6*MIC_SAMPLE_RATE : PREVIEW_WINDOW_FRAMES;
     const sliceFrames = Math.min(session.frames-startFrame, windowFrames);
-    if (sliceFrames < MIC_SAMPLE_RATE * 0.5 || session.chunkPeak < MIN_DICTATION_PEAK) return;
+    if (sliceFrames < (session.ownerShared ? OWNER_PREVIEW_MIN_FRAMES : MIC_SAMPLE_RATE*0.5) || session.chunkPeak < MIN_DICTATION_PEAK) return;
     // Each full preview window is retained as provisional text; later
     // previews revise only the current window, not the entire transcript.
     // Final transcription still consumes the original recording exactly once.
     const wav = encodeWav(session, sliceFrames, startFrame);
     const index = session.chunkIndex;
     session.previewPending = true;
+    if(session.ownerShared)session.ownerPreviewUsed=true;
+    syncDictationUI();
     session.lastPreviewAt = performance.now();
     const revision = session.previewRevision;
     const controller = new AbortController();
     session.previewAbort = controller;
     try {
-        const data = await boundedDictationRequest("/api/transcribe/preview", {
-            method: "POST",
-            headers: dictationProviderHeaders(session),
-            body: wav,
-        }, DICTATION_PREVIEW_TIMEOUT_MS, controller.signal, "Live transcription timed out.");
+        const data = session.ownerShared ? await ownerDictationRequest(session,wav,controller.signal) :
+            await boundedDictationRequest("/api/transcribe/preview", {
+                method: "POST", headers: dictationProviderHeaders(session), body: wav,
+            }, DICTATION_PREVIEW_TIMEOUT_MS, controller.signal, "Live transcription timed out.");
+        if(!session.ownerShared&&data.outcome==="transcript"&&!await verifyDictationContext(session,controller.signal)){
+            if(capture===session&&!controller.signal.aborted)cancelMic("Dictation sign-in could not be confirmed. No transcript shown.",false);
+            return;
+        }
+        if(session.ownerShared && ownerDictationCurrent(session) && !controller.signal.aborted &&
+            revision===session.previewRevision && data.outcome==="transcript" && typeof data.text==="string")
+            session.ownerPartial=data.text.trim();
         if (capture === session && session.phase === "recording" && session.liveEnabled && revision === session.previewRevision && index === session.chunkIndex &&
             ["transcript","no-speech","no-signal"].includes(data.outcome)) {
             const text = data.outcome === "transcript" && typeof data.text === "string" ? data.text.trim() : "";
@@ -452,7 +539,8 @@ async function enqueueLivePreview(session) {
                 session.livePreview = "";
             }
             session.previewIssue = "";
-            showMicNotice("");
+            showMicNotice(text ? (session.ownerShared ? "One live draft received. Continue speaking; Stop sends the final recording." : "") :
+                "No words recognized in this live clip. Continue speaking or Stop for the final transcript.");
             renderDictationDraft(session);
         } else if (capture === session && session.liveEnabled && revision===session.previewRevision &&
                 ["preview-slow","preview-skipped","preview-unavailable"].includes(data.outcome)) {
@@ -468,8 +556,15 @@ async function enqueueLivePreview(session) {
         if (session.previewAbort === controller) {
             session.previewAbort = null;
             session.previewPending = false;
+            if(capture===session)syncDictationUI();
         }
     }
+}
+
+function scheduleDictationPreview(session) {
+    if(session.previewPending)return;
+    const pending=enqueueLivePreview(session);
+    if(session.ownerShared)session.ownerPreviewPromise=pending;
 }
 
 function enqueueDictationChunk(session, finalFlush = false) {
@@ -503,12 +598,15 @@ function enqueueDictationChunk(session, finalFlush = false) {
         if (capture !== session) {
             return;
         }
-        const data = await boundedDictationRequest("/api/transcribe", {
-            method: "POST",
-            headers: dictationProviderHeaders(session),
-            body: wav,
-        }, DICTATION_CHUNK_TIMEOUT_MS, session.abort.signal, "Transcription timed out. Try a shorter recording.");
+        const data = session.ownerShared ? await ownerDictationRequest(session,wav,session.abort.signal) :
+            await boundedDictationRequest("/api/transcribe", {
+                method:"POST",headers:dictationProviderHeaders(session),body:wav,
+            }, DICTATION_CHUNK_TIMEOUT_MS,session.abort.signal,"Transcription timed out. Try a shorter recording.");
         if (capture !== session) {
+            return;
+        }
+        if(!session.ownerShared && data.outcome==="transcript" && !await verifyDictationContext(session,session.abort.signal)){
+            if(capture===session&&!session.abort.signal.aborted)cancelMic("Dictation sign-in could not be confirmed. No transcript shown.",false);
             return;
         }
         if (data.outcome === "transcript" && typeof data.text === "string" && data.text.trim()) {
@@ -538,7 +636,7 @@ function cancelMic(errorMessage = "", focus = true) {
     session.segments = [];
     session.livePreview = "";
     session.previewParts = [];
-    clearTimeout(session.finishTimer);
+    clearTimeout(session.finishTimer);clearTimeout(session.ownerTimer);clearTimeout(session.ownerHoldTimer);
     // Cancel discards this recording's temporary history, including chunks
     // committed while live preview was active.
     for (const clip of session.clips) {
@@ -555,6 +653,24 @@ function cancelMic(errorMessage = "", focus = true) {
         syncSendButton();
     }
     if (focus) input.focus({preventScroll:true});
+}
+
+function holdOwnerRecording(session) {
+    if(capture!==session||!session.ownerShared)return;
+    if(session.phase==="starting" || session.phase==="recording"&&!session.frames){
+        cancelMic("Recording limit reached without usable audio. No final recording was sent.",false);return;
+    }
+    if(session.phase!=="recording")return;
+    clearTimeout(session.ownerTimer);
+    session.phase="held";
+    releaseMic(session);
+    showMicNotice("Recording limit reached. Microphone is off. Choose Stop to send the final recording or Cancel.");
+    syncDictationUI();
+    // Consent only authorizes a final upload on explicit Stop. Auto-discard
+    // if the user never confirms, including stalled/quiet input devices.
+    session.ownerHoldTimer=setTimeout(()=>{
+        if(capture===session&&session.phase==="held")cancelMic("Recording discarded. No final recording was sent.",false);
+    },20000);
 }
 
 async function startMic() {
@@ -574,11 +690,11 @@ async function startMic() {
     }
 
     const sharedFree = sharedDictationAvailable() && consentSharedDictation();
-    if (!sharedFree && !micConfig?.ready) {
+    const ownerCandidate=ownerDictationConfigured()&&!sharedFree;
+    if (!sharedFree && !micConfig?.ready && !ownerCandidate) {
         showMicError("Dictation unavailable without consent to the configured shared speech service.");
         return;
     }
-    if (!sharedFree && !allowTranscription()) return;
     stopReading();
     showMicError("");
     const session = {
@@ -587,11 +703,15 @@ async function startMic() {
         baseDraft: input.value,
         appliedDraft: input.value,
         edited: false,
-        sharedFree,
-        language: (window.prefs?.speechLanguage || "").split("-")[0],
-        // Start with the compact waveform; a deliberate waveform click
-        // expands the composer into the optional rolling transcript.
-        liveEnabled: false,
+        sharedFree,ownerShared:false,ownerPreviewUsed:false,ownerPreviewApproved:false,
+        ownerPartial:"",ownerPreviewPromise:null,checkingSpeech:ownerCandidate,
+        ownerAccount:window.account,ownerContext:workspaceSessionContext,ownerThread:activeThreadId,
+        ownerEpoch:threadEpoch,ownerGeneration:assistantGeneration,
+        providerRevision:window.personalProvider?.revision||null,providerName:window.personalProvider?.provider||null,
+        language: (window.prefs?.speechLanguage || "").split("-")[0] || "auto",
+        // Server-local dictation honors the explicit stored live preference.
+        // The older optional shared path retains its own waveform opt-in.
+        liveEnabled:!sharedFree && Boolean(micConfig?.ready && !micConfig.cloud) && livePreference(),
         previewIssue: "",
         previewRetryAt: 0,
         chunkIndex: 0,
@@ -618,11 +738,33 @@ async function startMic() {
     setCapture(session);
     drawWaveform(session.levels);
     try {
+        if(ownerCandidate){
+            const eligible=await ownerSpeechEligible(session,session.abort.signal);
+            if(capture!==session || !ownerDictationCurrent(session)){if(capture===session)cancelMic("",false);return;}
+            session.checkingSpeech=false;
+            if(eligible){
+                const live=livePreference();
+                const approved=window.confirm(live ?
+                    "Use shared free Groq Whisper for this recording, including one short live draft (up to 6 seconds) and the final recording on Stop (up to 60 seconds)? At the cap the microphone stops; you must still choose Stop to send. At most two owner speech attempts per hour; shared limits may end earlier. OK uses Groq. Cancel uses server-local Whisper if available." :
+                    "Use shared free Groq Whisper for the final recording on Stop (up to 60 seconds)? At the cap the microphone stops; choose Stop to send. No live audio unless separately approved. Shared limits apply. OK uses Groq. Cancel uses server-local Whisper if available.");
+                if(capture!==session || !ownerDictationCurrent(session)){if(capture===session)cancelMic("",false);return;}
+                if(approved){
+                    session.ownerShared=true;session.ownerPreviewApproved=live;session.liveEnabled=live;
+                    // Wall clock is anchored to consent, not a delayed device
+                    // permission or a steady PCM stream. The cap never uploads.
+                    session.ownerTimer=setTimeout(()=>holdOwnerRecording(session),60000);
+                }
+            }
+        }
+        if(!session.ownerShared&&!sharedFree&&(!micConfig?.ready||!allowTranscription())){
+            cancelMic("Dictation unavailable without a configured, consented speech service.",false);return;
+        }
+        syncDictationUI();
         await openMicrophone(session, () => capture === session, (data) => {
             if (session.phase !== "recording" || document.querySelector(".chat")?.hidden) {
                 return;
             }
-            if (session.sharedFree) data = data.subarray(0, Math.max(0, 60*MIC_SAMPLE_RATE-session.frames));
+            if (session.sharedFree || session.ownerShared) data = data.subarray(0, Math.max(0, 60*MIC_SAMPLE_RATE-session.frames));
             session.chunks.push(data);
             session.frames += data.length;
             let chunkPeak = 0;
@@ -655,11 +797,13 @@ async function startMic() {
             // A complete utterance followed by a pause can be committed while
             // recording. This uses the existing configured local transcriber,
             // not a second provider; final Stop cannot duplicate it.
-            if (session.sharedFree) {
-                // One bounded final recording, rolling six-second drafts use
-                // the independent preview quota (never a final per phrase).
-                if (session.frames >= 60*MIC_SAMPLE_RATE) void finishMic(session);
-                else if (session.liveEnabled && now-session.lastPreviewAt >= 2200) void enqueueLivePreview(session);
+            if (session.sharedFree || session.ownerShared) {
+                // Owner mode reserves no more than one short draft and one
+                // final call via the durable owner ledger. Never re-enable
+                // the anonymous legacy gate for the verified owner path.
+                if (session.frames >= 60*MIC_SAMPLE_RATE) {
+                    if(session.ownerShared)holdOwnerRecording(session);else void finishMic(session);
+                } else if (session.liveEnabled && now-session.lastPreviewAt >= 2200) scheduleDictationPreview(session);
                 return;
             }
             const phraseReady = session.liveEnabled && !session.pendingChunks &&
@@ -669,7 +813,7 @@ async function startMic() {
                 (session.frames >= CHUNK_SOFT_FRAMES && session.silenceFrames >= SILENCE_FLUSH_FRAMES)) {
                 enqueueDictationChunk(session, false);
             } else if (session.liveEnabled && now - session.lastPreviewAt >= PREVIEW_INTERVAL_MS) {
-                void enqueueLivePreview(session);
+                scheduleDictationPreview(session);
             }
         }, () => cancelMic("Microphone disconnected. Check your input device."));
         if (capture !== session) {
@@ -681,6 +825,7 @@ async function startMic() {
         if (capture !== session) {
             return;
         }
+        clearTimeout(session.ownerTimer);clearTimeout(session.ownerHoldTimer);
         releaseMic(session);
         setCapture(null);
         const message = error.name === "NotAllowedError"
@@ -691,11 +836,16 @@ async function startMic() {
 }
 
 async function finishMic(session) {
-    if (capture !== session || session.phase !== "recording") {
+    if (capture !== session || !["recording","held"].includes(session.phase)) {
         return;
     }
+    clearTimeout(session.ownerTimer);clearTimeout(session.ownerHoldTimer);
     session.phase = "transcribing";
-    abortLivePreview(session);
+    // A selected owner preview and final share a single provider slot. Stop
+    // releases the microphone immediately, waits only on its bounded pending
+    // request, then submits one final recording (never simultaneous retry).
+    const pendingPreview=session.ownerShared&&session.previewPending?session.ownerPreviewPromise:null;
+    if(!pendingPreview)abortLivePreview(session);
     releaseMic(session);
     showMicNotice("");
     syncDictationUI();
@@ -706,12 +856,24 @@ async function finishMic(session) {
         if (capture === session) cancelMic("Transcription timed out. Try a shorter recording.");
     }, DICTATION_FINISH_TIMEOUT_MS);
     try {
+        if(pendingPreview)await pendingPreview;
+        if(capture!==session)return;
+        abortLivePreview(session);
         enqueueDictationChunk(session, true);
         await session.queue;
         if (capture !== session) {
             return;
         }
         const text = session.segments.join(" ").trim();
+        if(!text && session.ownerShared && session.ownerPartial){
+            // A final quota/error may also arrive after a silent replacement
+            // cookie. Verify the owner again before offering prior partial.
+            if(!await ownerSpeechEligible(session,session.abort.signal)){
+                if(capture===session)cancelMic("Shared speech sign-in could not be confirmed. No transcript shown.",false);
+                return;
+            }
+        }
+        if(capture!==session)return;
         const baseDraft = session.baseDraft || "";
         session.livePreview = "";
         setCapture(null);
@@ -722,7 +884,10 @@ async function finishMic(session) {
         }
         if (!text) {
             revertDictationDraft(session);
-            showMicError(session.chunkError || "No words were recognized.");
+            if(session.ownerShared && session.ownerPartial){
+                showMicError(session.chunkError || "Final recording returned no usable words.");
+                reviewDictation(session.ownerPartial,"Final recording did not complete. This is only the earlier recognized live draft, not the full recording. Review or keep your original draft.");
+            }else showMicError(session.chunkError || "Audio was captured, but no words were recognized. Try a shorter phrase or check your speech language.");
             return;
         }
         const draft = joinDraftParts(baseDraft, [text]);
@@ -810,14 +975,19 @@ function toggleLiveTranscribe() {
     if (!capture || capture.phase !== "recording" || !liveDictationAvailable()) {
         return;
     }
+    if(capture.ownerShared&&!capture.liveEnabled){
+        if(capture.ownerPreviewUsed){showMicNotice("This recording's live draft was already used. Stop for the final transcript.");return;}
+        if(!capture.ownerPreviewApproved){if(!ownerPreviewConsent())return;capture.ownerPreviewApproved=true;}
+    }
     capture.liveEnabled = !capture.liveEnabled;
     syncDictationUI();
     if (capture.liveEnabled) {
         renderDictationDraft(capture);
-        void enqueueLivePreview(capture);
+        scheduleDictationPreview(capture);
     } else {
         abortLivePreview(capture);
         capture.livePreview = "";
+        if(capture.ownerShared){capture.ownerPartial="";capture.previewParts=[];}
         capture.previewIssue = "";
         showMicNotice("");
         revertDictationDraft(capture);
@@ -831,7 +1001,7 @@ dictationWave?.addEventListener("keydown", (event) => {
     }
 });
 dictationConfirm.addEventListener("click", () => {
-    if (capture?.phase === "recording") {
+    if (["recording","held"].includes(capture?.phase)) {
         void finishMic(capture);
     }
 });
@@ -857,10 +1027,11 @@ async function setupMic() {
         window.syncSharedVoiceEntry?.();
         micDiagnostic.textContent = !micSupported
             ? "Microphone capture is unavailable in this browser. Check browser permission and use a supported HTTPS page."
+            : micConfig.sharedSpeechPilotConfigured ? "Verified owner dictation may offer shared Groq Whisper after consent. A short live draft and final recording have shared limits. " + micConfig.message
             : micConfig.sharedFreeDictation ? "Normal chat can use Groq shared free dictation after consent. Calls and TOD retain their separately configured speech service. " + micConfig.message
             : micConfig.test ? "Test adapter. " + micConfig.message : micConfig.message;
-        mic.title = micSupported && (micConfig.ready || sharedDictationAvailable()) ? "Dictate" : micDiagnostic.textContent;
-        if (!micSupported || (!micConfig.ready && !sharedDictationAvailable())) showMicError(micDiagnostic.textContent);
+        mic.title = micSupported && (micConfig.ready || sharedDictationAvailable() || ownerDictationConfigured()) ? "Dictate" : micDiagnostic.textContent;
+        if (!micSupported || (!micConfig.ready && !sharedDictationAvailable() && !ownerDictationConfigured())) showMicError(micDiagnostic.textContent);
         syncDictationUI();
     } catch {
         micDiagnostic.textContent = "Could not check microphone setup. Reload the page to try again.";
@@ -873,6 +1044,7 @@ window.addEventListener("prefchange", () => {
         capture.liveEnabled=false;
         abortLivePreview(capture);
         capture.livePreview="";
+        if(capture.ownerShared){capture.ownerPartial="";capture.previewParts=[];}
         revertDictationDraft(capture);
     }
     syncDictationUI();

@@ -7,7 +7,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from threading import Thread
 
-from tests.browser_assistant_controls import reveal_sky_tools
+from tests.browser_assistant_controls import reveal_sky_tools, open_sky_tools
 from playwright.sync_api import expect, sync_playwright
 from app import Chat, ThreadingHTTPServer
 from backend.accounts import Accounts
@@ -54,7 +54,7 @@ def exercise(browser, origin, width, height):
         else:
             go(loc("#sky-open"))
         expect(sky).to_be_visible()
-        go(reveal_sky_tools(sky).get_by_role("button",name="Expand Skydive"))
+        open_sky_tools(page)
     def config():
         go(sky.get_by_role("button",name="Skydive settings"))
         expect(settings).to_be_visible()
@@ -87,9 +87,9 @@ def exercise(browser, origin, width, height):
     expect(sky).to_be_hidden()
     page.keyboard.press("Control+Shift+Space")
     expect(sky).to_be_visible()
-    expect(sky.get_by_role("button",name="Expand Skydive")).to_be_visible()
+    expect(sky).to_have_class("mini");expect(sky.get_by_role("button",name="Expand Skydive")).to_have_count(0)
     assert page.evaluate("fx.micStarts===0 && fx.screenCalls===0")
-    go(reveal_sky_tools(sky).get_by_role("button",name="Expand Skydive"))
+    open_sky_tools(page)
     add_image("First scoped fixture")
     assert len(visual)==1 and visual[0]["history"]==[]
     sky.get_by_label("Ask Skydive").fill("Follow up")

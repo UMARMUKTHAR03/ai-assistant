@@ -20,7 +20,7 @@ def exercise(page, width, height, touch):
             near(measure(selector),(x,8,36,36))
         for selector,y in (("#new-chat-btn",60),("#dot-mode-btn",96),("#sidebar-space-btn",132),("#sidebar-plugins-btn",168),("#sidebar-more-btn",204)):
             box=measure(selector)
-            near(box,(6,y,230 if selector=="#sidebar-space-btn" else 238,35))
+            near(box,(3,y,229 if selector=="#sidebar-space-btn" else 237,35))
             assert (box["font"],box["line"],box["weight"])==("14px","20px","400")
     page.locator("#sidebar-more-btn").click()
     more=page.locator("#sidebar-more-menu")
@@ -29,10 +29,10 @@ def exercise(page, width, height, touch):
     if not touch:
         box=measure("#sidebar-more-menu")
         print("More",box,flush=True)
-        near(box,(249,194,188,253),tol=2)
+        near(box,(245,194,188,253),tol=2)
         for i,button in enumerate(more.locator("button:visible").all()):
             rect=button.bounding_box()
-            near({"x":rect["x"],"y":rect["y"],"w":rect["width"],"h":rect["height"]},(259,[204,240,276,312,348,401][i],168,36),tol=2)
+            near({"x":rect["x"],"y":rect["y"],"w":rect["width"],"h":rect["height"]},(255,[204,240,276,312,348,401][i],168,36),tol=2)
     else:
         assert more.locator("button:visible").first.bounding_box()["height"]>=44
     page.keyboard.press("Escape")
@@ -44,10 +44,18 @@ def exercise(page, width, height, touch):
     if not touch:
         print("Space",measure("#space-view header h2"),flush=True)
         near(measure("#space-view header h2"),(309,60),keys="xy",tol=2)
-        for label,x in (("Suggested",309),("All",417),("Spaces",471),("Pages",571),("Slides",649),("Sheets",725),("Images",807),("Sites",894)):
+        # The fresh 1600px reference defines relative tab offsets; the
+        # workspace origin changes with the measured sidebar/window width.
+        origin=measure("#space-view header h2")["x"]
+        for label,offset,w in (("Suggested",0,100.6),("All",104.6,50.4),("Spaces",159,76.9),
+                               ("Pages",256.9,70.7),("Slides",331.5,70.5),("Sheets",406,75.4),
+                               ("Images",485.4,79.3),("Sites",568.8,63.4),("Meetings",636.1,92.8)):
             button=space.get_by_role("button",name=label,exact=True)
             b=button.bounding_box()
-            assert abs(b["x"]-x)<=2 and abs(b["y"]-112)<=2 and abs(b["height"]-36)<=2,(label,b)
+            assert abs(b["x"]-origin-offset)<=2 and abs(b["width"]-w)<=2 and abs(b["y"]-112)<=2 and abs(b["height"]-36)<=2,(label,b)
+        for label in ("Grid view","List view"):
+            b=space.get_by_role("button",name=label,exact=True).bounding_box()
+            assert b["y"]==112 and b["width"]==b["height"]==36,(label,b)
     else:
         assert space.get_by_role("button",name="Suggested",exact=True).bounding_box()["height"]>=44
     space.get_by_role("button",name="All",exact=True).click()

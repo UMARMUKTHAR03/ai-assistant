@@ -10,7 +10,7 @@ from app import Chat, ThreadingHTTPServer
 from backend.accounts import Accounts
 from backend.model import MockAdapter
 from backend.transcribe import TestTranscriptionAdapter, TranscriptionJobs
-from tests.browser_assistant_controls import MEDIA, Quiet, ready, reveal_sky_tools
+from tests.browser_assistant_controls import MEDIA, Quiet, ready, reveal_sky_tools, open_sky_tools
 
 
 def run():
@@ -75,7 +75,7 @@ def run():
                 expect(sky).to_be_hidden();expect(p.locator("#sky-open")).to_have_attribute("data-composer","paused")
                 if phone:p.locator('#sidebar-toggle').click()
                 launch.click();expect(field).to_have_value('')
-                reveal_sky_tools(sky).get_by_role('button',name='Expand Skydive').click()
+                open_sky_tools(p)
                 sky.get_by_role('button',name='Close Skydive').click()
                 expect(sky).to_be_hidden()
                 assert p.locator('#sky-open').get_attribute('data-composer') is None and p.evaluate('fx.micStarts===0 && fx.screenCalls===0')
@@ -88,6 +88,17 @@ def run():
                 if picker.is_visible():picker.click()
                 view.locator('[data-settings-cat=storage]').click()
                 expect(view.locator('#full-settings-content')).to_contain_text('Usage')
+                if picker.is_visible():picker.click()
+                view.locator('[data-settings-cat=general]').click()
+                view.locator(".settings-row").filter(has_text="Skydive").get_by_role("button",name="Skydive",exact=True).click()
+                settings=p.get_by_role("dialog",name="Skydive settings")
+                expect(settings).to_be_visible()
+                settings.get_by_role("button",name="Visual guidance",exact=True).click()
+                expect(settings).to_be_hidden()
+                expect(sky.locator(".sky-body")).to_be_visible()
+                assert p.evaluate("fx.micStarts===0 && fx.screenCalls===0")
+                sky.get_by_role("button",name="Close Skydive").click()
+                expect(sky).to_be_hidden()
                 assert not errors and not external,(errors,external)
                 print(f"PASS {w}x{h}: two footer buttons, neutral negative-space launcher, slim composer, hover/touch stop, restore, full close, account-keyboard Settings and Usage; no capture/network beyond loopback",flush=True)
                 ctx.close()

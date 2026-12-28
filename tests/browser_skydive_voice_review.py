@@ -11,7 +11,7 @@ from tempfile import TemporaryDirectory
 from threading import Thread
 from zipfile import ZipFile
 
-from tests.browser_assistant_controls import reveal_sky_tools
+from tests.browser_assistant_controls import reveal_sky_tools, open_sky_tools
 from playwright.sync_api import expect, sync_playwright
 from app import Chat, ThreadingHTTPServer
 from backend.accounts import Accounts
@@ -80,13 +80,11 @@ def exercise(browser, origin, width, height):
     else:
         go(p.locator("#sky-open"))
     sky = p.locator("#skydive")
-    expand = sky.get_by_role("button", name="Expand Skydive")
-    reveal_sky_tools(sky);go(expand)
+    open_sky_tools(p)
     field = sky.get_by_role("textbox", name="Ask Skydive")
     actions = sky.get_by_role("button", name="ChatTPG actions", exact=True)
     guide = sky.get_by_role("button", name="Guide me")
-    manual = sky.get_by_role("button", name="Speak to Skydive")
-    action_mic = sky.get_by_role("button", name="Speak one action", exact=True)
+    manual = action_mic = sky.locator("#sky-mic")
     send = sky.get_by_role("button", name="Send to Skydive")
     stop = sky.get_by_role("button", name="Stop", exact=True)
     result = sky.locator(".sky-result")
@@ -97,9 +95,11 @@ def exercise(browser, origin, width, height):
         p.evaluate("([count,level])=>fx.samples(new Float32Array(count).fill(level))", [count, level])
 
     def start():
+        expect(action_mic).to_have_accessible_name("Speak one action")
         go(action_mic)
         expect(result).to_contain_text("Mic on.")
         expect(action_mic).to_have_attribute("aria-pressed", "true")
+        expect(action_mic).to_have_accessible_name("Stop recording and review")
 
     def speak(text, outcome="transcript", before=""):
         reply.update(text=text, outcome=outcome)
@@ -215,7 +215,7 @@ def exercise(browser, origin, width, height):
     speak("Open YouTube")
     go(sky.get_by_role("button", name="Minimize Skydive"))
     expect(link).to_have_count(0)
-    reveal_sky_tools(sky);go(expand)
+    open_sky_tools(p)
     # Reopening a reviewed document request does not pair or send it.
     speak("Find BLUEBIRD")
     expect(result).to_contain_text("Review Windows document request: Find BLUEBIRD")

@@ -11,29 +11,50 @@ from scripts.navigation import url, shots
 
 
 def expand_skydive(page):
-    """Reveal the compact pill's tools with a real user interaction first."""
+    """Verify the slim launcher, then open the separate visual tool surface."""
     sky = page.locator("#skydive")
     expect(sky).to_be_visible()
-    if sky.evaluate("el => el.classList.contains('mini')"):
-        field = sky.get_by_role("textbox", name="Control computer", exact=True)
-        tools = sky.locator(".sky-quick-tools")
-        expand = sky.get_by_role("button", name="Expand Skydive", exact=True)
-        expect(expand).to_have_attribute("aria-expanded", "false")
-        if sky.evaluate("el => matchMedia('(pointer:coarse)').matches"):
-            field.tap()
-        else:
-            sky.locator("form").hover()
-        expect(tools).to_have_css("opacity", "1")
-        expect(tools).to_have_css("pointer-events", "auto")
-        # Verify the real pointer target after disclosure rather than forcing
-        # a click through an intentionally concealed control.
-        assert expand.evaluate("""el => {
-            const r=el.getBoundingClientRect();
-            return el.contains(document.elementFromPoint(r.x+r.width/2,r.y+r.height/2));
-        }"""), "Revealed Sky Dive action is not a reachable hit target"
-        expand.click()
+    expect(sky).to_have_class("mini")
+    field = sky.get_by_role("textbox", name="Control computer", exact=True)
+    expect(field).to_be_visible()
+    expect(sky.get_by_role("button", name="Speak one reviewed action", exact=True)).to_be_visible()
+    expect(sky.get_by_role("button", name="Expand Skydive", exact=True)).to_have_count(0)
+    expect(sky.locator(".sky-body")).to_be_hidden()
+    quick = sky.locator(".sky-quick-tools")
+    compact_close = quick.get_by_role("button", name="Stop and hide composer", exact=True)
+    touch = page.evaluate("matchMedia('(pointer:coarse)').matches")
+    if touch:
+        field.tap()
+    else:
+        sky.locator("form").hover()
+    expect(quick).to_have_css("opacity", "1")
+    expect(quick).to_have_css("pointer-events", "auto")
+    assert compact_close.evaluate("""el => {
+        const r=el.getBoundingClientRect();
+        return el.contains(document.elementFromPoint(r.x+r.width/2,r.y+r.height/2));
+    }"""), "Revealed compact stop is not a reachable hit target"
+    # Visual tools are explicitly opened from the visible attachment menu;
+    # this never requests media permission and does not require force-clicks.
+    act = lambda ctl: ctl.tap() if touch else ctl.click()
+    menu = page.locator("#attachment-menu")
+    if not menu.is_visible():
+        act(page.locator("#attach"))
+    visual = menu.get_by_role("button", name="Skydive visual tools", exact=True)
+    expect(visual).to_be_visible()
+    # A short/desktop viewport clips later items in the scrollable menu.
+    # Perform the normal browser scroll a non-forced click also requires,
+    # then ensure its center is genuinely within the visible hit region.
+    visual.scroll_into_view_if_needed()
+    expect(visual).to_be_in_viewport()
+    assert visual.evaluate("""el => {
+        const r=el.getBoundingClientRect();
+        return el.contains(document.elementFromPoint(r.x+r.width/2,r.y+r.height/2));
+    }"""), "Visual tools row is not a reachable hit target"
+    act(visual)
     expect(sky.locator(".sky-body")).to_be_visible()
     expect(sky).not_to_have_class("mini")
+    expect(sky.locator(".sky-frame img")).to_have_count(0)
+    expect(sky.locator(".sky-frame video")).to_have_count(0)
 
 def check(browser):
     page = browser.new_page(viewport={"width": 1366, "height": 768}, permissions=["camera", "microphone"])

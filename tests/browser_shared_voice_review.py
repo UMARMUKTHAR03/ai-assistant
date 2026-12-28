@@ -13,7 +13,7 @@ from app import Chat, ThreadingHTTPServer
 from backend.accounts import Accounts
 from backend.model import MockAdapter
 from backend.transcribe import TestTranscriptionAdapter, TranscriptionJobs
-from tests.browser_assistant_controls import MEDIA, Quiet, ready, reveal_sky_tools
+from tests.browser_assistant_controls import MEDIA, Quiet, ready, reveal_sky_tools, open_sky_tools
 
 PREFIX="/api/shared-free-voice/"
 TEXT="/api/shared-free-text"
@@ -93,8 +93,15 @@ def exercise(browser,origin,width,height):
         menu.locator("summary").click()
         page.locator("#shared-voice-entry").click()
         expect(page.locator("#shared-voice-dialog")).to_be_visible()
+    expect(page.locator("#shared-voice-options")).to_be_hidden()
     expect(page.locator("#shared-voice-entry")).to_be_hidden()
     page.evaluate("micConfig={...micConfig,sharedSpeechPilotConfigured:true};window.syncSharedVoiceEntry()")
+    menu.locator("summary").click()
+    choices=page.locator("#shared-voice-options")
+    expect(choices).to_be_visible()
+    expect(choices.locator("#shared-voice-entry")).to_have_text("Review one voice message")
+    expect(choices.locator("#shared-tod-call-entry")).to_be_hidden()
+    menu.locator("summary").click()
     page.evaluate("pendingCallSetup={};window.openSharedVoice({scope:'tod',seconds:60})")
     expect(page.locator("#shared-voice-dialog")).to_have_count(0)
     page.evaluate("pendingCallSetup=null")
@@ -161,7 +168,7 @@ def exercise(browser,origin,width,height):
     # Sky Dive explicitly transcribes one phrase and copies it only as a draft.
     page.evaluate("window.openSkydive()")
     sky=page.locator("#skydive");expect(sky).to_be_visible()
-    reveal_sky_tools(sky).get_by_role("button",name="Expand Skydive").click()
+    open_sky_tools(page)
     sky.get_by_role("button",name="Shared speech — review draft").click()
     expect(dialog).to_be_visible();dialog.get_by_label("Speech language").select_option("ta")
     before=len([item for item in seen if item[0]==TEXT])

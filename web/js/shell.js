@@ -744,13 +744,17 @@
     },"icon-btn sidebar-space-create");
     spaceCreate.title="Create in Space";spaceCreate.setAttribute("aria-label","Create in Space");spaceCreate.append(icon("plus"));
     spaceWrapper.append(spaceCreate);
-    function syncThreadListFade(){
-        const moreBelow=threadListEl.scrollHeight-threadListEl.clientHeight-threadListEl.scrollTop>2;
-        threadListEl.classList.toggle("has-scroll-fade",!threadListEl.hidden&&moreBelow);
+    const lowerSidebar = $("#sidebar-lower-scroll");
+    function syncSidebarFade(){
+        const moreBelow=lowerSidebar.scrollHeight-lowerSidebar.clientHeight-lowerSidebar.scrollTop>2;
+        lowerSidebar.classList.toggle("has-scroll-fade",moreBelow);
     }
-    threadListEl.addEventListener("scroll",syncThreadListFade,{passive:true});
-    new ResizeObserver(syncThreadListFade).observe(threadListEl);
-    new MutationObserver(syncThreadListFade).observe(threadListEl,{childList:true,attributes:true,attributeFilter:["hidden"]});
+    // Fixed popovers are portaled outside the scroller; never leave a
+    // detached context menu open after its original control scrolls away.
+    lowerSidebar.addEventListener("scroll",()=>{syncSidebarFade();closeSidebarPopovers();},{passive:true});
+    const sidebarResize=new ResizeObserver(syncSidebarFade);
+    for(const target of [lowerSidebar,threadListEl,$("#project-list"),$(".sidebar-secondary-nav")]) sidebarResize.observe(target);
+    new MutationObserver(syncSidebarFade).observe(lowerSidebar,{subtree:true,childList:true,attributes:true,attributeFilter:["hidden"]});
     window.positionOrganizeMenu=()=>positionSidebarMenu(organizeMenu,recentsOrganizeBtn);
     recentsOrganizeBtn.setAttribute("aria-controls",organizeMenu.id);
     recentsOrganizeBtn.setAttribute("aria-expanded","false");
@@ -1159,7 +1163,8 @@
     tool("Work in a project", "Start a chat in a project", "space", chooseProject);
     tool("Deep research", "Prepare a research question", "bulb", () => research(true));
     tool("Sketch", "Draw and attach an image", "edit", showSketch);
-    tool("Skydive", "Get help with your screen", "skydive", () => window.openSkydive());
+    const skyTools=tool("Skydive", "Open separate visual guidance tools", "skydive", () => window.openSkydiveTools());
+    skyTools.setAttribute("aria-label","Skydive visual tools");
     // Saved chats keep one boolean in their owner's workspace. Temporary and unsent
     // drafts keep it in memory only; never put study topics in browser storage here.
     let ephemeralStudy = false, studyPending = false;
@@ -1417,7 +1422,7 @@
                 // publish a late eligibility result into a replacement menu.
                 void window.checkOwnerSharedText(controller.signal).then(proof=>{
                     if (!proof || ownerTextCheck!==controller || models.hidden || !models.contains(effortScale)) return;
-                    const entry=button("Shared free text · Qwen (owner preview)",()=>{
+                    const entry=button("Qwen · Shared",()=>{
                         closeModelMenu(false);
                         window.openOwnerSharedText(proof);
                     });

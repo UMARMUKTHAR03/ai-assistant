@@ -5,7 +5,7 @@ from pathlib import Path
 import secrets
 from tempfile import TemporaryDirectory
 from threading import Thread
-from tests.browser_assistant_controls import reveal_sky_tools
+from tests.browser_assistant_controls import reveal_sky_tools, open_sky_tools
 from playwright.sync_api import expect,sync_playwright
 from tests.browser_assistant_controls import call_options, Quiet,MEDIA,CONTROLS,ready
 from app import Chat,ThreadingHTTPServer
@@ -34,11 +34,11 @@ def run():
             p.evaluate("() => {"+CONTROLS+"}");nav=p.locator('.phone-tabs')
             nav.get_by_role('button',name='More',exact=True).tap()
             p.locator('.phone-grid').get_by_role('button',name='Skydive',exact=True).tap()
-            sky=p.locator('#skydive');expect(sky).to_be_visible();reveal_sky_tools(sky).get_by_role('button',name='Expand Skydive').tap()
+            sky=p.locator('#skydive');expect(sky).to_be_visible();open_sky_tools(p)
             sky.get_by_role('button',name='Screen',exact=True).tap()
             sky.get_by_role('button',name='Minimize Skydive').tap()
             p.evaluate('fx.grants[0]()');ready(p,"fx.streams.length===1 && fx.streams[0].stops===1")
-            reveal_sky_tools(sky).get_by_role('button',name='Expand Skydive').tap()
+            open_sky_tools(p)
             sky.get_by_role('button',name='Close Skydive').tap();expect(sky).to_be_hidden()
             nav.get_by_role('button',name='TOD',exact=True).tap()
             expect(p.locator('#dot-new-chat')).to_be_visible()

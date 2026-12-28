@@ -54,15 +54,18 @@ jobs:
           python -m tests.browser_general_free_text
           python -m tests.browser_shared_free_image
           python -m tests.browser_sidebar_interactions
+          python -m tests.browser_sidebar_sticky_history
           python -m tests.browser_project_appearance
           python -m tests.browser_space_scheduled_refine
           python -m tests.browser_space_create_reference
+          python -m tests.browser_space_recent
           python -m tests.browser_workspace_pdf_preview
           python -m tests.browser_native_profile
           python -m tests.browser_settings_refine
           python -m tests.browser_settings_reference_geometry
           python -m tests.browser_workspace_surface_geometry
           python -m tests.browser_signed_wide_shell
+          python -m tests.browser_signed_in_visual_acceptance
           python -m tests.browser_signed_shell_reference
           python -m tests.browser_signed_in_icon_consistency
           python -m tests.browser_workspace_status_lifecycle
@@ -82,6 +85,7 @@ jobs:
           python -m tests.browser_local_voice_privacy
           python -m tests.browser_dictation_live
           python -m tests.browser_workspace_dictation_shared
+          python -m tests.browser_owner_dictation_live
           python -m tests.browser_dod_persistent_call
           python -m tests.browser_tod_background_call
           python -m tests.browser_tod_visual_reference
@@ -89,6 +93,7 @@ jobs:
           python -m tests.browser_browser_skydive_surface
           python -m tests.browser_skydive_reference_entry
           python -m tests.browser_skydive_lifecycle
+          python -m tests.browser_skydive_compact_manual
           python -m tests.browser_skydive_settings_scope
           python -m tests.browser_skydive_voice_review
           python -m tests.browser_shared_voice_review
@@ -138,6 +143,7 @@ jobs:
       - name: Verify workspace and guest plugin directory mapping
         run: |
           python -m tests.browser_workspace_plugin_reference
+          python -m tests.browser_workspace_discovery_reference
           python -m tests.browser_plugins_connector_detail
           python -m tests.browser_guest_logos
           python -m tests.browser_guest_gallery_catalog_actions

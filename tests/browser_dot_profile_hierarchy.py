@@ -148,6 +148,8 @@ def exercise(page,w,h,touch):
     expect(less).to_have_attribute("aria-expanded","true")
     assert less.evaluate("el=>new DOMMatrix(getComputedStyle(el,'::after').transform).a")>0
     expect(extra.locator(".profile-option-label")).to_have_text(["Contacts","Location","Health","Finance","Browse Plugins"])
+    for label,key in {"Contacts":"profile-contacts","Location":"sidebar-map","Health":"profile-health","Finance":"profile-finance","Browse Plugins":"sidebar-plugins-tiles"}.items():
+        expect(extra.get_by_role("button",name=label,exact=True).locator("svg use")).to_have_attribute("href","#icon-"+key)
     for label in ("Contacts","Location","Health","Finance"):
         row=extra.get_by_role("button",name=label,exact=True)
         hidden_unavailable(row)
@@ -185,6 +187,10 @@ def exercise(page,w,h,touch):
     expect(identity.get_by_role("button",name="Appearance",exact=True)).to_have_count(0)
     expect(options.get_by_role("button",name="Plugins",exact=True)).to_have_count(0)
     expect(loc("#sidebar-plugins-btn")).to_have_attribute("aria-label","Plugins")
+    for label,key in {"Character":"sidebar-tod","Instructions":"profile-instructions","Devices":"profile-device","Personal info":"settings-person"}.items():
+        glyph=identity.get_by_role("button",name=label,exact=True).locator("svg use")
+        expect(glyph).to_have_attribute("href","#icon-"+key)
+        assert glyph.evaluate("e=>{let b=e.getBBox();return b.width>0&&b.height>0}")
     expect(identity.locator("button.profile-option-row svg")).to_have_count(4)
     expect(identity.locator("button.profile-option-row small")).to_have_count(4)
     if not touch and w==1363:

@@ -129,6 +129,19 @@ const joinedName = document.createElement("span");
 joinedName.className = "joined-call-name";
 joinedName.setAttribute("data-assistant-name", "");
 joinedName.textContent = centerIdentity.querySelector("[data-assistant-name]").textContent;
+joinedName.tabIndex = 0;
+joinedName.setAttribute("role", "button");
+joinedName.setAttribute("aria-label", "Float the joined call card");
+joinedName.title = "Drag to move the call, or press Enter to float it.";
+joinedName.addEventListener("click", () => {
+    if (activeCall?.docked && callViewVisible(activeCall)) undockCall(activeCall, true);
+});
+joinedName.addEventListener("keydown", event => {
+    if (!["Enter", " "].includes(event.key) || !activeCall?.docked || !callViewVisible(activeCall)) return;
+    event.preventDefault();
+    undockCall(activeCall, true);
+});
+let joinedDrag = null;
 centerCallDock.append(joinedName);
 centerCallDock.hidden = true;
 centerIdentityWrap.after(centerCallDock);
@@ -435,6 +448,7 @@ function syncCallSurface() {
     const showTranscript = !chatSurface.hidden && !workspaceSessionBlocked && transcriptOpen &&
         (transcriptSession !== activeCall?.id || Boolean(visibleCall));
     const minimized = Boolean(visibleCall?.minimized);
+    if (joinedDrag && (joinedDrag.call !== visibleCall || minimized || mobileCall.matches)) joinedDrag.cancel();
     const expanded = Boolean(visibleCall && mobileCall.matches && !minimized);
     const dotMode = visibleCall?.mode === "dot";
     if (visibleCall?.docked && !canDockCall(visibleCall)) {
@@ -517,7 +531,7 @@ function syncCallSurface() {
     document.querySelector("#call-timer").hidden = !visibleCall;
     const title = document.querySelector("#call-title");
     title.tabIndex = visibleCall && !mobileCall.matches ? 0 : -1;
-    title.title = visibleCall && !mobileCall.matches ? "Arrow keys move the call card; Home resets its position. Call options can dock it to TOD." : "";
+    title.title = visibleCall && !mobileCall.matches ? "Drag toward the TOD avatar to dock. Arrow keys move the card; Home resets its position." : "";
     syncCallBadge();
     const avatarBtn = document.querySelector("#profile-avatar");
     if (avatarBtn) {
@@ -1083,24 +1097,87 @@ async function speakCallSentence(text, voice, signal, onStart, prefetchedPromise
     });
 }
 
+function sharedTODPlaybackCurrent(call, rid, signal) {
+    return callMediaAllowed(call) && sharedTODSessionCurrent(call) && !call.muted && !signal.aborted &&
+        call.work?.rid===rid && call.work?.abort.signal===signal && performance.now()<call.sharedDeadline;
+}
+async function sharedTODConfirmSession(call, rid, signal) {
+    const current=()=>sharedTODPlaybackCurrent(call,rid,signal);
+    if(!current())return false;
+    const check=new AbortController();
+    const cancel=()=>check.abort();
+    signal.addEventListener("abort",cancel,{once:true});
+    const interrupted=new Promise(resolve=>check.signal.addEventListener("abort",()=>resolve(false),{once:true}));
+    const timer=setTimeout(cancel,5000);
+    try {
+        if(signal.aborted)cancel();
+        // Exact current native owner/registry, workspace cookie, plan and
+        // durable-storage eligibility, not merely an ordinary cached login.
+        // This existing empty status route performs no inference/reservation.
+        const verify=(async()=>{
+            try {
+                const response=await workspaceFetch("/api/shared-free-voice/status",{method:"POST",cache:"no-store",signal:check.signal});
+                if(!response.ok||check.signal.aborted||!current())return false;
+                const status=await response.json();
+                return status?.available===true && status.transcription===true && status.reviewedText===true &&
+                    !check.signal.aborted && current();
+            } catch {return false;}
+        })();
+        return await Promise.race([verify,interrupted]);
+    } finally {clearTimeout(timer);signal.removeEventListener("abort",cancel);}
+}
 async function sharedTODPlayback(call, text, rid, signal, onStart) {
+    const current=()=>sharedTODPlaybackCurrent(call,rid,signal);
+    if(!current())return "";
     const voice=callVoice(text);
     if(voice?.localService===true && typeof window.SpeechSynthesisUtterance==="function") {
-        return await new Promise(resolve=>{
+        const result=await new Promise(resolve=>{
             const utterance=new SpeechSynthesisUtterance(text);utterance.voice=voice;utterance.lang=voice.lang;
-            let done=false;const finish=message=>{if(done)return;done=true;clearTimeout(timer);signal.removeEventListener("abort",cancel);utterance.onstart=utterance.onend=utterance.onerror=null;resolve(message||"");};
-            const cancel=()=>{finish();window.speechSynthesis.cancel();};
-            const timer=setTimeout(()=>{finish("Local device playback timed out.");window.speechSynthesis.cancel();},25000);
-            signal.addEventListener("abort",cancel,{once:true});utterance.onstart=onStart;utterance.onend=()=>finish();utterance.onerror=()=>finish("Local device playback failed.");
-            try {if(signal.aborted)cancel();else window.speechSynthesis.speak(utterance);}catch{finish("Local device playback failed.");}
+            let done=false,progress=false;
+            const stopDevice=()=>{try{window.speechSynthesis.cancel();return true;}catch{return false;}};
+            const finish=(notice="",useServer=false)=>{
+                if(done)return;
+                done=true;clearTimeout(timer);signal.removeEventListener("abort",cancel);
+                utterance.onstart=utterance.onend=utterance.onerror=utterance.onboundary=utterance.onmark=
+                    utterance.onpause=utterance.onresume=null;
+                if(useServer && !stopDevice()){notice="Local device playback could not be stopped.";useServer=false;}
+                resolve({notice,useServer});
+            };
+            const cancel=()=>{finish();stopDevice();};
+            const timer=setTimeout(()=>{finish("Local device playback timed out.");stopDevice();},25000);
+            signal.addEventListener("abort",cancel,{once:true});
+            utterance.onstart=()=>{progress=true;if(current())onStart();};
+            utterance.onboundary=utterance.onmark=utterance.onpause=utterance.onresume=()=>{progress=true;};
+            utterance.onend=()=>finish();
+            utterance.onerror=event=>{
+                // Only precise engine/voice availability failures before any
+                // observable playback can switch to the already-consented
+                // server-local engine. A timeout, interruption, generic error,
+                // nonzero/unknown speech progress or denied sound is ambiguous.
+                const missing=["voice-unavailable","language-unavailable","synthesis-unavailable"].includes(event?.error);
+                const useServer=missing && !progress && event.charIndex===0 && event.elapsedTime===0 &&
+                    window.speechSynthesis.speaking===false && current();
+                finish(useServer?"":"Local device playback failed.",useServer);
+            };
+            try {if(!current())cancel();else window.speechSynthesis.speak(utterance);}
+            catch {finish("Local device playback failed.");stopDevice();}
         });
+        if(!current())return "";
+        if(!result.useServer)return result.notice;
     }
-    // This endpoint forces local server synthesis of only the just-returned
-    // reply. Never route through configured cloud TTS or personal keys.
+    // No eligible device voice, or definite pre-playback availability failure.
+    // The existing endpoint forces local server synthesis of only this reply,
+    // once for the same call/request. Never send text or route through cloud TTS.
+    if(!current())return "";
     const response=await workspaceFetch(SHARED_TOD+"local-speech",{method:"POST",signal,
         headers:{"X-Shared-Call-Session":call.sharedTOD,"X-Shared-Call-Request":rid}});
+    if(!current())return "";
     if(!response.ok || response.headers.get("Content-Type")!=="audio/wav" || Number(response.headers.get("Content-Length"))>2097152)throw Error("No eligible local voice. No automatic cloud fallback.");
     const blob=await response.blob();if(blob.size<44||blob.size>2097152)throw Error("Local audio unavailable.");
+    if(!await sharedTODConfirmSession(call,rid,signal)){
+        if(current()){endCall(false,false);showTurnStatus("Shared call session could not be confirmed.",true);}
+        return "";
+    }
     return playTtsBlob(blob,signal,onStart);
 }
 async function completeSharedTODRecording(call) {
@@ -1127,6 +1204,10 @@ async function completeSharedTODRecording(call) {
             return;
         }
         if(data.outcome!=="reply"||typeof data.reply!=="string"||!data.reply.trim()||data.reply.length>1800||typeof data.transcript!=="string")throw Error("Incomplete shared call response.");
+        if(!await sharedTODConfirmSession(call,work.rid,work.abort.signal)){
+            if(current())terminal="Shared call session could not be confirmed.";
+            return;
+        }
         recordSpeech(call,"user",data.transcript);recordSpeech(call,"assistant",data.reply);
         showCall(call,"Speaking",`Shared call · ${data.remaining} turns remaining.`);
         let notice;
@@ -1501,7 +1582,7 @@ callOpen.addEventListener("click", async () => {
         }
         if (!sharedSession && !micConfig?.ready) {
             showTurnStatus(activeThreadId === "dot" && window.sharedVoiceConfigured?.() ?
-                "Continuous calls require configured speech. More → Shared voice (one reviewed turn) is a separate pilot." : micDiagnostic.textContent, true);
+                "Continuous calls require configured speech. More → Shared voice options → Review one voice message is a separate pilot." : micDiagnostic.textContent, true);
             return;
         }
         if (activeCall || (!sharedSession&&input.disabled) || input.readOnly || capture) {
@@ -1573,11 +1654,27 @@ callOpen.addEventListener("click", async () => {
     if (activeCall) (activeCall.docked && !centerCallDock.hidden ? callMute : document.querySelector("#call-title")).focus();
 });
 
+// Keep the separate modes discoverable without making them look like two
+// identical call buttons. Each still has its own explicit network/mic consent.
+const sharedVoiceOptions=document.createElement("div");
+sharedVoiceOptions.id="shared-voice-options";
+sharedVoiceOptions.setAttribute("role","group");
+sharedVoiceOptions.setAttribute("aria-label","Shared voice options");
+sharedVoiceOptions.hidden=true;
+const sharedVoiceHeading=document.createElement("div");
+sharedVoiceHeading.className="shared-voice-options-heading";
+sharedVoiceHeading.textContent="Shared voice options";
 const sharedTODEntry=document.createElement("button");
-sharedTODEntry.type="button";sharedTODEntry.id="shared-tod-call-entry";sharedTODEntry.textContent="Shared hosted call (limited)";sharedTODEntry.hidden=true;
+sharedTODEntry.type="button";sharedTODEntry.id="shared-tod-call-entry";sharedTODEntry.textContent="Call (up to 3 turns)";sharedTODEntry.hidden=true;
+sharedTODEntry.title="Foreground shared call; shared limits can end it earlier.";
 sharedTODEntry.onclick=()=>{if(!sharedTODAvailable()||activeCall)return;document.querySelector("#assistant-menu").open=false;requestSharedTODEntity=true;callOpen.click();};
-document.querySelector("#assistant-action-options")?.append(sharedTODEntry);
-window.syncSharedTODEntry=()=>{sharedTODEntry.hidden=!sharedTODAvailable()||Boolean(activeCall);};
+sharedVoiceOptions.append(sharedVoiceHeading,sharedTODEntry);
+document.querySelector("#assistant-action-options")?.append(sharedVoiceOptions);
+window.syncSharedTODEntry=()=>{
+    sharedTODEntry.hidden=!sharedTODAvailable()||Boolean(activeCall);
+    sharedVoiceOptions.hidden=Boolean(activeCall)||activeThreadId!=="dot"||
+        !Array.from(sharedVoiceOptions.querySelectorAll("button")).some(button=>!button.hidden);
+};
 window.syncSharedTODEntry();
 const compactProfile = document.querySelector("#mobile-profile");
 const profileDetails = document.querySelector("#profile-details");
@@ -1731,6 +1828,51 @@ grip.addEventListener("pointerdown", event => {
     };
     grip.onpointercancel = clear;
     grip.onlostpointercapture = clear;
+});
+// The joined card's title and non-control background are also a direct
+// drag surface. Once the pointer moves past the same 8px threshold used to
+// join, expose the existing floating card and carry it with this pointer.
+// Never re-create a call, change the timer, mute state or media device.
+centerCallDock.addEventListener("pointerdown", event => {
+    const call=activeCall;
+    if (!call?.docked || !canDockCall(call) || event.button!==0 ||
+        event.isPrimary===false || event.target.closest("button")) return;
+    joinedDrag?.cancel();
+    const initial=centerCallDock.getBoundingClientRect();
+    const startX=event.clientX, startY=event.clientY;
+    const dx=startX-initial.left, dy=startY-initial.top, pointer=event.pointerId;
+    const controller=new AbortController();
+    let detached=false;
+    const cancel=()=>{
+        if (joinedDrag?.cancel===cancel) joinedDrag=null;
+        controller.abort();
+        try {if(grip.hasPointerCapture(pointer))grip.releasePointerCapture(pointer);} catch {}
+    };
+    joinedDrag={call,cancel};
+    const opts={capture:true,signal:controller.signal};
+    window.addEventListener("pointermove", e=>{
+        if(e.pointerId!==pointer)return;
+        if(activeCall!==call || !callViewVisible(call) || call.minimized ||
+            document.hidden || !desktopDock.matches) {cancel();return;}
+        if(!detached) {
+            if(Math.hypot(e.clientX-startX,e.clientY-startY)<8)return;
+            if(!call.docked || !canDockCall(call)){cancel();return;}
+            detached=true;
+            undockCall(call,false);
+            // The compact origin is hidden now. Transfer capture to the
+            // visible floating grip so release outside it is still handled.
+            try {grip.setPointerCapture(pointer);} catch {}
+        }
+        if(e.cancelable)e.preventDefault();
+        moveCard(e.clientX-dx,e.clientY-dy);
+    },opts);
+    const finish=e=>{if(e.pointerId===pointer)cancel();};
+    window.addEventListener("pointerup",finish,opts);
+    window.addEventListener("pointercancel",finish,opts);
+    window.addEventListener("blur",cancel,{signal:controller.signal});
+    document.addEventListener("visibilitychange",()=>{
+        if(document.hidden)cancel();
+    },{signal:controller.signal});
 });
 function clampMovedCard() {
     if (!callPanel.style.left || callPanel.hidden || mobileCall.matches) return;

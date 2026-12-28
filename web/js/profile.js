@@ -811,17 +811,17 @@ document.querySelectorAll("[data-plugin-tab]").forEach((btn) => {
     });
     btn.addEventListener("click", () => selectPluginTab(btn.dataset.pluginTab));
 });
-function selectPluginTab(tab) {
+function selectPluginTab(tab,{query="",category="all"}={}) {
     activePluginTab = ["plugins","skills","archive"].includes(tab)?tab:"plugins";
     pluginSection = "";
     document.querySelectorAll("[data-plugin-tab]").forEach(b=>{
         const selected=b.dataset.pluginTab===activePluginTab;
         b.classList.toggle("is-active",selected);b.setAttribute("aria-selected",String(selected));b.tabIndex=selected?0:-1;
     });
-    pluginsSearchEl.value="";
+    pluginsSearchEl.value=query;
     pluginFilter.value="all";
     referencePage=1;
-    syncDirectoryCategories("all");
+    syncDirectoryCategories(category);
     renderPluginsDirectory();
     if (activePluginTab==="archive") void refreshWorkspaceReference();
 }
@@ -1826,11 +1826,11 @@ window.addEventListener("DOMContentLoaded", accountIdentity);
 accountIdentity();
 const prefSections = {
     Profile:{profile:"Profile"},
-    Account:{security:"Security and login",account:"Account",storage:"Usage"},
-    App:{general:"General", appearance:"Appearance",notifications:"Notifications",voice:"Voice",personalization:"Personalization",keyboard:"Keyboard"},
+    Account:{security:"Security and login",account:"Account",parental:"Parental controls",wellbeing:"Safety & wellbeing",trusted:"Trusted contact",storage:"Usage",billing:"Billing"},
+    App:{general:"General", appearance:"Appearance",notifications:"Notifications",voice:"Voice",personalization:"Personalization",pets:"Pets",keyboard:"Keyboard"},
     "Data & Privacy":{archived:"Archived chats",files:"File storage",privacy:"Data controls"},
-    Integrations:{plugins:"Plugins",browser:"Browser"},
-    Coding:{coding:"Environments"},
+    Integrations:{plugins:"Plugins",passwords:"Passwords",browser:"Browser",cloudcomputer:"Cloud computer"},
+    Coding:{connections:"Connections",cloudcoding:"Cloud coding",codereview:"Code Review",coding:"Environments"},
     Support:{help:"Help"},
 };
 const prefNav = fullSettingsViewEl.querySelector(".settings-nav");
@@ -1855,7 +1855,7 @@ const prefPicker = prefButton("Settings categories", () => {
 prefPicker.id = "settings-category-picker";
 prefPicker.setAttribute("aria-controls",prefCategoryList.id);
 const prefPickerMedia = matchMedia("(max-width:48rem)");
-const settingsIcons = {profile:"settings-person",notifications:"settings-bell",security:"lock",account:"settings-person",storage:"settings-usage",general:"gear",appearance:"settings-appearance",voice:"audio",personalization:"sliders",keyboard:"account-keyboard",archived:"archive",files:"space",privacy:"settings-shield",plugins:"sidebar-plugins-tiles",browser:"site",coding:"settings-code",help:"account-help"};
+const settingsIcons = {profile:"settings-person",notifications:"settings-bell",security:"lock",account:"settings-person",storage:"settings-usage",general:"gear",appearance:"settings-appearance",voice:"audio",personalization:"sliders",keyboard:"account-keyboard",archived:"archive",files:"space",privacy:"settings-shield",plugins:"sidebar-plugins-tiles",browser:"site",coding:"settings-code",help:"account-help",parental:"settings-family",wellbeing:"settings-shield",trusted:"settings-trusted",billing:"profile-finance",pets:"profile-pet",passwords:"lock",cloudcomputer:"profile-device",connections:"chat-link",cloudcoding:"settings-code",codereview:"profile-instructions"};
 function setSettingsPicker(open) {
     prefNav.classList.toggle("category-expanded",open);
     prefPicker.setAttribute("aria-expanded",String(open));
@@ -1888,26 +1888,36 @@ const noSettings = prefNode("p","No matching settings.","settings-search-empty")
 noSettings.hidden = true;
 noSettings.setAttribute("role","status");
 prefCategoryList.append(noSettings);
-// Index genuine settings surfaces, not account data, unsupported services or
-// guessed controls. Search locates the category containing the named option.
+// Index actual settings and support disclosures, never account data or
+// fictitious available controls. Search locates the relevant category.
 const settingsKeywords = Object.freeze({
     profile:"identity account name nickname greeting avatar character",
     security:"password sign in authentication sessions devices log out",
     account:"name email plan identity sign in",
     storage:"usage messages calls files storage quota database",
-    general:"app language send message enter reply language suggestions compact mobile tabs hide project chats new chat work start screen nickname automatic effort reasoning AI provider install skydive",
-    appearance:"color mode theme dark light system high contrast accent background foreground font animation motion message text size code text size restore defaults",
-    notifications:"scheduled tasks activity delivery push email unavailable",
-    voice:"chat voice TOD voice speech language pause before sending interrupt dictation live transcription recording history microphone audio output",
+    general:"app language send message enter reply language suggestions compact mobile tabs hide project chats new chat work start screen nickname automatic effort automatic higher intelligence persistent mode reasoning AI provider install skydive",
+    appearance:"color mode theme import copy dark light system high contrast accent background foreground font animation motion message text size code text size restore defaults",
+    notifications:"scheduled tasks activity delivery push email unavailable notification categories marketing tips responses usage",
+    voice:"chat voice TOD voice speech language pause before sending interrupt dictation dictate in ChatTPG live transcription recording history recent recordings voice dictionary read aloud model microphone audio output",
     personalization:"character avatar personality reply style communication warmth enthusiasm headers lists emojis custom instructions memories memory",
     keyboard:"shortcuts compose send enter new line focus copy code search sidebar attach files",
     archived:"restore archive conversation chats",
     files:"workspace storage database uploaded attachments trash draft versions private notes storage location space",
-    privacy:"export conversations chats offline reader json saved memories delete assistant data reset",
+    privacy:"export conversations chats offline reader json saved memories delete assistant data reset shared links improve model recordings location work network access contact archive cookie GPC marketing",
     plugins:"workspace tools availability integrations connector catalog directory web search Slack voice browser scheduler",
     browser:"assistant browser public web search permissions",
     coding:"coding workspace code environment",
-    help:"shortcuts personalization source setup GitHub help"
+    help:"shortcuts personalization source setup GitHub help",
+    parental:"parental controls managed family unavailable",
+    trusted:"trusted contact safety manage unavailable",
+    wellbeing:"safety wellbeing supported protections",
+    billing:"billing subscriptions payment unavailable",
+    pets:"pets companion unavailable",
+    passwords:"passwords vault unavailable",
+    cloudcomputer:"cloud computer remote desktop unavailable",
+    connections:"coding connections repository connector",
+    cloudcoding:"cloud coding Codex Cloud unavailable",
+    codereview:"code review repository workspace"
 });
 function matchingSettings() {
     return [...prefCategoryList.querySelectorAll("[data-settings-cat]")].filter(btn=>!btn.hidden);
@@ -2112,6 +2122,83 @@ function chooseVoice(key="voice") {
     });
     dlg.append(prefNode("p","Choose and preview a local device voice. A separately selected API voice uses its provider instead.", "profile-meta"),options,status,cancel,done);
 }
+// Palette exchange is independent of account identity, provider settings,
+// memories and credentials. No arbitrary CSS, URLs or unknown keys.
+const appearancePresetKeys = ["theme","contrast","accent","background","foreground","typeface","motion","messageSize","codeSize"];
+function appearancePreset() {
+    // The persisted account preferences may predate current visual-field
+    // checks. Apply the same strict whitelist as import before exposing any
+    // value to a textarea or clipboard; fail closed on malformed values.
+    return parseAppearancePreset(JSON.stringify({
+        version:1,...Object.fromEntries(appearancePresetKeys.map(key=>[key,window.prefs[key]]))
+    }));
+}
+function parseAppearancePreset(raw) {
+    if(raw.length>2048)throw new Error("Use a ChatTPG appearance preset under 2 KB.");
+    const data=JSON.parse(raw);
+    if(!data || typeof data!=="object" || Array.isArray(data) ||
+        Object.keys(data).sort().join(",")!==["version",...appearancePresetKeys].sort().join(",") || data.version!==1)
+        throw new Error("Use a version 1 ChatTPG preset containing only appearance settings.");
+    const choose=(key,choices)=>choices.includes(data[key]);
+    const color=key=>typeof data[key]==="string" && (data[key]==="" || /^#[0-9a-f]{6}$/i.test(data[key]));
+    if(!validTheme(data.theme)||!choose("contrast",["System","On","Off"])||!choose("accent",Object.keys(prefAccents))||
+        !color("background")||!color("foreground")||!choose("typeface",["System","Sans","Serif","Mono"])||
+        typeof data.motion!=="boolean"||!choose("messageSize",["Small","Default","Large"])||!choose("codeSize",["Small","Default","Large"]))
+        throw new Error("The preset contains unsupported appearance values.");
+    return Object.fromEntries(appearancePresetKeys.map(key=>[key,data[key]]));
+}
+function saveImportedAppearance(changes) {
+    const save=prefQueue.then(async()=>{
+        await window.prefsReady;
+        const {config}=await prefPost("/api/settings",{ui_prefs_patch:changes});
+        applySavedPreferences(JSON.parse(config.ui_prefs||"{}"));
+        window.chatTPGAppearance?.choose(changes.theme);
+        applyPreferences();
+    });
+    prefQueue=save.catch(()=>{});
+    return save;
+}
+function appearancePresetDialog(importing) {
+    const dlg=prefDialog(importing?"Import theme":"Copy theme");
+    const area=prefNode("textarea",null,"appearance-preset-text");
+    area.setAttribute("aria-label","Appearance preset");
+    area.rows=8;area.maxLength=2048;area.spellcheck=false;
+    const status=prefNode("p",null,"profile-meta");status.setAttribute("role","status");
+    dlg.append(prefNode("p",importing?"Paste a ChatTPG appearance preset, then review before applying. Only visual preferences will change.":"This text contains only your appearance preferences. It contains no chats, identity, provider keys or passwords."));
+    if(!importing) {
+        let data;
+        try {data=appearancePreset();}
+        catch {
+            // Do not include the rejected value, parser text, or a partially
+            // constructed export. No clipboard action is offered.
+            dlg.append(prefNode("p","Could not copy this appearance preset. Some saved visual settings are unsupported. Review or reset Appearance and try again."));
+            return;
+        }
+        area.readOnly=true;area.value=JSON.stringify({version:1,...data},null,2);
+        dlg.append(area,status,prefButton("Copy preset",async()=>{
+            try {await navigator.clipboard.writeText(area.value);status.textContent="Copied.";}
+            catch {area.focus();area.select();status.textContent="Select and copy the preset text."; }
+        }));
+        return;
+    }
+    dlg.append(area,status);
+    let reviewed=null;
+    const preview=prefNode("p",null,"profile-meta");
+    const apply=prefButton("Apply reviewed theme",async()=>{
+        if(!reviewed||apply.disabled||!dlg.open)return;
+        const changes=reviewed;apply.disabled=review.disabled=area.disabled=true;
+        try {await saveImportedAppearance(changes);if(dlg.open)dlg.close();if(!fullSettingsViewEl.hidden&&activeSettingsCat==="appearance")await renderFullSettings("appearance");}
+        catch(err){if(dlg.open){status.textContent=err.message||"Could not apply theme.";area.disabled=review.disabled=false;}}
+    });
+    apply.disabled=true;
+    const review=prefButton("Review preset",()=>{
+        apply.disabled=true;reviewed=null;preview.textContent="";
+        try {reviewed=parseAppearancePreset(area.value);preview.textContent=Object.entries(reviewed).map(([k,v])=>k+": "+(v===""?"Preset default":String(v))).join(" · ");status.textContent="Review the visual settings above; nothing has changed yet.";apply.disabled=false;}
+        catch(err){status.textContent="Invalid appearance preset. "+(err instanceof SyntaxError?"Use valid JSON.":err.message);}
+    });
+    area.addEventListener("input",()=>{reviewed=null;apply.disabled=true;preview.textContent="";status.textContent="";});
+    dlg.append(preview,review,apply);
+}
 async function renderFullSettings(cat = activeSettingsCat) {
     activeSettingsCat = cat;
     const page = prefNode("section");
@@ -2134,6 +2221,7 @@ async function renderFullSettings(cat = activeSettingsCat) {
     const row = (...args) => page.append(prefRow(...args));
     const link = (name,callback) => prefButton(name,callback);
     const group = title => page.append(prefNode("h3",title,"settings-group-heading"));
+    const disclose=(name,detail,description="Not provided in this installation.")=>row(name,link("Details",()=>prefDialog(name).append(prefNode("p",detail))),description);
     const manage = ()=>document.querySelector("#more-memory-btn").click();
     try {
         await window.prefsReady;
@@ -2155,6 +2243,12 @@ async function renderFullSettings(cat = activeSettingsCat) {
             group("Delivery");
             row("Push notifications","Unavailable","This web workspace does not register devices for push notifications.");
             row("Email notifications","Unavailable","ChatTPG does not send notification emails. Account verification and password reset emails are separate.");
+            group("Notification categories");
+            for(const name of ["Coding","TOD","Group chats","Health","Library","Marketing","Personalized tips","Projects","Responses","Tasks","Usage"]) {
+                if(name==="TOD")row(name,link("Open TOD",async()=>{closeSpaceView();await switchThread("dot");}),"In-app assistant activity only.");
+                else if(name==="Tasks")row(name,link("View activity",()=>document.querySelector("#more-tasks-btn").click()),"In-app task results only.");
+                else disclose(name,"No separate "+name.toLowerCase()+" notification delivery or subscription is implemented. Content available in this workspace can still be opened directly.","No notification delivery.");
+            }
         } else if (cat === "general") {
             group("Language and input");
             row("App language",prefSelect("language",[["","Auto detect"],["en","English"],["ta","தமிழ்"]]),"Main navigation and settings categories");
@@ -2189,7 +2283,7 @@ async function renderFullSettings(cat = activeSettingsCat) {
             };
             row("Nickname",nicknameForm,"Used for home greetings only. Does not change your account name.");
             group("Model and reasoning");
-            row("Automatic effort",prefSwitch("autoEffort"),"Use more detail for complex requests on Instant.");
+            row("Automatic Higher Intelligence",prefSwitch("autoEffort"),"Use more detail for complex requests on Instant when supported by the selected model.");
             const {config,modelStatus} = await request("/api/settings");
             if (modelStatus?.capabilities?.includes("thinking")) {
                 const selector = prefSelect("reasoning",[["fast","Instant"],["thinking","Thinking"]],async reasoning=>{
@@ -2198,7 +2292,8 @@ async function renderFullSettings(cat = activeSettingsCat) {
                 });
                 selector.value = config.reasoning;
                 row("Available reasoning levels",selector);
-            }
+            } else disclose("Available reasoning levels","The selected model does not report configurable reasoning levels. ChatTPG does not show unsupported model controls.","Depends on the selected model.");
+            disclose("Persistent mode","There is no separate persistent-mode setting. Ordinary saved chats use your account history; Temporary chat and owner-only current-message preview have separate storage rules.","No separate control.");
             row("AI provider",link(window.account ? "Model & API" : "Configure",window.openProvider),modelStatus.model);
             group("App shortcuts");
             row("ChatTPG app",link("Installation",window.openInstall),"Open ChatTPG in its own window.");
@@ -2234,9 +2329,12 @@ async function renderFullSettings(cat = activeSettingsCat) {
                 sample.dataset.mode=mode;
                 modes.append(sample);
             }
-            row("Theme",modes,"Choose an appearance preset. System uses ChatTPG’s light appearance.");
+            row("Color mode",modes,"Choose an appearance mode. System uses ChatTPG’s light appearance.");
             row("High contrast mode",prefSelect("contrast",["System","On","Off"]),"Make muted text, icons and controls easier to see.");
             group("Colors");
+            const presetActions=prefNode("div",null,"appearance-preset-actions");
+            presetActions.append(prefNode("span","ChatTPG"),link("Import",()=>appearancePresetDialog(true)),link("Copy",()=>appearancePresetDialog(false)));
+            row("Theme",presetActions,"Copy or import an independent ChatTPG appearance preset.");
             row("Accent",prefSelect("accent",Object.keys(prefAccents)),"Set the color for highlights and selected controls.");
             for (const [key,label,hint] of [["background","Background","Set the color behind app content."],["foreground","Foreground","Choose the main text color."]]) {
                 const field=prefNode("input");
@@ -2278,9 +2376,12 @@ async function renderFullSettings(cat = activeSettingsCat) {
             row("Pause before sending",prefSelect("turnPause",["Short","Natural","Long"]),"Wait for a pause of 0.55, 0.9, or 1.6 seconds.");
             row("Interrupt by speaking",prefSwitch("handsFree"),"While replies play, listen for your voice to stop playback. Headphones recommended.");
             group("Dictation");
-            row("Dictation",prefSwitch("dictation"),"Convert speech into an editable message.");
-            row("Live transcription",prefSwitch("liveTranscript"),"Show partial dictation text when your configured transcription supports it. Dictation must also be enabled.");
-            row("Recording history",link("Manage",()=>window.showVoiceHistory()),"Dictation clips are held in this tab until you close or reload it.");
+            row("Enable Dictation",prefSwitch("dictation"),"Convert speech into an editable message.");
+            disclose("Dictate in ChatTPG shortcut","System-wide native dictation shortcuts are not available in this web workspace. Use the mic button in the current composer.","Web composer only.");
+            row("Always show live transcription",prefSwitch("liveTranscript"),"Show partial dictation text when your configured transcription supports it. Dictation must also be enabled.");
+            row("Recent recordings",link("Manage",()=>window.showVoiceHistory()),"Dictation clips are held in this tab until you close or reload it.");
+            disclose("Voice dictionary","Custom recognition dictionaries are not supported by the installed transcription routes.");
+            row("Read Aloud Model",link("Choose voice",()=>chooseVoice("voice")),"Local browser read-aloud uses device voices; provider speech is configured separately.");
             const devices = await navigator.mediaDevices?.enumerateDevices().catch(()=>[]) || [];
             if(devices.some(d=>d.deviceId&&d.deviceId!=="default"&&(d.kind==="audioinput"||d.kind==="audiooutput"&&HTMLMediaElement.prototype.setSinkId))) group("Browser devices");
             for (const [key,kind,label] of [["microphone","audioinput","Microphone"],["speaker","audiooutput","Audio output"]]) {
@@ -2360,8 +2461,23 @@ async function renderFullSettings(cat = activeSettingsCat) {
             }));
         } else if (cat === "privacy") {
             group("Your information");
-            row("Export conversations",link("Review export",exportConversations),"Download selected chat text as an offline reader or JSON file.");
+            disclose("Shared links","Copied chat links are private links to this account, not public share grants. There is no public shared-link registry.");
+            disclose("Improve model for everyone","ChatTPG has no model-training opt-in feature. If you choose an external model or speech provider, its data practices are separate; review that provider and the current request consent.");
+            disclose("Include audio recordings","There is no audio-training consent setting in ChatTPG. Dictation may use a local or authorized external transcription route; local clip history is separate.");
+            disclose("Location","A connected location service is not available here. This Settings page never requests location.");
+            row("Work network access",link("Review",()=>renderFullSettings("browser")),"Review existing bounded public-browser tools. This is not a global network or device permission.");
+            disclose("Reset Work","No general Work reset is provided. Review individual saved chats and files instead.");
+            disclose("App access to contact information","No connected address book or contact sync is provided here.");
+            group("Chat controls");
+            row("Archived chats",link("Manage",()=>renderFullSettings("archived")),"Find and restore your archived conversations.");
+            disclose("Archive all chats","Bulk archive is not available. Use the real archive action on each conversation.");
+            disclose("Delete all chats","Bulk chat deletion is not available here. Review individual chat and assistant data controls; no deletion occurs from opening this row.");
+            row("Export conversations",link("Review export",exportConversations),"Export data: download selected chat text as an offline reader or JSON file. This is not a full provider export.");
             row("Saved memories",link("Manage",manage));
+            group("Privacy preferences");
+            disclose("Cookie preferences","Authentication and app preferences require browser storage. This app does not provide a separate cookie-consent preference center.");
+            disclose("GPC","There is no separate Global Privacy Control settings switch in ChatTPG. This screen does not change browser privacy signals.");
+            disclose("Marketing privacy","No separate marketing profile or marketing-subscription preference is implemented here.");
             group("Reset");
             row("Delete assistant data",link("Delete",()=>openAssistantEditor("delete")),"Review the confirmation before deleting.");
         } else if (cat === "plugins") {
@@ -2429,6 +2545,47 @@ async function renderFullSettings(cat = activeSettingsCat) {
                 }));
                 row("Current session",link("Log out",logoutAccount));
             }
+        } else if (cat === "parental") {
+            group("Family controls");
+            row("Parental controls","Unavailable","This independent workspace does not link guardian or managed child accounts. No family account access is available here.");
+        } else if (cat === "wellbeing") {
+            group("Supported safeguards");
+            row("Sign-in security",link("Review",()=>renderFullSettings("security")),"Review this ChatTPG account and sign-in options.");
+            row("Data controls",link("Review",()=>renderFullSettings("privacy")),"Review actual export, memory and data controls.");
+            row("Browser access",link("Review",()=>renderFullSettings("browser")),"Review the supported browser scope; device access requires separate permission.");
+            row("Wellbeing monitoring","Unavailable","This workspace does not provide a separate monitoring or wellbeing service.");
+        } else if (cat === "trusted") {
+            group("Contact options");
+            row("Trusted contact","Unavailable","ChatTPG does not store or notify a separate trusted safety contact; no contact details are collected here.");
+        } else if (cat === "billing") {
+            group("This installation");
+            row("Plan",window.account?"Personal":"Local","No ChatTPG subscription or payment method is managed here.");
+            row("Billing","Unavailable","No paid upgrade or billing portal is provided by this independent deployment.");
+            row("Usage",link("View",()=>renderFullSettings("storage")),"Review actual workspace usage, not provider billing.");
+        } else if (cat === "pets") {
+            group("Character");
+            row("Pets","Unavailable","A separate pet service is not available in ChatTPG.");
+            row("TOD Character",link("Edit",()=>openAssistantEditor("avatar")),"Change the actual assistant name and avatar instead.");
+        } else if (cat === "passwords") {
+            group("Password access");
+            row("Password vault","Unavailable","ChatTPG does not collect or fill passwords for other services. Never enter provider passwords here.");
+            row("ChatTPG sign-in",link("Review",()=>renderFullSettings("security")),"Use the supported account sign-in and password-management options.");
+        } else if (cat === "cloudcomputer") {
+            group("Computer access");
+            row("Cloud computer","Unavailable","This installation does not provision or connect a remote desktop. No device or remote account is accessed here.");
+            row("Public browser tools",link("Review",()=>renderFullSettings("browser")),"Use the supported bounded assistant browser; available functions depend on this installation.");
+        } else if (cat === "connections") {
+            group("Coding connections");
+            row("Repository connectors",link("View directory",()=>openPluginsView()),"Review actual connector availability and permissions in Plugins. Opening the directory does not connect a repository.");
+        } else if (cat === "cloudcoding") {
+            group("Remote coding environment");
+            row("Hosted coding environment","Unavailable","No external cloud coding workbench (such as Codex Cloud) is provisioned by this independent deployment.");
+            row("Local workspace",link("Review",()=>renderFullSettings("coding")),"See actual coding workspace availability, without starting a remote session.");
+        } else if (cat === "codereview") {
+            group("Code review");
+            row("Connected code review","Unavailable","There is no hosted repository code-review service here.");
+            row("Coding workspace",link("Review",()=>renderFullSettings("coding")),"Review the existing workspace without accessing a repository.");
+            row("Repository connectors",link("Review",()=>renderFullSettings("connections")),"Connections require separate authorization.");
         } else if (cat === "coding") {
             group("Supported workspace");
             row("Coding workspace",link("Open",()=>document.querySelector("#more-coding-btn").click()));
@@ -2531,6 +2688,33 @@ const directoryGroups = {
         ["Ask Tarot Cards","Tarot card readings","ask-tarot","creativity"],
         ["Astrologic","Birth charts and horoscopes","astrologic","creativity"]],
 };
+// Signed-in discovery preview derived only from the existing recorded archive
+// (guest/before-login/data/plugin-catalog.js). Keep the archive lazy: these are
+// category titles, counts and names, NOT connector or installation records.
+// A regression validates every ID/title/count against the archived manifest.
+const workspaceDiscovery={total:6900,sections:[
+    {"slug":"featured","name":"Popular","count":45,"examples":[["plugin_connector_1p_ab21a553bfbc81919ea8fd1858e3ffa7","Google Drive"],["plugin_connector_1p_6bcb5879c73c819196abc70016166099","Outlook Email"],["plugin_connector_1p_1a69035c238881919c4190932b2df699","GitHub"],["plugin_connector_1p_e569f8b8dfd08191903c9bd2cd7da9ac","Health"],["plugin_connector_1p_51c1ba70f47481919149861084681943","Browser"],["plugin_asdk_app_69c18c28f1188191bf5b8445c4ab0a2e","Notion"]]},
+    {"slug":"new-and-noteworthy","name":"New & Noteworthy","count":22,"examples":[["plugin_asdk_app_6af21ca839748191acb7732eff1e8a63","Microsoft Fabric IQ"],["plugin_asdk_app_697acb8e53d88191bf7a79e62012ae14","HubSpot"],["plugin_asdk_app_694421e60cc88191a1e5bb4aa79950e4","Klaviyo"],["plugin_asdk_app_6a9b5923744081919700d462374ad1b6","PayPal"],["plugin_asdk_app_6abe4e4c028c8191bb23b163c55ef780","QuickStart"],["plugin_asdk_app_69312da8e4dc81919370cb86fd172b6c","Adobe"]]},
+    {"slug":"small-business","name":"Small Business","count":17,"examples":[["plugin_asdk_app_69b31dc2110c8191b8b47dc98fe5a052","Dropbox"],["plugin_asdk_app_697acb8e53d88191bf7a79e62012ae14","HubSpot"],["plugin_connector_690ab09fa43c8191bca40280e4563238","Stripe"],["plugin_connector_68df33b1a2d081918778431a9cfca8ba","Canva"],["plugin_asdk_app_6941e1d349208191b984b93cb344be5b","Gusto"],["plugin_connector_1p_2eb0f69766cc81919c6912b2a2e0755a","ChatGPT Ads Manager"]]},
+    {"slug":"real-estate","name":"Real Estate","count":22,"examples":[["plugin_asdk_app_6aecf5792cf48191b788d39e9924766e","Follow Up Boss"],["plugin_asdk_app_6ae50cc77a088191b57d13ed73b698ca","Cloze"],["plugin_asdk_app_6adaaf1b8c288191a0e51f02b4440cac","BoldTrail"],["plugin_asdk_app_6ab41c4f31c48191bd5fdca1849faa2a","BoldTrail BackOffice"],["plugin_asdk_app_69fcc3b7582c81918df4ffae40cb7204","Docusign"],["plugin_asdk_app_6aa1121df1b08191b5d69ef142b9ee42","Lofty"]]},
+    {"slug":"productivity","name":"Productivity","count":653,"examples":[["plugin_connector_1p_ab21a553bfbc81919ea8fd1858e3ffa7","Google Drive"],["plugin_connector_1p_51c1ba70f47481919149861084681943","Browser"],["plugin_asdk_app_69c18c28f1188191bf5b8445c4ab0a2e","Notion"],["plugin_asdk_app_6a314a73f8ac819195b0d55e36b9c609","Firecrawl"],["plugin_asdk_app_69d73fc8aa5c8191bec1583760b130c7","Metricool"],["plugin_connector_1p_dca009ae2c848191ae14df3a47c5e7fd","SharePoint"]]},
+    {"slug":"creativity","name":"Creativity","count":673,"examples":[["plugin_connector_68df33b1a2d081918778431a9cfca8ba","Canva"],["plugin_connector_68df038e0ba48191908c8434991bbac2","Figma"],["plugin_asdk_app_6a3293e129088191abf0875820e839da","Higgsfield"],["plugin_asdk_app_69418aad55e08191aa5e437b649ca2e4","HeyGen Computer"],["Plugin_fa77aec24fc08191bc6e57f377126d76","Product Design"],["plugin_asdk_app_69f0dc45f6048191876c14c1016fe778","Descript"]]},
+    {"slug":"developer-tools","name":"Developer Tools","count":691,"examples":[["plugin_connector_1p_1a69035c238881919c4190932b2df699","GitHub"],["plugin_asdk_app_69d3e5ee6a708191baa733f7b8931995","Supabase"],["plugin_asdk_app_695325bae7348191b58ae9349a963d22","TinyFish"],["plugin_asdk_app_6a057d268ebc81919918d37eec718425","Remote Desktop Commander"],["plugin_connector_690a90ec05c881918afb6a55dc9bbaa1","Vercel"],["plugin_asdk_app_693a0a79ffe48191901173077edcf914","Lovable"]]},
+    {"slug":"sales-curated","name":"Sales","count":89,"examples":[["Plugin_af5b4b796b588191b3f2c610aa093799","Sales"],["plugin_asdk_app_6a15fca0d57c8191a204ffdd12fbbef2","Actively"],["plugin_asdk_app_6a1406641678819185c31e8ebd379a62","Zoom Revenue Accelerator"],["plugin_asdk_app_69bd664f2a908191a3a0a47eca8559d1","Apollo.io"],["plugin_asdk_app_6a0783e216e48191957d34a5381e3b06","Outreach"],["plugin_asdk_app_6a1480a4a93c8191be8b8686d450db0a","Rox"]]},
+    {"slug":"marketing","name":"Marketing","count":284,"examples":[["plugin_asdk_app_6966958473488191b775fdb667c52eab","Ahrefs"],["plugin_connector_690aabb71bf481918b8d5b614ed3fd4c","monday.com"],["plugin_asdk_app_6934801c799081918131791660f02890","Replit"],["plugin_asdk_app_69461dc91ee48191ae4a14eb9bde1c21","Adspirer"],["plugin_asdk_app_6a4fb1116fe4819198f372bd1dc45baf","ActiveCampaign"],["plugin_asdk_app_699d522f170c81919c824678c7c03732","Adobe Express"]]},
+    {"slug":"legal","name":"Legal","count":32,"examples":[["plugins_6ae3e2a093f881919f29213ed1176ae6","Mitratech Legal"],["plugin_asdk_app_6aa95c3626508191a8a262e31f60aa7e","HighQ"],["plugin_asdk_app_6a9ae42bf8148191b31cd429bd5937d5","Clio"],["plugin_asdk_app_6a7f2ee21b748191ab9ae65f8228f23c","Relativity"],["plugin_asdk_app_6a7c5d8a6c508191893a34347001ed1c","iManage Work"],["plugin_asdk_app_6a8db0425790819187dd2fb0702b26ed","Litera"]]},
+    {"slug":"accounting","name":"Accounting","count":8,"examples":[["plugin_asdk_app_6abe4e4c028c8191bb23b163c55ef780","QuickStart"],["plugin_asdk_app_69d954576c8081919b329f17e38e67a6","NetSuite"],["plugin_asdk_app_6a7ee05cee1881918dbfaba26fb555e1","Xero"],["plugin_asdk_app_6af43e22d5bc819191b41b37c35dca5f","Coupa I&O"],["plugin_asdk_app_6a95f1295f7c819193d4e0f73131ae7b","Rillet"],["plugin_asdk_app_6ad62fc9c0208191b0683a6b5829d0a8","Yardi Virtuoso"]]},
+    {"slug":"business-and-operations","name":"Business & Operations","count":647,"examples":[["plugin_asdk_app_69e65c430b3081919aa4d962ab5d1698","Shopify"],["Plugin_af5b4b796b588191b3f2c610aa093799","Sales"],["plugin_asdk_app_69dd11f3e50c8191b1ca48d03cf7e2ad","vidIQ"],["plugin_asdk_app_694a52cfaa3c819192bea84eaa254968","Windsor.ai"],["plugin_asdk_app_6947eaa4edd081919561e4ee3a2e5dcc","Wix"],["plugin_asdk_app_6a2b62fd753c8191bcff02ac79b54c6b","WordPress"]]},
+    {"slug":"data-and-analytics","name":"Data & Analytics","count":649,"examples":[["Plugin_fc9843a6fb34819195d6c7802398a8a7","Data"],["plugin_asdk_app_6a258ab1e0908191aa647c33299ad14c","GSC Wizard - SEO analysis"],["plugin_connector_691fa57b709c8191b61c48b1f78dce21","Semrush"],["plugin_asdk_app_699caef2d680819188727b0ddbb349dd","PostHog"],["plugin_asdk_app_6a9c3aa2320c81918c620f6f8b29aeca","TubeAlfred"],["plugin_asdk_app_6aaa8993171c8191828baa4545e18d2f","ProfitTree"]]},
+    {"slug":"communication","name":"Communication","count":355,"examples":[["plugin_connector_1p_6bcb5879c73c819196abc70016166099","Outlook Email"],["plugin_asdk_app_69a1d78e929881919bba0dbda1f6436d","Slack"],["plugin_asdk_app_6a323a8a890c819190480c9044395170","Hostinger Mail"],["plugin_connector_1p_eba8b52fe53881918408d4b46b957644","Teams"],["plugin_asdk_app_69373a13116c819189d046aea1278836","Zoom"],["plugin_asdk_app_6a5a888639c88191bdce50fdcf90c1b5","Rhythm AI Personality Tuner"]]},
+    {"slug":"education-and-research","name":"Education","count":650,"examples":[["plugin_asdk_app_6943e6f4a928819195962de16fb9ffe4","Consensus"],["Plugin_a572ec6bf27481919ce6fa6e5651eb7b","Zotero"],["plugin_asdk_app_69439d715a7c8191aed9e2f6649e105f","SciSpace"],["plugin_asdk_app_6952b3a3f1e881918951582d59483c78","Scite"],["plugin_asdk_app_6948b485f5bc8191adb4df13f369cec7","Sider Scholar"],["plugin_asdk_app_6a09fca2104c8191b160df27196228dd","Legal Data Hunter"]]},
+    {"slug":"scientific-research","name":"Scientific Research","count":104,"examples":[["plugin_asdk_app_6a60df60877081919ad4a8109d27535d","Undermind"],["Plugin_3d180245a1a881918476af7b5061e1e4","Life Sciences Literature"],["Plugin_32edf73dc4f48191980d50e2cad2b3e4","NGS Analysis Workbench"],["Plugin_054ff933a434819187c4f95db80afc7f","Life Sciences Databases"],["Plugin_915f0ebef1348191bdb283c643ee98ec","Molecular Structure Viewer"],["Plugin_ff18fc908d98819197fb21beeb779684","Biological Sequence & Alignment Viewer"]]},
+    {"slug":"security","name":"Security","count":227,"examples":[["Plugin_1e648473be9c8191a91ac3947151af55","Codex Security"],["plugin_asdk_app_6943d1778c8c81918f4c9ddf4849ca41","Malwarebytes"],["plugin_connector_1p_6317a32dbf5c81919acd66de6722daf5","Daybreak"],["plugin_asdk_app_69ac8cc11bf48191816e305e37953f06","PrivacyHawk"],["plugin_asdk_app_698d2bdf0eb08191890a55606150ecc2","AJAXX Data Scrubber"],["plugin_asdk_app_6a9fda75d4188191a6e27100ffefd446","Bitdefender"]]},
+    {"slug":"finance","name":"Finance","count":520,"examples":[["Plugin_b31b1ece54648191a6760ea4580bba3e","Public Equity Investing"],["plugin_asdk_app_69bc11db874881918718abaca20b68ce","Interactive Brokers (IBKR)"],["plugin_asdk_app_6965faefe2b081919a998e14aa25f738","Binance"],["plugin_connector_690ab09fa43c8191bca40280e4563238","Stripe"],["Plugin_68c39ea2b3888191827c933053f3a1d1","Investment Banking"],["plugin_asdk_app_6a2baf2fad748191812393c3e00308ef","Longbridge"]]},
+    {"slug":"healthcare","name":"Healthcare","count":393,"examples":[["plugin_connector_1p_e569f8b8dfd08191903c9bd2cd7da9ac","Health"],["plugin_asdk_app_6a47ca602a648191b777ecea734e4b9d","Hevy"],["plugin_asdk_app_6a0694cbb2608191bbefb74ba810ab68","COROS"],["plugin_asdk_app_69beacb8780c81919104bb111b56346b","Fitness AI Connector"],["plugin_asdk_app_69aef5b699a0819184512d57743fc1cd","Tredict"],["plugin_asdk_app_69b5c48a72348191b3ad5abf6ec5dbfb","Calorie Tracker"]]},
+    {"slug":"travel","name":"Travel","count":602,"examples":[["plugin_asdk_app_69272cb413a081919685ec3c88d1744e","Booking.com"],["plugin_asdk_app_694546cd042881919bb746a8dc300f38","Skyscanner"],["plugin_asdk_app_69c4d4163c8c819183a9bdcf6d2ac262","Trip.com"],["plugin_asdk_app_69848e517d0c819191695bf9b23f0208","Flight Network"],["plugin_asdk_app_69050bf6de9c8191b3968f2cc08d33d6","Tripadvisor"],["plugin_asdk_app_6a03b72913d88191b464189e99b02d38","Tripsy"]]},
+    {"slug":"other","name":"Other","count":606,"examples":[["plugin_asdk_app_68de829bf7648191acd70a907364c67c","Spotify"],["plugin_asdk_app_69a8f78087e081919e52cacacf00ff36","Flaim Fantasy"],["plugin_asdk_app_6943a2c078b0819188de39e4fe168d9b","Daily Tarot"],["plugin_asdk_app_6938a94a61d881918ef32cb999ff937c","Apple Music"],["plugin_asdk_app_69655fed917081918a100b069ceb963f","Steer Astro"],["plugin_asdk_app_69d319ffb64c8191a1c1abcd30fae202","FantasyBot Sports"]]}
+]};
 const workspaceReferenceCategories = new Set(["featured","new-and-noteworthy","small-business","real-estate","productivity","creativity","developer-tools","sales-curated","marketing","legal","accounting","business-and-operations","data-and-analytics","communication","education-and-research","scientific-research","security","finance","healthcare","travel","other"]);
 const workspaceToolCategories = Object.freeze({web_search:"education-and-research",browser:"developer-tools",slack:"communication",scheduler:"productivity",voice_tts:"communication"});
 const workspacePublisherSites = new Set(["https://www.mongodb.com/atlas","https://www.framer.com/","https://www.pinecone.io/","https://clickup.com/","https://trello.com/","https://www.airtable.com/"]);
@@ -2648,10 +2832,10 @@ function workspaceReferenceConnector(item) {
     const local=manualConnectorsAllowed();
     return {name,hosted,local,canOpen:hosted||local};
 }
-function showWorkspaceReferenceDetail(item) {
+function showWorkspaceReferenceDetail(item,category=workspaceReference?.categories.get(item.id)||"other") {
     const dlg=prefDialog(workspaceReferenceName(item));
     const asset=workspaceReferenceAsset(item.id);
-    const mark=workspacePluginMark(item.id,workspaceReference.categories.get(item.id),true);
+    const mark=workspacePluginMark(item.id,category,true);
     const site=workspacePublisherSite(item.id);
     const heading=prefNode("div",null,"directory-detail-art");
     heading.append(site?workspaceReferencePublisherLink(item,mark):mark);
@@ -2954,6 +3138,8 @@ pluginAdd.textContent = "Add ⌄";
 pluginAdd.onclick = ()=>{
     const menu = prefDialog("Add");
     menu.append(prefButton("New skill",()=>{menu.close();configureSkill({name:"",instructions:""})}));
+    menu.append(prefButton("Browse recorded directory",()=>{menu.close();browseRecordedDirectory();}));
+    menu.append(prefNode("p","Recorded listings cannot install or authorize an external service.","profile-meta"));
     if (manualConnectorsAllowed()) {
         for (const name of Object.keys(connectorSpecs)) menu.append(prefButton(name,()=>{menu.close();openConnector(name)}));
     } else menu.append(prefNode("p","Manual connections are not available on this site."));
@@ -2972,13 +3158,10 @@ const referenceCategory=prefNode("select");
 referenceCategory.setAttribute("aria-label","Directory category");
 referenceCategory.add(new Option("All categories","all"));
 referenceCategory.hidden=true;
-const workspaceCategoryNames = Object.freeze({
-    "productivity":"Productivity","communication":"Communication",
-    "developer-tools":"Developer tools","education-and-research":"Education & research"
-});
+const workspaceCategoryNames = Object.freeze(Object.fromEntries(workspaceDiscovery.sections.map(c=>[c.slug,c.name])));
 function syncDirectoryCategories(selected="all") {
-    const categories=activePluginTab==="archive"?
-        (workspaceReference?.manifest.categories.map(c=>[c.slug,c.name]) || []):
+    const categories=activePluginTab==="archive" && workspaceReference?
+        workspaceReference.manifest.categories.map(c=>[c.slug,c.name]):
         Object.entries(workspaceCategoryNames);
     referenceCategory.replaceChildren(new Option("All categories","all"),
         ...categories.map(([slug,name])=>new Option(name,slug)));
@@ -2987,7 +3170,64 @@ function syncDirectoryCategories(selected="all") {
 referenceCategory.onchange=()=>{referencePage=1;renderPluginsDirectory();};
 pluginFilter.onchange = ()=>{pluginSection="";referencePage=1;renderPluginsDirectory();};
 pluginTools.append(prefButton("Manage",()=>showPreferences("plugins")),pluginFilter,referenceCategory,directoryCount);
-pluginHeading.after(prefNode("p","","directory-disclaimer"));
+const workspaceDirectoryDisclosure=prefNode("p","","directory-disclaimer");
+const workspaceDiscoveryShortcut=prefNode("div",null,"directory-discovery-shortcut");
+workspaceDiscoveryShortcut.hidden=true;
+workspaceDiscoveryShortcut.append(prefButton("Browse "+workspaceDiscovery.total.toLocaleString("en")+" recorded listings",
+    ()=>browseRecordedDirectory(),"directory-discovery-link"));
+pluginHeading.after(workspaceDirectoryDisclosure,workspaceDiscoveryShortcut);
+// Preserve a typed search or category when explicitly switching from the
+// small workspace list to the full archive. Never load that archive merely
+// because the user opened Plugins or typed in its workspace search field.
+function browseRecordedDirectory({query=pluginsSearchEl.value,category=referenceCategory.value}={}) {
+    if(workspaceSessionBlocked || pluginsViewEl.hidden)return;
+    selectPluginTab("archive",{query,category});
+    pluginsViewEl.querySelector('[data-plugin-tab="archive"]')?.focus({preventScroll:true});
+    pluginsViewEl.scrollTop=0;
+}
+function renderWorkspaceDiscovery(q,normalize) {
+    if(pluginSection || pluginFilter.value!=="all")return;
+    const selected=referenceCategory.value;
+    const section=prefNode("li",null,"directory-discovery-section");
+    const head=prefNode("h3","Discover recorded plugins","directory-discovery-title");
+    const count=workspaceDiscovery.total.toLocaleString("en");
+    const notice=prefNode("p",count+" informational listings in the recorded directory. They are separate from ChatTPG workspace tools and do not connect accounts.","directory-discovery-note");
+    const browse=prefButton(q?"Search all recorded listings":"Browse all recorded listings",
+        ()=>browseRecordedDirectory(),"directory-discovery-browse");
+    section.append(head,notice,browse);
+    for(const category of workspaceDiscovery.sections) {
+        if(selected!=="all" && category.slug!==selected)continue;
+        const matches=category.examples.filter(([,name])=>!q||normalize(name).includes(q));
+        if(!matches.length)continue;
+        const group=prefNode("section",null,"directory-discovery-group");
+        group.dataset.discoveryCategory=category.slug;
+        const title=prefNode("h4");
+        const open=prefButton(category.name,()=>browseRecordedDirectory({category:category.slug}),"directory-group-open");
+        // Preserve a meaningful named category heading, count and chevron;
+        // counts are records in that category, not connected/installable tools.
+        const suffix=prefNode("span",category.count.toLocaleString("en")+" recorded ›","directory-discovery-count");
+        suffix.setAttribute("aria-hidden","true");
+        open.append(suffix);open.setAttribute("aria-label","Browse recorded category "+category.name);
+        title.append(open);group.append(title);
+        const cards=prefNode("div",null,"directory-discovery-cards");
+        for(const [id,name] of matches) {
+            const item={id,name};
+            const card=prefButton("",()=>showWorkspaceReferenceDetail(item,category.slug),"directory-discovery-entry");
+            card.dataset.discoveryId=id;
+            card.setAttribute("aria-label","About recorded plugin "+name);
+            // Only the existing exact-ID reviewed mark registry can supply
+            // publisher art. Other records receive the neutral category image.
+            const art=workspacePluginMark(id,category.slug);
+            art.querySelector("img").loading="lazy";
+            const label=prefNode("span",workspaceReferenceName(item));
+            label.append(prefNode("small","Reference listing"));
+            const arrow=prefNode("span","›");arrow.setAttribute("aria-hidden","true");
+            card.append(art,label,arrow);cards.append(card);
+        }
+        group.append(cards);section.append(group);
+    }
+    pluginsDirGridEl.append(section);
+}
 function renderPluginsDirectory() {
     if (workspaceSessionBlocked) return;
     const skills = activePluginTab==="skills";
@@ -3010,6 +3250,7 @@ function renderPluginsDirectory() {
             "Reference archive only. These recorded listings do not connect your accounts or represent ChatTPG integrations.":
             "ChatTPG workspace tools and connectors. Availability depends on your installation and separate provider authorization.";
     }
+    workspaceDiscoveryShortcut.hidden=skills || referenceOnly;
     pluginsDirGridEl.replaceChildren();
     if (!skills && !referenceOnly && marksFailed) {
         const note=prefNode("li","Verified plugin marks could not load. Showing category illustrations.","directory-reference-note");
@@ -3094,7 +3335,9 @@ function renderPluginsDirectory() {
                 return {name,description,id,category,referenceId,manualConnector:true,connected,available,status,open:()=>openConnector(name,{fromDirectory:true})};
             }));
         group("Workspace",pluginsCatalogData.map(item=>({
-                ...item, category:workspaceToolCategories[item.id] || "other",available:!!item.connected, status:item.connected?"Workspace feature":"Not configured", open:()=>{
+                ...item,name:item.id==="browser"?"TOD browser":item.name,
+                description:item.id==="slack"?"Send TOD summaries or alerts through a configured Slack channel.":item.description,
+                category:workspaceToolCategories[item.id] || "other",available:!!item.connected, status:item.connected?"Workspace feature":"Not configured", open:()=>{
                     if (item.id==="scheduler") return document.querySelector("#more-tasks-btn").click();
                     if (item.id==="voice_tts") return showPreferences("voice");
                     if (item.id==="browser") return showPreferences("browser");
@@ -3183,6 +3426,7 @@ function renderPluginsDirectory() {
         pluginsDirGridEl.append(section);
     }
     if ((pluginSection && !matchingGroup) || !pluginsDirGridEl.childElementCount) pluginsDirGridEl.append(prefNode("li","No matching results."));
+    if(!skills&&!referenceOnly)renderWorkspaceDiscovery(q,normalize);
 }
 
 // Summary lists only real, account-visible recent files. Space remains the
@@ -3321,9 +3565,9 @@ function openProfileDevices() {
     }));
 }
 const identityOptions = profileGroup("Personalize",
-    profileOption(document.querySelector("#prof-edit-avatar"),"settings-person","Character","Avatar and name"),
-    profileOption(document.querySelector("#prof-edit-instructions"),"edit","Instructions","Custom instructions"),
-    profileOption(prefButton("Devices",openProfileDevices),"site","Devices","This web browser"));
+    profileOption(document.querySelector("#prof-edit-avatar"),"sidebar-tod","Character","Avatar and name"),
+    profileOption(document.querySelector("#prof-edit-instructions"),"profile-instructions","Instructions","Custom instructions"),
+    profileOption(prefButton("Devices",openProfileDevices),"profile-device","Devices","This web browser"));
 // Connections are a read-only capability overview. Existing connector
 // configuration remains in Plugins; this panel never requests credentials,
 // starts provider authentication, reads provider data or invents an identity.
@@ -3380,10 +3624,10 @@ const extraConnections = prefNode("div",null,"profile-connection-extras");
 extraConnections.id="profile-connection-extras";
 extraConnections.hidden=true;
 extraConnections.append(
-    profileUnavailable("settings-person","Contacts","Address-book integration is unavailable. ChatTPG does not read or synchronize contacts here."),
+    profileUnavailable("profile-contacts","Contacts","Address-book integration is unavailable. ChatTPG does not read or synchronize contacts here."),
     profileUnavailable("sidebar-map","Location","A connected location service is unavailable. No location permission is requested or location collected here."),
-    profileUnavailable("settings-shield","Health","Health-record integration is unavailable. This workspace does not connect or collect health records here."),
-    profileUnavailable("account-plan","Finance","Financial-account integration is unavailable. This workspace does not connect, collect, or transact financial account data here."),
+    profileUnavailable("profile-health","Health","Health-record integration is unavailable. This workspace does not connect or collect health records here."),
+    profileUnavailable("profile-finance","Finance","Financial-account integration is unavailable. This workspace does not connect, collect, or transact financial account data here."),
     profileOverviewRow("sidebar-plugins-tiles","Browse Plugins","View directory",openProfilePlugins));
 const moreConnections = prefButton("Show 5 more",event=>{
     event.stopPropagation();

@@ -1,6 +1,6 @@
 """Signed-in UI journeys at three sizes using disposable accounts, no external providers."""
 from tests.browser_sidebar_navigation import sidebar_target
-from tests.browser_assistant_controls import reveal_sky_tools
+from tests.browser_assistant_controls import reveal_sky_tools, open_sky_tools
 from playwright.sync_api import expect
 from tests import browser_workspace_entry as entry
 
@@ -86,7 +86,7 @@ def journeys(p, width, height, touch):
         else: side('#new-chat-btn')
         expect(p.locator(view)).to_be_hidden()
     side('#dot-mode-btn'); expect(p.locator('#dot-intro')).to_be_visible(); expect(p.locator('#dot-talk')).to_be_visible(); expect(p.locator('#dot-remind')).to_be_visible()
-    side('#sky-open'); sky=p.locator('#skydive'); expect(sky).to_be_visible(); reveal_sky_tools(sky).get_by_role('button',name='Expand Skydive').click(); expect(sky.get_by_role('textbox',name='Ask Skydive')).to_be_visible(); sky.get_by_role('button',name='Close Skydive').click(); expect(sky).to_be_hidden()
+    side('#sky-open'); sky=p.locator('#skydive'); expect(sky).to_be_visible(); open_sky_tools(p); expect(sky.get_by_role('textbox',name='Ask Skydive')).to_be_visible(); sky.get_by_role('button',name='Close Skydive').click(); expect(sky).to_be_hidden()
     assert p.evaluate('document.documentElement.scrollWidth<=innerWidth')
     print(f'PASS {width}x{height}: isolated chats, rename, pin, archive/restore, delete/cancel/persistence, files/plugins/settings, assistant and screen guide entry')
 

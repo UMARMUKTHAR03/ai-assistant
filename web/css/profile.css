@@ -346,6 +346,39 @@
     #plugins-view .directory-entry,#plugins-view .directory-reference-button {min-height:60px}
 }
 
+/* Informational catalog previews are visibly distinct from supported rows.
+   The full recorded archive stays lazy, searchable and category-filterable. */
+#plugins-view .directory-discovery-section {
+    display:flex;flex-direction:column;gap:12px;
+    min-width:0;margin-top:30px;padding-top:16px;border-top:1px solid var(--line)
+}
+#plugins-view .directory-discovery-title {margin:0;font-size:18px;font-weight:500}
+#plugins-view .directory-discovery-note {font-size:14px;line-height:1.5;color:var(--muted);margin:0}
+#plugins-view .directory-discovery-browse,#plugins-view .directory-discovery-link {
+    background:transparent;border:1px solid var(--line);color:var(--ink);
+    border-radius:999px;padding:8px 14px;min-height:36px;align-self:flex-start;font:inherit;font-size:14px
+}
+#plugins-view > .directory-discovery-shortcut {padding:0 0 4px;font-size:13px}
+#plugins-view .directory-discovery-link {
+    font-size:inherit;min-height:32px;padding:5px 10px
+}
+@media(min-width:65rem) and (pointer:fine) {
+    #plugins-view > .directory-discovery-shortcut {order:3}
+}
+#plugins-view .directory-discovery-group {min-width:0;padding-top:6px}
+#plugins-view .directory-discovery-group h4 {font-size:18px;font-weight:500;margin:12px 0 6px}
+#plugins-view .directory-discovery-group .directory-group-open {width:100%;justify-content:space-between}
+#plugins-view .directory-discovery-count {font-size:12px;color:var(--muted);font-weight:400}
+#plugins-view .directory-discovery-cards {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px 20px}
+#plugins-view .directory-discovery-entry {display:grid;grid-template-columns:40px minmax(0,1fr) auto;align-items:center;gap:10px;padding:8px 5px;min-height:60px;min-width:0;background:transparent;border:0;color:var(--ink);border-radius:8px;text-align:start;font:inherit;font-size:14px}
+#plugins-view .directory-discovery-entry span {min-width:0;overflow-wrap:anywhere}
+#plugins-view .directory-discovery-entry small {display:block;color:var(--muted);font-size:12px;line-height:1.5}
+#plugins-view .directory-discovery-entry:hover,#plugins-view .directory-discovery-browse:hover,#plugins-view .directory-discovery-link:hover {background:var(--surface)}
+#plugins-view :is(.directory-discovery-entry,.directory-discovery-browse,.directory-discovery-link):focus-visible {outline:2px solid currentColor;outline-offset:2px}
+@media(max-width:42rem),(pointer:coarse) {
+    #plugins-view .directory-discovery-cards {grid-template-columns:minmax(0,1fr)}
+    #plugins-view :is(.directory-discovery-browse,.directory-discovery-link) {min-height:44px;max-width:100%}
+}
 /* Respect the exact reviewed publisher artwork's background and clear space,
    both in list rows and the separate detail panel. */
 .directory-art[data-reference-id="plugin_asdk_app_6ac3c5787b388191a9fad3e356d1bd3f"][data-mark="publisher"] {background:#171717!important}
@@ -915,4 +948,26 @@
 @media(max-width:42rem),(pointer:coarse) {
   #profile-tab-files .profile-files-heading {min-height:44px}
   #profile-details .profile-tabs button {min-height:44px}
+}
+
+/* Signed-in Plugins: keep the full toolbar within the measured desktop column. */
+@media(min-width:80rem) and (pointer:fine) {
+    #plugins-view .space-toolbar {flex-wrap:nowrap;gap:6px}
+    #plugins-view .space-toolbar .space-filters {flex:0 0 auto}
+    #plugins-view .space-toolbar>select[aria-label="Filter directory"] {width:110px;flex:0 0 110px}
+    #plugins-view .space-toolbar>select[aria-label="Directory category"] {width:150px;flex:0 0 150px}
+}
+
+/* Appearance presets exchange only supported visual settings, keeping the
+   reference-like actions aligned rather than squeezing them on phone widths. */
+#full-settings-content .appearance-preset-actions {
+    display:flex;flex:0 1 auto;align-items:center;justify-content:flex-end;gap:.4rem;min-width:0;flex-wrap:wrap
+}
+#full-settings-content .appearance-preset-actions button {flex:none;white-space:normal;max-width:none}
+#full-settings-content .appearance-preset-actions > span {font-size:.875rem;color:var(--muted)}
+.appearance-preset-text {display:block;width:100%;box-sizing:border-box;resize:vertical;min-height:9rem;max-height:40dvh;padding:.7rem;border:1px solid var(--line);border-radius:.7rem;background:var(--composer-bg);color:var(--ink);font: .85rem/1.45 ui-monospace,monospace}
+@media(max-width:48rem) {
+    #full-settings-content .settings-row:has(>.appearance-preset-actions) {display:grid;grid-template-columns:minmax(0,1fr);gap:.55rem}
+    #full-settings-content .appearance-preset-actions {justify-content:flex-start}
+    #full-settings-content .appearance-preset-actions button {min-height:44px}
 }

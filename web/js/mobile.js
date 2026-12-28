@@ -304,7 +304,7 @@
                 const tip=control(name,({envelope:"mail",space:"slides",reminder:"week"})[source.dataset.symbol]||"mail",()=>source.click());
                 tip.classList.add("suggestion-choice");
                 tip.dataset.symbol=source.dataset.symbol;
-                tip.append(name);
+                tip.append(node("span","suggestion-label",name));
                 const dismiss=control(item.querySelector(".suggestion-dismiss").getAttribute("aria-label"),"close",()=>item.querySelector(".suggestion-dismiss").click());
                 dismiss.classList.add("suggestion-dismiss");
                 const row=node("div","home-suggestion-row");

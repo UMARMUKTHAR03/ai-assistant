@@ -158,6 +158,75 @@ def run():
             expect(l("#call-dock-toggle")).to_have_attribute("aria-label", "Dock to TOD avatar")
             l("#call-dock-toggle").click()
             expect(dock).to_be_visible()
+
+            # The joined card itself must detach again, not only through a
+            # deeply nested More menu. Test real pointer movement of the
+            # compact name/handle from the center and the Summary rail.
+            def witness():
+                p.evaluate("""window.detachWitness = [activeCall, activeCall.id,
+                    activeCall.timer, activeCall.startedAt, activeCall.muted,
+                    activeCall.device?.stream, fx.micStarts, fx.micStops]""")
+            def same_call():
+                assert p.evaluate("""activeCall === detachWitness[0] &&
+                    activeCall.id === detachWitness[1] && activeCall.timer === detachWitness[2] &&
+                    activeCall.startedAt === detachWitness[3] && activeCall.muted === detachWitness[4] &&
+                    activeCall.device?.stream === detachWitness[5] &&
+                    fx.micStarts === detachWitness[6] && fx.micStops === detachWitness[7]""")
+            def drag_joined(dx,dy):
+                q=dock.locator(".joined-call-name").bounding_box()
+                x,y=q["x"]+q["width"]/2,q["y"]+q["height"]/2
+                p.mouse.move(x,y);p.mouse.down()
+                p.mouse.move(x+dx,y+dy,steps=12)
+                # Must detach while moving, not merely treat release as a
+                # title click. The real floating panel follows the pointer.
+                expect(card).to_be_visible()
+                rect=card.bounding_box()
+                assert rect["x"] <= x+dx <= rect["x"]+rect["width"] and rect["y"] <= y+dy <= rect["y"]+rect["height"],rect
+                p.mouse.up()
+                expect(dock).to_be_hidden()
+                same_call()
+            def dock_again():
+                call_options(p)
+                expect(l("#call-dock-toggle")).to_have_attribute("aria-label","Dock to TOD avatar")
+                l("#call-dock-toggle").click()
+                expect(dock).to_be_visible()
+                expect(card).to_be_hidden()
+                same_call()
+
+            # Moving while muted never restarts capture or changes the timer.
+            l("#call-mute").click()
+            expect(l("#call-mute")).to_have_attribute("aria-pressed","true")
+            witness()
+            drag_joined(-220,110)
+            expect(l("#call-mute")).to_have_attribute("aria-pressed","true")
+            dock_again()
+            # A direct keyboard activation of the visible name/handle is
+            # equally reversible and keeps the same muted session.
+            handle=dock.locator(".joined-call-name")
+            handle.focus();handle.press("Enter")
+            expect(card).to_be_visible();expect(dock).to_be_hidden()
+            expect(l("#call-title")).to_be_focused()
+            same_call()
+            dock_again()
+            handle.click()
+            expect(card).to_be_visible();expect(dock).to_be_hidden()
+            same_call()
+            dock_again()
+            l("#call-mute").click()
+            ready(p,"activeCall?.phase==='Listening' && !!activeCall.device?.stream")
+            witness()
+            l("#profile-open").click()
+            rail=l("#call-docked-profile")
+            expect(rail.locator("#tod-center-call-dock")).to_be_visible()
+            drag_joined(-260,130)
+            expect(rail).to_be_visible()
+            expect(l("#call-mute")).to_have_attribute("aria-pressed","false")
+            dock_again()
+            expect(rail.locator("#tod-center-call-dock")).to_be_visible()
+            # Closing Summary relocates the same joined card to the center.
+            l("#profile-open").click()
+            expect(l(".assistant-heading #tod-center-call-dock")).to_be_visible()
+            same_call()
             l("#sidebar-plugins-btn").click()
             expect(dock).to_be_hidden()
             expect(card).to_be_hidden()

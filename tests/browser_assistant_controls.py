@@ -53,6 +53,19 @@ def reveal_sky_tools(sky):
     return sky
 
 
+def open_sky_tools(page):
+    """Open advanced media controls through their explicit real attachment row."""
+    sky=page.locator("#skydive")
+    if sky.is_visible() and sky.locator(".sky-body").is_visible():
+        return sky
+    touch=page.evaluate("matchMedia('(pointer:coarse)').matches")
+    act=lambda ctl: ctl.tap() if touch else ctl.click()
+    menu=page.locator("#attachment-menu")
+    if not menu.is_visible():act(page.locator("#attach"))
+    act(menu.get_by_role("button",name="Skydive visual tools",exact=True))
+    return sky
+
+
 def ready(p, expr):
     deadline=monotonic()+9
     while monotonic()<deadline:
@@ -75,7 +88,7 @@ def exercise(p,origin,ctx):
     loc=p.locator
     # Public UI entry; picker can resolve after navigation but may not begin sharing again.
     loc('#attach').click();loc('#attachment-menu').get_by_role('button',name='Skydive',exact=False).click()
-    expect(loc('#skydive')).to_be_visible();reveal_sky_tools(loc('#skydive')).get_by_role('button',name='Expand Skydive').click();expect(loc('#skydive')).to_contain_text('Review actions before opening ChatTPG tools, supported public links or the optional Windows document companion')
+    expect(loc('#skydive')).to_be_visible();expect(loc('#skydive .sky-body')).to_be_visible();expect(loc('#skydive')).to_contain_text('Review actions before opening ChatTPG tools, supported public links or the optional Windows document companion')
     loc('#skydive').get_by_role('button',name='Screen',exact=True).click()
     assert p.evaluate('fx.screenCalls')==1
     loc('#dot-mode-btn').click();expect(loc('#skydive')).to_be_hidden()
