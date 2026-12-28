@@ -106,7 +106,7 @@ PLUGIN_REFERENCE_ASSETS = {
 # Keep public URLs stable. Only serve these bundled scripts and styles.
 for folder, assets in {
     "js": ("appearance-bootstrap", "drive-picker", "account", "chat", "mic", "mic-capture", "call", "profile", "memory",
-           "space", "browser", "shell", "login", "runner", "mobile", "providers", "platform", "vision", "sky-companion", "skydive", "shared-voice", "media-diagnostics", "dot", "study", "reply-tools"),
+           "space", "browser", "shell", "login", "runner", "mobile", "providers", "platform", "vision", "sky-companion", "skydive", "shared-voice", "shared-image", "media-diagnostics", "dot", "study", "reply-tools"),
     "css": ("styles", "profile", "voice", "space", "browser", "shell", "login", "mobile", "platform", "skydive"),
 }.items():
     for asset in assets:
@@ -1211,6 +1211,8 @@ class Handler(BaseHTTPRequestHandler):
                 **self.transcription.adapter.status(), "maxSeconds": MAX_SECONDS,
                 **({"cloud": True, "ready": True, "message": "OpenAI transcription"} if self.personal and self.personal.speech else {}),
                 "previewSeconds": PREVIEW_SECONDS, "previewTimeout": PREVIEW_TIMEOUT,
+                "sharedTODCallConfigured": bool(getattr(self, "owner", None) and not self.personal and
+                    getattr(self.server, "shared_tod_call", None)),
                 "sharedSpeechPilotConfigured": bool(getattr(self, "owner", None) and not self.personal and
                     getattr(self.server, "shared_free_speech", None)),
                 "sharedFreeDictation": bool(getattr(self, "owner", None) and
@@ -1378,6 +1380,18 @@ class Handler(BaseHTTPRequestHandler):
             if self.personal and self.personal.provider=="openrouter":
                 return self._json(400,{"error":"OpenRouter free does not accept screen or camera frames. Disconnect to use Skydive."})
             return screen_guide.handle(self)
+        if self.path in ("/api/shared-free-image/status", "/api/shared-free-image/generate", "/api/shared-free-image/cancel"):
+            images = getattr(self.server,"shared_free_image",None)
+            if images is None:
+                self.close_connection=True
+                return self._json(404,{"error":"Shared free images unavailable."})
+            return images.handle(self)
+        if self.path in ("/api/shared-tod-call/start", "/api/shared-tod-call/turn", "/api/shared-tod-call/local-speech", "/api/shared-tod-call/cancel", "/api/shared-tod-call/end"):
+            pilot=getattr(self.server,"shared_tod_call",None)
+            if pilot is None:
+                self.close_connection=True
+                return self._json(404,{"error":"Shared TOD call unavailable."})
+            return pilot.handle(self)
         if self.path in ("/api/shared-free-voice/status", "/api/shared-free-voice/transcribe", "/api/shared-free-voice/tts", "/api/shared-free-voice/cancel"):
             speech = getattr(self.server,"shared_free_speech",None)
             if speech is None:
@@ -2299,6 +2313,10 @@ def main():
             server.shared_free_text = SharedFreeText.from_env(os.environ,server.oxygen_unified,accounts)
             from backend.shared_free_speech import SharedFreeSpeech
             server.shared_free_speech = SharedFreeSpeech.from_env(os.environ,server.oxygen_unified,accounts,server.shared_free_text)
+            from backend.shared_tod_call import SharedTODCall
+            server.shared_tod_call=SharedTODCall.from_env(os.environ,server.shared_free_speech)
+            from backend.shared_free_image import SharedFreeImage
+            server.shared_free_image = SharedFreeImage.from_env(os.environ,server.oxygen_unified,accounts)
         display_host = "127.0.0.1" if args.host == "0.0.0.0" else args.host
         print(f"Open http://{display_host}:{server.server_port}/", flush=True)
         try:

@@ -29,6 +29,25 @@ const pauseFrames = () => Math.round(MIC_SAMPLE_RATE *
 const caption = document.createElement("p");
 caption.id = "call-caption";
 callDetail.after(caption);
+// The shared hosted call is an explicitly consented foreground-only mode.
+const SHARED_TOD="/api/shared-tod-call/";
+const sharedTODAvailable=()=>Boolean(activeThreadId==="dot" && window.account && workspaceSessionContext &&
+    micConfig?.sharedTODCallConfigured && !window.personalProvider && !workspaceSessionBlocked);
+const sharedTODId=()=>Array.from(crypto.getRandomValues(new Uint8Array(16)),n=>n.toString(16).padStart(2,"0")).join("");
+let requestSharedTODEntity=false;
+function sharedTODControl(op,id,rid="") {
+    if(!id || workspaceSessionBlocked || window.personalProvider)return;
+    workspaceFetch(SHARED_TOD+op,{method:"POST",headers:{"X-Shared-Call-Session":id,
+        ...(rid?{"X-Shared-Call-Request":rid}:{})}}).catch(()=>{});
+}
+function sharedTODSessionCurrent(call) {
+    return call?.context===workspaceSessionContext && call.context===window.account?.sessionContext &&
+        call.owner===window.account?.storageKey && !workspaceSessionBlocked;
+}
+function sharedTODError(status) {
+    return status===429?"Shared call limit reached. No automatic retry.":status===403||status===404?
+        "Shared call is unavailable for this sign-in.":"Shared call ended or did not complete. No automatic fallback.";
+}
 const VOICE_ONSET = 0.2 * MIC_SAMPLE_RATE;
 const MANUAL_FALLBACK = 8 * MIC_SAMPLE_RATE;
 const newCallRecording = () => ({
@@ -134,13 +153,13 @@ function syncBackgroundControl(call) {
     const enabled = Boolean(backgroundTOD(call));
     callBackground.setAttribute("aria-pressed", String(enabled));
     callBackgroundState.textContent = enabled ? "On" : "Off";
-    callBackground.disabled = !(call?.mode === "dot" && call.connected && callMediaAllowed(call));
+    callBackground.disabled = Boolean(call?.sharedTOD) || !(call?.mode === "dot" && call.connected && callMediaAllowed(call));
 }
 callBackground.addEventListener("click", () => {
     const call = activeCall;
     // Foreground-only permission change, scoped to this connected call.
     // Never infer consent from navigation, a preference, or a stale control.
-    if (call?.mode !== "dot" || !call.connected || !callMediaAllowed(call) ||
+    if (call?.sharedTOD || call?.mode !== "dot" || !call.connected || !callMediaAllowed(call) ||
         !callViewVisible(call) || document.hidden) return;
     call.background = !call.background;
     syncBackgroundControl(call);
@@ -340,10 +359,10 @@ const callViewVisible = call => Boolean(call && !chatSurface.hidden && !workspac
     activeThreadId === call.threadId);
 // Background audio is a foreground-started, per-call permission. The
 // full card, transcripts and camera never inherit this broader lifetime.
-const backgroundTOD = call => Boolean(call?.mode === "dot" && call.background && call.connected);
+const backgroundTOD = call => Boolean(!call?.sharedTOD && call?.mode === "dot" && call.background && call.connected);
 window.todBackgroundAudioActive = () => backgroundTOD(activeCall);
 const callOwnerCurrent = call => !workspaceSessionBlocked && call.owner === window.account?.storageKey &&
-    call.context === window.account?.sessionContext && call.generation === assistantGeneration;
+    call.context === window.account?.sessionContext && call.generation === assistantGeneration && (!call.sharedTOD || !window.personalProvider);
 const callMediaAllowed = call => Boolean(call && activeCall === call && callOwnerCurrent(call) && !call.suspended &&
     (backgroundTOD(call) || (callViewVisible(call) && (call.mode !== "dot" || !document.hidden))));
 function syncCallTitle() {
@@ -409,6 +428,7 @@ function undockCall(call, focus = false) {
     if (focus && !callPanel.hidden) document.querySelector("#call-title").focus({preventScroll:true});
 }
 function syncCallSurface() {
+    window.syncSharedTODEntry?.();
     const inTOD = todViewVisible();
     const visibleCall = callViewVisible(activeCall) ? activeCall : null;
     const showBrowser = inTOD && browserOpen;
@@ -466,7 +486,7 @@ function syncCallSurface() {
     // A minimized card cannot preview a source. Do not allow a new share from
     // the separate header menu until the user restores the visible call card.
     const videoControl = document.querySelector("#call-video");
-    if (videoControl) videoControl.disabled = minimized;
+    if (videoControl) videoControl.disabled = minimized || Boolean(visibleCall?.sharedTOD);
     captionToggle.disabled = minimized;
     callMinimize.disabled = minimized;
     callOptions.hidden=!visibleCall;callOptionsToggle.hidden=voiceMode;
@@ -602,6 +622,7 @@ function updateCallTime(call) {
 function minimizeCall() {
     window.cancelSharedVoiceScope?.("tod");
     if (!activeCall) return;
+    if(activeCall.sharedTOD){endCall(false,false);showTurnStatus("Shared call ended before leaving the foreground.");return;}
     window.stopCallVideo?.();
     activeCall.minimized = true;
     callActionsMenu.open = false;
@@ -647,6 +668,7 @@ function showCall(call, phase, detail = "") {
 }
 
 function interruptVoice(call) {
+    if(call.sharedTOD){endCall(false,false);showTurnStatus("Shared call stopped.");return;}
     call.work.abort.abort();
     call.work = null;
     call.preview = "";
@@ -665,7 +687,7 @@ function stopVoiceMonitor(call) {
 // Optional local interruption detection. Keep half a second of speech so that
 // transferring the live microphone to the next turn preserves the first word.
 function syncVoiceMonitor(call) {
-    if (!callMediaAllowed(call) || !window.prefs?.handsFree || call.muted || call.phase !== "Speaking" || !call.work?.abort) {
+    if (!callMediaAllowed(call) || call.sharedTOD || !window.prefs?.handsFree || call.muted || call.phase !== "Speaking" || !call.work?.abort) {
         stopVoiceMonitor(call);
         return;
     }
@@ -777,7 +799,7 @@ function callSamples(call, recording, samples) {
     if (!callMediaAllowed(call) || call.recording !== recording || !call.device || !samples.length) {
         return;
     }
-    const limit = micConfig.maxSeconds * MIC_SAMPLE_RATE;
+    const limit = (call.sharedTOD ? 20 : micConfig.maxSeconds) * MIC_SAMPLE_RATE;
     const chunk = samples.subarray(0, limit - recording.frames);
     if (!chunk.length) return;
     recording.chunks.push(chunk);
@@ -1061,7 +1083,71 @@ async function speakCallSentence(text, voice, signal, onStart, prefetchedPromise
     });
 }
 
+async function sharedTODPlayback(call, text, rid, signal, onStart) {
+    const voice=callVoice(text);
+    if(voice?.localService===true && typeof window.SpeechSynthesisUtterance==="function") {
+        return await new Promise(resolve=>{
+            const utterance=new SpeechSynthesisUtterance(text);utterance.voice=voice;utterance.lang=voice.lang;
+            let done=false;const finish=message=>{if(done)return;done=true;clearTimeout(timer);signal.removeEventListener("abort",cancel);utterance.onstart=utterance.onend=utterance.onerror=null;resolve(message||"");};
+            const cancel=()=>{finish();window.speechSynthesis.cancel();};
+            const timer=setTimeout(()=>{finish("Local device playback timed out.");window.speechSynthesis.cancel();},25000);
+            signal.addEventListener("abort",cancel,{once:true});utterance.onstart=onStart;utterance.onend=()=>finish();utterance.onerror=()=>finish("Local device playback failed.");
+            try {if(signal.aborted)cancel();else window.speechSynthesis.speak(utterance);}catch{finish("Local device playback failed.");}
+        });
+    }
+    // This endpoint forces local server synthesis of only the just-returned
+    // reply. Never route through configured cloud TTS or personal keys.
+    const response=await workspaceFetch(SHARED_TOD+"local-speech",{method:"POST",signal,
+        headers:{"X-Shared-Call-Session":call.sharedTOD,"X-Shared-Call-Request":rid}});
+    if(!response.ok || response.headers.get("Content-Type")!=="audio/wav" || Number(response.headers.get("Content-Length"))>2097152)throw Error("No eligible local voice. No automatic cloud fallback.");
+    const blob=await response.blob();if(blob.size<44||blob.size>2097152)throw Error("Local audio unavailable.");
+    return playTtsBlob(blob,signal,onStart);
+}
+async function completeSharedTODRecording(call) {
+    const recording=call?.recording;
+    if(!callMediaAllowed(call)||call.work||!recording?.frames||call.muted)return;
+    stopCallMic(call);call.recording=null;
+    if(recording.frames<4800){nextCallStep(call);return;}
+    const body=encodeWav(recording);recording.chunks=[];
+    const work={abort:new AbortController(),rid:sharedTODId()};call.work=work;
+    const current=()=>callMediaAllowed(call)&&call.work===work&&!call.muted;
+    const language=["ar","en","es","fr","hi","ja","ta","te","zh"].includes(recording.language)?recording.language:"auto";
+    showCall(call,"Transcribing","Shared hosted speech · current foreground call only.");
+    let terminal="";
+    try {
+        const response=await workspaceFetch(SHARED_TOD+"turn",{method:"POST",signal:work.abort.signal,body,
+            headers:{"Content-Type":"audio/wav","X-Shared-Call-Session":call.sharedTOD,"X-Shared-Call-Request":work.rid,"X-Speech-Language":language}});
+        if(!current())return;
+        if(!response.ok)throw Error(sharedTODError(response.status));
+        const data=await response.json();if(!current())return;
+        if(!Number.isInteger(data.remaining)||data.remaining<0||data.remaining>3)throw Error("Incomplete shared call response.");
+        if(data.outcome==="no-speech"||data.outcome==="no-signal"){
+            if(data.remaining===0)terminal="Shared call reached its turn limit.";
+            else call.notice="No words recognized. Try a shorter spoken turn.";
+            return;
+        }
+        if(data.outcome!=="reply"||typeof data.reply!=="string"||!data.reply.trim()||data.reply.length>1800||typeof data.transcript!=="string")throw Error("Incomplete shared call response.");
+        recordSpeech(call,"user",data.transcript);recordSpeech(call,"assistant",data.reply);
+        showCall(call,"Speaking",`Shared call · ${data.remaining} turns remaining.`);
+        let notice;
+        try{notice=await sharedTODPlayback(call,data.reply,work.rid,work.abort.signal,()=>{if(current())showCall(call,"Speaking");});}
+        catch(error){notice=error.message||"Local voice unavailable.";}
+        if(!current())return;
+        if(notice) terminal=`${notice} Reply: ${data.reply}`;
+        else if(data.remaining===0)terminal="Shared call reached its three-turn limit.";
+        else call.notice=`${data.remaining} shared turns remaining.`;
+    } catch(error) {if(current())terminal=error.message||"Shared call ended.";}
+    finally {
+        if(current()){
+            call.work=null;work.abort.abort();stopVoiceMonitor(call);
+            if(terminal){endCall(false,false);showTurnStatus(terminal,true);}
+            else nextCallStep(call);
+        }
+    }
+}
+
 async function completeCallRecording(call, automatic = false) {
+    if(call?.sharedTOD)return completeSharedTODRecording(call);
     const recording = call?.recording;
     if (!callMediaAllowed(call) || call.work || !recording?.frames) {
         return;
@@ -1269,11 +1355,15 @@ function restoreQueuedCallDraft(turn) {
     input.dispatchEvent(new Event("input",{bubbles:true}));
 }
 
-function endCall(restoreFocus = true, record = true) {
+function endCall(restoreFocus = true, record = true, notifyShared = true) {
     window.cancelSharedVoiceScope?.("tod");
     const call = activeCall;
     if (!call) {
         return;
+    }
+    if(call.sharedTOD){
+        if(notifyShared && sharedTODSessionCurrent(call))sharedTODControl("end",call.sharedTOD);
+        record=false;call.lines=[];transcriptOpen=false;transcriptSession=null;transcriptMessagesEl.replaceChildren();
     }
     call.phase = "Ending";
     window.stopCallVideo?.();
@@ -1328,9 +1418,15 @@ function endCall(restoreFocus = true, record = true) {
 }
 
 let pendingCallSetup = null;
-function clearCallSetup(attempt) {
+function clearCallSetup(attempt, notifyShared = true) {
     if (pendingCallSetup !== attempt) return;
     pendingCallSetup = null;
+    if(attempt.sharedId){
+        attempt.controller?.abort();
+        if(notifyShared && !workspaceSessionBlocked && workspaceSessionContext===attempt.context &&
+            attempt.account===window.account && window.account?.sessionContext===attempt.context)
+            sharedTODControl("end",attempt.sharedId);
+    }
     // Only clear this setup’s transient notice; a newer actionable error wins.
     if (turnStatus.textContent === "Checking microphone…" && !turnStatus.classList.contains("error")) showTurnStatus("");
     callOpen.removeAttribute("aria-busy");
@@ -1341,6 +1437,7 @@ window.addEventListener("threadchange", () => {
     if (pendingCallSetup) clearCallSetup(pendingCallSetup);
 });
 callOpen.addEventListener("click", async () => {
+    const requestedShared=requestSharedTODEntity;requestSharedTODEntity=false;
     if (window.sharedVoiceBusy?.()) { showTurnStatus("Close the reviewed voice turn before starting a call.", true); return; }
     if (["deepseek","anthropic","groq"].includes(window.personalProvider?.provider) && !activeCall) {
         showTurnStatus("Personal API pilot supports typed text only. Disconnect for voice calls.",true);
@@ -1378,16 +1475,41 @@ callOpen.addEventListener("click", async () => {
             }
         }
         if (!sameStart() || assistantPaused) return;
-        if (!micConfig?.ready) {
+        let sharedSession=null, sharedDeadline=0;
+        if(requestedShared||(!micConfig?.ready&&sharedTODAvailable())) {
+            if(!sharedTODAvailable()){showTurnStatus("Shared hosted call is not configured.",true);return;}
+            if(activeCall||input.readOnly||capture||!sameStart()){showTurnStatus("Finish active recording before starting a shared call.",true);return;}
+            if(!window.confirm("Start a foreground shared hosted TOD call (up to 3 spoken turns / 3 minutes)? Final spoken audio is sent to Groq for Whisper transcription. Its transcript and up to two recent spoken-question/reply pairs from this call are sent to the shared Qwen text model. Shared owner/global limits may end the call earlier. No saved chat history, files, background microphone or paid fallback. Replies use local device/server playback. Mute, End, or leaving TOD stops capture."))return;
+            if(!sameStart())return;
+            // Anchor the capture lifetime to consent, never a delayed response.
+            sharedDeadline=performance.now()+180000;
+            const attempt=pendingCallSetup={sharedId:sharedTODId(),controller:new AbortController(),
+                context:workspaceSessionContext,account:window.account};
+            callOpen.setAttribute("aria-busy","true");callOpen.setAttribute("aria-label","Cancel call setup");
+            try{
+                const response=await workspaceFetch(SHARED_TOD+"start",{method:"POST",signal:attempt.controller.signal,
+                    headers:{"Content-Type":"application/json"},body:JSON.stringify({session:attempt.sharedId,consent:true})});
+                if(!response.ok)throw Error(sharedTODError(response.status));
+                const data=await response.json();
+                if(pendingCallSetup!==attempt||!sameStart()||assistantPaused||window.personalProvider||
+                    attempt.account!==window.account||window.account?.sessionContext!==attempt.context)return;
+                if(performance.now()>=sharedDeadline)throw Error("Shared call reached its time limit before microphone access.");
+                if(data.session!==attempt.sharedId||data.seconds!==180||data.turns!==3||data.maxAudioSeconds!==20)throw Error("Incomplete shared call setup.");
+                sharedSession=attempt.sharedId;attempt.sharedId="";
+            }catch(error){if(pendingCallSetup===attempt)showTurnStatus(error.message,true);return;}
+            finally{clearCallSetup(attempt);}
+        }
+        if (!sharedSession && !micConfig?.ready) {
             showTurnStatus(activeThreadId === "dot" && window.sharedVoiceConfigured?.() ?
                 "Continuous calls require configured speech. More → Shared voice (one reviewed turn) is a separate pilot." : micDiagnostic.textContent, true);
             return;
         }
-        if (activeCall || input.disabled || input.readOnly || capture) {
+        if (activeCall || (!sharedSession&&input.disabled) || input.readOnly || capture) {
+            if(sharedSession)sharedTODControl("end",sharedSession);
             showTurnStatus("Call requires a ready microphone and chat. Finish any active recording or message first.", true);
             return;
         }
-        if (!allowTranscription()) return;
+        if (!sharedSession && !allowTranscription()) return;
         if (activeThreadId === "__temp__") {
             showTurnStatus("Calls save a transcript. Leave temporary chat to start a call.", true);
             return;
@@ -1395,7 +1517,7 @@ callOpen.addEventListener("click", async () => {
         // Foreground is the default for every new call. Background audio can
         // only be explicitly enabled from the connected TOD call's More menu.
         const background = false;
-        if (!sameStart()) return;
+        if (!sameStart()){if(sharedSession)sharedTODControl("end",sharedSession);return;}
         // Unlock one reusable output element during the tap, before any network wait.
         const player = new Audio();
         const silence = encodeWav({frames: 800, chunks: [new Float32Array(800)]});
@@ -1425,20 +1547,23 @@ callOpen.addEventListener("click", async () => {
         stopReading();
         showTurnStatus("");
         const call = {
-            player, background, owner:window.account?.storageKey, context:window.account?.sessionContext,
+            player, background, sharedTOD:sharedSession, sharedDeadline, owner:window.account?.storageKey, context:window.account?.sessionContext,
             generation:assistantGeneration, muted: false, minimized: false, queuedText: null, notice: "", startedAt: performance.now(),
             id: crypto.randomUUID(), threadId: activeThreadId, mode: activeThreadId === "dot" ? "dot" : "voice",
             lines: [], typedTurns: 0, completedVoiceTurns: [],
         };
         activeCall = call;
-        handleCallText = (turn) => submitCallText(call, turn);
+        handleCallText = call.sharedTOD?()=>{showTurnStatus("End the shared voice call before sending typed chat.",true);return false;}:(turn)=>submitCallText(call,turn);
         syncDictationUI();
         if (call.mode !== "dot") profileOpen = false;
         syncCallSurface();
         callOpen.setAttribute("aria-label", "Active call");
         callOpen.title = "Active call";
         updateCallTime(call);
-        call.timer = setInterval(() => updateCallTime(call), 250);
+        call.timer = setInterval(() => {
+            if(call.sharedTOD&&performance.now()>=call.sharedDeadline){endCall(false,false);showTurnStatus("Shared call reached its time limit.");return;}
+            updateCallTime(call);
+        }, 250);
         nextCallStep(call);
     }
     if (activeCall?.minimized) {
@@ -1448,6 +1573,12 @@ callOpen.addEventListener("click", async () => {
     if (activeCall) (activeCall.docked && !centerCallDock.hidden ? callMute : document.querySelector("#call-title")).focus();
 });
 
+const sharedTODEntry=document.createElement("button");
+sharedTODEntry.type="button";sharedTODEntry.id="shared-tod-call-entry";sharedTODEntry.textContent="Shared hosted call (limited)";sharedTODEntry.hidden=true;
+sharedTODEntry.onclick=()=>{if(!sharedTODAvailable()||activeCall)return;document.querySelector("#assistant-menu").open=false;requestSharedTODEntity=true;callOpen.click();};
+document.querySelector("#assistant-action-options")?.append(sharedTODEntry);
+window.syncSharedTODEntry=()=>{sharedTODEntry.hidden=!sharedTODAvailable()||Boolean(activeCall);};
+window.syncSharedTODEntry();
 const compactProfile = document.querySelector("#mobile-profile");
 const profileDetails = document.querySelector("#profile-details");
 compactProfile.addEventListener("close", () => {
@@ -1634,6 +1765,11 @@ function toggleCallMute() {
     if (call.muted) {
         stopCallMic(call);
         call.recording = null;
+        if(call.sharedTOD&&call.work){
+            const work=call.work;call.work=null;work.abort?.abort();
+            if(sharedTODSessionCurrent(call))sharedTODControl("cancel",call.sharedTOD,work.rid);
+            stopReading();call.player?.pause();
+        }
     }
     if (call.work) {
         syncMute(call);
@@ -1692,7 +1828,10 @@ function syncCallContext() {
     }
     if (call && (!callViewVisible(call) || (call.mode === "dot" && document.hidden))) {
         closeCallViewPanels();
-        if (call.mode !== "dot" || !call.connected) {
+        if (call.sharedTOD) {
+            endCall(false,false);
+            showTurnStatus("Shared call ended before leaving the foreground.");
+        } else if (call.mode !== "dot" || !call.connected) {
             endCall(false);
         } else if (backgroundTOD(call)) {
             // Screen/camera sharing is always foreground-only. Another view's
@@ -1708,7 +1847,7 @@ function syncCallContext() {
             call.suspended = false;
             if (capture) cancelMic("", false);
         }
-        handleCallText = turn => submitCallText(call, turn);
+        handleCallText = call.sharedTOD?()=>{showTurnStatus("End the shared voice call before sending typed chat.",true);return false;}:turn=>submitCallText(call,turn);
         syncDictationUI();
         if (call.phase && call.phase !== "Suspended") showCall(call,call.phase,call.phaseDetail);
         nextCallStep(call);
@@ -1752,7 +1891,17 @@ callPanel.addEventListener("keydown", (event) => {
         minimizeCall();
     }
 });
-window.addEventListener("pagehide", () => { endCall(false); displacedCallDrafts.clear(); });
+// A workspace-account change is not permission to capture or issue a
+// cancel against the new account. Retire only this old shared mode locally.
+window.addEventListener("storage",event=>{
+    if(event.key!=="chattpg-workspace-changed")return;
+    if(pendingCallSetup?.sharedId)clearCallSetup(pendingCallSetup,false);
+    if(activeCall?.sharedTOD)endCall(false,false,false);
+});
+window.addEventListener("pagehide", () => {
+    if(pendingCallSetup?.sharedId)clearCallSetup(pendingCallSetup);
+    endCall(false); displacedCallDrafts.clear();
+});
 
 function audioGuidance() {
     const platform = navigator.userAgentData?.platform || navigator.platform;

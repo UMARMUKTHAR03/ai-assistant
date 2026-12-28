@@ -203,3 +203,18 @@
 .ws-create-menu .ws-extra-formats>summary:hover {background:var(--subtle)}
 .ws-create-menu hr {border:0;border-top:1px solid var(--border);margin:4px 6px}
 @media(pointer:coarse) {#ws-create-picker.ws-create-menu :is(button,summary) {min-height:44px}}
+
+/* Signed-in optional image tool; existing theme tokens and native controls. */
+.shared-image-dialog {width:min(35rem,calc(100vw - 1.5rem));max-height:calc(100dvh - 1.5rem);overflow:auto;overflow-wrap:anywhere}
+.shared-image-dialog p {font-size:.86rem;line-height:1.45;margin:.5rem 0}
+.shared-image-dialog .shared-image-heading {font-weight:600;font-size:1rem}
+.shared-image-dialog .shared-image-actions {display:flex;flex-wrap:wrap;gap:.35rem;margin:.4rem 0}
+.shared-image-dialog textarea {margin:.35rem 0;min-height:5rem;max-height:30dvh}
+.shared-image-dialog .shared-image-consent {display:flex;align-items:flex-start;gap:.55rem;font-size:.86rem;line-height:1.4;padding:.5rem 0}
+.shared-image-dialog .shared-image-consent input {appearance:auto;accent-color:var(--ink);width:20px;height:20px;flex:none;margin:0;padding:0}
+.shared-image-dialog button:not(:disabled) {border:1px solid var(--line)}
+.shared-image-dialog button:disabled {opacity:.45;cursor:default}
+.shared-image-dialog .shared-image-preview {max-width:100%;max-height:42dvh;object-fit:contain;border-radius:.7rem}
+.shared-image-dialog .shared-image-status {color:var(--muted)}
+.shared-image-dialog [hidden] {display:none!important}
+@media(pointer:coarse) {.shared-image-dialog button,.shared-image-dialog .shared-image-consent {min-height:44px}}

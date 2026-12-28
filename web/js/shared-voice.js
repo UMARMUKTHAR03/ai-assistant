@@ -20,6 +20,7 @@
     window.syncSharedVoiceEntry = () => {
         entry.hidden = !configured();
         window.syncSkySharedVoice?.();
+        window.syncSharedTODEntry?.();
         if (openTurn && !valid(openTurn)) close();
     };
     window.sharedVoiceBusy = () => Boolean(openTurn);

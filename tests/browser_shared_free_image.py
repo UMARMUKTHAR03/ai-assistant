@@ -1,0 +1,182 @@
+"""Signed-in image chooser: real local auth plus synthetic same-origin provider replies."""
+import io
+import json
+from PIL import Image
+from playwright.sync_api import expect
+from tests import browser_workspace_entry as entry
+
+PREFIX="/api/shared-free-image/"
+
+def image():
+    out=io.BytesIO()
+    Image.new("RGB",(8,8),(25,100,180)).save(out,"PNG")
+    return out.getvalue()
+
+
+def exercise(page,width,height,touch):
+    page.set_default_timeout(15000)
+    page.wait_for_function("()=>window.account && !document.querySelector('#message').disabled")
+    page.evaluate("window.prefsReady")
+    origin=page.url.rstrip("/")
+    ctx=page.context
+    shared=[]
+    eligible={"available":True,"provider":"Cloudflare Workers AI","model":"FLUX.1 schnell","promptOnly":True,"persistent":False}
+    sample=image()
+    wide=io.BytesIO();Image.new("RGB",(1025,1)).save(wide,"PNG")
+    bad_pngs={"wrong-magic":b"not a PNG", "too-wide":wide.getvalue(), "too-large":b"0"*(3*1024*1024+1)}
+    status_mode=[404]
+    generate_mode=["success"]
+    def route(req):
+        method=req.request.method
+        assert method=="POST"
+        path=req.request.url.split(PREFIX)[-1]
+        assert req.request.headers.get("x-oxygen-workspace-context")
+        body=req.request.post_data
+        shared.append((path,json.loads(body) if body else None))
+        if path=="status":
+            assert not body
+            if status_mode[0]==404:return req.continue_() # real default-off backend
+            if status_mode[0]==403:return req.fulfill(status=403,json={"error":"Unavailable"})
+            if status_mode[0]=="wrong":return req.fulfill(status=200,json={**eligible,"persistent":True})
+            return req.fulfill(status=200,json=eligible)
+        if path=="cancel":return req.fulfill(status=200,json={"stopped":True})
+        assert path=="generate"
+        if generate_mode[0]=="quota":return req.fulfill(status=429,json={"error":"Limit reached"})
+        if generate_mode[0]=="bad":return req.fulfill(status=200,content_type="text/html",body="<p>Not an image</p>")
+        if generate_mode[0] in bad_pngs:return req.fulfill(status=200,content_type="image/png",body=bad_pngs[generate_mode[0]])
+        return req.fulfill(status=200,content_type="image/png",body=sample)
+    page.route("**/api/shared-free-image/*",route)
+    page.evaluate("""()=>{
+        const make=URL.createObjectURL.bind(URL),revoke=URL.revokeObjectURL.bind(URL),actual=window.fetch.bind(window);
+        window.pilotRevoked=[];window.pilotCreated=[];
+        URL.createObjectURL=(blob)=>{const u=make(blob);window.pilotCreated.push(u);return u;};
+        URL.revokeObjectURL=u=>{window.pilotRevoked.push(u);return revoke(u);};
+        window.fetch=(url,options)=>{
+            const result=actual(url,options);
+            if(window.holdPilot&&String(url).endsWith('/api/shared-free-image/generate')){
+                window.holdPilot=false;
+                return result.then(response=>new Promise(resolve=>{window.releasePilot=()=>resolve(response);}));
+            }
+            return result;
+        };
+    }""")
+    dialog=page.get_by_role("dialog",name="Create image",exact=True)
+    def chooser():
+        page.locator("#attach").click()
+        page.locator("#attachment-menu").get_by_role("button",name="Create image",exact=False).click()
+        expect(dialog).to_be_visible()
+        box=dialog.bounding_box()
+        assert box["x"]>=-1 and box["y"]>=-1 and box["x"]+box["width"]<=width+1 and box["y"]+box["height"]<=height+1,box
+    def consent():
+        dialog.get_by_role("checkbox").check()
+        dialog.get_by_role("button",name="Check availability").click()
+    def prepare():
+        status_mode[0]=200
+        chooser()
+        expect(dialog.get_by_role("textbox",name="Image description")).to_have_value("")
+        dialog.get_by_role("textbox",name="Image description").fill("A small blue landscape")
+        consent()
+        expect(dialog.get_by_role("status")).to_contain_text("Available for this sign-in")
+        expect(dialog.get_by_role("button",name="Generate",exact=True)).to_be_enabled()
+    def close():
+        dialog.get_by_role("button",name="Close",exact=True).click()
+        expect(dialog).to_have_count(0)
+    def run_image():
+        dialog.get_by_role("button",name="Generate",exact=True).click()
+
+    editor=page.locator("#message")
+    editor.fill("Private draft not to be sent")
+    chooser();expect(dialog.get_by_role("button",name="Generate",exact=True)).to_be_disabled()
+    expect(dialog.get_by_role("button",name="Check availability")).to_be_disabled()
+    dialog.get_by_role("textbox",name="Image description").fill("Never sent")
+    close(); assert shared==[]
+    expect(editor).to_have_value("Private draft not to be sent")
+
+    chooser();consent();expect(dialog.get_by_role("status")).to_contain_text("unavailable")
+    expect(dialog.get_by_role("button",name="Generate",exact=True)).to_be_disabled();close()
+    assert shared==[("status",None)]
+    for denied in (403,"wrong"):
+        status_mode[0]=denied
+        chooser();consent();expect(dialog.get_by_role("status")).to_contain_text("unavailable")
+        expect(dialog.get_by_role("button",name="Generate",exact=True)).to_be_disabled();close()
+
+    chooser();dialog.get_by_role("button",name="Local image request").click()
+    expect(editor).to_have_value("Generate an image of Private draft not to be sent")
+    chooser();dialog.get_by_role("button",name="Text-poster request").click()
+    expect(editor).to_have_value("Create an offline text poster about Private draft not to be sent")
+    assert all(action=="status" for action,_ in shared)
+
+    assert len([action for action,_ in shared if action=="status"])==3
+    for scenario in ("quota","bad","wrong-magic","too-wide","too-large"):
+        before=len([action for action,_ in shared if action=="generate"])
+        generate_mode[0]=scenario
+        prepare();run_image();expect(dialog.get_by_role("status")).to_contain_text("No automatic retry")
+        assert len([action for action,_ in shared if action=="generate"])==before+1
+        expect(dialog.locator("img")).to_be_hidden()
+        expect(dialog.get_by_role("button",name="Generate",exact=True)).to_be_disabled()
+        close()
+    generate_mode[0]="success"
+    prepare();run_image()
+    picture=dialog.get_by_role("img",name="Generated image preview")
+    expect(picture).to_be_visible()
+    page.wait_for_function("()=>document.querySelector('.shared-image-preview').naturalWidth===8")
+    href=picture.get_attribute("src")
+    assert href.startswith("blob:")
+    with page.expect_download() as download:
+        dialog.get_by_role("button",name="Download image").click()
+    assert download.value.path().read_bytes()==sample
+    close()
+    assert page.evaluate("(u)=>window.pilotRevoked.includes(u)",href)
+    generated=[payload for action,payload in shared if action=="generate"]
+    for payload in generated:
+        assert set(payload)=={"requestId","prompt","consent"} and payload["consent"] is True
+        assert len(payload["requestId"])==32 and all(c in "0123456789abcdef" for c in payload["requestId"])
+        assert payload["prompt"]=="A small blue landscape"
+    assert not page.evaluate("""async()=> (await request('/api/workspace',{method:'POST',headers:{'Content-Type':'application/json'},body:'{"action":"list"}'})).files.length""")
+
+    for method in ("Stop","Close"):
+        prepare()
+        page.evaluate("()=>{window.holdPilot=true;window.releasePilot=null;}")
+        run_image();page.wait_for_function("()=>typeof window.releasePilot==='function'")
+        before=len(page.evaluate("window.pilotCreated"))
+        rid=next(payload["requestId"] for action,payload in reversed(shared) if action=="generate")
+        dialog.get_by_role("button",name=method,exact=True).click()
+        page.wait_for_timeout(200)
+        assert ("cancel",{"requestId":rid}) in shared
+        page.evaluate("window.releasePilot()")
+        page.wait_for_timeout(200)
+        assert len(page.evaluate("window.pilotCreated"))==before
+        if method=="Stop":expect(dialog.locator("img")).to_be_hidden();close()
+        else:expect(dialog).to_have_count(0)
+
+    # Open by the real Images view, not only the attachment menu.
+    if touch and not page.evaluate("document.body.classList.contains('mobile-sidebar-open')"):
+        page.locator("#sidebar-toggle").click()
+    page.locator("#sidebar-more-btn").click()
+    page.locator("#sidebar-more-menu").get_by_role("button",name="Images",exact=True).click()
+    page.locator("#space-view header").get_by_role("button",name="Create",exact=True).click()
+    page.get_by_role("dialog",name="Create",exact=True).get_by_role("button",name="Create image",exact=True).click()
+    expect(dialog).to_be_visible();close()
+    page.locator("#space-view").get_by_role("button",name="Back to chat",exact=True).click()
+
+    # An actual replacement cookie invalidates an old context, even if a
+    # previously completed response was delayed in the browser.
+    prepare();page.evaluate("()=>{window.holdPilot=true;window.releasePilot=null;}")
+    run_image();page.wait_for_function("()=>typeof window.releasePilot==='function'")
+    before=len(page.evaluate("window.pilotCreated"))
+    switched=ctx.request.post(origin+"/auth/register",headers={"Origin":origin},
+          data={"name":"Second image fixture","email":f"image-new-{width}@example.test","password":"disposable-fixture-password"})
+    assert switched.ok
+    # Release without manually forcing a session check; production publication
+    # must perform the ordinary signed-in context validation before pixels show.
+    page.evaluate("window.releasePilot()")
+    expect(page.locator("#workspace-session-recovery")).to_be_visible()
+    expect(dialog).to_have_count(0)
+    assert len(page.evaluate("window.pilotCreated"))==before
+    page.locator("#workspace-session-recovery").get_by_role("link",name="Reload workspace").click()
+    page.wait_for_function("()=>window.account?.name==='Second image fixture'&&!document.querySelector('#message').disabled")
+    print(f"PASS {width}: no requests on decline; real off + ineligible/mismatched + available; prompt-only consent; quota/wrong MIME/magic/size/dimensions; exact ephemeral PNG and download; Stop/close cancel and revoke; Images entry; account replacement rejects late output",flush=True)
+
+if __name__=="__main__":
+    entry.exercise=exercise
+    entry.run(((1363,936,False),(390,844,True)))

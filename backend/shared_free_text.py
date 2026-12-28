@@ -113,6 +113,14 @@ class SharedFreeText:
         if not isinstance(value,dict): raise ValueError
         return value
 
+    def safe_provider_text(self, text):
+        # Authenticated final-only callers never disclose a reflected operator
+        # credential, even if the provider sends it as ordinary visible text.
+        # A missing/unknown credential is also an invalid pilot configuration.
+        credential=getattr(self.api.state.provider,"_credential",None)
+        return (type(text) is str and type(credential) is str and bool(credential)
+                and credential not in text)
+
     def handle(self,h):
         from groq_adapter import ProviderError,MODEL
         from server import bucket,rows,Turn
@@ -179,7 +187,7 @@ class SharedFreeText:
             result=self.api.state.provider.complete(prompt,turn,lambda _:None)
             turn.check(force=True)
             reply=result.get("reply")
-            if not isinstance(reply,str) or not reply.strip() or len(reply)>6000 or result.get("model")!=MODEL or result.get("truncated") is True:
+            if not self.safe_provider_text(reply) or not reply.strip() or len(reply)>6000 or result.get("model")!=MODEL or result.get("truncated") is True:
                 return h._json(503,{"error":"Shared free text did not complete. No automatic fallback."})
             return h._json(200,{"reply":reply,"model":MODEL})
         except ProviderError as exc:

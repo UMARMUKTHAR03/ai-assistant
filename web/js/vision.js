@@ -169,7 +169,7 @@
     window.callFrame = () =>
         source.mode && activeCall && source.owner === activeCall.id ? source.snapshot().frame : undefined;
     function showMenu() {
-        if (!activeCall || activeCall.minimized) return;
+        if (!activeCall || activeCall.minimized || activeCall.sharedTOD) return;
         // The separate Dot menu must not obscure Mute, End or the consent preview.
         setCallOptionsExpanded(false);
         const session = activeCall;

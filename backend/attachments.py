@@ -344,11 +344,12 @@ def _extract_text_file(name, raw, suffix):
 
 def _extract_pdf(name, raw):
     if workspace_pdf.hosted():
-        if not workspace_pdf.budget_reviewed():
-            # Validate only the cheap envelope; callers may retain/download the
-            # original using existing account and temporary-mode boundaries.
-            validate_pdf_container(raw)
-            return workspace_pdf.HOSTED_UNAVAILABLE
+        # For disabled or over-small-budget previews, retain the original
+        # using the existing owner-scoped upload and download boundary.
+        validate_pdf_container(raw)
+        unavailable = workspace_pdf.text_unavailable(raw)
+        if unavailable:
+            return unavailable
         try:
             return workspace_pdf.text(raw)
         except workspace_pdf.PDFGuardError as exc:

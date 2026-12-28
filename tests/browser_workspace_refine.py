@@ -112,6 +112,7 @@ def exercise(p,w,h,touch):
     p.keyboard.press("Escape");expect(menu).to_be_hidden();expect(plus).to_be_focused()
     for _ in range(2):
         plus.click();menu.get_by_role("button",name="Create image",exact=False).click()
+        p.get_by_role("dialog",name="Create image",exact=True).get_by_role("button",name="Local image request",exact=True).click()
         expect(p.locator("#message")).to_have_value("Generate an image of ")
     p.locator("#message").fill("Test topic")
     plus.click();menu.get_by_role("button",name="Web search",exact=False).click()

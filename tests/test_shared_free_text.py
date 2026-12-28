@@ -96,6 +96,18 @@ class SharedFreeTests(unittest.TestCase):
             self.assertEqual(res.status_code,503)
             self.assertNotIn("partial",res.text)
 
+    def test_reflected_operator_key_is_not_a_final_reply(self):
+        self.configure()
+        key=self.api.state.provider._credential
+        with patch.object(self.api.state.provider,"complete",return_value={"reply":"Synthetic "+key,"model":MODEL}) as model:
+            res=self.a.post(ROUTE,json=self.payload())
+            self.assertEqual(res.status_code,503)
+            self.assertNotIn(key,res.text)
+            self.assertNotIn("reply",res.json())
+            model.assert_called_once()
+        with sqlite3.connect(self.accounts.db) as db:
+            self.assertEqual(db.execute("SELECT count(*) FROM oxygen_shared_text_reservations_v1").fetchone()[0],1)
+
     def test_owner_quota_and_cross_account_cancel(self):
         self.configure()
         with patch.object(self.api.state.provider,"complete",return_value={"reply":"ok","model":MODEL}):

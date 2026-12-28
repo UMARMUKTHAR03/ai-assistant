@@ -9,6 +9,8 @@
     window.setPersonalProvider = value => {
         if (window.personalProvider?.revision !== value?.revision) {
             window.closeSharedVoice?.();
+            if(pendingCallSetup?.sharedId)clearCallSetup(pendingCallSetup);
+            if(activeCall?.sharedTOD)endCall(false,false);
             window.closeSkydive?.();
             window.stopCallVideo?.();
         }

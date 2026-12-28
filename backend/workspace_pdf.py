@@ -19,8 +19,14 @@ IMAGE_MAX = 6 * 1024 * 1024
 PAGE_OUTPUT_MAX = 8 * 1024 * 1024
 MEMORY_MAX = 256 * 1024 * 1024
 WALL_SECONDS = 12
+SMALL_INPUT_MAX = 2 * 1024 * 1024
+SMALL_MEMORY_MAX = 96 * 1024 * 1024
+SMALL_CPU_SECONDS = 3
+SMALL_WALL_SECONDS = 7
+SMALL_PAGE_LIMIT = 12
 _SLOT = threading.BoundedSemaphore(1)
 HOSTED_UNAVAILABLE = "PDF text preview and page rendering are unavailable on this host. The document contents were not read."
+SMALL_TOO_LARGE = "This host can only extract text from PDFs up to 2 MiB. The document contents were not read."
 MESSAGES = {
     2: "PDF could not be read within the processing limits.",
     3: "Password-protected PDF processing is unavailable.",
@@ -34,15 +40,33 @@ class PDFGuardError(ValueError):
 def hosted():
     return os.environ.get("BOT_HOSTED") == "1"
 
-def budget_reviewed():
-    # Operator-only deployment setting; never accepted from the browser.
-    return os.environ.get("CHATTPG_HOSTED_PDF_BUDGET") == "signed-in-reviewed"
+def budget_reviewed(mode="text"):
+    # Operator-only setting; never accepted from the browser. The smaller
+    # budget never authorizes image rendering, even when text is available.
+    budget = os.environ.get("CHATTPG_HOSTED_PDF_BUDGET")
+    return budget == "signed-in-reviewed" or (
+        mode == "text" and budget == "signed-in-text-reviewed")
+
+def small_text_budget():
+    return hosted() and os.environ.get("CHATTPG_HOSTED_PDF_BUDGET") == "signed-in-text-reviewed"
+
+def text_unavailable(raw):
+    if hosted():
+        if not budget_reviewed():
+            return HOSTED_UNAVAILABLE
+        if small_text_budget() and len(raw) > SMALL_INPUT_MAX:
+            return SMALL_TOO_LARGE
+    return None
 
 def _run(mode, raw):
-    if hosted() and not budget_reviewed():
-        raise PDFGuardError(HOSTED_UNAVAILABLE)
     if mode not in ("text", "images") or not isinstance(raw, bytes) or not 0 < len(raw) <= INPUT_MAX:
         raise PDFGuardError(MESSAGES[2])
+    if hosted() and not budget_reviewed(mode):
+        raise PDFGuardError(HOSTED_UNAVAILABLE)
+    small = mode == "text" and small_text_budget()
+    if small and len(raw) > SMALL_INPUT_MAX:
+        raise PDFGuardError(SMALL_TOO_LARGE)
+    worker_mode = "text-small" if small else mode
     if sys.platform != "linux" or not hasattr(os,"memfd_create"):
         raise PDFGuardError(MESSAGES[5])
     if not _SLOT.acquire(blocking=False):
@@ -53,9 +77,9 @@ def _run(mode, raw):
         # unbounded diagnostics in the web process. Only the fixed worker writes.
         with os.fdopen(os.memfd_create("workspace-pdf", os.MFD_CLOEXEC), "w+b") as output:
             result = subprocess.run(
-                [sys.executable, "-I", "-B", str(Path(__file__).resolve()), mode],
+                [sys.executable, "-I", "-B", str(Path(__file__).resolve()), worker_mode],
                 input=raw, stdout=output, stderr=subprocess.DEVNULL,
-                timeout=WALL_SECONDS, close_fds=True, cwd="/",
+                timeout=SMALL_WALL_SECONDS if small else WALL_SECONDS, close_fds=True, cwd="/",
                 env={"LANG":"C.UTF-8","OPENBLAS_NUM_THREADS":"1","OMP_NUM_THREADS":"1"},
                 check=False)
             if result.returncode:
@@ -95,20 +119,21 @@ def images(raw):
         pos += length
     return pages
 
-def _limits(output_max):
+def _limits(output_max, *, small=False):
     import resource
-    for kind, limit in ((resource.RLIMIT_CORE,0),(resource.RLIMIT_AS,MEMORY_MAX),
-                        (resource.RLIMIT_CPU,5),(resource.RLIMIT_FSIZE,output_max),
+    for kind, limit in ((resource.RLIMIT_CORE,0),(resource.RLIMIT_AS,SMALL_MEMORY_MAX if small else MEMORY_MAX),
+                        (resource.RLIMIT_CPU,SMALL_CPU_SECONDS if small else 5),(resource.RLIMIT_FSIZE,output_max),
                         (resource.RLIMIT_NOFILE,32)):
         old = resource.getrlimit(kind)[1]
         limit = limit if old == resource.RLIM_INFINITY else min(old,limit)
         resource.setrlimit(kind,(limit,limit))
 
 def _worker(mode):
-    if mode not in ("text","images") or sys.platform != "linux":
+    if mode not in ("text","text-small","images") or sys.platform != "linux":
         return 5
     try:
-        _limits(PAGE_OUTPUT_MAX if mode=="images" else TEXT_MAX*4)
+        small = mode == "text-small"
+        _limits(PAGE_OUTPUT_MAX if mode=="images" else TEXT_MAX*4, small=small)
         import logging
         logging.disable(logging.CRITICAL)
         from pypdf import PdfReader
@@ -117,15 +142,16 @@ def _worker(mode):
     except (OSError,ValueError,ImportError,MemoryError):
         return 5
     try:
-        raw=sys.stdin.buffer.read(INPUT_MAX+1)
-        if len(raw)>INPUT_MAX or not raw.lstrip().startswith(b"%PDF-"):
+        max_input = SMALL_INPUT_MAX if small else INPUT_MAX
+        raw=sys.stdin.buffer.read(max_input+1)
+        if len(raw)>max_input or not raw.lstrip().startswith(b"%PDF-"):
             return 2
         reader=PdfReader(io.BytesIO(raw))
         if reader.is_encrypted:
             return 3
-        if mode == "text":
+        if mode in ("text","text-small"):
             pieces, used, pictures = [],0,False
-            for index in range(min(len(reader.pages),50)):
+            for index in range(min(len(reader.pages),SMALL_PAGE_LIMIT if small else 50)):
                 page=reader.pages[index]
                 content=(page.extract_text() or "").strip()
                 if content:
@@ -135,7 +161,7 @@ def _worker(mode):
                     pieces.append(value[:remaining])
                     used+=len(pieces[-1])+(2 if len(pieces)>1 else 0)
                     if used>=TEXT_MAX: break
-                elif index<10 and page.images:
+                elif not small and index<10 and page.images:
                     pictures=True
             if not pieces and pictures:
                 pieces=["PDF metadata: %d page(s), image-based PDF (no selectable text layer)." % len(reader.pages)]

@@ -101,6 +101,8 @@ class Accounts:
 
     def revoke_session_connections(self, server, session, others_for=None):
         """Invalidate in-flight provider exchanges and installed local keys together."""
+        tod=getattr(server,"shared_tod_call",None)
+        if tod:tod.revoke(session,others_for=others_for)
         oauth=getattr(server,"hosted_oauth",None)
         if oauth:
             with oauth.store.lock:

@@ -221,6 +221,7 @@ function createMenu(opener=createBtn){
     const row=(parent,label,action)=>btn(parent,label,()=>{d.close();return action()});
     const formats=[['Page','docx'],['Slides','pptx'],['Sheet','xlsx'],['Site','html']];
     el('span','Create a file',d,'sr-only');
+    if(category==='Images')row(d,'Create image',()=>window.openSharedImagePicker?.({focus:opener,fromSpace:true}));
     for(const [label,fmt] of formats)row(d,label,()=>editor(fmt));
     el('hr',null,d);
     row(d,'Folder',newFolder);
@@ -613,7 +614,9 @@ async function pageFamily(f,previewDialog){
     btn(d,'Done',()=>d.close());
 }
 async function preview(f,optionsOnly=false){
-    const d=modal(f.name);
+    const d=modal(f.name),owner=window.account?.storageKey,context=window.account?.sessionContext;
+    const current=()=>d.open && !workspaceSessionBlocked && owner===window.account?.storageKey &&
+        context===window.account?.sessionContext;
     const bar=el('nav',null,d);
     const showFavorite=()=>{mark.textContent=f.favorite?'Remove favorite':'Add to favorites';
         mark.setAttribute('aria-label',mark.textContent);mark.setAttribute('aria-pressed',String(f.favorite));};
@@ -632,13 +635,21 @@ async function preview(f,optionsOnly=false){
         if(d.open){f.favorite=current.favorite;showFavorite();mark.disabled=false;}
     }).catch(()=>{if(d.open){mark.textContent='Favorite unavailable';mark.setAttribute('aria-label',mark.textContent);}});
     let file,url;
-    const get=async()=>url ||= URL.createObjectURL(file ||= await asFile(f));
-    d.addEventListener('close',()=>{if(url)URL.revokeObjectURL(url);if(!space.hidden)refresh().catch(()=>{});});
+    const get=async()=>{
+        if(!current())return null;
+        if(!url){
+            const next=await asFile(f);
+            if(!current())return null;
+            if(!url){file=next;url=URL.createObjectURL(file);}
+        }
+        return url;
+    };
+    d.addEventListener('close',()=>{if(url)URL.revokeObjectURL(url);file=url=null;if(!space.hidden&&!workspaceSessionBlocked)refresh().catch(()=>{});});
     if(optionsOnly)btn(bar,'Open preview',()=>{d.close();return preview(f)});
     let originalButton=null;
     const addOriginal=()=>{if(!originalButton)originalButton=btn(bar,'Edit original',()=>{d.close();return draftEditor(f)});};
     if(f.editable)addOriginal();
-    btn(bar,'Download',async()=>{const a=el('a');a.href=await get();a.download=f.name;a.click()});
+    btn(bar,'Download',async()=>{const source=await get();if(!source||!current())return;const a=el('a');a.href=source;a.download=f.name;a.click()});
     btn(bar,'Rename',async()=>{
         const name=prompt('Rename file',f.name);
         if(name){await api('rename',{...fileKey(f),name});d.close();await changed()}
@@ -656,9 +667,17 @@ async function preview(f,optionsOnly=false){
     if(optionsOnly)return;
     const media={Images:'img',Videos:'video',Audio:'audio'}[kind(f)];
     if(media){
-        const player=el(media,null,d);player.controls=true;player.src=await get();
+        const source=await get();
+        if(!source||!current())return;
+        const player=el(media,null,d);player.controls=true;player.src=source;
     }else if(ext(f)==='pdf'){
-        const pdf=el('iframe',null,d);pdf.title=f.name;pdf.src=await get();
+        el('p','Text preview only. Use Download to open the original PDF with your device’s PDF reader.',d);
+        const body=el('pre','Loading text preview…',d);
+        body.setAttribute('role','status');
+        try{
+            const result=await api('preview',fileKey(f));
+            if(current())body.textContent=result.text;
+        }catch(error){if(current())body.textContent='Text preview unavailable: '+error.message;}
     }else{
         const body=el('pre','Loading…',d);
         const res=await api('preview',fileKey(f));

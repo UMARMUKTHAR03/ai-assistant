@@ -3133,17 +3133,19 @@ dotModeBtn?.addEventListener("click", () => {
     void switchThread("dot");
 });
 
+window.prepareImageDraft = kind => {
+    if (!input || workspaceSessionBlocked) return;
+    const prefix=kind==="poster"?"Create an offline text poster about ":"Generate an image of ";
+    const draft=input.value.replace(/^(?:Generate an image of|Create an offline text poster about)\s*/i,"").trimStart();
+    input.value=prefix+draft;
+    resizeComposer();
+    syncSendButton();
+    input.focus();
+    input.setSelectionRange(input.value.length,input.value.length);
+};
 document.querySelector("#menu-create-image")?.addEventListener("click", () => {
     setAttachmentMenu(false);
-    if (input) {
-        if (!/^Generate an image of\s/i.test(input.value)) {
-            input.value = "Generate an image of " + input.value.trimStart();
-        }
-        resizeComposer();
-        syncSendButton();
-        input.focus();
-        input.setSelectionRange(input.value.length, input.value.length);
-    }
+    window.openSharedImagePicker?.({focus:attach});
 });
 
 async function start() {

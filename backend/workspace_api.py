@@ -6,7 +6,7 @@ import mimetypes
 import os
 import re
 import sqlite3
-from backend import storage, file_privacy, file_trash, space_drafts, space_pages
+from backend import storage, file_privacy, file_trash, space_drafts, space_pages, workspace_pdf
 import subprocess
 from contextlib import closing
 from datetime import datetime, timezone
@@ -44,6 +44,17 @@ def validate(name, data):
                                b"\x30\x26\xb2\x75", b"\xff")) or data[4:8] in (b"ftyp", b"moov", b"mdat"),
               "Unsupported media container.")
     return mimetypes.guess_type(name)[0] or "application/octet-stream"
+
+
+def _pdf_text_preview(raw):
+    # PDF document bytes are never sent to an inline viewer by these preview
+    # routes. On unsupported/disabled hosts the original remains downloadable;
+    # never fall back to the unbounded local attachment parser.
+    validate_pdf_container(raw)
+    unavailable = workspace_pdf.text_unavailable(raw)
+    if unavailable:
+        return unavailable
+    return workspace_pdf.text(raw)
 
 
 def project_files(db, d, now):
@@ -124,7 +135,9 @@ def project_files(db, d, now):
             suffix=Path(name).suffix.lower()
             if suffix in TEXT_EXTENSIONS:
                 return {"text":raw[:100000].decode("utf-8-sig","replace")}
-            if suffix in DOC_EXTENSIONS or suffix == ".pdf":
+            if suffix == ".pdf":
+                return {"text":_pdf_text_preview(raw)}
+            if suffix in DOC_EXTENSIONS:
                 return {"text":extract_attachment(name,raw)["content"]}
             # Media preview uses the scoped download and browser playback;
             # it is never sent to a transcription or inference provider.
@@ -256,6 +269,8 @@ def space(chat, d):
                 preview=original[0]
             elif Path(name).suffix.lower() in TEXT_EXTENSIONS:
                 preview=raw[:100000].decode("utf-8-sig", "replace")
+            elif Path(name).suffix.lower() == ".pdf":
+                preview=_pdf_text_preview(raw)
             else:
                 preview=extract_attachment(name, raw)["content"]
             record_space_open(db,source,fid,now)
