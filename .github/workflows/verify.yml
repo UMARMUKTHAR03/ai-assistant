@@ -3,49 +3,48 @@ on: [push, pull_request]
 permissions:
   contents: read
 jobs:
-  backend:
+  # Each shard receives a fresh standard runner and its own synthetic fixtures.
+  # No path/risk classification or test selection can skip a shard.
+  backend-unit:
+    name: Verify unit and static checks
     runs-on: ubuntu-latest
     timeout-minutes: 40
     steps:
       - uses: actions/checkout@v5
-      - uses: actions/setup-python@v6
         with:
-          python-version: "3.12"
-      - run: sudo apt-get update && sudo apt-get install -y tesseract-ocr ffmpeg fonts-noto-core libpangoft2-1.0-0
-      - run: python -m pip install -r requirements.txt -r requirements-durable.txt
-      - run: python -m playwright install --with-deps chromium
-      - name: Record backend dependency provenance
-        id: backend_dependency_provenance
-        run: |
-          set -euo pipefail
-          dest="$RUNNER_TEMP/chattpg-backend-provenance"
-          mkdir -p "$dest"
-          git rev-parse HEAD > "$dest/source-commit.txt"
-          python --version > "$dest/python-version.txt"
-          python -m pip --disable-pip-version-check list --format=json > "$dest/pip-installed.json"
-          sha256sum requirements.txt requirements-durable.txt guest/unified-auth-ui/package-lock.json > "$dest/input-sha256.txt"
-          dpkg-query -W -f='${Package}\t${Version}\n' > "$dest/os-packages.tsv"
-          python -m pip --disable-pip-version-check check > "$dest/pip-check.txt" 2>&1
-      - name: Upload backend dependency provenance
-        if: ${{ always() && (steps.backend_dependency_provenance.outcome == 'success' || steps.backend_dependency_provenance.outcome == 'failure') }}
-        uses: actions/upload-artifact@v4
+          persist-credentials: false
+      - uses: ./.github/actions/setup-verification
         with:
-          name: backend-dependency-provenance
-          path: ${{ runner.temp }}/chattpg-backend-provenance
-          retention-days: 7
-          if-no-files-found: error
-      - run: node scripts/build_unified_guest.mjs .
+          provenance-name: backend-dependency-provenance
       - run: python -m unittest discover -s tests -v
       - run: node --test tests/test_email_action_return.mjs tests/test_google_redirect_guard.mjs tests/test_drive_picker.mjs tests/test_skydive_bridge_extension.mjs
+      - run: for script in web/js/*.js; do node --check "$script"; done
+      - run: docker compose config -q
+
+  backend-workspace:
+    name: Verify signed-in workspace
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup-verification
+        with:
+          provenance-name: backend-dependency-provenance-workspace
       - name: Check expired workspace session and replacement-cookie isolation
-        run: python -m tests.browser_workspace_session
+        run: |
+          python -m tests.browser_workspace_session
       - name: Preserve explicit navigation during signed-in boot
-        run: python -m tests.browser_workspace_boot_navigation
+        run: |
+          python -m tests.browser_workspace_boot_navigation
       - name: Verify signed-in dynamic titles and TOD history loading
-        run: python -m tests.browser_workspace_title_and_tod_history
+        run: |
+          python -m tests.browser_workspace_title_and_tod_history
       - name: Verify end-to-end signed-in functional journeys
-        run: python -m tests.browser_after_login_journeys
-      - name: Check native-inspired web navigation, profile and voice modes
+        run: |
+          python -m tests.browser_after_login_journeys
+      - name: Check signed-in navigation, providers, Space, Settings and TOD entry
         run: |
           python -m tests.browser_native_navigation
           python -m tests.browser_mobile_saved_header
@@ -74,6 +73,20 @@ jobs:
           python -m tests.browser_dot_profile_hierarchy
           python -m tests.browser_character_and_theme
           python -m tests.browser_tod_black_entry
+
+  backend-voice-sky:
+    name: Verify voice, TOD and Sky Dive
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup-verification
+        with:
+          provenance-name: backend-dependency-provenance-voice-sky
+      - name: Check calls, TOD, dictation, Sky Dive and reviewed voice
+        run: |
           python -m tests.browser_native_voice
           python -m tests.browser_call_surface
           python -m tests.browser_tod_avatar_dock
@@ -100,8 +113,19 @@ jobs:
           python -m tests.browser_shared_tod_call
           python -m tests.browser_skydive_real_ocr
           python -m tests.browser_skydive_companion_flow
-      - run: for script in web/js/*.js; do node --check "$script"; done
-      - name: Check compact sign-in, signup, QR and provider gates
+
+  backend-auth:
+    name: Verify authentication and identity gates
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup-verification
+        with:
+          provenance-name: backend-dependency-provenance-auth
+      - name: Check compact sign-in, signup, QR, identity and connected account boundaries
         run: |
           python -m tests.browser_auth_layout
           python -m tests.browser_google_mode
@@ -119,6 +143,26 @@ jobs:
           OXYGEN_QA_ENTRY_ONLY=1 python -m tests.browser_workspace_boot_navigation
           python -m tests.browser_appearance_bridge
           python -m tests.browser_guest_auth_startup
+          python -m tests.browser_auth_trust
+          python -m tests.browser_compact_auth_methods
+          python -m tests.browser_qr_handoff
+          python -m tests.browser_compact_auth_art
+          python -m tests.browser_drive_picker
+          python -m tests.browser_hosted_drive_state
+
+  backend-guest-provider:
+    name: Verify guest, provider and catalog gates
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup-verification
+        with:
+          provenance-name: backend-dependency-provenance-guest-provider
+      - name: Check guest chat, research, mic, provider boundaries and local model profile
+        run: |
           python -m tests.browser_guest_settings_layout
           python -m tests.browser_guest_locale_placeholder
           python -m tests.browser_guest_visual_destinations
@@ -128,13 +172,7 @@ jobs:
           python -m tests.browser_guest_mic
           python -m tests.browser_guest_search
           python -m tests.browser_guest_research
-          python -m tests.browser_auth_trust
           python -m tests.browser_guest_navigation
-          python -m tests.browser_compact_auth_methods
-          python -m tests.browser_qr_handoff
-          python -m tests.browser_compact_auth_art
-          python -m tests.browser_drive_picker
-          python -m tests.browser_hosted_drive_state
           python -m tests.browser_keyword_search_surface
           python -m tests.browser_openrouter_status
           python -m tests.browser_local_provider_boundary
@@ -147,7 +185,33 @@ jobs:
           python -m tests.browser_plugins_connector_detail
           python -m tests.browser_guest_logos
           python -m tests.browser_guest_gallery_catalog_actions
-      - run: docker compose config -q
+
+  # Keep the existing required check name. A failed/skipped/cancelled shard
+  # must not produce a successful aggregate, even if other shards pass.
+  backend:
+    name: backend
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    needs: [backend-unit, backend-workspace, backend-voice-sky, backend-auth, backend-guest-provider]
+    if: ${{ always() }}
+    steps:
+      - name: Require every verification shard to succeed
+        shell: bash
+        env:
+          UNIT: ${{ needs['backend-unit'].result }}
+          WORKSPACE: ${{ needs['backend-workspace'].result }}
+          VOICE_SKY: ${{ needs['backend-voice-sky'].result }}
+          AUTH: ${{ needs['backend-auth'].result }}
+          GUEST_PROVIDER: ${{ needs['backend-guest-provider'].result }}
+        run: |
+          set -euo pipefail
+          failed=0
+          for shard in UNIT WORKSPACE VOICE_SKY AUTH GUEST_PROVIDER; do
+            result="${!shard}"
+            printf '%s: %s\n' "$shard" "$result"
+            if [ "$result" != success ]; then failed=1; fi
+          done
+          test "$failed" -eq 0
 
   render-image:
     name: Render image and browser flows

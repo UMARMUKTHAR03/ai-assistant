@@ -1,0 +1,41 @@
+name: Prepare verification shard
+description: Install the existing verification environment, record provenance, and build fresh guest assets.
+inputs:
+  provenance-name:
+    description: Unique dependency-provenance artifact name for this shard.
+    required: true
+runs:
+  using: composite
+  steps:
+    - uses: actions/setup-python@v6
+      with:
+        python-version: "3.12"
+    - run: sudo apt-get update && sudo apt-get install -y tesseract-ocr ffmpeg fonts-noto-core libpangoft2-1.0-0
+      shell: bash
+    - run: python -m pip install -r requirements.txt -r requirements-durable.txt
+      shell: bash
+    - run: python -m playwright install --with-deps chromium
+      shell: bash
+    - name: Record backend dependency provenance
+      id: backend_dependency_provenance
+      shell: bash
+      run: |
+        set -euo pipefail
+        dest="$RUNNER_TEMP/chattpg-backend-provenance"
+        mkdir -p "$dest"
+        git rev-parse HEAD > "$dest/source-commit.txt"
+        python --version > "$dest/python-version.txt"
+        python -m pip --disable-pip-version-check list --format=json > "$dest/pip-installed.json"
+        sha256sum requirements.txt requirements-durable.txt guest/unified-auth-ui/package-lock.json > "$dest/input-sha256.txt"
+        dpkg-query -W -f='${Package}\t${Version}\n' > "$dest/os-packages.tsv"
+        python -m pip --disable-pip-version-check check > "$dest/pip-check.txt" 2>&1
+    - name: Upload backend dependency provenance
+      if: ${{ always() && (steps.backend_dependency_provenance.outcome == 'success' || steps.backend_dependency_provenance.outcome == 'failure') }}
+      uses: actions/upload-artifact@v4
+      with:
+        name: ${{ inputs['provenance-name'] }}
+        path: ${{ runner.temp }}/chattpg-backend-provenance
+        retention-days: 7
+        if-no-files-found: error
+    - run: node scripts/build_unified_guest.mjs .
+      shell: bash
