@@ -61,6 +61,70 @@ class SharedFreeTests(unittest.TestCase):
         self.server.shared_free_text=None
         self.assertEqual(self.a.post(ROUTE,json=self.payload()).status_code,404)
 
+    def test_owner_typed_status_is_read_only_and_does_not_broaden(self):
+        self.configure()
+        self.server.shared_free_text=SharedFreeText.from_env(
+            {**self.env,"OXYGEN_SHARED_FREE_TEXT_TEST_EMAILS":"first@example.org"},
+            self.server.oxygen_unified,self.accounts)
+        pilot=self.server.shared_free_text
+        status=ROUTE+"/status"
+        with patch.object(self.api.state.provider,"complete") as model,patch.object(pilot.budget,"charge") as charge:
+            self.assertEqual(self.a.post(status).json(),{"available":True,"model":MODEL,"maxChars":500,"currentMessageOnly":True})
+            self.assertEqual(self.b.post(status).status_code,403)
+            self.assertEqual(self.a.post(status,json={"message":"do not send"}).status_code,400)
+            self.assertEqual(self.a.post(status,headers={"Content-Encoding":"gzip"}).status_code,400)
+            self.assertEqual(self.a.post(status,headers={"X-Oxygen-Workspace-Context":"stale"}).status_code,401)
+            self.assertEqual(self.a.post(status,headers={"Origin":"https://wrong.invalid"}).status_code,403)
+            self.assertEqual(self.a.post(status,headers={"X-Oxygen-Provider":"connected"}).status_code,403)
+            # Even a server-side connection with no currently authorized
+            # frontend provider indication blocks the owner no-key route.
+            with patch.object(self.accounts.providers,"get",return_value=SimpleNamespace(provider="openrouter")):
+                self.assertEqual(self.a.post(status).status_code,403)
+            self.assertEqual(self.a.get(status).status_code,404)
+            self.assertEqual(self.a.post("/api/general-free-text/status").status_code,404)
+            self.assertTrue(self.a.get("/api/status").json()["ownerSharedTextConfigured"])
+            self.assertNotIn("generalFreeTextConfigured",self.a.get("/api/status").json())
+            with sqlite3.connect(self.accounts.db) as db:
+                self.assertEqual(db.execute("SELECT count(*) FROM oxygen_shared_text_reservations_v1").fetchone()[0],0)
+                # Current verified-session loss is denied even if the outer
+                # identity validation cache hasn't noticed yet.
+                db.execute("DELETE FROM oxygen_verified_workspace_session WHERE uid='first'")
+            self.assertEqual(self.a.post(status).status_code,403)
+            model.assert_not_called();charge.assert_not_called()
+
+    def test_owner_typed_status_requires_actual_durable_quota_and_schema(self):
+        self.configure()
+        pilot=self.server.shared_free_text
+        status=ROUTE+"/status"
+        with patch.object(self.api.state.provider,"complete") as model,patch.object(pilot.budget,"charge") as charge:
+            with patch("backend.storage.production_ready",return_value=False):
+                self.assertEqual(self.a.post(status).status_code,403)
+            with patch.object(self.api.state,"quota",object()):
+                self.assertEqual(self.a.post(status).status_code,503)
+            with sqlite3.connect(self.accounts.db) as db:
+                db.execute("DROP TABLE oxygen_shared_text_reservations_v1")
+            self.assertEqual(self.a.post(status).status_code,503)
+            self.server.shared_free_text=None
+            self.assertEqual(self.a.post(status).status_code,404)
+            model.assert_not_called();charge.assert_not_called()
+
+    def test_owner_typed_current_message_boundary_no_history_or_refill(self):
+        self.configure()
+        with patch.object(self.api.state.provider,"complete",return_value={"reply":"ok","model":MODEL}) as model:
+            self.assertEqual(self.a.post(ROUTE,json=self.payload(message="x"*501)).status_code,400)
+            self.assertEqual(self.a.post(ROUTE,json=self.payload(message="x"*500,consent=False)).status_code,400)
+            self.assertEqual(self.a.post(ROUTE,json=self.payload(message="x"*500,history=[])).status_code,400)
+            model.assert_not_called()
+            msg="x"*500
+            self.assertEqual(self.a.post(ROUTE,json=self.payload(message=msg)).status_code,200)
+            self.assertEqual(model.call_args.args[0][-1],{"role":"user","content":msg})
+            self.assertEqual(len(model.call_args.args[0]),2)
+            self.assertEqual(self.a.post(ROUTE,json=self.payload(message="second")).status_code,200)
+            self.assertEqual(model.call_args.args[0][-1],{"role":"user","content":"second"})
+            self.assertEqual(len(model.call_args.args[0]),2)
+            self.assertEqual(self.a.post(ROUTE,json=self.payload(message="third")).status_code,429)
+            self.assertEqual(model.call_count,2)
+
     def test_consent_context_origin_and_replay(self):
         self.configure()
         with patch.object(self.api.state.provider,"complete",return_value={"reply":"Tamil reply","model":MODEL}) as model:

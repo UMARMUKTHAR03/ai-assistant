@@ -106,7 +106,7 @@ PLUGIN_REFERENCE_ASSETS = {
 # Keep public URLs stable. Only serve these bundled scripts and styles.
 for folder, assets in {
     "js": ("appearance-bootstrap", "drive-picker", "account", "chat", "mic", "mic-capture", "call", "profile", "memory",
-           "space", "browser", "shell", "login", "runner", "mobile", "providers", "platform", "vision", "sky-companion", "skydive", "shared-voice", "general-free-text", "shared-image", "media-diagnostics", "dot", "study", "reply-tools"),
+           "space", "browser", "shell", "login", "runner", "mobile", "providers", "platform", "vision", "sky-companion", "skydive", "shared-voice", "owner-shared-text", "general-free-text", "shared-image", "media-diagnostics", "dot", "study", "reply-tools"),
     "css": ("styles", "profile", "voice", "space", "browser", "shell", "login", "mobile", "platform", "skydive"),
 }.items():
     for asset in assets:
@@ -1003,7 +1003,7 @@ class Handler(BaseHTTPRequestHandler):
         /api/space/files /api/usage /api/storage /api/profile /api/settings
         /api/tod-lookup-result /api/tasks /api/browser /api/browser/frame.jpg
         /api/avatar-image /api/calls /api/memory /api/skydive /api/workspace
-        /api/shared-free-text /api/shared-free-text/cancel /api/transcribe
+        /api/shared-free-text /api/shared-free-text/status /api/shared-free-text/cancel /api/transcribe
         /api/transcribe/preview /api/slack /api/tts /api/call-end /api/attachments
         /api/reactions /api/messages/version /api/chat /v1/text /v1/mic
         /v1/mic/preview /v1/mic-draft /v1/files /v1/images /v1/search /v1/research
@@ -1072,8 +1072,13 @@ class Handler(BaseHTTPRequestHandler):
         if self.personal:
             return self.personal.status(self.chat.state.get_config().get("reasoning", "fast"))
         status=self.chat.adapter.status()
-        if getattr(self.server,"general_free_text",None) and getattr(self,"owner",None):
-            return {**status,"generalFreeTextConfigured":True}
+        if getattr(self,"owner",None):
+            if getattr(self.server,"general_free_text",None):
+                status={**status,"generalFreeTextConfigured":True}
+            # A configured server is not proof of owner eligibility. The
+            # authenticated same-origin status POST checks the exact cohort.
+            if getattr(self.server,"shared_free_text",None):
+                status={**status,"ownerSharedTextConfigured":True}
         return status
 
     def _allows_personal_keys(self):
@@ -1455,7 +1460,7 @@ class Handler(BaseHTTPRequestHandler):
                 self.close_connection=True
                 return self._json(404,{"error":"Shared free chat unavailable."})
             return general.handle(self)
-        if self.path in ("/api/shared-free-text", "/api/shared-free-text/cancel"):
+        if self.path in ("/api/shared-free-text", "/api/shared-free-text/status", "/api/shared-free-text/cancel"):
             pilot = getattr(self.server,"shared_free_text",None)
             if pilot is None:
                 self.close_connection = True

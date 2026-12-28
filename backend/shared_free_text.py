@@ -145,6 +145,26 @@ class SharedFreeText:
             h.close_connection=True
             return h._json(403,{"error":"Shared free text is unavailable for this sign-in."})
         h.close_connection=True
+        if h.path=="/api/shared-free-text/status":
+            # Eligibility-only, with the same native session/owner checks as a
+            # send. Inspect the exact installed reservation schema read-only:
+            # this neither charges a request nor contacts the inference model.
+            if (h.headers.get_all("Content-Length") not in (None,["0"])
+                    or h.headers.get_all("Transfer-Encoding") or h.headers.get_all("Content-Encoding")):
+                return h._json(400,{"error":"Invalid shared text status request."})
+            from groq_adapter import GroqAdapter
+            try:
+                if (type(self.budget) is not DurableTextBudget
+                        or self.api.state.quota is not self.budget
+                        or type(self.api.state.provider) is not GroqAdapter
+                        or not storage.production_ready()
+                        or self.budget.path != h.server.accounts.db):
+                    raise ValueError
+                with closing(storage.connect(self.budget.path)) as db:
+                    db.execute("SELECT at,peer,owner,request FROM oxygen_shared_text_reservations_v1 LIMIT 0").fetchall()
+            except (AttributeError,ValueError,sqlite3.Error):
+                return h._json(503,{"error":"Shared free text unavailable. No automatic fallback."})
+            return h._json(200,{"available":True,"model":MODEL,"maxChars":500,"currentMessageOnly":True})
         cancel=h.path.endswith("/cancel")
         try:
             value=self._read(h)

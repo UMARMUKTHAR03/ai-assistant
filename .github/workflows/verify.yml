@@ -50,6 +50,7 @@ jobs:
           python -m tests.browser_native_navigation
           python -m tests.browser_mobile_saved_header
           python -m tests.browser_workspace_refine
+          python -m tests.browser_owner_shared_text
           python -m tests.browser_general_free_text
           python -m tests.browser_shared_free_image
           python -m tests.browser_sidebar_interactions

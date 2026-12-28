@@ -1321,7 +1321,10 @@
     const label = $("#composer-model-label");
     pill.setAttribute("aria-controls",models.id);
     pill.setAttribute("aria-expanded","false");
+    let ownerTextCheck = null;
     const closeModelMenu = restore => {
+        ownerTextCheck?.abort();
+        ownerTextCheck = null;
         const wasOpen = !models.hidden;
         models.hidden = true;
         pill.setAttribute("aria-expanded","false");
@@ -1406,6 +1409,23 @@
             models.append(effortLabel,title,slider,effortScale,details);
             if(status.generalFreeTextConfigured===true && window.account && !window.personalProvider && window.openGeneralFreeText) {
                 models.append(button("Shared free chat · Qwen",()=>{closeModelMenu(false);window.openGeneralFreeText();}));
+            }
+            if(status.ownerSharedTextConfigured===true && window.checkOwnerSharedText && !models.hidden) {
+                ownerTextCheck?.abort();
+                const controller=ownerTextCheck=new AbortController();
+                // Do not expose the owner entry on configuration alone, or
+                // publish a late eligibility result into a replacement menu.
+                void window.checkOwnerSharedText(controller.signal).then(proof=>{
+                    if (!proof || ownerTextCheck!==controller || models.hidden || !models.contains(effortScale)) return;
+                    const entry=button("Shared free text · Qwen (owner preview)",()=>{
+                        closeModelMenu(false);
+                        window.openOwnerSharedText(proof);
+                    });
+                    const settings=models.lastElementChild;
+                    if(settings?.textContent==="Model & API settings")models.insertBefore(entry,settings);
+                    else models.append(entry);
+                    fitTools(models);
+                }).catch(()=>{});
             }
             fitTools(models);
         } catch (error) {models.replaceChildren(make("small",error.message));}
