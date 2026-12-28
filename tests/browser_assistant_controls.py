@@ -43,6 +43,16 @@ request=async(path,options)=>{
 };
 """
 
+def reveal_sky_tools(sky):
+    """Use the same visible target as a person; hidden controls never intercept clicks."""
+    field = sky.get_by_role("textbox", name="Control computer", exact=True)
+    if sky.evaluate("el=>matchMedia('(pointer:coarse)').matches"):
+        field.tap()
+    else:
+        sky.locator("form").hover()
+    return sky
+
+
 def ready(p, expr):
     deadline=monotonic()+9
     while monotonic()<deadline:
@@ -65,7 +75,7 @@ def exercise(p,origin,ctx):
     loc=p.locator
     # Public UI entry; picker can resolve after navigation but may not begin sharing again.
     loc('#attach').click();loc('#attachment-menu').get_by_role('button',name='Skydive',exact=False).click()
-    expect(loc('#skydive')).to_be_visible();loc('#skydive').get_by_role('button',name='Expand Skydive').click();expect(loc('#skydive')).to_contain_text('Actions work only inside ChatTPG.')
+    expect(loc('#skydive')).to_be_visible();reveal_sky_tools(loc('#skydive')).get_by_role('button',name='Expand Skydive').click();expect(loc('#skydive')).to_contain_text('Review actions before opening ChatTPG tools, supported public links or the optional Windows document companion')
     loc('#skydive').get_by_role('button',name='Screen',exact=True).click()
     assert p.evaluate('fx.screenCalls')==1
     loc('#dot-mode-btn').click();expect(loc('#skydive')).to_be_hidden()

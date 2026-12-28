@@ -1,5 +1,5 @@
 /* Browser chrome, safe areas and high-zoom views use CSS pixels. */
-:root[data-platform="windows"] {font-family:"Segoe UI Variable","Segoe UI",system-ui,sans-serif}
+:root,:root[data-platform="windows"] {font-family:-apple-system-body,ui-sans-serif,-apple-system,system-ui,"Segoe UI",sans-serif}
 :root:is([data-platform="mac"],[data-platform="ios"]) {font-family:-apple-system,BlinkMacSystemFont,system-ui,sans-serif}
 :root[data-platform="android"] {font-family:Roboto,system-ui,sans-serif}
 :root.installed body {overscroll-behavior-y:none}

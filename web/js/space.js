@@ -27,6 +27,7 @@ function select(parent,items,title,cb){
 }
 function modal(title){
     const d=el('dialog',null,document.body,'ws-dialog');
+    d.setAttribute('aria-label',title);
     const h=el('header',null,d);
     el('strong',title,h);
     btn(h,'×',()=>d.close(),'Close');
@@ -54,11 +55,13 @@ function show(view){
     $('.chat').hidden=true;
     view.hidden=false;
 }
-space.innerHTML='<header><h2>Space</h2><input type="search" placeholder="⚲  Search" aria-label="Search files"></header><nav></nav><div class="ws-results"></div>';
+space.innerHTML='<header><h2>Space</h2><input type="search" placeholder="Search" aria-label="Search files"></header><nav></nav><div class="ws-results"></div>';
 const header=space.querySelector('header'),nav=space.querySelector('nav'),results=space.querySelector('.ws-results');
 const search=header.querySelector('input');
 search.oninput=()=>{q=search.value;if(loadState==='ready')render()};
-btn(header,'＋ Create',()=>createMenu(),'Create','ws-primary');
+const createBtn=btn(header,'Create',event=>createMenu(event.currentTarget),'Create','ws-primary ws-create-trigger');
+createBtn.setAttribute('aria-haspopup','dialog');
+createBtn.setAttribute('aria-expanded','false');
 btn(header,'×',()=>closeSpaceView(),'Back to chat');
 const tabs=el('div',null,nav,'ws-tabs');
 for(const c of categories)btn(tabs,c,async()=>{category=c;folder='';imageOrigin='all';fileOrigin='all';syncControls();if(c==='Trash'||loadState!=='ready')await loadView();else render()});
@@ -155,7 +158,7 @@ function render(){
         el('p',q?'No results':category==='Suggested'?'No recently opened files yet':category==='Favorites'?'No favorite files yet':'No '+(category==='All'?'files':category.toLowerCase())+' yet',empty);
         if(!q && (category==='Images'?imageOrigin==='all':fileOrigin==='all')){
             if(['Suggested','Favorites'].includes(category))btn(empty,'Browse all files',()=>{category='All';render()});
-            else btn(empty,category==='Spaces'?'＋ Create space':'＋ Create',()=>category==='Spaces'?newFolder():createMenu());
+            else btn(empty,category==='Spaces'?'＋ Create space':'＋ Create',event=>category==='Spaces'?newFolder():createMenu(event.currentTarget));
         }
     }
 }
@@ -203,23 +206,64 @@ window.openSpaceView=guard(async target=>{
     await loadView();
 });
 async function newFolder(){
-    const name=prompt('Name your space');
+    const name=prompt('Name your folder');
     if(!name?.trim())return;
     await api('folder',{folder:name.trim()});
     category='Spaces';folder='';await changed();
 }
-function createMenu(){
+function createMenu(opener=createBtn){
     const d=modal('Create');
+    d.id='ws-create-picker';
     d.classList.add('ws-create-menu');
-    const group=(heading,items)=>{
-        el('p',heading,d,'ws-create-group');
-        for(const [label,fmt] of items)btn(d,label,()=>{d.close();return fmt==='upload'?upload():fmt?editor(fmt):newFolder()});
+    opener.setAttribute('aria-expanded','true');
+    // The picker is local to its opener; editing or uploading starts only after
+    // the corresponding row is selected. Nothing here publishes a website.
+    const row=(parent,label,action)=>btn(parent,label,()=>{d.close();return action()});
+    const formats=[['Page','docx'],['Slides','pptx'],['Sheet','xlsx'],['Site','html']];
+    el('span','Create a file',d,'sr-only');
+    for(const [label,fmt] of formats)row(d,label,()=>editor(fmt));
+    el('hr',null,d);
+    row(d,'Folder',newFolder);
+    row(d,'Upload files',upload);
+    const extra=el('details',null,d,'ws-extra-formats');
+    el('summary','More file formats',extra);
+    for(const [label,fmt] of [['PDF','pdf'],['Markdown','md'],['Text','txt'],['CSV','csv'],['JSON','json']])
+        row(extra,label,()=>editor(fmt));
+
+    function position(){
+        if(!d.open)return;
+        const a=opener.getBoundingClientRect(),vp=window.visualViewport;
+        const x=vp?.offsetLeft||0,y=vp?.offsetTop||0,w=vp?.width||innerWidth,h=vp?.height||innerHeight;
+        const pad=8,gap=5,above=Math.max(0,a.top-y-pad-gap),below=Math.max(0,y+h-pad-a.bottom-gap);
+        const preferred=Math.min(d.scrollHeight+2,h-pad*2);
+        const under=preferred<=below||below>=above;
+        d.style.maxHeight=Math.max(1,under?below:above)+'px';
+        d.style.left=Math.max(x+pad,Math.min(a.right-d.offsetWidth,x+w-pad-d.offsetWidth))+'px';
+        d.style.top=(under?a.bottom+gap:Math.max(y+pad,a.top-gap-d.offsetHeight))+'px';
+    }
+    const observer=new ResizeObserver(position);
+    observer.observe(opener);
+    window.addEventListener('resize',position);
+    window.visualViewport?.addEventListener('resize',position);
+    window.visualViewport?.addEventListener('scroll',position);
+    extra.addEventListener('toggle',position);
+    d.addEventListener('close',()=>{
+        observer.disconnect();
+        window.removeEventListener('resize',position);
+        window.visualViewport?.removeEventListener('resize',position);
+        window.visualViewport?.removeEventListener('scroll',position);
+        opener.setAttribute('aria-expanded','false');
+    },{once:true});
+    d.onpointerdown=event=>{
+        const r=d.getBoundingClientRect();
+        if(event.target===d && (event.clientX<r.left||event.clientX>r.right||event.clientY<r.top||event.clientY>r.bottom))d.close();
     };
-    group('Create a file',[['Page','docx'],['Slides','pptx'],['Sheet','xlsx'],['Site','html'],['PDF','pdf'],['Markdown','md'],['Text','txt'],['CSV','csv'],['JSON','json']]);
-    group('Organize and upload',[['Space',''],['Upload file','upload']]);
+    position();
+    d.querySelector(':scope > button')?.focus({preventScroll:true});
 }
 function editor(fmt,original='',body=''){
     const d=modal('Create '+fmt.toUpperCase());
+    if(fmt==='html')el('p','Creates an HTML file in your private Space. It is not published as a website.',d);
     const name=el('input',null,d);
     name.placeholder='File name';
     name.value=original;

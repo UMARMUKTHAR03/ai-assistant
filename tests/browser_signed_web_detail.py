@@ -4,6 +4,7 @@ from functools import partial
 from tempfile import TemporaryDirectory
 from threading import Thread
 import os, json
+from tests.browser_sidebar_navigation import sidebar_target
 from playwright.sync_api import sync_playwright, expect
 from app import Chat, Handler, ThreadingHTTPServer
 from backend.accounts import Accounts
@@ -93,7 +94,7 @@ def run():
                 expect(page.locator("#turn-status")).to_contain_text("Private link copied")
                 assert (origin+"/?thread=") in page.evaluate("navigator.clipboard.readText()")
                 # All categories are reachable without changing settings or external service state.
-                page.locator("#settings-open").click()
+                sidebar_target(page,"#account-settings").click()
                 view=page.locator("#full-settings-view");expect(view).to_be_visible()
                 cat=page.locator("#settings-category-list [data-settings-cat]")
                 categories=cat.evaluate_all("els=>els.map(e=>[e.dataset.settingsCat,e.innerText.trim()])")

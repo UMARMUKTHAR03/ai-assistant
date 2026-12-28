@@ -482,20 +482,46 @@ body.call-active .dot-call-secondary-menu #call-background {
 body.call-active .dot-call-secondary-menu #call-background:disabled {opacity:.55}
 body.call-active .dot-call-secondary-menu #call-manual {font-size:.78rem;white-space:normal}
 
-/* TOD avatar join is independent of the right-hand Summary dock. Reuse
-   the actual call's existing Mute and End buttons; no duplicate session. */
+/* A joined call is one compact surface, either under the center avatar or
+   under the inspector avatar. No second call, timer, or duplicate buttons. */
 #tod-center-call-dock[hidden] {display:none!important}
-#tod-center-call-dock {display:grid;place-items:center;margin-top:.35rem;pointer-events:auto}
-#tod-center-call-dock .call-controls {display:flex;justify-content:center;gap:.45rem}
-#tod-center-call-dock .call-controls :is(#call-mute,#call-end) {
-  display:grid;place-items:center;width:44px;min-width:44px;height:44px;
-  border-radius:50%;padding:0;font-size:.8rem
+#tod-center-call-dock {
+  box-sizing:border-box;display:grid;justify-items:center;gap:.5rem;
+  width:13.875rem;max-width:calc(100vw - 2rem);margin:.2rem auto 0;padding:1rem .9375rem;
+  border-radius:2.5rem;background:#fff;color:#191b1e;pointer-events:auto;
 }
-#tod-center-call-dock #call-mute {background:var(--subtle);color:var(--ink)}
-#tod-center-call-dock #call-end {background:#db2842;color:white}
+#tod-center-call-dock .joined-call-name {
+  max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;
+  font-size:1.35rem;line-height:1.25;font-weight:600;
+}
+#tod-center-call-dock .call-controls {
+  width:100%;display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:.75rem;
+}
+#tod-center-call-dock .call-controls :is(#call-mute,#call-end) {
+  display:grid;place-items:center;width:100%;min-width:44px;height:3.25rem;
+  border:0;border-radius:999px;padding:0;color:white;
+}
+#tod-center-call-dock #call-mute {background:#191b1e}
+#tod-center-call-dock #call-end {background:#df2627}
+#tod-center-call-dock button:focus-visible {outline:3px solid #175cbe;outline-offset:2px}
 #tod-center-call-dock .call-control-icon {background:none;width:1.5rem;height:1.5rem;display:grid;place-items:center}
-#tod-center-call-dock .ui-icon {width:1.25rem;height:1.25rem}
+#tod-center-call-dock .ui-icon {width:1.4rem;height:1.4rem}
 #tod-center-call-dock :is(.mute-btn-text,.end-btn-text) {display:none!important}
+.tod-avatar-call-docked #profile-identity [data-assistant-name],
+.tod-avatar-call-docked #identity-pencil-btn,
+.tod-avatar-call-docked #call-docked-profile .summary-dock-identity :is(h2,p) {display:none}
+.tod-avatar-call-docked #call-docked-profile #tod-center-call-dock {margin-bottom:1rem}
+/* The joined silhouette sits below the titlebar area, not against its edge.
+   Short screens keep the compact header geometry and reachable chat controls. */
+@media(min-width:42.01rem) and (min-height:42rem) {
+  body.tod-avatar-call-docked:not(.active-call-profile-open) .assistant-heading {
+    transform:translateY(4.25rem);
+  }
+  body.tod-avatar-call-docked #profile-identity .cloud-avatar,
+  body.tod-avatar-call-docked #call-docked-profile .summary-dock-identity .cloud-avatar {
+    width:5.125rem;height:5.125rem;
+  }
+}
 .center-identity-wrap.tod-dock-target {outline:2px dashed var(--accent);outline-offset:5px;border-radius:1rem}
 #call-dock-toggle[hidden] {display:none!important}
 .assistant-heading .assistant-thinking:not([hidden]) {

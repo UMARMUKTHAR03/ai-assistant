@@ -9,6 +9,7 @@ import secrets
 import sqlite3
 
 from playwright.sync_api import expect, sync_playwright
+from tests.browser_assistant_controls import reveal_sky_tools
 from tests.browser_assistant_controls import Quiet, ready
 from app import Chat, ThreadingHTTPServer
 from backend.accounts import Accounts
@@ -60,7 +61,7 @@ def exercise(browser, origin, server, phone):
         go(page.locator("#attach"))
         go(page.locator("#attachment-menu").get_by_role("button",name="Skydive"))
     sky =page.locator("#skydive")
-    go(sky.get_by_role("button",name="Expand Skydive"))
+    go(reveal_sky_tools(sky).get_by_role("button",name="Expand Skydive"))
     with page.expect_file_chooser() as chooser: go(sky.get_by_role("button",name="Image or video",exact=True))
     chooser.value.set_files({"name":"fixture.png","mimeType":"image/png","buffer":PNG})
     expect(sky.get_by_alt_text("Selected screenshot")).to_be_visible()
@@ -97,7 +98,7 @@ def exercise(browser, origin, server, phone):
     act=page.get_by_role("tab",name="Activity",exact=True)
     if not act.is_visible():go(page.locator("#profile-identity"))
     go(act)
-    listing=page.get_by_role("region",name="Scheduled tasks",exact=True)
+    listing=page.get_by_role("region",name="Task activity",exact=True)
     go(listing.get_by_role("button",name="New task fixture"))
     new=page.get_by_role("dialog",name="New task fixture")
     expect(new).to_contain_text("No runs recorded yet.");go(new.get_by_role("button",name="Close",exact=True))

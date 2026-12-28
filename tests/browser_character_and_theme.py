@@ -1,6 +1,7 @@
 """Real signed-in local UI: character choices and single four-mode theme control."""
 from pathlib import Path
 import os
+from tests.browser_sidebar_navigation import sidebar_target
 from playwright.sync_api import expect
 from backend.assistant_state import AVATARS
 from tests.test_avatar import sample_png
@@ -18,7 +19,7 @@ def exercise(page,w,h,touch):
     def nav(selector):
         if touch:
             if not page.evaluate("document.body.classList.contains('mobile-sidebar-open')"):l("#sidebar-toggle").click()
-        l(selector).click()
+        sidebar_target(page,selector).click()
     nav("#dot-mode-btn")
     page.wait_for_function("()=>activeThreadId==='dot' && !input.disabled")
     def character():
@@ -68,7 +69,7 @@ def exercise(page,w,h,touch):
     dlg.get_by_role("button",name="Cancel",exact=True).click()
     assert page.evaluate("profile.avatar")== "moon"
     # Enter settings through the actual workspace route, not arbitrary injected controls.
-    nav("#settings-open")
+    nav("#account-settings")
     picker=l("#settings-category-picker")
     if picker.is_visible():picker.click()
     l('[data-settings-cat=appearance]').click()

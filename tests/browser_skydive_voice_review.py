@@ -11,6 +11,7 @@ from tempfile import TemporaryDirectory
 from threading import Thread
 from zipfile import ZipFile
 
+from tests.browser_assistant_controls import reveal_sky_tools
 from playwright.sync_api import expect, sync_playwright
 from app import Chat, ThreadingHTTPServer
 from backend.accounts import Accounts
@@ -80,7 +81,7 @@ def exercise(browser, origin, width, height):
         go(p.locator("#sky-open"))
     sky = p.locator("#skydive")
     expand = sky.get_by_role("button", name="Expand Skydive")
-    go(expand)
+    reveal_sky_tools(sky);go(expand)
     field = sky.get_by_role("textbox", name="Ask Skydive")
     actions = sky.get_by_role("button", name="ChatTPG actions", exact=True)
     guide = sky.get_by_role("button", name="Guide me")
@@ -214,7 +215,7 @@ def exercise(browser, origin, width, height):
     speak("Open YouTube")
     go(sky.get_by_role("button", name="Minimize Skydive"))
     expect(link).to_have_count(0)
-    go(expand)
+    reveal_sky_tools(sky);go(expand)
     # Reopening a reviewed document request does not pair or send it.
     speak("Find BLUEBIRD")
     expect(result).to_contain_text("Review Windows document request: Find BLUEBIRD")

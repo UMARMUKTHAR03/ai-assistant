@@ -2,7 +2,7 @@
 
 import json
 import sqlite3
-from backend import storage, projects, file_privacy, file_trash, space_drafts, space_pages
+from backend import tod_lookup_activity, storage, projects, file_privacy, file_trash, space_drafts, space_pages
 from bisect import bisect_right
 from contextlib import closing
 from datetime import datetime, timezone
@@ -66,6 +66,7 @@ class AssistantState:
         self.lock = Lock()
         self.generation = 0
         with closing(storage.connect(database)) as connection, connection:
+            connection.execute(tod_lookup_activity.DDL)
             connection.executescript(
                 """
                 CREATE TABLE IF NOT EXISTS assistant_profile (
@@ -583,6 +584,22 @@ class AssistantState:
             for order, session, after, duration, voice, typed, recap, pending in rows
         ]
 
+    def tod_lookups(self, thread_id="dot"):
+        if thread_id != "dot":
+            return []
+        with self.lock, closing(storage.connect(self.database)) as db:
+            return tod_lookup_activity.recent(db)
+
+    def tod_lookup_result(self, lookup_id, thread_id="dot"):
+        if thread_id != "dot":
+            return None
+        with self.lock, closing(storage.connect(self.database)) as db:
+            row = db.execute("""SELECT a.id,m.content,m.sources FROM tod_lookup_activity a
+                LEFT JOIN messages m ON m.id=a.message_id AND m.voice_session=a.session AND m.voice_turn=a.turn
+                AND m.thread_id='dot' AND m.role='assistant' AND a.status IN ('Sources found','No sources returned')
+                WHERE a.id=? ORDER BY m.id LIMIT 1""", (lookup_id,)).fetchone()
+            return None if row is None else {"answer":row[1], "sources":json.loads(row[2] or "[]")}
+
     def call_cards(self, thread_id="dot"):
         with self.lock, closing(storage.connect(self.database)) as connection:
             return self._call_cards(connection, thread_id=thread_id)
@@ -641,6 +658,8 @@ class AssistantState:
                    VALUES (?, (SELECT COUNT(*) FROM messages WHERE thread_id = ?), ?, ?, ?, ?, ?, ?)""",
                 (session, thread_id, duration, voice, typed, json.dumps(turns) if turns else None, thread_id, pending),
             )
+            if thread_id == "dot":
+                tod_lookup_activity.cancel(connection, session)
             self.touch_conversation(connection, thread_id)
             return self._call_cards(connection, thread_id=thread_id)
 
@@ -694,6 +713,8 @@ class AssistantState:
                     connection.execute("BEGIN IMMEDIATE")
                 current = self.snapshot(connection)
                 reset = self._apply(connection, action, payload, current, now)
+                if reset and action != "delete":
+                    tod_lookup_activity.cancel(connection)
             if reset:
                 self.generation += 1
             if action == "delete":
@@ -713,6 +734,7 @@ class AssistantState:
             connection.execute("DELETE FROM messages")
             connection.execute("DELETE FROM call_ends")
             connection.execute("DELETE FROM assistant_activity")
+            connection.execute("DELETE FROM tod_lookup_activity")
             connection.execute("DELETE FROM assistant_avatar")
             connection.execute("DELETE FROM assistant_memories")
             connection.execute("DELETE FROM conversations WHERE id != 'dot'")

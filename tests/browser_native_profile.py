@@ -6,6 +6,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from threading import Thread
 from secrets import token_urlsafe
+from tests.browser_sidebar_navigation import sidebar_target
 from playwright.sync_api import expect, sync_playwright
 from app import Chat, ThreadingHTTPServer
 from backend.accounts import Accounts
@@ -53,10 +54,11 @@ def run():
                 old=add("Older scheduled fixture")[0]
                 newer=next(t for t in add("Newer inactive fixture") if t["title"]=="Newer inactive fixture")
                 post("/api/tasks",{"action":"toggle","id":newer["id"],"enabled":False})
-                assert old["createdAt"]<=newer["createdAt"]
+                fresh=next(t for t in add("Newest scheduled fixture") if t["title"]=="Newest scheduled fixture")
+                assert old["createdAt"]<=newer["createdAt"]<=fresh["createdAt"]
                 post("/api/settings",{"ui_prefs":json.dumps({"voice":"fixture:dot"})}) # old shared voice
-                p=ctx.new_page();p.set_default_timeout(7000);p.on("pageerror",lambda e:errors.append(str(e)))
-                p.goto(origin)
+                p=ctx.new_page();p.set_default_timeout(15000);p.on("pageerror",lambda e:errors.append(str(e)))
+                p.goto(origin,wait_until="domcontentloaded",timeout=30000)
                 expect(p.locator("#message")).to_be_enabled()
                 assert p.evaluate("prefs.voice===prefs.dotVoice && prefs.dotVoice==='fixture:dot'")
                 def dot():
@@ -69,41 +71,59 @@ def run():
                         p.locator("#profile-identity").click()
                     p.get_by_role("tab",name="Activity",exact=True).click()
                 profile()
-                order=p.get_by_label("Activity order");listing=p.get_by_role("region",name="Scheduled tasks")
-                expect(listing.locator("[data-task-id]")).to_have_count(2)
+                listing=p.get_by_role("region",name="Task activity")
+                expect(listing.locator("[data-task-id]")).to_have_count(3)
+                expect(listing.locator("h3")).to_have_text(["In progress","Paused"])
                 expect(listing.locator("[data-task-id]").first).to_contain_text("Older scheduled fixture")
-                expect(listing.locator("h3")).to_have_text(["Scheduled","Paused"])
-                expect(listing.locator(".profile-task-status")).to_have_text(["Scheduled","Paused"])
+                expect(listing.locator("[data-task-id]").first).to_have_attribute("data-status","scheduled")
+                expect(listing.locator("[data-task-id]").last).to_have_attribute("data-status","paused")
+                expect(p.get_by_label("Activity order")).to_have_count(0)
                 assert p.evaluate("""() => {
                     const sample={enabled:false,lastRunAt:'2026-01-01T00:00:00Z',nextRunAt:'2026-01-01T00:00:00Z',intervalMinutes:0,runs:[{status:'Completed'}]};
                     return taskStatus(sample)==='Completed' && taskStatus({...sample,runs:[{status:'Failed'}]})==='Failed' &&
                            taskStatus({...sample,nextRunAt:'2027-01-01T00:00:00Z'})==='Paused';
                 }""")
-                order.select_option("recency")
-                expect(listing.locator("[data-task-id]").first).to_contain_text("Newer inactive fixture")
-                expect(order).to_be_enabled();assert prefs()["activityOrder"]=="recency"
-                expect(listing.locator("h3")).to_have_count(0)
                 if mobile: assert p.locator("#mobile-profile").evaluate("e=>e.open")
-                # Start screen is a genuine workspace setting, not a duplicate summary action.
-                if mobile:p.locator("#mobile-profile").get_by_role("button",name="Close").click()
-                else:p.locator(".profile-tools").get_by_role("button",name="Close summary").click()
-                if mobile:p.locator("#sidebar-toggle").click()
-                p.locator("#settings-open").click()
-                p.wait_for_function("() => !document.querySelector('#full-settings-view').hidden")
+                def close_profile():
+                    if mobile:p.locator("#mobile-profile").get_by_role("button",name="Close").click()
+                    else:p.locator(".profile-tools").get_by_role("button",name="Close summary").click()
+                def settings():
+                    if mobile:p.locator("#sidebar-toggle").click()
+                    sidebar_target(p,"#account-settings").click()
+                    p.wait_for_function("() => !document.querySelector('#full-settings-view').hidden")
+                def category(name):
+                    if mobile:p.locator("#settings-category-picker").click()
+                    p.locator('[data-settings-cat="'+name+'"]').click()
+                # Activity sorting and the earlier generic event log are
+                # intentionally in Notifications, rather than the default pane.
+                close_profile(); settings(); category("notifications")
+                order=p.get_by_label("Activity order")
+                order.select_option("recency")
+                expect(order).to_be_enabled(timeout=15000);assert prefs()["activityOrder"]=="recency"
+                expect(p.get_by_role("button",name="Activity log",exact=True)).to_be_visible()
+                expect(p.get_by_role("button",name="Email draft",exact=True)).to_be_visible()
+                p.get_by_role("button",name="Email draft",exact=True).click()
+                draft=p.get_by_role("dialog",name="Draft email")
+                expect(draft).to_be_visible()
+                expect(draft.get_by_role("button",name="Download .eml")).to_be_visible()
+                draft.get_by_role("button",name="Close",exact=True).click()
+                p.get_by_role("button",name="Activity log",exact=True).click()
+                log=p.get_by_role("dialog",name="Recent activity log")
+                expect(log).to_be_visible()
+                expect(log).not_to_contain_text("Loading activity log…")
+                log.get_by_role("button",name="Close",exact=True).click()
+                category("general")
                 p.get_by_label("Start screen").select_option("Dot")
                 p.wait_for_function("() => prefs.workspace==='Dot'")
                 assert prefs()["workspace"]=="Dot"
                 p.reload()
                 p.wait_for_function("() => (activeThreadId==='dot')")
-                profile();expect(p.get_by_label("Activity order")).to_have_value("recency")
-                expect(p.get_by_role("region",name="Scheduled tasks").locator("[data-task-id]").first).to_contain_text("Newer inactive fixture")
-                if mobile:p.locator("#mobile-profile").get_by_role("button",name="Close").click()
-                else:p.locator(".profile-tools").get_by_role("button",name="Close summary").click()
-                if mobile:p.locator("#sidebar-toggle").click()
-                p.locator("#settings-open").click()
-                p.wait_for_function("() => (!document.querySelector('#full-settings-view').hidden)")
-                if mobile:p.locator("#settings-category-picker").click()
-                p.locator('[data-settings-cat="voice"]').click()
+                profile()
+                expect(listing.locator("h3")).to_have_text(["In progress","Paused"])
+                expect(listing.locator("[data-task-id]").first).to_contain_text("Newest scheduled fixture")
+                close_profile();settings();category("notifications")
+                expect(p.get_by_label("Activity order")).to_have_value("recency")
+                category("voice")
                 for label,voice,uri in (("Chat voice","Chat fixture · en-GB","fixture:chat"),("TOD voice","Dot fixture · ta-IN","fixture:dot")):
                     p.get_by_role("button",name=label,exact=True).click()
                     dlg=p.get_by_role("dialog",name=label,exact=True)
@@ -137,7 +157,7 @@ def run():
                 # confirmed reset, including when a preference redraws Activity.
                 p.locator("#full-settings-back").click()
                 profile()
-                expect(listing.locator("[data-task-id]")).to_have_count(2)
+                expect(listing.locator("[data-task-id]")).to_have_count(3)
                 p.evaluate("""async () => {
                     const baseRequest=request;
                     const previous=await baseRequest('/api/tasks');

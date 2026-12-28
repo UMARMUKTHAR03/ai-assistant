@@ -2,6 +2,7 @@
 import json
 from secrets import token_urlsafe
 from pathlib import Path
+from tests.browser_sidebar_navigation import sidebar_target
 from playwright.sync_api import expect
 from tests import browser_workspace_entry as entry
 
@@ -49,7 +50,7 @@ def exercise(p,w,h,touch):
         p.screenshot(path=str(out/f"{w}-{name}.png"),animations="disabled",caret="hide")
     def settings():
         if touch and not p.evaluate("document.body.classList.contains('mobile-sidebar-open')"):p.locator("#sidebar-toggle").click()
-        p.locator("#settings-open").click()
+        sidebar_target(p,"#account-settings").click()
         expect(content.get_by_role("heading",name="General",exact=True)).to_be_visible()
     def category(id_,title,marker):
         if picker.is_visible() and picker.get_attribute("aria-expanded")!="true":picker.click()

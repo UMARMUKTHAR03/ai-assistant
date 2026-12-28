@@ -10,6 +10,7 @@ import secrets
 from tempfile import TemporaryDirectory
 from threading import Thread
 
+from tests.browser_assistant_controls import reveal_sky_tools
 from playwright.sync_api import expect, sync_playwright
 
 from app import Chat, ThreadingHTTPServer
@@ -61,6 +62,9 @@ def exercise(browser, origin, width, height):
     stop = sky.get_by_role("button", name="Stop", exact=True)
     mic = sky.get_by_role("button", name="Speak to Skydive")
 
+    hide = sky.get_by_role("button", name="Stop and hide composer")
+    quick_field = sky.get_by_role("textbox",name="Control computer")
+
     def enter():
         if phone:
             go(loc(".phone-tabs").get_by_role("button", name="More", exact=True))
@@ -68,7 +72,7 @@ def exercise(browser, origin, width, height):
         else:
             go(loc("#sky-open"))
         expect(sky).to_be_visible()
-        expect(compact).to_be_focused()
+        expect(sky).to_be_focused()
         expect(compact).to_have_attribute("aria-expanded", "false")
 
     def inside():
@@ -82,54 +86,81 @@ def exercise(browser, origin, width, height):
             path.mkdir(parents=True, exist_ok=True)
             page.screenshot(path=path / f"{width}-{name}.png", animations="disabled")
 
+    assert loc(".sidebar-account-row #sidebar-usage-btn").count()==0
+    expect(loc(".sidebar-account-row >button")).to_have_count(2)
+    assert loc(".sidebar-account-row #settings-open").count()==0
+    if not phone:
+        trigger=loc("#account-menu-trigger");trigger.focus();page.keyboard.press("Enter")
+        row=loc("#account-menu-panel").get_by_role("button",name="Settings",exact=True)
+        expect(row).to_be_visible();row.focus();page.keyboard.press("Enter")
+        view=loc("#full-settings-view")
+        expect(view).to_be_visible()
+        view.locator("[data-settings-cat=storage]").click()
+        expect(view.locator("#full-settings-content")).to_contain_text("Usage")
+        loc("#full-settings-back").click()
+    expect(loc("#sky-open")).to_have_attribute("title","Open Sky Dive")
+    assert loc("#icon-skydive path[fill-rule=evenodd]").count()==1
+    if not phone: proof("sidebar-launcher")
     enter()
-    # Opening or docking the compact card never begins capture. The separate
-    # in-app dock is reversible; close really hides it and reopening is idle.
+    # The idle reference has exactly the editable field and mic (not a row
+    # of decorative mock controls). The ordinary app launcher restores it.
     compact_mic = sky.get_by_role("button", name="Speak one reviewed action")
-    dock_button = sky.get_by_role("button", name="Dock Skydive")
-    restore = sky.get_by_role("button", name="Restore Skydive")
+    expect(quick_field).to_be_visible()
+    expect(quick_field).to_have_attribute("placeholder","Control computer")
     expect(compact_mic).to_be_visible()
-    go(dock_button)
-    expect(sky).to_have_class("mini docked")
-    expect(restore).to_be_focused()
-    expect(compact_mic).to_be_hidden()
-    expect(stop).to_be_hidden()
-    assert sky.evaluate("""e=>{
-        const r=e.getBoundingClientRect();
-        return r.bottom<=innerHeight && r.top>=0 &&
-          [...document.querySelectorAll('.phone-tabs,#composer .composer-stack')].every(el=>{
-            const b=el.getBoundingClientRect();
-            return !b.width || !b.height || r.right<=b.left || r.left>=b.right || r.bottom<=b.top || r.top>=b.bottom;
-          });
-    }"""), "Dock covers an existing navigation/composer control"
-    assert page.evaluate("fx.micStarts===0 && fx.screenCalls===0") and not requests
-    proof("docked")
-    go(restore)
-    expect(compact).to_be_focused()
-    assert sky.evaluate("e=>e.getBoundingClientRect().top<40")
-    expect(compact_mic).to_be_visible()
+    expect(sky.locator("form button[type=submit]")).to_be_hidden()
+    expect(sky.locator(".sky-body")).to_be_hidden()
+    geom=sky.locator("form").bounding_box()
+    assert 47<=geom["height"]<=54 and geom["width"]<=360 and abs(geom["x"]+geom["width"]/2-width/2)<2
+    assert sky.locator("form").evaluate("f=>getComputedStyle(f).backgroundColor")== "rgb(61, 63, 67)"
+    assert 0<=quick_field.bounding_box()["x"]<compact_mic.bounding_box()["x"]<width
+    assert sky.locator(".sky-quick-tools").evaluate("e=>getComputedStyle(e).pointerEvents")== "none"
+    page.keyboard.press("Tab")
+    expect(quick_field).to_be_focused()
+    assert sky.locator("form").evaluate("e=>getComputedStyle(e).outlineStyle")!="none"
+    sky.focus();page.mouse.move(2,height-2)
     proof("compact-control")
-    go(dock_button)
-    go(close)
+    quick_field.fill("Open YouTube")
+    quick_field.press("Enter")
+    expect(result).to_contain_text("Review action: Open YouTube")
+    expect(quick_field).to_have_value("Open YouTube")
+    expect(result.get_by_role("link")).to_have_attribute("rel","noopener noreferrer")
+    quick_field.fill("My editable draft")
+    expect(result.get_by_role("link")).to_have_count(0)
+    # Hover/focus X, stop and hide: no lingering faux strip, and no capture.
+    if phone: go(quick_field)
+    else: sky.locator("form").hover()
+    proof("hover-controls")
+    reveal_sky_tools(sky);go(hide)
     expect(sky).to_be_hidden()
+    expect(loc("#sky-open")).to_have_attribute("data-composer","paused")
+    assert page.evaluate("fx.micStarts===0 && fx.screenCalls===0") and not requests
+    proof("hidden")
     enter()
-    # Resize from an explicitly dragged compact card near the viewport corner.
-    title = sky.locator("header strong").bounding_box()
-    page.mouse.move(title["x"] + 12, title["y"] + 10)
+    expect(quick_field).to_have_value("")
+    expect(loc("#sky-open")).to_have_attribute("data-composer","open")
+    expect(result).to_be_empty()
+    reveal_sky_tools(sky);go(compact);go(close)
+    expect(sky).to_be_hidden()
+    assert loc("#sky-open").get_attribute("data-composer") is None
+    enter()
+    # Drag via the non-input margin, never hijacking editable text selection.
+    title = sky.locator("form").bounding_box()
+    page.mouse.move(title["x"] + 7, title["y"] + title["height"]/2)
     page.mouse.down()
     page.mouse.move(width - 2, height - 2, steps=8)
     page.mouse.up()
     inside()
-    go(compact)
+    reveal_sky_tools(sky);go(compact)
     expect(ask).to_be_focused()
     inside()
     proof("drag-expanded")
     # Minimize from the question with the keyboard, restoring reachable focus.
     page.keyboard.press("Control+Space")
     expect(compact).to_be_visible()
-    expect(compact).to_be_focused()
+    expect(sky).to_be_focused()
     assert page.evaluate("fx.micStarts===0 && fx.screenCalls===0")
-    go(compact)
+    reveal_sky_tools(sky);go(compact)
 
     # A delayed permission grant must not claim microphone capture prematurely;
     # cancellation ends it without sending anything or overwriting the question.
@@ -145,20 +176,64 @@ def exercise(browser, origin, width, height):
             };
         });
     }""")
-    # A deliberate compact-mic click expands to one reviewed action;
-    # dock cancels the pending permission and never resumes it on restore.
+    # Permission starts only at mic click, inside the pill. Stop and hide
+    # cancels even a pending browser grant; restoring does not resume.
     go(sky.get_by_role("button", name="Minimize Skydive"))
     go(compact_mic)
-    expect(sky.get_by_role("button", name="ChatTPG actions")).to_have_attribute("aria-pressed", "true")
+    expect(sky).to_have_class("mini")
     expect(result).to_contain_text("Waiting for microphone access")
-    go(dock_button)
-    expect(restore).to_be_focused()
+    reveal_sky_tools(sky);go(hide)
+    expect(sky).to_be_hidden()
     page.evaluate("fx.grantMic()")
     ready(page, "fx.lateMicStops===1 && fx.micStarts===0 && !window.skydiveMicActive()")
-    go(restore)
+    enter()
     expect(compact_mic).to_be_visible()
     assert not requests and page.evaluate("!window.skydiveMicActive()")
-    go(compact)
+    # The shared mic also works *without* opening advanced tools, and late
+    # transcription after hiding cannot restore a draft or run a command.
+    go(compact_mic);page.evaluate("fx.grantMic()")
+    expect(result).to_contain_text("Mic on.")
+    page.evaluate("fx.samples(new Float32Array(16000).fill(.12))")
+    go(compact_mic)
+    expect(quick_field).to_have_value(TEST_TRANSCRIPT, timeout=15000)
+    expect(sky).to_have_class("mini")
+    expect(result).to_contain_text("Check the words")
+    assert page.evaluate("fx.micStarts===fx.micStops") and not requests
+    quick_field.fill("")
+    page.evaluate("""()=>{
+        fx.originalTranscribe = transcribeRecording;
+        transcribeRecording = (_session, signal) => new Promise(resolve=>{
+            fx.pendingSignal=signal;fx.replyLate=()=>resolve({outcome:"transcript",text:"Open YouTube"});
+        });
+    }""")
+    go(compact_mic);page.evaluate("fx.grantMic()")
+    page.evaluate("fx.samples(new Float32Array(16000).fill(.12))")
+    go(compact_mic)
+    expect(result).to_contain_text("Transcribing")
+    reveal_sky_tools(sky);go(hide)
+    assert page.evaluate("fx.pendingSignal.aborted")
+    enter()
+    page.evaluate("()=>{fx.replyLate(); transcribeRecording=fx.originalTranscribe;}")
+    expect(quick_field).to_have_value("")
+    expect(result).to_be_empty()
+    # Simulate TOD mic ownership. Permit typing without a competing capture,
+    # mode change, action proposal, source picker, or call termination.
+    reveal_sky_tools(sky);go(hide)
+    page.evaluate("fx.beforeCallMic=fx.micStarts; activeCall={phase:'Listening'}")
+    enter()
+    quick_field.fill("Open YouTube");quick_field.press("Enter")
+    expect(result).to_contain_text("Draft kept")
+    expect(result.get_by_role("link")).to_have_count(0)
+    go(compact_mic)
+    expect(result).to_contain_text("already in use")
+    reveal_sky_tools(sky);go(compact)
+    expect(sky).to_have_class("mini")
+    expect(quick_field).to_have_value("Open YouTube")
+    reveal_sky_tools(sky);go(hide)
+    assert page.evaluate("activeCall.phase==='Listening' && fx.micStarts===fx.beforeCallMic && !window.skydiveMicActive()")
+    page.evaluate("activeCall=null")
+    enter()
+    reveal_sky_tools(sky);go(compact)
     go(sky.get_by_role("button", name="Guide me"))
     ask.fill("Keep this question.")
     go(mic)
@@ -171,7 +246,7 @@ def exercise(browser, origin, width, height):
     expect(result).to_contain_text("setup canceled")
     expect(loc("#mic")).to_be_enabled()
     page.evaluate("fx.grantMic()")
-    ready(page, "fx.lateMicStops===2 && fx.micStarts===0")
+    ready(page, "fx.lateMicStops===2 && fx.micStarts===fx.micStops")
     expect(ask).to_have_value("Keep this question.")
     go(mic)
     page.evaluate("fx.grantMic()")
@@ -296,8 +371,8 @@ def exercise(browser, origin, width, height):
         # return focus even though its menu is no longer visible.
         go(loc("#attach"))
         go(loc("#attachment-menu").get_by_role("button", name="Skydive"))
-        expect(compact).to_be_focused()
-        go(close)
+        expect(sky).to_be_focused()
+        reveal_sky_tools(sky);go(compact);go(close)
         expect(loc("#attach")).to_be_focused()
         go(loc("#mic"))
         ready(page, "capture?.phase==='starting'")
@@ -305,7 +380,7 @@ def exercise(browser, origin, width, height):
         ready(page, "capture?.phase==='recording'")
         starts = page.evaluate("fx.micStarts")
         go(loc("#sky-open"))
-        go(compact)
+        reveal_sky_tools(sky);go(compact)
         go(mic)
         expect(result).to_contain_text("Microphone unavailable or already in use")
         assert page.evaluate("capture?.phase==='recording' && !window.skydiveMicActive()")

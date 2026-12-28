@@ -76,8 +76,9 @@ def run():
                 if touch:act(more)
                 else:more.hover()
                 expect(menu).to_be_visible();expect(more).to_have_attribute("aria-expanded","true")
-                assert menu.locator("button:visible").evaluate_all("bs=>bs.map(b=>b.getAttribute('aria-label')||b.textContent.trim())")==["Images","Sites","Scheduled","Maps (unavailable)","Deep research","Customize sidebar"]
-                expect(menu.get_by_role("button",name="Maps (unavailable)")).to_be_disabled()
+                assert menu.locator("button:visible").evaluate_all("bs=>bs.map(b=>b.getAttribute('aria-label')||b.textContent.trim())")==["Images","Sites","Scheduled","Maps","Deep research","Customize sidebar"]
+                expect(menu.get_by_role("button",name="Maps",exact=True)).to_be_enabled()
+                expect(menu).not_to_contain_text("Unavailable")
                 box=menu.bounding_box();s=side.bounding_box()
                 if touch:
                     opener=more.bounding_box()
@@ -170,15 +171,29 @@ def run():
                 a=listing.bounding_box();b=footer.bounding_box()
                 assert a["height"]>= (44 if touch else 35),a
                 assert a["y"]+a["height"]<=b["y"]+1,(a,b)
-                usage=footer.get_by_role("button",name="Usage",exact=True);expect(usage).to_be_visible()
+                # Footer intentionally has only the profile and Sky Dive launcher.
+                # Usage remains accessible through the real profile Settings route.
+                row=footer.locator(".sidebar-account-row")
+                expect(row.get_by_role("button")).to_have_count(2)
+                expect(row.locator("#account-menu-trigger")).to_be_visible()
+                expect(row.locator("#sky-open")).to_be_visible()
+                expect(row.get_by_role("button",name="Usage",exact=True)).to_have_count(0)
                 evidence=os.getenv("OXYGEN_SIDEBAR_EVIDENCE")
                 if evidence:page.screenshot(path=str(Path(evidence)/f"sidebar-history-{w}.png"))
                 listing.evaluate("e=>e.scrollTop=e.scrollHeight")
                 expect(listing).to_have_class("thread-list")
                 end=footer.bounding_box()
                 assert end==b,(b,end)
-                act(usage);expect(page.locator("#full-settings-view")).to_be_visible()
+                act(row.locator("#account-menu-trigger"))
+                settings=page.locator("#account-menu-panel").get_by_role("button",name="Settings",exact=True)
+                expect(settings).to_be_visible()
+                act(settings)
+                expect(page.locator("#full-settings-view")).to_be_visible()
+                picker=page.locator("#settings-category-picker")
+                if picker.is_visible():act(picker)
+                act(page.locator('[data-settings-cat="storage"]'))
                 expect(page.locator('[data-settings-cat="storage"]')).to_have_attribute("aria-current","page")
+                expect(page.locator("#full-settings-content")).to_contain_text("Usage")
                 page.locator("#full-settings-back").click();sidebar()
                 space=side.locator("#sidebar-space-btn");plus=side.locator(".sidebar-space-create")
                 if not touch:

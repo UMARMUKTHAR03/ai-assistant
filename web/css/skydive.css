@@ -14,11 +14,7 @@
   color:var(--ink);box-shadow:0 13px 58px #0003,0 2px 6px #0001;
   font-size:.87rem;line-height:1.45;
 }
-#skydive.mini {width:min(23rem,calc(100vw - 1rem));padding:.42rem .55rem}
-#skydive.mini :is(.sky-body,header button:first-of-type) {display:none}
-#skydive .sky-ready {display:none;color:var(--muted);font-size:.76rem;white-space:nowrap;margin-inline:.25rem}
-#skydive.mini .sky-ready {display:inline-block}
-#skydive.mini header strong {flex:0 1 auto;margin-right:auto}
+#skydive .sky-ready {display:none}
 #skydive :is(header,header strong,form,.sky-sources,.sky-media-controls,.sky-tabs,.sky-examples) {
   display:flex;gap:.35rem;align-items:center;min-width:0;
 }
@@ -143,41 +139,70 @@ body.call-active #call-video .ui-icon {width:1.16rem;height:1.16rem}
 .sky-companion-dialog small {color:var(--muted);overflow-wrap:anywhere}
 .sky-companion-dialog .sky-native-draft {margin:0;overflow-wrap:anywhere}
 
-/* Compact launch and in-app dock: no browser/OS taskbar impersonation.
-   Microphone access requires pressing the compact mic; docking pauses work. */
-#skydive .sky-compact-mic[hidden] {display:none}
-#skydive .sky-compact-mic {
-  border-radius:50%;background:var(--subtle);
-  border:1px solid var(--border);
+/* Native taskbar presentation is managed by Windows, never simulated here.
+   On the web the ordinary launcher restores a stopped composer. */
+#sky-open {position:relative;color:#83858a}
+#sky-open .ui-icon {width:1.45rem;height:1.45rem}
+#sky-open:hover,#sky-open[aria-expanded=true] {color:#777b82}
+#sky-open[data-composer=paused]::after {
+  content:"";position:absolute;bottom:2px;left:calc(50% - 4px);width:8px;height:2px;
+  border-radius:2px;background:currentColor;
 }
-#skydive.mini header strong {flex:1;min-width:1.45rem}
-#skydive.mini .sky-brand-text {white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-#skydive.docked {
-  top:auto;bottom:calc(max(.6rem,env(safe-area-inset-bottom)) + var(--sky-dock-lift,0px));left:50%;
-  transform:translateX(-50%);width:min(17rem,calc(100vw - 1rem));
+#skydive:not(.mini) :is(.sky-quick-tools,.sky-quick-surface) {display:none}
+#skydive.mini {
+  top:max(2rem,env(safe-area-inset-top));width:min(22.375rem,calc(100vw - 1rem));
+  padding:0;border:0;border-radius:1.625rem;overflow:visible;background:none;
+  box-shadow:none;backdrop-filter:none;outline:none;
 }
-#skydive.docked header {cursor:default}
-#skydive.docked :is(.sky-compact-mic,.sky-stop,.sky-dock-toggle) {display:none}
-#skydive.docked .sky-brand-text {display:inline}
+#skydive.mini :is(.sky-body,header) {display:none}
+#skydive.mini form {
+  box-sizing:border-box;height:3.25rem;width:100%;padding:0 .35rem 0 1.3rem;gap:.2rem;
+  background:#3d3f43;color:#f5f5f6;border:1px solid #505155;border-radius:99rem;
+  box-shadow:0 3px 8px #0003;cursor:grab;
+}
+#skydive.mini input {color:inherit;font:inherit;font-size:1rem;cursor:text}
+#skydive.mini input::placeholder {color:#e1e1e3;opacity:1}
+#skydive.mini form:has(:focus-visible),#skydive.mini:focus-visible form {
+  outline:2px solid #87b8ed;outline-offset:2px;
+}
+#skydive.mini form button {
+  width:44px;height:44px;background:transparent;color:#e5e6e8;
+}
+#skydive.mini form button .ui-icon {width:1.25rem;height:1.25rem}
+#skydive.mini form button:hover {background:#57595e;color:white}
+#skydive.mini form button[aria-pressed=true] {background:#a72d3a;color:white}
+#skydive.mini form:has(input:placeholder-shown) button[type=submit] {display:none}
+#skydive.mini .sky-quick-tools {
+  position:absolute;bottom:100%;right:0;display:flex;align-items:flex-end;gap:4px;
+  opacity:0;pointer-events:none;transition:opacity .12s ease;
+}
+#skydive.mini:hover .sky-quick-tools,
+#skydive.mini .sky-quick-tools:focus-within,
+#skydive.mini:has(input:focus) .sky-quick-tools,
+#skydive.mini:has(button:focus-visible) .sky-quick-tools {opacity:1;pointer-events:auto}
+#skydive.mini .sky-quick-tools button {
+  width:32px;min-height:30px;border-radius:1rem;padding:0;color:white;background:#414347;
+  box-shadow:0 2px 6px #0003;font-size:1.05rem;
+}
+#skydive.mini .sky-quick-tools .ui-icon {width:15px;height:15px}
+#skydive.mini .sky-quick-tools button:hover {background:#55585b}
+#skydive.mini .sky-result:not(:empty) {
+  margin:.45rem auto 0;max-width:100%;max-height:min(25dvh,9rem);overflow:auto;
+  padding:.5rem .75rem;border:1px solid var(--border);border-radius:1rem;
+  background:var(--chat-backdrop);color:var(--ink);box-shadow:0 2px 8px #0002;
+}
 @media(max-width:42rem) {
-  #skydive:not(.docked) header .sky-ready {display:none}
-  #skydive:not(.docked) header strong {flex:1;min-width:0}
-  #skydive:not(.docked) header strong .sky-brand-text {display:none}
-  #skydive:not(.docked) header .sky-stop {font-size:0;min-width:44px;padding:0}
-  #skydive:not(.docked) header .sky-stop::before {width:11px;height:11px}
+  #skydive:not(.mini) header strong {flex:1;min-width:0}
+  #skydive:not(.mini) header strong .sky-brand-text {display:none}
+  #skydive:not(.mini) header .sky-stop {font-size:0;min-width:44px;padding:0}
+  #skydive:not(.mini) header .sky-stop::before {width:11px;height:11px}
 }
-#skydive.mini:not(.docked) .sky-ready {
-  position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);
-  white-space:nowrap;margin:0;
-}
-#skydive.mini:not(.docked) header .sky-stop {
-  font-size:0;width:2.1rem;padding:0;
-}
-#skydive.mini:not(.docked) header .sky-stop::before {width:11px;height:11px}
 @media(pointer:coarse) {
-  #skydive.mini:not(.docked) header .sky-stop {min-width:44px;min-height:44px}
+  #skydive.mini {top:calc(4rem + env(safe-area-inset-top,0px))}
+  /* The header's navigation and temporary-chat buttons sit at the edges. */
+  #skydive.mini .sky-quick-tools {right:calc(50% - 46px)}
+  #skydive.mini .sky-quick-tools button {width:44px;height:44px}
 }
-#skydive.mini:not(.docked) .sky-brand-text {font-size:.82rem;font-weight:600}
-@media(min-width:24rem) and (max-width:42rem) {
-  #skydive.mini:not(.docked) header strong .sky-brand-text {display:inline;font-size:.72rem}
+@media(prefers-reduced-motion:reduce) {
+  #skydive.mini .sky-quick-tools {transition:none}
 }

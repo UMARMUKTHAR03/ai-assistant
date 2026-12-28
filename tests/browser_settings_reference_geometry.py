@@ -1,4 +1,5 @@
 """Observed workspace Settings geometry without account or provider mutations."""
+from tests.browser_sidebar_navigation import sidebar_target
 from playwright.sync_api import expect
 from tests import browser_workspace_entry as entry
 
@@ -10,7 +11,7 @@ def exercise(page, width, height, touch):
     before = page.evaluate("JSON.stringify(window.prefs)")
     if touch and not page.evaluate("document.body.classList.contains('mobile-sidebar-open')"):
         page.locator("#sidebar-toggle").click()
-    page.locator("#settings-open").click()
+    sidebar_target(page,"#account-settings").click()
     content = page.locator("#full-settings-content")
     picker = page.locator("#settings-category-picker")
     expect(content.get_by_role("heading", name="General", exact=True)).to_be_visible()

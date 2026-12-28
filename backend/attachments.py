@@ -29,6 +29,7 @@ import pypdf
 from PIL import Image, UnidentifiedImageError
 from pptx import Presentation
 
+from backend import workspace_pdf
 from backend.transcribe import MIN_SIGNAL_PEAK, SAMPLE_RATE, TranscriptionError, WhisperAdapter
 
 MAX_ATTACHMENTS = 5
@@ -342,6 +343,16 @@ def _extract_text_file(name, raw, suffix):
 
 
 def _extract_pdf(name, raw):
+    if workspace_pdf.hosted():
+        if not workspace_pdf.budget_reviewed():
+            # Validate only the cheap envelope; callers may retain/download the
+            # original using existing account and temporary-mode boundaries.
+            validate_pdf_container(raw)
+            return workspace_pdf.HOSTED_UNAVAILABLE
+        try:
+            return workspace_pdf.text(raw)
+        except workspace_pdf.PDFGuardError as exc:
+            raise AttachmentError(str(exc)) from None
     if not raw.lstrip().startswith(b"%PDF-"):
         raise AttachmentError(f"{name} is not a valid PDF file.")
     try:

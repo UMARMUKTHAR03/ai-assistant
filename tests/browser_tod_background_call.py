@@ -5,6 +5,7 @@ from pathlib import Path
 import secrets
 from tempfile import TemporaryDirectory
 from threading import Event, Thread
+from tests.browser_sidebar_navigation import sidebar_target
 from playwright.sync_api import expect, sync_playwright
 from app import Chat, ThreadingHTTPServer
 from backend.accounts import Accounts
@@ -114,10 +115,10 @@ def run():
                 for opener,target,back in [
                     ("#sidebar-plugins-btn","#plugins-view","#plugins-view-back"),
                     ("#sidebar-space-btn","#space-view",'#space-view button[aria-label="Back to chat"]'),
-                    ("#settings-open","#full-settings-view","#full-settings-back"),
+                    ("#account-settings","#full-settings-view","#full-settings-back"),
                 ]:
                     starts=p.evaluate("fx.micStarts")
-                    sidebar();act(l(opener));expect(l(target)).to_be_visible();hidden_panels()
+                    sidebar();act(sidebar_target(p,opener));expect(l(target)).to_be_visible();hidden_panels()
                     ready(p,"activeCall.device && activeCall.phase==='Listening'")
                     if l(back).is_visible():act(l(back))
                     else:act(l("#dot-mode-btn"))

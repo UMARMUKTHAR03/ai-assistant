@@ -13,6 +13,7 @@ from app import Chat, ThreadingHTTPServer
 from backend.accounts import Accounts
 from backend.model import MockAdapter
 from backend.transcribe import TestTranscriptionAdapter, TranscriptionJobs
+from tests.browser_assistant_controls import reveal_sky_tools
 from tests.browser_assistant_controls import Quiet, ready
 from tests.test_screen_guide import fixture
 
@@ -40,7 +41,7 @@ def run():
             ready(page,"window.account && typeof window.openSkydive==='function' && !input.disabled")
             page.locator("#sky-open").click()
             sky=page.locator("#skydive")
-            sky.get_by_role("button",name="Expand Skydive").click()
+            reveal_sky_tools(sky).get_by_role("button",name="Expand Skydive").click()
             sky.get_by_role("button",name="Skydive settings").click()
             page.get_by_role("button",name="Windows document companion",exact=True).click()
             d=page.get_by_role("dialog",name="Windows document companion")

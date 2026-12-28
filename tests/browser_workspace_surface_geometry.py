@@ -63,7 +63,7 @@ def exercise(page, width, height, touch):
         print("Plugins heading",heading,flush=True)
         near(heading,(428,60),keys="xy",tol=2)
         assert heading["font"]=="24px" and abs(heading["h"]-36)<=1
-        for label,expected in (("Plugins",82),("Skills",67)):
+        for label,expected in (("Plugins",80),("Skills",66)):
             b=plugins.get_by_role("tab",name=label,exact=True).bounding_box()
             assert abs(b["width"]-expected)<=1 and abs(b["height"]-36)<=1,b
     # Conditional/local tools are listed honestly even when not currently enabled.

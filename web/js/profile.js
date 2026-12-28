@@ -14,7 +14,6 @@ const avatarFile = document.querySelector("#avatar-file");
 const slackDialog = document.querySelector("#slack-dialog");
 const settingsSubmit = document.querySelector("#assistant-dialog-submit");
 const settingsError = document.querySelector("#assistant-dialog-error");
-const activityList = document.querySelector("#profile-activity");
 const pauseAction = document.querySelector("#pause-action");
 let profile;
 let profileRequest = 0;
@@ -62,6 +61,7 @@ function applyProfile(data, recordCall = true) {
     assistantGeneration = data.generation;
     if (changedSession) {
         clearProfileTaskCache();
+        clearProfileFilesCache();
         if (recordCall && profileTasks.getClientRects().length) void loadProfileTasks();
     }
     assistantPaused = data.paused;
@@ -114,23 +114,6 @@ function applyProfile(data, recordCall = true) {
     document.querySelector("#call-open").disabled = assistantPaused;
     syncLockState();
     window.syncSearch?.();
-    document.querySelector("#activity-empty").hidden = data.activity.length > 0;
-    activityList.replaceChildren(...data.activity.map(({label, at}) => {
-        const item = document.createElement("li");
-        const time = document.createElement("time");
-        time.dateTime = at;
-        time.textContent = displayTime(at);
-        const detail = prefButton(label, (event) => {
-            event.stopPropagation();
-            const dlg = prefDialog(label);
-            dlg.append(prefNode("p", "Recorded · " + displayTime(at)));
-            if (label.startsWith("Reminder")) dlg.append(prefButton("Manage reminders", () => {
-                dlg.close(); document.querySelector("#more-tasks-btn").click();
-            }));
-        });
-        item.append(detail, time);
-        return item;
-    }));
     // Profile responses update the idle label, not the status of an actual
     // in-flight turn. Repaint from the existing foreground work state.
     syncThinking();
@@ -168,6 +151,7 @@ async function saveProfile(action, values = {}) {
         if (action === "delete") {
             // Delete success is authoritative even when no generation changed.
             clearProfileTaskCache();
+            clearProfileFilesCache();
             savedCallCards = [];
             callCardNodes.clear();
             activeThreadId = "dot";
@@ -826,18 +810,6 @@ function selectPluginTab(tab) {
 document.querySelector("#plugins-close-x")?.addEventListener("click", () => pluginsDialog?.close());
 document.querySelector("#plugins-close-btn")?.addEventListener("click", () => pluginsDialog?.close());
 
-document.querySelector("#settings-open")?.addEventListener("click", () => {
-    if (typeof closeSidebarPopovers === "function") closeSidebarPopovers();
-    if (typeof closeMobileSidebar === "function") closeMobileSidebar();
-    closeSpaceView();
-    document.querySelector(".chat").hidden = true;
-    const fs = document.querySelector("#full-settings-view");
-    if (fs) {
-        fs.hidden = false;
-        void renderFullSettings("general");
-    }
-});
-
 document.querySelectorAll("[data-suggest]").forEach((btn) => {
     btn.addEventListener("click", () => {
         if (!input) return;
@@ -1028,7 +1000,10 @@ function closeSpaceView() {
     }
     if (spaceViewEl) spaceViewEl.hidden = true;
     const pluginsEl = document.querySelector("#plugins-view");
-    if (pluginsEl) pluginsEl.hidden = true;
+    if (pluginsEl) {
+        pluginsEl.hidden = true;
+        pluginsEl.querySelector(".connector-page[open]")?.close();
+    }
     const codingEl = document.querySelector("#coding-view");
     if (codingEl) codingEl.hidden = true;
     const fullSettingsEl = document.querySelector("#full-settings-view");
@@ -1732,11 +1707,13 @@ function accountIdentity() {
         dlg.append(prefButton("Done",()=>dlg.close()));
     };
     const shortcutKey=/Mac|iPhone|iPad/.test(navigator.platform)?"⌘ + /":"Ctrl + /";
+    const settingsItem = accountMenuItem("Settings","gear",()=>showPreferences("general"));
+    settingsItem.id = "account-settings";
     prefMenu.replaceChildren(summary,
         accountMenuItem("Upgrade plan","account-plan",upgrade),
         accountMenuItem("Personalization","sliders",()=>showPreferences("personalization")),
         accountMenuItem("Profile","settings-person",()=>showPreferences("profile")),
-        accountMenuItem("Settings","gear",()=>showPreferences("general")),
+        settingsItem,
         accountSubmenuItem("Help","account-help",[
             ["Help center","account-help",()=>showPreferences("help")],
             ["Privacy center","lock",()=>showPreferences("privacy")],
@@ -1762,7 +1739,6 @@ async function logoutAccount() {
     else prefDialog("Log out failed").append("Please try again.");
 }
 document.body.append(prefMenu,accountSubmenu);
-document.querySelector("#sidebar-usage-btn")?.addEventListener("click",()=>showPreferences("storage"));
 accountSubmenu.addEventListener("pointerenter",()=>clearTimeout(accountSubmenuTimer));
 accountSubmenu.addEventListener("pointerleave",event=>{
     if(accountMenuTouch.matches || event.pointerType!=="mouse")return;
@@ -2143,6 +2119,9 @@ async function renderFullSettings(cat = activeSettingsCat) {
             group("In ChatTPG");
             row("Scheduled tasks",link("Manage",()=>document.querySelector("#more-tasks-btn").click()),"Task status and completed results are shown in TOD and Scheduled.");
             row("Task activity",link("Open TOD",async()=>{closeSpaceView();await switchThread("dot");}),"Review assistant activity inside ChatTPG.");
+            row("Activity order",prefSelect("activityOrder",[["status","Status"],["recency","Recency"]]),"Order tasks within each status group.");
+            row("Activity log",link("View",openProfileActivityLog),"Other recorded assistant events.");
+            row("Email draft",link("Create",()=>window.emailDraft()),"Create or download an unsent draft.");
             group("Delivery");
             row("Push notifications","Unavailable","This web workspace does not register devices for push notifications.");
             row("Email notifications","Unavailable","ChatTPG does not send notification emails. Account verification and password reset emails are separate.");
@@ -2707,13 +2686,48 @@ function refreshHostedDriveState({afterMutation=false}={}) {
     })();
     return hostedDrivePending;
 }
-async function openConnector(name) {
-    const dlg = prefDialog(name);
+// Curated catalog rows open an inline workspace page. No installation,
+// state-changing request or off-origin navigation occurs on opening it.
+function connectorPage(name, row) {
+    const dlg=prefNode("dialog",null,"connector-page");
+    dlg.setAttribute("aria-label",name);
+    const previousScroll=pluginsViewEl.scrollTop;
+    const nav=prefNode("nav",null,"connector-crumb");
+    nav.setAttribute("aria-label","Breadcrumb");
+    const back=prefButton("Plugins",()=>dlg.close());
+    const sep=prefNode("span","›");sep.setAttribute("aria-hidden","true");
+    const current=prefNode("span",name);current.setAttribute("aria-current","page");
+    const close=prefButton("×",()=>dlg.close(),"connector-close");
+    close.setAttribute("aria-label","Close");
+    nav.append(back,sep,current,close);
+    const header=prefNode("header",null,"connector-page-header");
+    const identity=prefNode("div",null,"connector-page-name");
+    identity.append(prefNode("h1",name),prefNode("p","ChatTPG workspace connector"));
+    header.append(identity);
+    dlg.append(nav,header);
+    dlg.onkeydown=event=>{
+        if(event.key==="Escape"){event.preventDefault();event.stopPropagation();dlg.close();}
+    };
+    dlg.onclose=()=>{
+        dlg.remove();
+        // A catalog render may have replaced the activating row meanwhile.
+        if(!pluginsViewEl.hidden && !workspaceSessionBlocked && !pluginsViewEl.querySelector(".connector-page[open]")){
+            const source=[...pluginsDirGridEl.querySelectorAll(".directory-entry")].find(e=>e.dataset.pluginId===row[2]);
+            (source||pluginsSearchEl).focus({preventScroll:true});pluginsViewEl.scrollTop=previousScroll;
+        }
+    };
+    pluginsViewEl.append(dlg);dlg.show();pluginsViewEl.scrollTop=0;back.focus({preventScroll:true});
+    return dlg;
+}
+async function openConnector(name,{fromDirectory=false}={}) {
     const row = Object.values(directoryGroups).flat().find(item=>item[0]===name);
+    const inline=!!(fromDirectory && row && !pluginsViewEl.hidden);
+    const dlg = inline?connectorPage(name,row):prefDialog(name);
+    const header=inline?dlg.querySelector(".connector-page-header"):null;
     if (row) {
         const art = prefNode("div", null, "directory-detail-art connector-detail-art");
         art.append(workspacePluginMark(row[4], row[3]));
-        dlg.append(art);
+        if(header)header.prepend(art);else dlg.append(art);
         if (!workspaceMarks) void loadWorkspaceMarks().then(()=>{
             if (dlg.open && workspaceMarks && !workspaceSessionBlocked)
                 art.replaceChildren(workspacePluginMark(row[4], row[3]));
@@ -2723,8 +2737,15 @@ async function openConnector(name) {
     const detail=Object.values(connectorDetails).find(item=>item.name===name);
     if(detail) {
         const about=prefNode("section",null,"connector-detail");
-        about.append(prefNode("h3","About"),prefNode("p",detail.detail),
-                     prefNode("h3","Data access"),prefNode("p",detail.privacy));
+        if(inline){
+            about.append(prefNode("h2","Information"));
+            const info=prefNode("dl");
+            for (const [label,value] of [["Capabilities",detail.detail],["Developer","ChatTPG (workspace connector)"],["Data access",detail.privacy]]) {
+                info.append(prefNode("dt",label),prefNode("dd",value));
+            }
+            about.append(info);
+        }else about.append(prefNode("h3","About"),prefNode("p",detail.detail),
+                          prefNode("h3","Data access"),prefNode("p",detail.privacy));
         dlg.append(about);
     }
     if (!spec) {
@@ -2733,10 +2754,12 @@ async function openConnector(name) {
     }
     if (name==="Google Drive" && hostedDriveConfigured()) {
         const status=prefNode("p"),actions=prefNode("div",null,"hosted-drive-actions");
+        const primary=header?prefNode("div",null,"connector-primary-actions"):actions;
+        if(header)header.append(primary);
         status.setAttribute("role","status");dlg.append(status,actions);
         async function checkStatus(afterMutation=false) {
             status.textContent="Checking this login’s Google Drive connection…";
-            actions.replaceChildren();
+            actions.replaceChildren();if(header)primary.replaceChildren();
             const state=await refreshHostedDriveState({afterMutation});
             if(workspaceSessionBlocked)return;
             if(!pluginsViewEl.hidden)renderPluginsDirectory();
@@ -2762,10 +2785,11 @@ async function openConnector(name) {
                         hostedDriveState=null;
                         if(!pluginsViewEl.hidden)renderPluginsDirectory();
                         status.textContent="Disconnect could not be confirmed. Check the current connection before trying again.";
+                        if(header)primary.replaceChildren();
                         actions.replaceChildren(prefButton("Retry status",()=>void checkStatus(true)));
                     }
                 });
-                actions.append(choose,disconnect);
+                primary.append(choose);actions.append(disconnect);
             }else{
                 const connect=prefButton("Connect with Google",async()=>{
                     connect.disabled=true;
@@ -2776,9 +2800,11 @@ async function openConnector(name) {
                         if(new URL(url).origin!=="https://accounts.google.com")throw Error();
                         if(dlg.open&&!workspaceSessionBlocked)location.assign(url);
                     } catch {status.textContent="Connection could not start. Check the current connection before trying again.";
+                        if(header)primary.replaceChildren();
                         actions.replaceChildren(prefButton("Retry status",()=>void checkStatus(true)));}
                 });
-                actions.append(connect);
+                if(header){connect.textContent="Connect";connect.setAttribute("aria-label","Connect with Google");}
+                primary.append(connect);
             }
         }
         await checkStatus();
@@ -2996,10 +3022,12 @@ function renderPluginsDirectory() {
             if(item.referenceId) button.dataset.referenceId=item.referenceId;
             const label = prefNode("span",item.name);
             label.append(prefNode("small",item.description));
+            if(item.manualConnector)label.append(prefNode("small","ChatTPG workspace connector","directory-publisher"));
             if(item.status) label.append(prefNode("small",item.status));
             const icon=workspacePluginMark(item.referenceId,item.category || "productivity");
-            button.append(icon,label,prefNode("span",item.connected?"✓":item.available?"+":"ⓘ"));
-            button.title = item.status || (item.connected?"Enabled":item.available?"Configure":"Unavailable");
+            const trail=prefNode("span",item.connected?"✓":item.available?"+":"›");trail.setAttribute("aria-hidden","true");
+            button.append(icon,label,trail);
+            button.title = item.status || (item.connected?"Enabled":item.available?"Configure":"View details");
             section.append(button);
         }
         pluginsDirGridEl.append(section);
@@ -3017,8 +3045,8 @@ function renderPluginsDirectory() {
                 const connected=hostedDrive?hostedDriveState?.connected===true:local && sessionConnectors.has(name);
                 const available=hostedDrive?!!hostedDriveState:local;
                 const status=hostedDrive?(hostedDrivePending?"Checking connection…":!hostedDriveState?"Connection status unavailable":connected?"Connected for this login":"Connect with Google"):
-                    !connectorSpecs[name]?"Service unavailable":!local?"Service unavailable · Local only":connected?"Connected for this tab":"Configure locally";
-                return {name,description,id,category,referenceId,manualConnector:true,connected,available,status,open:()=>openConnector(name)};
+                    !local?"":connected?"Connected for this tab":"Configure locally";
+                return {name,description,id,category,referenceId,manualConnector:true,connected,available,status,open:()=>openConnector(name,{fromDirectory:true})};
             }));
         group("Workspace",pluginsCatalogData.map(item=>({
                 ...item, category:workspaceToolCategories[item.id] || "other",available:!!item.connected, status:item.connected?"Workspace feature":"Not configured", open:()=>{
@@ -3112,42 +3140,87 @@ function renderPluginsDirectory() {
     if ((pluginSection && !matchingGroup) || !pluginsDirGridEl.childElementCount) pluginsDirGridEl.append(prefNode("li","No matching results."));
 }
 
-// Profile panel actions share the same backend and dialogs as the main workspace.
-const profileFileSearch = prefNode("input");
-profileFileSearch.placeholder="Search files";
-profileFileSearch.setAttribute("aria-label","Search files");
-profileFileSearch.type="search";
-const profileUpload = prefButton("Upload",()=>window.uploadSpaceFile());
-profileFilesEmptyEl.before(profileFileSearch,profileUpload);
-function filterProfileFiles() {
-    const q = profileFileSearch.value.toLowerCase();
-    for (const li of profileFilesListEl.children) li.hidden = !li.textContent.toLowerCase().includes(q);
+// Summary lists only real, account-visible recent files. Space remains the
+// place to search, upload, create and manage the full library.
+const filesTab=document.querySelector("#profile-tab-files");
+const profileFilesContent=prefNode("div");
+profileFilesContent.id="profile-files-content";
+const profileFilesHeading=prefButton("Files",event=>{
+    event.stopPropagation();
+    const expanded=profileFilesHeading.getAttribute("aria-expanded")==="true";
+    profileFilesHeading.setAttribute("aria-expanded",String(!expanded));
+    profileFilesContent.hidden=expanded;
+},"profile-files-heading");
+profileFilesHeading.append(profileIcon("chevron-right"));
+profileFilesHeading.setAttribute("aria-controls",profileFilesContent.id);
+profileFilesHeading.setAttribute("aria-expanded","true");
+const profileFilesMore=prefButton("Show more",event=>{
+    event.stopPropagation();
+    const next=profileFilesVisible;
+    profileFilesVisible+=5;
+    renderProfileFileRows();
+    if(profileFilesMore.hidden)
+        profileFilesListEl.children[next]?.querySelector("button")?.focus({preventScroll:true});
+},"profile-files-more");
+const profileFilesRetry=prefButton("Retry",event=>{event.stopPropagation();void refreshProfileFiles();},"profile-files-more");
+profileFilesContent.append(profileFilesEmptyEl,profileFilesListEl,profileFilesMore,profileFilesRetry);
+filesTab.append(profileFilesHeading,profileFilesContent);
+profileFilesMore.hidden=profileFilesRetry.hidden=true;
+let profileFilesRequest=0, profileFileRows=[], profileFilesVisible=5, profileFileOwner=null;
+function profileFileCurrent(token) {
+    return !!token && token.serial===profileFilesRequest && !workspaceSessionBlocked &&
+        token.generation===assistantGeneration && token.owner===window.account?.storageKey &&
+        token.context===window.account?.sessionContext;
 }
-profileFileSearch.oninput = filterProfileFiles;
-let profileFilesRequest = 0;
-async function refreshProfileFiles() {
-    const serial=++profileFilesRequest;
-    profileFilesEmptyEl.hidden=false;
-    profileFilesEmptyEl.textContent="Loading files…";
+function clearProfileFilesCache(){
+    profileFilesRequest++;
+    profileFileRows=[];profileFileOwner=null;profileFilesVisible=5;
     profileFilesListEl.replaceChildren();
-    try {
-        const {files} = await request("/api/space/files");
-        if(serial!==profileFilesRequest) return;
-        profileFilesEmptyEl.hidden = !!files.length;
+    profileFilesEmptyEl.hidden=false;profileFilesEmptyEl.textContent="Open Files to load saved files.";
+    profileFilesMore.hidden=profileFilesRetry.hidden=true;
+}
+function renderProfileFileRows(){
+    profileFilesListEl.replaceChildren();
+    if(!profileFileCurrent(profileFileOwner)){profileFilesMore.hidden=true;return;}
+    for(const file of profileFileRows.slice(0,profileFilesVisible)){
+        const li=prefNode("li");
+        const row=prefButton(file.name,event=>{
+            event.stopPropagation();
+            if(profileFileCurrent(profileFileOwner) && row.isConnected) window.previewSpaceFile(file);
+        },"profile-file-row");
+        const icon=profileIcon(file.mime?.startsWith("image/")?"images":
+            file.mime?.startsWith("audio/")?"audio":"space");
+        const title=prefNode("span",file.name,"profile-file-title");
+        row.replaceChildren(icon,title);
+        row.setAttribute("aria-label",file.name);
+        row.title=file.name;
+        li.append(row);
+        profileFilesListEl.append(li);
+    }
+    profileFilesMore.hidden=profileFileRows.length<=profileFilesVisible;
+}
+async function refreshProfileFiles(){
+    clearProfileFilesCache();
+    const token={serial:profileFilesRequest,owner:window.account?.storageKey,
+        context:window.account?.sessionContext,generation:assistantGeneration};
+    profileFilesEmptyEl.textContent="Loading files…";
+    try{
+        const {files}=await request("/api/space/files");
+        if(!profileFileCurrent(token))return;
+        if(!Array.isArray(files))throw Error("Could not load files.");
+        profileFileOwner=token;
+        profileFileRows=files; // existing backend preserves recent order, privacy and file identity
+        profileFilesEmptyEl.hidden=files.length>0;
         profileFilesEmptyEl.textContent="No files yet";
-        profileFilesListEl.replaceChildren(...files.map(f=>{
-            const li = prefNode("li");
-            li.append(prefButton(f.name,()=>window.previewSpaceFile(f)));
-            return li;
-        }));
-        filterProfileFiles();
-    } catch (error) {
-        if(serial!==profileFilesRequest)return;
-        profileFilesEmptyEl.textContent=error.message;
-        profileFilesListEl.replaceChildren();
+        renderProfileFileRows();
+    }catch(error){
+        if(!profileFileCurrent(token))return;
+        profileFilesEmptyEl.textContent=error.message||"Could not load files.";
+        profileFilesRetry.hidden=false;
     }
 }
-window.addEventListener("spacechange",()=>{if (!document.querySelector("#profile-tab-files").hidden)void refreshProfileFiles()});
+window.addEventListener("spacechange",()=>{if(!filesTab.hidden)void refreshProfileFiles()});
+window.addEventListener("threadchange",()=>{if(workspaceSessionBlocked)clearProfileFilesCache()});
 const customization = document.querySelector("#profile-tab-customize");
 function profileGroup(title, ...items) {
     const group = prefNode("section", null, "profile-option-group");
@@ -3206,11 +3279,92 @@ const identityOptions = profileGroup("Personalize",
     profileOption(document.querySelector("#prof-edit-avatar"),"settings-person","Character","Avatar and name"),
     profileOption(document.querySelector("#prof-edit-instructions"),"edit","Instructions","Custom instructions"),
     profileOption(prefButton("Devices",openProfileDevices),"site","Devices","This web browser"));
-// Browser and safety actions belong to the main More menu. The workspace's
-// existing Plugins directory/settings retain that feature; Summary keeps only
-// the assistant-specific character, instructions, and devices controls.
+// Connections are a read-only capability overview. Existing connector
+// configuration remains in Plugins; this panel never requests credentials,
+// starts provider authentication, reads provider data or invents an identity.
+const profileLocalConnector = () => manualConnectorsAllowed();
+let profileOverviewSerial=0;
+function profileOverviewRow(icon,label,detail,action) {
+    const row = profileOption(prefButton(label,action),icon,label,detail);
+    const hint = row.querySelector(".profile-option-value");
+    hint.id = "profile-connection-status-"+(++profileOverviewSerial);
+    row.setAttribute("aria-describedby",hint.id);
+    // Keep the neutral, clickable overview uncluttered. The accessible hint
+    // and the detail dialog still explicitly disclose unavailable capabilities.
+    if(detail==="Unavailable") {
+        hint.classList.add("sr-only");
+        row.classList.add("profile-unavailable-row");
+    }
+    // Opening a detail or disclosure must not dismiss the enclosing mobile
+    // Summary. Real view navigation explicitly closes it itself.
+    row.addEventListener("click",event=>event.stopPropagation());
+    return row;
+}
+function openProfilePlugins() {
+    document.querySelector("#mobile-profile[open]")?.close();
+    void openPluginsView();
+}
+function openProfileConnectionOverview(label,ids) {
+    const dlg = prefDialog(label);
+    const local = profileLocalConnector();
+    dlg.append(prefNode("p",local
+        ? "Limited, read-only connectors are available in this local installation. No provider request or authorization has been started."
+        : "Unavailable here. ChatTPG has no authorized hosted connector for this capability. No account is connected or accessed."));
+    for (const id of ids) {
+        const detail=connectorDetails[id];
+        dlg.append(prefNode("h3",detail.name),prefNode("p",detail.detail),prefNode("p",detail.privacy));
+        if(local) dlg.append(prefNode("p",sessionConnectors.has(detail.name)
+            ? "Previously verified in this tab; current provider access is not checked here."
+            : "Not connected in this tab."));
+    }
+    if (local) dlg.append(prefButton("View connectors in Plugins",()=>{
+        dlg.close();openProfilePlugins();
+    }));
+}
+function profileUnavailable(icon,label,detail,settingsCategory=null,settingsLabel="Open ChatTPG settings") {
+    return profileOverviewRow(icon,label,"Unavailable",()=>{
+        const dlg=prefDialog(label);
+        dlg.append(prefNode("p",detail));
+        if(settingsCategory)dlg.append(prefButton(settingsLabel,()=>{
+            dlg.close();document.querySelector("#mobile-profile[open]")?.close();
+            showPreferences(settingsCategory);
+        }));
+    });
+}
+const extraConnections = prefNode("div",null,"profile-connection-extras");
+extraConnections.id="profile-connection-extras";
+extraConnections.hidden=true;
+extraConnections.append(
+    profileUnavailable("settings-person","Contacts","Address-book integration is unavailable. ChatTPG does not read or synchronize contacts here."),
+    profileUnavailable("sidebar-map","Location","A connected location service is unavailable. No location permission is requested or location collected here."),
+    profileUnavailable("settings-shield","Health","Health-record integration is unavailable. This workspace does not connect or collect health records here."),
+    profileUnavailable("account-plan","Finance","Financial-account integration is unavailable. This workspace does not connect, collect, or transact financial account data here."),
+    profileOverviewRow("sidebar-plugins-tiles","Browse Plugins","View directory",openProfilePlugins));
+const moreConnections = prefButton("Show 5 more",event=>{
+    event.stopPropagation();
+    extraConnections.hidden = !extraConnections.hidden;
+    moreConnections.setAttribute("aria-expanded",String(!extraConnections.hidden));
+    moreConnections.textContent = extraConnections.hidden ? "Show 5 more" : "Show less";
+},"profile-connection-disclosure");
+moreConnections.setAttribute("aria-expanded","false");
+moreConnections.setAttribute("aria-controls",extraConnections.id);
+const localConnectionStatus = profileLocalConnector() ? "Local only" : "Unavailable";
+const connectionOptions = profileGroup("Connections",
+    profileOverviewRow("envelope","Email",localConnectionStatus,()=>openProfileConnectionOverview("Email",["gmail","outlook"])),
+    profileOverviewRow("sidebar-scheduled","Calendar",localConnectionStatus,()=>openProfileConnectionOverview("Calendar",["google-calendar"])),
+    profileUnavailable("profile-wallet","Wallet","A payment wallet is unavailable. ChatTPG does not collect card numbers or payment credentials here."),
+    profileUnavailable("lock","Passwords","A shared password vault is unavailable. This is separate from your ChatTPG sign-in password. Never enter provider passwords here.","security","Open sign-in settings"),
+    extraConnections,moreConnections);
+identityOptions.append(profileOverviewRow("settings-person","Personal info","ChatTPG profile",()=>{
+    document.querySelector("#mobile-profile[open]")?.close();
+    showPreferences("profile");
+}));
+const contactOptions=profileGroup("TOD contact info",
+    profileUnavailable("phone","Text messaging","TOD does not have a registered phone number or text-messaging service in ChatTPG."),
+    profileUnavailable("envelope","Email","TOD does not have a registered mailbox or email address in ChatTPG."));
+// Browser and safety actions still belong to the main More menu.
 const browserEntry=document.querySelector("#browser-entry");
-customization.replaceChildren(browserEntry,identityOptions);
+customization.replaceChildren(browserEntry,connectionOptions,identityOptions,contactOptions);
 
 // The docked profile has its own non-interactive identity while the active
 // call avatar and controls remain in the draggable call card.
@@ -3229,28 +3383,112 @@ const profileTools = prefNode("div",null,"profile-tools");
 profileTools.append(prefButton("×",()=>toggleProfile()));
 profileTools.firstChild.setAttribute("aria-label","Close summary");
 document.querySelector(".call-panel-content").prepend(profileTools);
-const activityToolbar = prefNode("div",null,"profile-activity-toolbar");
-const activityOrder = prefNode("select");
-activityOrder.setAttribute("aria-label","Activity order");
-activityOrder.title="Sort scheduled tasks by status or last run / creation time";
-activityOrder.add(new Option("By status","status"));
-activityOrder.add(new Option("By recency","recency"));
-activityOrder.addEventListener("change",async event=>{
-    event.stopPropagation();
-    activityOrder.disabled=true;
-    try {await savePreferences({activityOrder:activityOrder.value});}
-    catch {activityOrder.value=window.prefs.activityOrder;}
-    finally {activityOrder.disabled=false;}
-});
-// Sorting is a real Activity control. Scheduled actions, start screen and
-// destructive assistant actions are already available from navigation/Settings.
-activityToolbar.append(activityOrder);
+// Default Activity is a compact task list. Generic settings/reply events
+// remain available as a separate log, not misleading task completion rows.
+async function openProfileActivityLog() {
+    const dlg=prefDialog("Recent activity log");
+    dlg.classList.add("profile-task-detail");
+    const status=prefNode("p","Loading activity log…");
+    status.setAttribute("role","status");
+    dlg.append(status);
+    const owner=window.account?.storageKey, context=window.account?.sessionContext, generation=assistantGeneration;
+    const current=()=>dlg.open && !workspaceSessionBlocked && generation===assistantGeneration &&
+        owner===window.account?.storageKey && context===window.account?.sessionContext;
+    try {
+        const data=await request("/api/profile");
+        if(!current())return;
+        if(!Array.isArray(data.activity))throw new Error("Could not load activity log.");
+        if(!data.activity.length) {status.textContent="No recent activity.";return;}
+        status.remove();
+        const log=prefNode("ul");
+        for(const {label,at} of data.activity) {
+            const item=prefNode("li",label);
+            const stamp=prefNode("time",displayTime(at));
+            stamp.dateTime=at;
+            item.append(" · ",stamp);
+            if(label.startsWith("Reminder")) item.append(prefButton("Manage reminders",()=>{
+                dlg.close();document.querySelector("#more-tasks-btn").click();
+            }));
+            log.append(item);
+        }
+        dlg.append(log);
+    }catch{if(current())status.textContent="Could not load activity log.";}
+}
 const activityRegion=document.querySelector("#profile-tab-activity");
-activityRegion.prepend(activityToolbar);
-const profileTasks = prefNode("section");
-profileTasks.setAttribute("aria-label", "Scheduled tasks");
-activityToolbar.after(profileTasks);
-profileTasks.after(prefNode("h3","Recent activity"));
+const profileTasks=prefNode("section");
+profileTasks.setAttribute("aria-label","Task activity");
+profileTasks.tabIndex=-1;
+activityRegion.append(profileTasks);
+let profileLookupData=[];
+function activityRow(button, name, status, subtitle, group, id) {
+    button.classList.add("profile-task-card");
+    button.replaceChildren();
+    const marker=prefNode("span",null,"profile-task-marker");
+    marker.dataset.group=group;
+    marker.setAttribute("aria-hidden","true");
+    if(group==="Completed")marker.append(profileIcon("check"));
+    else if(group==="Paused")marker.append(profileIcon("pause-assistant"));
+    else if(group==="Not completed")marker.textContent="!";
+    const text=prefNode("span",null,"profile-task-copy");
+    const title=prefNode("span",name,"profile-task-title");
+    const summary=prefNode("small",subtitle,"profile-task-timing");
+    summary.id="profile-task-subtitle-"+id;
+    text.append(title,summary);
+    button.append(marker,text);
+    button.setAttribute("aria-label",name);
+    button.setAttribute("aria-describedby",summary.id);
+    button.dataset.status=status.toLowerCase();
+    button.dataset.activityRow=id;
+    button.title=name+" · "+subtitle;
+    return button;
+}
+function keepActivityDialogFocus(dlg, row) {
+    const owner=window.account?.storageKey, context=window.account?.sessionContext, generation=assistantGeneration;
+    const key=row.dataset.activityRow, previous=dlg.onclose;
+    dlg.onclose=event=>{
+        previous?.call(dlg,event);
+        if(!workspaceSessionBlocked && generation===assistantGeneration &&
+            owner===window.account?.storageKey && context===window.account?.sessionContext &&
+            ![...document.querySelectorAll("dialog[open]")].some(other=>!other.contains(profileTasks)) &&
+            profileTasks.getClientRects().length) {
+            const target=[...profileTasks.querySelectorAll("[data-activity-row]")]
+                .find(node=>node.dataset.activityRow===key);
+            if(!target && profileTasksState==="loading")profileActivityFocus=key;
+            (target||profileTasks).focus({preventScroll:true});
+        }
+    };
+}
+function profileLookupButton(lookup, group) {
+    const name="Public source lookup #"+lookup.id;
+    const count=lookup.sourceCount===1?"1 source":lookup.sourceCount+" sources";
+    const outcome=lookup.status+(lookup.status==="Sources found" ? " · "+count : "");
+    const row=prefButton(name, async event=>{
+        event.stopPropagation();
+        const dlg=prefDialog(name);
+        dlg.classList.add("profile-task-detail");
+        keepActivityDialogFocus(dlg,row);
+        dlg.append(prefNode("p",outcome+" · "+displayTime(lookup.updatedAt)));
+        const content=prefNode("div");
+        content.setAttribute("role","status");
+        dlg.append(content);
+        const owner=window.account?.storageKey, context=window.account?.sessionContext, generation=assistantGeneration;
+        const current=()=>dlg.open && !workspaceSessionBlocked && generation===assistantGeneration &&
+            owner===window.account?.storageKey && context===window.account?.sessionContext;
+        try {
+            const result=await request("/api/tod-lookup-result?id="+encodeURIComponent(lookup.id));
+            if(!current()) return;
+            content.append(prefNode("p",result.answer || "No saved answer for this lookup."));
+            const sources=answerSources(result.sources);
+            if(sources.length) content.append(answerSourcesList(sources));
+            content.append(prefNode("p","This lookup did not create a file."));
+        } catch {
+            if(current()) content.textContent="Could not load this lookup.";
+        }
+    });
+    row.dataset.lookupId=String(lookup.id);
+    return activityRow(row,name,lookup.status,outcome+" · "+displayTime(lookup.updatedAt),group,"lookup-"+lookup.id);
+}
+let profileActivityFocus=null;
 let profileTasksRequest = 0;
 let profileTaskData=[];
 let profileTasksState = "idle";
@@ -3259,7 +3497,9 @@ function clearProfileTaskCache() {
     // In-flight old-generation GETs may still resolve after a reset.
     // Invalidate their serials before replacing any cached private task text.
     profileTasksRequest++;
+    profileActivityFocus=null;
     profileTaskData=[];
+    profileLookupData=[];
     profileTasksState="idle";
     profileTasksError="";
     window.clearScheduledTaskCache?.();
@@ -3271,44 +3511,73 @@ function activityTimestamp(task) {
 }
 function renderProfileTasks() {
     const recency=window.prefs.activityOrder==="recency";
-    activityOrder.value=recency?"recency":"status";
+    const focused=document.activeElement?.closest("[data-activity-row]");
+    if(profileTasks.contains(focused)) {
+        profileActivityFocus=focused.dataset.activityRow;
+        profileTasks.focus({preventScroll:true});
+    }
     profileTasks.replaceChildren();
-    profileTasks.setAttribute("aria-busy", String(profileTasksState === "loading"));
-    if (profileTasksState !== "ready") {
-        const label = prefNode("p", {
-            idle:"Open Activity to load scheduled tasks.",
-            loading:"Loading scheduled tasks…",
-            error:profileTasksError || "Scheduled tasks could not be loaded.",
-        }[profileTasksState], "profile-meta");
-        label.setAttribute("role", "status");
+    profileTasks.setAttribute("aria-busy",String(profileTasksState==="loading"));
+    if(profileTasksState!=="ready"){
+        const label=prefNode("p",{
+            idle:"Open Activity to load tasks.",
+            loading:"Loading task activity…",
+            error:profileTasksError || "Task activity could not be loaded.",
+        }[profileTasksState],"profile-meta");
+        label.setAttribute("role","status");
         profileTasks.append(label);
-        if (profileTasksState === "error") {
-            profileTasks.append(prefButton("Retry", event => {
-                // A retry stays inside both docked and mobile Summary.
+        if(profileTasksState==="error"){
+            profileTasks.append(prefButton("Retry",event=>{
                 event.stopPropagation();
                 void loadProfileTasks();
-            }, "profile-task-retry"));
+            },"profile-task-retry"));
         }
         return;
     }
-    const rank = {Active:0, Paused:1, Completed:2, Failed:3};
-    const tasks=[...profileTaskData].sort((a,b)=> recency ?
-        activityTimestamp(b)-activityTimestamp(a) || b.id-a.id :
-        rank[taskStatus(a)]-rank[taskStatus(b)] || Date.parse(a.nextRunAt)-Date.parse(b.nextRunAt) || a.id-b.id);
-    if(!tasks.length) {profileTasks.append(prefNode("p","No scheduled tasks yet.","profile-meta")); return;}
-    let group="";
-    for(const task of tasks) {
-        const status=taskStatus(task)==="Active"?"Scheduled":taskStatus(task);
-        if(!recency&&status!==group){group=status;profileTasks.append(prefNode("h3",status));}
-        profileTasks.append(profileTaskButton(task,recency));
+    const rows=[
+        ...profileTaskData.map(task=>{
+            const status=taskStatus(task);
+            const group=status==="Active"?"In progress":status==="Failed"?"Not completed":status;
+            return {group,id:"task-"+task.id,stamp:activityTimestamp(task),
+                deadline:task.enabled?Date.parse(task.nextRunAt):Infinity,
+                button:()=>profileTaskButton(task,group)};
+        }),
+        ...profileLookupData.map(lookup=>{
+            const group=lookup.status==="Searching"?"In progress":
+                ["Sources found","No sources returned"].includes(lookup.status)?"Completed":"Not completed";
+            return {group,id:"lookup-"+lookup.id,stamp:Date.parse(lookup.updatedAt)||0,
+                deadline:0,button:()=>profileLookupButton(lookup,group)};
+        })
+    ];
+    if(!rows.length){profileTasks.append(prefNode("p","No task activity yet.","profile-meta"));profileActivityFocus=null;return;}
+    // Active scheduled tasks are open work, never represented as a running
+    // lookup. Paused/failed work gets a distinct group only when it exists.
+    for(const group of ["In progress","Paused","Completed","Not completed"]){
+        const entries=rows.filter(row=>row.group===group)
+            .sort((a,b)=>(!recency&&group==="In progress"?a.deadline-b.deadline:0) ||
+                b.stamp-a.stamp || a.id.localeCompare(b.id));
+        if(!entries.length)continue;
+        const list=prefNode("section",null,"profile-task-group");
+        const heading=prefNode("h3",group);
+        heading.id="profile-task-group-"+group.toLowerCase().replaceAll(" ","-");
+        list.setAttribute("aria-labelledby",heading.id);
+        list.append(heading,...entries.map(entry=>entry.button()));
+        profileTasks.append(list);
     }
+    if(profileActivityFocus && document.activeElement===profileTasks) {
+        const target=[...profileTasks.querySelectorAll("[data-activity-row]")]
+            .find(row=>row.dataset.activityRow===profileActivityFocus);
+        target?.focus({preventScroll:true});
+    }
+    profileActivityFocus=null;
 }
-function profileTaskButton(task, recency) {
+function profileTaskButton(task, group) {
     const action = prefButton(task.title, (event) => {
         // Open a detail above Activity. The mobile profile normally dismisses on tool navigation.
         event.stopPropagation();
         const detail = prefDialog(task.title);
         detail.classList.add("profile-task-detail");
+        keepActivityDialogFocus(detail,action);
         detail.append(prefNode("p", task.prompt), prefNode("p", task.enabled ?
             "Next run · " + displayTime(task.nextRunAt) : "Not scheduled"));
         if (task.enabled) detail.append(prefButton("Add to calendar", () => window.downloadCalendar(task)));
@@ -3347,15 +3616,10 @@ function profileTaskButton(task, recency) {
         detail.append(edit, toggle, feedback);
     });
     const status=taskStatus(task)==="Active"?"Scheduled":taskStatus(task);
-    action.classList.add("profile-task-card");
-    const timing=task.enabled ? "Next run · "+displayTime(task.nextRunAt) :
-        task.lastRunAt ? "Last run · "+displayTime(task.lastRunAt) : "Not run yet";
-    const badge=prefNode("small",status,"profile-task-status");
-    badge.dataset.status=taskStatus(task).toLowerCase();
-    action.append(badge,prefNode("small",recency&&activityTimestamp(task) ?
-        "Updated · "+displayTime(task.lastRunAt||task.createdAt) : timing,"profile-task-timing"));
+    const timing=task.enabled?"Next run · "+displayTime(task.nextRunAt):
+        task.lastRunAt?"Last run · "+displayTime(task.lastRunAt):"Not run yet";
     action.dataset.taskId=String(task.id);
-    return action;
+    return activityRow(action,task.title,status,status+" · "+timing,group,"task-"+task.id);
 }
 async function loadProfileTasks() {
     const serial=++profileTasksRequest;
@@ -3367,19 +3631,21 @@ async function loadProfileTasks() {
     // Do not describe unconfirmed data as empty or leave stale task titles
     // available to a preference redraw while a newer request is pending.
     profileTaskData=[];
+    profileLookupData=[];
     profileTasksState="loading";
     profileTasksError="";
     renderProfileTasks();
     try {
-        const {tasks}=await request("/api/tasks");
+        const {tasks,todLookups}=await request("/api/tasks");
         if(!current())return;
-        if(!Array.isArray(tasks)) throw new Error("Scheduled tasks could not be loaded.");
+        if(!Array.isArray(tasks)) throw new Error("Task activity could not be loaded.");
         profileTaskData=tasks;
+        profileLookupData=Array.isArray(todLookups)?todLookups:[];
         profileTasksState="ready";
     } catch(err) {
         if(!current())return;
         profileTasksState="error";
-        profileTasksError=err.message || "Scheduled tasks could not be loaded.";
+        profileTasksError=err.message || "Task activity could not be loaded.";
     }
     if(current())renderProfileTasks();
 }
@@ -3390,3 +3656,7 @@ for (const el of document.querySelectorAll("#profile-open,#profile-identity,[dat
         if (profileTasks.getClientRects().length) void loadProfileTasks();
     });
 }
+
+window.addEventListener("todlookupchange",()=>{
+    if (!workspaceSessionBlocked && profileTasks.getClientRects().length) void loadProfileTasks();
+});

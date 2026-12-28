@@ -116,6 +116,11 @@ def _pdf_worker():
 
 
 def _parse_pdf(raw: bytes):
+    # Guest has a separate 384 MiB worker and permits two concurrent file
+    # jobs. Never combine that budget with the hosted account/model process.
+    # A signed-in PDF opt-in does not authorize guest processing.
+    if os.environ.get("BOT_HOSTED") == "1":
+        raise GuestFeatureError("Guest PDF text preview is unavailable on this host. Try a TXT or MD file.", 503)
     if not raw.startswith(b"%PDF-"):
         raise GuestFeatureError("Invalid PDF header.", 400)
     if os.name != "posix":

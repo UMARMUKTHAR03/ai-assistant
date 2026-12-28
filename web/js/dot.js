@@ -303,13 +303,6 @@
         );
     };
     document.querySelector("#dot-remind").onclick = () => review();
-    const tools = node("div", null, "dot-tools");
-    tools.append(
-        button("Schedule a task", () => review()),
-        button("Draft email", () => window.emailDraft()),
-    );
-    profileTasks.before(tools);
-
     // Refresh only after a completed run, never while a user is speaking, editing or streaming.
     let lastCheck = Date.now(),
         checking = false;

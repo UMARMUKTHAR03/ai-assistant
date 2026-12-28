@@ -105,7 +105,12 @@ const desktopDock = matchMedia("(min-width:42.01rem) and (min-height:32.01rem)")
 const centerCallDock = document.createElement("div");
 centerCallDock.id = "tod-center-call-dock";
 centerCallDock.setAttribute("role", "group");
-centerCallDock.setAttribute("aria-label", "TOD call controls");
+centerCallDock.setAttribute("aria-label", "Call controls");
+const joinedName = document.createElement("span");
+joinedName.className = "joined-call-name";
+joinedName.setAttribute("data-assistant-name", "");
+joinedName.textContent = centerIdentity.querySelector("[data-assistant-name]").textContent;
+centerCallDock.append(joinedName);
 centerCallDock.hidden = true;
 centerIdentityWrap.after(centerCallDock);
 const callDockToggle = document.createElement("button");
@@ -376,7 +381,7 @@ function restoreFloatingPlacement(call) {
 }
 function canDockCall(call) {
     return Boolean(call && call.mode === "dot" && call.connected && callViewVisible(call) &&
-        desktopDock.matches && !call.minimized && !profileOpen && !browserOpen && !transcriptOpen &&
+        desktopDock.matches && !call.minimized && !browserOpen && !transcriptOpen &&
         !call.phaseDetail && !["Microphone unavailable","Recording limit reached","Call interrupted"].includes(call.phase) &&
         !(call.captions ?? defaultCallCaptions(call)) &&
         !callPanel.querySelector(".call-preview:not([hidden])"));
@@ -427,6 +432,18 @@ function syncCallSurface() {
     document.body.classList.toggle("desktop-profile-open", fullProfile);
     document.body.classList.toggle("active-call-profile-open", activeDock);
     dockedProfile.hidden = !activeDock;
+    // Summary changes the joined card's home, not the call session. Reparent
+    // the same controls so their listeners, mute state and End action survive.
+    const dockBody = dockedProfile.querySelector(".call-docked-profile-body");
+    if (docked && activeDock) {
+        if (centerCallDock.parentElement !== dockBody) {
+            const identity = dockBody.querySelector(".summary-dock-identity");
+            if (identity) identity.after(centerCallDock);
+            else dockBody.prepend(centerCallDock);
+        }
+    } else if (centerCallDock.parentElement !== centerIdentityWrap.parentElement) {
+        centerIdentityWrap.after(centerCallDock);
+    }
     document.body.classList.toggle("with-side-panel", fullProfile || activeDock || showBrowser || showTranscript || Boolean(visibleCall && !docked && inTOD && !mobileCall.matches));
     document.body.classList.toggle("browser-open", showBrowser);
     document.body.classList.toggle("transcript-open", showTranscript);
@@ -1088,6 +1105,7 @@ async function completeCallRecording(call, automatic = false) {
         });
         let generating = true;
         let sources = [];
+        let actualLookup = false;
         let prefix = "";
         let first = "";
         let earlyPlayback;
@@ -1099,6 +1117,14 @@ async function completeCallRecording(call, automatic = false) {
                 showCallTiming(timing);
             }
             if (event.viewing && current()) showCall(call,"Looking…");
+            if (call.mode==="dot" && event.searching && event.searchActivity==="lookup") {
+                actualLookup = true;
+                window.dispatchEvent(new Event("todlookupchange"));
+            }
+            if (actualLookup && event.searching===false) {
+                actualLookup = false;
+                window.dispatchEvent(new Event("todlookupchange"));
+            }
             if (event.searching && current()) showCall(call,event.searchActivity === "lookup" ? "Searching" : "Search requested");
             if (event.searching === false && ["Searching","Search requested"].includes(call.phase)) showCall(call,"Thinking");
             if (event.sources) sources = event.sources;
@@ -1222,6 +1248,7 @@ async function saveEndedCall(call, duration) {
         });
         if (callOwnerCurrent(call) && call.threadId === activeThreadId) {
             setCallCards(data.calls);
+            if(call.mode==="dot") window.dispatchEvent(new Event("todlookupchange"));
             if (transcriptOpen && transcriptSession === call.id && !activeCall) {
                 await openCallTranscript(call.id);
             }

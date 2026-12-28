@@ -1,5 +1,6 @@
 """Oxygen visual acceptance on real Chromium; test accounts and model only."""
 from pathlib import Path
+from tests.browser_sidebar_navigation import sidebar_target
 from playwright.sync_api import expect
 from tests import browser_workspace_entry as entry
 
@@ -66,7 +67,7 @@ def exercise(page,w,h,touch):
     expect(menu).to_be_hidden()
     expect(page.locator("#attach")).to_be_focused()
     if touch: page.locator("#sidebar-toggle").click()
-    page.locator("#settings-open").click()
+    sidebar_target(page,"#account-settings").click()
     settings=page.locator("#full-settings-content")
     expect(settings).to_contain_text("General")
     picker=page.locator("#settings-category-picker")

@@ -571,9 +571,15 @@
     scheduled.replaceChildren(icon("sidebar-scheduled"),make("span","Scheduled"));
     extraMenuOptions.set("Scheduled",scheduled);
     sidebarMoreMenu.append(scheduled);
-    const maps=make("button","","unavailable-menu-option");maps.type="button";maps.disabled=true;
-    maps.setAttribute("aria-label","Maps (unavailable)");
-    maps.append(icon("sidebar-map"),make("span","Maps"),make("small","Unavailable"));
+    const maps=button("Maps",()=>{
+        closeSidebarPopovers();
+        const dialog=modal("Maps unavailable");
+        dialog.append(make("p","Maps is not available in ChatTPG. Your location has not been requested."),
+            button("Close",()=>dialog.close()));
+        dialog.addEventListener("close",()=>sidebarMoreBtn.focus({preventScroll:true}),{once:true});
+        dialog.showModal();
+    });
+    maps.prepend(icon("sidebar-map"));
     sidebarMoreMenu.append(maps);
     async function openDeepResearch(){
         closeSidebarPopovers();closeMobileSidebar();closeSpaceView();
@@ -951,16 +957,51 @@
         dialog.append(list,button("New project",()=>{dialog.close(); $("#new-project-btn").click();},"confirm"),button("Close",()=>dialog.close()));
         dialog.showModal();
     };
-    const switcher = button(brand.textContent.trim(), () => {apps.hidden = !apps.hidden;}, "sidebar-brand");
-    switcher.append(icon("chevron-right"));
     const apps = make("div", "", "sidebar-popover app-modes");
+    apps.id = "workspace-switcher-options";
+    apps.setAttribute("role","group");
+    apps.setAttribute("aria-label","Workspaces");
     apps.hidden = true;
-    apps.append(button(brand.textContent.trim(), () => {apps.hidden = true; newChatBtn.click();}), button("Coding workspace", () => {
-        apps.hidden = true;
-        $("#more-coding-btn").click();
-    }));
-    apps.firstChild.append(make("small","Chat, create files and talk to Dot"));
-    apps.children[1].append(make("small","Open the local coding workspace"));
+    function closeApps(restore=false) {
+        apps.hidden=true;
+        switcher.setAttribute("aria-expanded","false");
+        if(restore)switcher.focus({preventScroll:true});
+    }
+    function openApps(focus=false) {
+        const coding=!$("#coding-view").hidden;
+        for(const [i,row] of [...apps.children].entries()) {
+            const current=i===(coding?1:0);
+            if(current)row.setAttribute("aria-current","page");else row.removeAttribute("aria-current");
+            row.querySelector(".workspace-check").hidden=!current;
+        }
+        apps.hidden=false;
+        switcher.setAttribute("aria-expanded","true");
+        if(focus)apps.querySelector("[aria-current]").focus({preventScroll:true});
+    }
+    const switcher = button(brand.textContent.trim(), e => {
+        if(apps.hidden)openApps(e.detail===0);else closeApps();
+    }, "sidebar-brand");
+    switcher.setAttribute("aria-expanded","false");
+    switcher.setAttribute("aria-controls",apps.id);
+    switcher.append(icon("chevron-right"));
+    for(const [label,info,target] of [
+        [brand.textContent.trim(),"Chat and personal workspace",newChatBtn],
+        ["Coding workspace","Open the local coding workspace",$("#more-coding-btn")]
+    ]) {
+        const row=button("",()=>{closeApps();target.click();});
+        const check=make("span","","workspace-check");
+        check.append(icon("check"));check.hidden=true;check.setAttribute("aria-hidden","true");
+        row.append(make("span",label),make("small",info),check);
+        apps.append(row);
+    }
+    switcher.addEventListener("keydown",e=>{
+        if(e.key==="ArrowDown" || e.key==="ArrowUp"){e.preventDefault();openApps(true);}
+        else if(e.key==="Escape" && !apps.hidden){e.preventDefault();e.stopPropagation();closeApps(true);}
+    });
+    apps.addEventListener("keydown",e=>keyboardNest(e,apps,()=>closeApps(),switcher));
+    apps.addEventListener("focusout",e=>{
+        if(e.relatedTarget && !apps.contains(e.relatedTarget) && e.relatedTarget!==switcher)closeApps();
+    });
     brand.replaceWith(switcher, apps);
     document.addEventListener("keydown", e => {
         // Keep app-level keys out of native dialogs, IME and other editing surfaces.
@@ -980,7 +1021,7 @@
         if (e.key === "Escape" && !e.defaultPrevented && !$("dialog[open]")) {
             closeSidebarPopovers();
             setAttachmentMenu(false);
-            apps.hidden = true;
+            closeApps();
             closeModelMenu(true);
             // Inner surfaces consume Escape and restore their own trigger.
             // Only an unhandled Escape dismisses the enclosing mobile drawer.
@@ -1367,7 +1408,7 @@
         } catch (e) {showTurnStatus(e.message,true);}
     });
     document.addEventListener("pointerdown", e => {
-        if (!apps.contains(e.target) && !switcher.contains(e.target)) apps.hidden = true;
+        if (!apps.contains(e.target) && !switcher.contains(e.target)) closeApps();
         if (!models.contains(e.target) && !pill.contains(e.target)) closeModelMenu(false);
     });
 
@@ -1548,13 +1589,7 @@
         }
     };
     tool("Plugins and integrations","Browse ChatTPG tools and check availability","plugins",()=>pluginsBtn.click());
-    const classic = button("Switch layout",async () => {
-        apps.hidden=true;
-        const workDefault = window.prefs.workspace === "Work";
-        await savePreferences({classicTabs:!(window.prefs.classicTabs || workDefault),
-            ...(workDefault ? {workspace:"Chat"} : {})});
-    });
-    apps.append(classic);
+    // Chat/Work layout remains in Settings > General; it isn't another workspace.
     workBar.append(projectBtn,filesBtn,pluginsBtn,historyBtn,tasksBtn);
     $(".composer-stack").after(workBar);
     form.prepend(home);
@@ -1706,7 +1741,6 @@
             }
         }
         refreshStudy();refreshPlan();
-        classic.textContent = separate ? "Combine Chat and Work" : "Show Chat and Work tabs";
         const work = separate && draft && isHome && workMode === "work";
         document.body.classList.toggle("classic-tabs",separate);
         tempSettings.hidden = !temporary || !isHome;

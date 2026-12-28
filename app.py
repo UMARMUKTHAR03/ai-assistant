@@ -26,6 +26,7 @@ from uuid import uuid4
 
 from backend import conversations, content_search, projects, file_privacy, file_trash, providers, screen_guide
 from backend.local_images import visitor_workspace
+from backend import tod_lookup_activity
 from backend.assistant_state import AssistantState, AssistantUnavailable, call_uuid, record_activity
 from backend.attachments import (
     IMAGE_EXTENSIONS, AttachmentError, MAX_ATTACHMENTS, MAX_TOTAL_ATTACHMENT_BYTES,
@@ -202,6 +203,8 @@ class Chat:
                 )
                 """
             )
+            connection.execute("CREATE INDEX IF NOT EXISTS tod_assistant_voice_turn ON messages(voice_session,voice_turn) "
+                               "WHERE thread_id='dot' AND role='assistant' AND voice_session IS NOT NULL")
             connection.execute(
                 "CREATE UNIQUE INDEX IF NOT EXISTS client_turn_role ON messages(client_turn, role) "
                 "WHERE client_turn IS NOT NULL"
@@ -588,14 +591,33 @@ class Chat:
         received_at = datetime.now(timezone.utc).isoformat() if voice_session else None
         cfg = self.state.get_config()
 
+        lookup_id = None
+
         def lookup_sources(topic_name):
-            if progress:
-                progress({"searching": True, "searchActivity": "lookup"})
+            nonlocal lookup_id
+            if voice_session is not None and thread_id == "dot":
+                with self.state.lock, closing(storage.connect(self.database)) as db, db:
+                    self.state.check_generation(generation)
+                    check_voice(db)
+                    lookup_id = tod_lookup_activity.start(db, *voice)
+                    if lookup_id is None:
+                        raise VoiceTurnCancelled
+            result = None
             try:
+                if progress:
+                    progress({"searching": True, "searchActivity": "lookup"})
                 if cfg.get("search_provider", "builtin") != "builtin" and cfg.get("search_api_key"):
-                    return find_sources(topic_name, content, config=cfg)
-                return find_sources(topic_name, content)
+                    result = find_sources(topic_name, content, config=cfg)
+                else:
+                    result = find_sources(topic_name, content)
+                return result
             finally:
+                if lookup_id is not None:
+                    with self.state.lock, closing(storage.connect(self.database)) as db, db:
+                        stopped = cancelled() or db.execute("SELECT 1 FROM call_ends WHERE session=?", (voice_session,)).fetchone()
+                        status = ("Cancelled" if stopped else "Failed" if result is None else
+                                  "Sources found" if result else "No sources returned")
+                        tod_lookup_activity.finish(db, lookup_id, status, len(result) if result and not stopped else 0)
                 if progress:
                     progress({"searching": False})
 
@@ -883,6 +905,8 @@ class Chat:
                             ("assistant", answer, "[]", *voice, json.dumps(sources), request_id, json.dumps(stored_files), thread_id, now_ts),
                         ),
                     )
+                    if lookup_id is not None:
+                        tod_lookup_activity.link_answer(connection, lookup_id)
                 self.state.touch_conversation(connection, thread_id, fallback_title=content)
                 if not plan_only and prefs.get("memory", True) and cfg.get("auto_memory", "1") == "1":
                     existing = self.state._memories(connection)
@@ -964,19 +988,71 @@ class Chat:
 
 
 class Handler(BaseHTTPRequestHandler):
+    # Log only curated route names; never echo the request line or a user-
+    # supplied dynamic segment. This includes unknown paths and static queries.
+    _LOG_ROUTES = frozenset("""
+        /robots.txt /manifest.webmanifest /api/health /api/status /api/session
+        /api/mic /api/conversations /api/history /api/messages/version-preview
+        /api/space/files /api/usage /api/storage /api/profile /api/settings
+        /api/tod-lookup-result /api/tasks /api/browser /api/browser/frame.jpg
+        /api/avatar-image /api/calls /api/memory /api/skydive /api/workspace
+        /api/shared-free-text /api/shared-free-text/cancel /api/transcribe
+        /api/transcribe/preview /api/slack /api/tts /api/call-end /api/attachments
+        /api/reactions /api/messages/version /api/chat /v1/text /v1/mic
+        /v1/mic/preview /v1/mic-draft /v1/files /v1/images /v1/search /v1/research
+        /auth/register /auth/login /auth/logout /auth/password /auth/logout-others
+        /auth/firebase/login /auth/firebase/session /auth/firebase/verification-email
+    """.split())
+
+    def _log_route(self):
+        path = getattr(self, "path", "").partition("?")[0]
+        # Existing sensitive helper groups remain redacted in their entirety.
+        for prefix, label in (
+            ("/auth/qr/", "QR sign-in"),
+            ("/provider-auth/", "Provider authorization"),
+            ("/__/auth/", "Firebase auth helper"),
+            ("/api/calls/", "/api/calls/{session}"),
+            ("/api/files/", "/api/files/{id}"),
+            ("/api/blobs/", "/api/blobs/{id}"),
+            ("/auth/firebase/art/", "Auth artwork"),
+            ("/oxygen-app/", "Guest workspace"),
+        ):
+            if path.startswith(prefix):
+                return label
+        if path == "/api/provider":
+            return "Provider authorization"
+        if path == "/oxygen-app":
+            return "Guest workspace"
+        if path in self._LOG_ROUTES or path in STATIC_ROUTES or path in PLUGIN_REFERENCE_ASSETS:
+            return path
+        return "Unmatched route"
+
+    @staticmethod
+    def _log_status(code):
+        if isinstance(code, int) and 100 <= code <= 599:
+            return int(code)
+        return "-"
+
+    def address_string(self):
+        # Only display the label in BaseHTTPRequestHandler's diagnostic log.
+        # The actual peer in self.client_address is unchanged for rate limits.
+        return "peer"
+
     def log_request(self, code="-", size="-"):
-        # OAuth helper query strings may contain a single-use code or state. Never log them.
-        path=getattr(self,"path","").partition("?")[0]
-        if path.startswith("/auth/qr/"):
-            self.log_message("QR sign-in HTTP %s",code)
-            return
-        if path.startswith("/provider-auth/") or path == "/api/provider":
-            self.log_message("Provider authorization HTTP %s", code)
-            return
-        if path.startswith("/__/auth/"):
-            self.log_message("Firebase auth helper HTTP %s", code)
-            return
-        super().log_request(code,size)
+        method = getattr(self, "command", None)
+        if method not in ("GET", "HEAD", "POST", "OPTIONS"):
+            method = "UNKNOWN"
+        self.log_message("%s %s HTTP %s", method, self._log_route(), self._log_status(code))
+
+    def log_error(self, format, *args):
+        # The standard handler embeds raw request/method text in protocol
+        # error messages and object reprs in timeout messages. Never print them.
+        if format == "code %d, message %s" and args:
+            self.log_message("HTTP protocol error %s on %s", self._log_status(args[0]), self._log_route())
+        elif format == "Request timed out: %r":
+            self.log_message("HTTP request timed out on %s", self._log_route())
+        else:
+            self.log_message("HTTP request error on %s", self._log_route())
 
     def __init__(self, *args, chat, transcriber, **kwargs):
         self.chat = chat
@@ -1195,9 +1271,20 @@ class Handler(BaseHTTPRequestHandler):
                 })
             except sqlite3.Error as exc:
                 self._database_error(exc)
+        elif path_only == "/api/tod-lookup-result":
+            key = (query_params.get("id") or [""])[0]
+            if not re.fullmatch(r"[1-9][0-9]{0,17}", key):
+                return self._json(400, {"error": "Invalid lookup ID."})
+            try:
+                detail = self.chat.state.tod_lookup_result(int(key), thread_id)
+                if detail is None:
+                    return self._json(404, {"error": "Lookup unavailable."})
+                return self._json(200, detail)
+            except sqlite3.Error as exc:
+                self._database_error(exc)
         elif path_only == "/api/tasks":
             try:
-                self._json(HTTPStatus.OK, {"tasks": self.chat.scheduler.list_tasks()})
+                self._json(HTTPStatus.OK, {"tasks": self.chat.scheduler.list_tasks(), "todLookups": self.chat.state.tod_lookups(thread_id)})
             except sqlite3.Error as exc:
                 self._database_error(exc)
         elif path_only == "/api/browser":
@@ -1459,7 +1546,7 @@ class Handler(BaseHTTPRequestHandler):
         started = perf_counter()
         timing = {}
         resolved_thread = {"id": thread_id}
-        label = request_id[:8] if request_id else "legacy"
+        label = "stream" if stream else "reply"
         self.log_message("Text send %s started", label)
         if stream:
             def send(event):
@@ -1578,7 +1665,7 @@ class Handler(BaseHTTPRequestHandler):
             if data.get("action") == "delete":
                 # A remote connection failure can also leave the result of
                 # COMMIT uncertain. Do not claim either deletion or recovery.
-                self.log_error("Assistant data deletion not confirmed: %s", type(exc).__name__)
+                self.log_message("Assistant data deletion not confirmed: %s", type(exc).__name__)
                 self._json(HTTPStatus.INTERNAL_SERVER_ERROR, {
                     "error": "Could not confirm deletion of saved assistant data. Reload to check your data before retrying."
                 })
@@ -1694,8 +1781,8 @@ class Handler(BaseHTTPRequestHandler):
             self._json(HTTPStatus.BAD_REQUEST, {"error": str(exc)})
         except sqlite3.Error as exc:
             self._database_error(exc)
-        except Exception:
-            self.log_error("Attachment extraction error for %s", filename)
+        except Exception as exc:
+            self.log_message("Attachment extraction error: %s", type(exc).__name__)
             self._json(HTTPStatus.BAD_REQUEST, {"error": f"Could not read {filename or 'this attachment'}."})
         else:
             self._json(HTTPStatus.OK, extracted)
@@ -2076,7 +2163,7 @@ class Handler(BaseHTTPRequestHandler):
         return False
 
     def _database_error(self, exc):
-        self.log_error("SQLite error: %s", exc)
+        self.log_message("SQLite error: %s", type(exc).__name__)
         self._json(HTTPStatus.INTERNAL_SERVER_ERROR, {"error": "Could not access the local chat history."})
 
     def _json(self, status, payload):

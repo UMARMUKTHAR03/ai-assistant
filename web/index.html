@@ -44,14 +44,16 @@
     <svg class="ui-defs" aria-hidden="true" xmlns="http://www.w3.org/2000/svg">
         <!-- Main 8 Dot-style mascots -->
 
-  <radialGradient id="dot-light" cx=".38" cy=".16" r=".88">
-    <stop stop-color="#ecfcff"/><stop offset=".37" stop-color="#acdfff"/>
-    <stop offset=".7" stop-color="#6bacfc"/><stop offset=".91" stop-color="#757ce7"/><stop offset="1" stop-color="#e7b6fa"/>
+  <!-- Only the signed-in TOD character uses this palette. Keep its own
+       silhouette, all alternate characters and the public site mark distinct. -->
+  <radialGradient id="dot-light" cx=".38" cy=".16" r=".91">
+    <stop stop-color="#ffffff"/><stop offset=".40" stop-color="#f4f4f8"/>
+    <stop offset=".76" stop-color="#e3e4eb"/><stop offset="1" stop-color="#bfc2cf"/>
   </radialGradient>
   <linearGradient id="dot-glint" x2="0" y2="1"><stop stop-color="#fff" stop-opacity=".9"/><stop offset="1" stop-color="#fff" stop-opacity="0"/></linearGradient>
         <symbol id="icon-skydive" viewBox="0 0 24 24">
-            <path d="M2.5 11.3a9.5 9.5 0 0 1 19 0q-2.5-2.1-5 0-4.5-2.1-9 0-2.5-2.1-5 0Z"/>
-            <path d="M7.5 11.3C7.5 6 10 2 12 2s4.5 4 4.5 9.3M3 11.2l9 10 9-10m-13 0 4 10 4-10"/>
+            <!-- Independent asymmetric pebble; the center is negative space. -->
+            <path fill="currentColor" stroke="none" fill-rule="evenodd" d="M14.1 2.1c2 .2 2.6 1.7 4.2 2.6 2 .9 3.3 2.1 3.2 4.2-.1 1.9-.6 3.1-.2 5.1.4 2.5-.8 4.2-3 5.1-1.9.8-2.8 2.6-5.3 2.6-2.1 0-3.1-1.5-5.1-1.9-2.5-.5-3.9-1.8-4.1-4.1-.1-1.6-1.4-2.9-1.5-5-.1-2.3 1.5-3.4 2.9-4.6 1.7-1.4 1.8-3.2 4.2-3.5 1.7-.2 2.8-.8 4.7-.5Zm-4.4 6.5c-.1-.7.5-1.1 1.1-.8l5 2.9c.6.4.6 1 0 1.5l-4.5 3.5c-.6.4-1.2.1-1.3-.6Z"/>
         </symbol>
         <symbol id="icon-video" viewBox="0 0 24 24">
             <rect x="2" y="6" width="14" height="12" rx="3"/><path d="m16 10 6-3v10l-6-3"/>
@@ -61,7 +63,7 @@
 <g id="mascot">
   <path fill="url(#dot-light)" d="M17 20C20 3 39-2 50 10C66 5 79 18 74 34C88 45 79 63 65 65C59 82 42 84 31 73C16 79 2 66 9 51C-4 40 2 22 17 20Z"/>
   <path fill="url(#dot-glint)" d="M20 22C22 7 38 2 47 12C33 8 30 22 20 22M54 14Q70 11 71 29Q66 18 54 14"/>
-  <g class="dot-eyes" fill="#101738">
+  <g class="dot-eyes" fill="#23242a">
     <ellipse cx="33" cy="38" rx="3.75" ry="6.1"/><ellipse cx="50" cy="38" rx="3.75" ry="6.1"/>
     <circle fill="#fff" cx="32" cy="35" r="1.15"/><circle fill="#fff" cx="49" cy="35" r="1.15"/>
   </g>
@@ -145,7 +147,11 @@
         <symbol id="icon-space" viewBox="0 0 24 24"><rect x="5" y="4" width="12" height="14" rx="2"/><path d="M9 8h8a2 2 0 0 1 2 2v10H9a2 2 0 0 1-2-2V10a2 2 0 0 1 2-2Z"/></symbol>
         <symbol id="icon-plugins" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M16 12v1.5a2.5 2.5 0 0 0 5 0V12a9 9 0 1 0-4.5 7.8"/></symbol>
         <symbol id="icon-dod-launcher" viewBox="0 0 24 24"><path d="M7 4a6 6 0 0 1 10 0q5 0 4 6 3 5-2 8-2 5-7 3-5 2-7-3-5-2-3-8Q1 4 7 4Z"/><path d="M10 10v1m4-1v1"/></symbol>
+        <symbol id="icon-sidebar-tod" viewBox="0 0 24 24"><path d="M12.1 3.25C14 2.5 16.3 3.45 17.15 5.3C19.25 5.45 20.5 6.85 20.55 8.85C22 10.3 22.05 12.7 20.7 14.2C20.7 16.15 19.2 17.85 17.25 18.05C16.05 20.35 13.65 21 11.65 19.85C9.3 21 6.95 19.8 6.35 17.8C4 17.45 2.8 15.5 3.5 13.6C1.9 11.75 2.55 9.45 4.3 8.4C4 6.35 5.75 4.6 7.9 4.8C9 3.2 10.6 2.8 12.1 3.25Z" fill="none" stroke-width="1.5"/><ellipse cx="9.4" cy="11.5" rx="1.03" ry="1.35" fill="currentColor" stroke="none"/><ellipse cx="14.3" cy="11.5" rx="1.03" ry="1.35" fill="currentColor" stroke="none"/></symbol>
         <symbol id="icon-more" viewBox="0 0 24 24"><rect x="4" y="4" width="6" height="6" rx="1.5"/><rect x="14" y="4" width="6" height="6" rx="1.5"/><rect x="4" y="14" width="6" height="6" rx="1.5"/><rect x="14" y="14" width="6" height="6" rx="1.5"/></symbol>
+        <symbol id="icon-sidebar-space-stack" viewBox="0 0 24 24"><path d="M16 3.5H6.5A2.5 2.5 0 0 0 4 6v10.5"/><rect x="7.5" y="7" width="12.5" height="13.5" rx="2.5"/></symbol>
+        <symbol id="icon-sidebar-plugins-tiles" viewBox="0 0 24 24"><circle cx="7" cy="7" r="3"/><rect x="14" y="4" width="6" height="6" rx="1.4"/><path d="m7 14 3.5 6H3.5L7 14Zm10-1 4 4-4 4-4-4 4-4Z"/></symbol>
+        <symbol id="icon-sidebar-more-dots" viewBox="0 0 24 24"><circle cx="7" cy="7" r="2.7"/><circle cx="17" cy="7" r="2.7"/><circle cx="7" cy="17" r="2.7"/><circle cx="17" cy="17" r="2.7"/></symbol>
         <symbol id="icon-trash" viewBox="0 0 24 24"><path d="M4 7h16M9 7V4h6v3m3 0-1 13H7L6 7m4 3v7m4-7v7"/></symbol>
         <symbol id="icon-archive" viewBox="0 0 24 24"><path d="M4 5h16v4H4zm1 4h14v11H5zm5 4h4"/></symbol>
         <symbol id="icon-unpin" viewBox="0 0 24 24"><path d="m15 4 5 5-3 3v4l-3 3-3.5-3.5L5 21l-.5-.5 5.5-5.5L6.5 11.5l3-3h4M3 3l18 18"/></symbol>
@@ -167,6 +173,7 @@
         <symbol id="icon-reboot-assistant" viewBox="0 0 24 24"><path d="M5 9a8 8 0 1 1 2 9M5 4v5h5"/></symbol>
         <symbol id="icon-settings" viewBox="0 0 24 24"><circle cx="5" cy="12" r="1"/><circle cx="12" cy="12" r="1"/><circle cx="19" cy="12" r="1"/></symbol>
         <symbol id="icon-envelope" viewBox="0 0 24 24"><rect x="2.5" y="5" width="19" height="14" rx="3"/><path d="m3.5 6.5 8.5 6 8.5-6"/></symbol>
+        <symbol id="icon-profile-wallet" viewBox="0 0 24 24"><path d="M20 7H5a2 2 0 0 1 0-4h12"/><rect x="3" y="7" width="18" height="14" rx="3"/><path d="M17 12h4v4h-4a2 2 0 0 1 0-4Z"/></symbol>
         <symbol id="icon-reminder" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></symbol>
         <symbol id="icon-plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></symbol>
         <symbol id="icon-send" viewBox="0 0 24 24"><path d="M12 19V5m-6 6 6-6 6 6"/></symbol>
@@ -216,21 +223,21 @@
                     <span>New chat</span>
                 </button>
                 <button id="dot-mode-btn" class="sidebar-item" type="button">
-                    <svg class="ui-icon sidebar-dot-icon" aria-hidden="true"><use href="#icon-dod-launcher"/></svg>
+                    <svg class="ui-icon sidebar-dot-icon" aria-hidden="true"><use href="#icon-sidebar-tod"/></svg>
                     <span data-assistant-name>TOD</span>
                     <span id="sidebar-call-dot" class="sidebar-call-dot" hidden role="status" aria-live="polite" title="Call in progress"><svg class="ui-icon" aria-hidden="true"><use href="#icon-phone"/></svg><span class="sidebar-call-label sr-only">In call</span></span>
                 </button>
                 <button id="sidebar-space-btn" class="sidebar-item" type="button">
-                    <svg class="ui-icon" aria-hidden="true"><use href="#icon-space"/></svg>
+                    <svg class="ui-icon" aria-hidden="true"><use href="#icon-sidebar-space-stack"/></svg>
                     <span>Space</span>
                 </button>
                 <button id="sidebar-plugins-btn" class="sidebar-item" type="button">
-                    <svg class="ui-icon" aria-hidden="true"><use href="#icon-plugins"/></svg>
+                    <svg class="ui-icon" aria-hidden="true"><use href="#icon-sidebar-plugins-tiles"/></svg>
                     <span>Plugins</span>
                 </button>
                 <div class="sidebar-more-wrap">
                     <button id="sidebar-more-btn" class="sidebar-item" type="button" aria-expanded="false">
-                        <svg class="ui-icon" aria-hidden="true"><use href="#icon-more"/></svg>
+                        <svg class="ui-icon" aria-hidden="true"><use href="#icon-sidebar-more-dots"/></svg>
                         <span>More</span>
                     </button>
                     <div id="sidebar-more-menu" class="sidebar-popover" hidden>
@@ -301,11 +308,7 @@
                         <span class="user-monogram" aria-hidden="true">O</span>
                         <span class="user-meta"><strong>ChatTPG</strong></span>
                     </button>
-                    <button id="sidebar-usage-btn" class="icon-btn" type="button" aria-label="Usage" title="View workspace usage"><svg class="ui-icon" aria-hidden="true"><use href="#icon-settings-usage"/></svg></button>
-                    <button id="sky-open" class="icon-btn" type="button" aria-label="Skydive" title="Skydive · Screen and camera help · Ctrl+Space"><svg class="ui-icon" aria-hidden="true"><use href="#icon-skydive"/></svg></button>
-                    <button id="settings-open" class="icon-btn" type="button" aria-label="Settings and models" title="Settings & Models">
-                        <svg class="ui-icon" aria-hidden="true"><use href="#icon-gear"/></svg>
-                    </button>
+                    <button id="sky-open" class="icon-btn" type="button" aria-label="Open Sky Dive" aria-expanded="false" aria-controls="skydive" title="Open Sky Dive"><svg class="ui-icon" aria-hidden="true"><use href="#icon-skydive"/></svg></button>
                 </div>
                 <div class="theme-pills" role="group" aria-label="Color theme">
                     <button type="button" data-theme-choice="light">Light</button>
@@ -609,8 +612,6 @@
                                 <button type="button" role="tab" id="profile-tab-button-customize" data-profile-tab="customize" aria-controls="profile-tab-customize" tabindex="-1" aria-selected="false">Customize</button>
                             </div>
                             <div id="profile-tab-activity" role="tabpanel" aria-labelledby="profile-tab-button-activity">
-                                <p id="activity-empty" class="profile-meta">No recent activity</p>
-                                <ul id="profile-activity"></ul>
                             </div>
                             <div id="profile-tab-files" role="tabpanel" aria-labelledby="profile-tab-button-files" hidden>
                                 <p id="profile-files-empty" class="profile-meta" role="status">No files yet</p>

@@ -1,4 +1,6 @@
 """Signed-in UI journeys at three sizes using disposable accounts, no external providers."""
+from tests.browser_sidebar_navigation import sidebar_target
+from tests.browser_assistant_controls import reveal_sky_tools
 from playwright.sync_api import expect
 from tests import browser_workspace_entry as entry
 
@@ -11,7 +13,7 @@ def journeys(p, width, height, touch):
         if touch and not p.locator('body').evaluate("e=>e.classList.contains('mobile-sidebar-open')"):
             p.locator('#sidebar-toggle').click()
     def side(selector):
-        rail(); p.locator(selector).click()
+        rail(); sidebar_target(p,selector).click()
     def row(name):
         return p.locator('.thread-row').filter(has=p.get_by_text(name, exact=True))
     def action(name, kind):
@@ -43,13 +45,13 @@ def journeys(p, width, height, touch):
     expect(p.locator("#account-menu-panel button").first).to_be_focused()
     p.keyboard.press("Escape")
     expect(account).to_have_attribute("aria-expanded","false");expect(account).to_be_focused()
-    for opener,view,back in [('#sidebar-space-btn','#space-view','#space-view button[aria-label="Back to chat"]'),('#sidebar-plugins-btn','#plugins-view','#plugins-view-back'),('#settings-open','#full-settings-view','#full-settings-back')]:
+    for opener,view,back in [('#sidebar-space-btn','#space-view','#space-view button[aria-label="Back to chat"]'),('#sidebar-plugins-btn','#plugins-view','#plugins-view-back'),('#account-settings','#full-settings-view','#full-settings-back')]:
         side(opener); expect(p.locator(view)).to_be_visible()
         if view == '#plugins-view':
             expect(p.locator('#plugins-view .reference-catalog-link')).to_have_count(0)
             search=p.locator('#plugins-view input[type=search]'); search.fill('Gmail')
             card=p.locator('#plugins-view .directory-entry').filter(has_text='Gmail')
-            expect(card).to_contain_text('Service unavailable · Local only')
+            expect(card).not_to_contain_text('unavailable', ignore_case=True)
             expect(card.locator('img')).to_have_js_property('complete',True)
             assert card.locator('img').evaluate('i=>i.naturalWidth===64')
             expect(card.locator('img')).to_have_attribute('src','/plugin-category/communication.png')
@@ -84,7 +86,7 @@ def journeys(p, width, height, touch):
         else: side('#new-chat-btn')
         expect(p.locator(view)).to_be_hidden()
     side('#dot-mode-btn'); expect(p.locator('#dot-intro')).to_be_visible(); expect(p.locator('#dot-talk')).to_be_visible(); expect(p.locator('#dot-remind')).to_be_visible()
-    side('#sky-open'); sky=p.locator('#skydive'); expect(sky).to_be_visible(); sky.get_by_role('button',name='Expand Skydive').click(); expect(sky.get_by_role('textbox',name='Ask Skydive')).to_be_visible(); sky.get_by_role('button',name='Close Skydive').click(); expect(sky).to_be_hidden()
+    side('#sky-open'); sky=p.locator('#skydive'); expect(sky).to_be_visible(); reveal_sky_tools(sky).get_by_role('button',name='Expand Skydive').click(); expect(sky.get_by_role('textbox',name='Ask Skydive')).to_be_visible(); sky.get_by_role('button',name='Close Skydive').click(); expect(sky).to_be_hidden()
     assert p.evaluate('document.documentElement.scrollWidth<=innerWidth')
     print(f'PASS {width}x{height}: isolated chats, rename, pin, archive/restore, delete/cancel/persistence, files/plugins/settings, assistant and screen guide entry')
 

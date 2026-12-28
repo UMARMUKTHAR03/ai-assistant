@@ -10,6 +10,7 @@ from time import monotonic
 from desktop.bridge.protocol import EXTENSION_ORIGIN, MAX_MESSAGE, Refused, Session
 from desktop.bridge.windows_editor import NOTEPAD_NOTE, WindowsEditor
 from desktop.bridge.native_text import locate_in_windows
+from desktop.bridge.taskbar import VisibleGeneration, bind_window_lifecycle, hide_review, set_process_identity, set_window_icon
 
 
 def read_exact(stream, n):
@@ -45,6 +46,7 @@ def write_message(stream, msg):
 def main():
     if os.name!="nt" or len(sys.argv)<2 or sys.argv[1]!=EXTENSION_ORIGIN:
         return 2
+    set_process_identity()  # must precede creation of any native UI
     import msvcrt
     import tkinter as tk
     from tkinter import ttk
@@ -54,7 +56,7 @@ def main():
     inbox=queue.Queue(maxsize=1)
     results=queue.Queue(maxsize=1)
     ended=threading.Event()
-    hidden_window=threading.Event()
+    visibility=VisibleGeneration()
     worker_slot=threading.Lock()
     def reader():
         try:
@@ -62,7 +64,7 @@ def main():
                 packet=read_message(sys.stdin.buffer)
                 if packet=={"stop":True}:
                     break
-                inbox.put_nowait((packet,hidden_window.is_set()))
+                inbox.put_nowait((packet,visibility.stamp()))
         except Exception:
             pass
         finally:
@@ -70,7 +72,11 @@ def main():
     threading.Thread(target=reader,daemon=True).start()
     editor=WindowsEditor()
     root=tk.Tk()
-    root.title("ChatTPG Sky Dive • Local desktop control")
+    try:
+        set_window_icon(root)
+    except (tk.TclError, OSError):
+        pass  # icon failure must not affect the review/stop controls
+    root.title("ChatTPG Sky Dive • Local document review")
     root.attributes("-topmost",True)
     box=ttk.Frame(root,padding=14); box.pack(fill="both",expand=True)
     ttk.Label(box,text="ChatTPG desktop pilot",font=("Segoe UI",14,"bold")).pack(anchor="w")
@@ -102,7 +108,7 @@ def main():
         return root.state() in ("normal", "zoomed") and root.winfo_viewable()
     def pause():
         if ended.is_set() or state.suspended: return
-        hidden_window.set()
+        visibility.update(False)
         item=state.suspend(); reset()
         status.set("Paused. Restore this window from the taskbar to request a fresh local review.")
         if item is not None:
@@ -110,15 +116,16 @@ def main():
     def sync_visibility():
         if ended.is_set(): return
         if not review_visible(): pause()
-        elif state.suspended:
-            state.resume()
-            hidden_window.clear()
-            status.set("Restored. Request a fresh local review; nothing resumes automatically." if target else
-                       "Restored. Select a non-sensitive document to pair.")
+        else:
+            visibility.update(True)
+            if state.suspended:
+                state.resume()
+                status.set("Restored. Request a fresh local review; nothing resumes automatically." if target else
+                           "Restored. Select a non-sensitive document to pair.")
     def minimize():
         # The OS owns the ordinary taskbar entry. Cancel before calling iconify,
         # and also watch the real window state for the title-bar minimize control.
-        pause(); root.iconify()
+        hide_review(root, pause)
     def refresh():
         nonlocal windows
         windows=editor.targets()
@@ -223,12 +230,9 @@ def main():
     review=ttk.Button(bar,text="Review snapshot",command=inspect);review.pack(side="left")
     approve=ttk.Button(bar,text="Approve once",command=execute);approve.pack(side="left")
     deny=ttk.Button(bar,text="Decline",command=lambda:stop() if worker_slot.locked() else finish("Declined. Nothing executed."));deny.pack(side="left")
-    ttk.Button(box,text="Minimize to taskbar (pause)",command=minimize).pack(fill="x",pady=(8,0))
+    ttk.Button(box,text="Stop and hide review (taskbar)",command=minimize).pack(fill="x",pady=(8,0))
     ttk.Button(box,text="STOP & disconnect (Esc)",command=stop).pack(fill="x",pady=8)
-    root.protocol("WM_DELETE_WINDOW",stop);root.bind("<Escape>",lambda ev:stop())
-    # Child-widget Map/Unmap events must not change the review state.
-    root.bind("<Map>",lambda ev:sync_visibility() if ev.widget is root else None)
-    root.bind("<Unmap>",lambda ev:sync_visibility() if ev.widget is root else None)
+    bind_window_lifecycle(root, on_map=sync_visibility, on_unmap=pause, on_close=stop)
     reset();refresh()
     def tick():
         nonlocal revision,point
@@ -255,9 +259,10 @@ def main():
                     photo=ImageTk.PhotoImage(img);preview.configure(image=photo);preview.photo=photo
                     status.set(f"Target: {target.product}. {item.kind}: {item.value!r}. Approve only if this is the intended non-sensitive document.")
                     approve.configure(state="normal")
-        try: packet,received_hidden=inbox.get_nowait()
+        try: packet,stamp=inbox.get_nowait()
         except queue.Empty: pass
         else:
+            received_hidden = not visibility.accepts(stamp)
             try: item=state.submit(packet,received_hidden=received_hidden)
             except Refused:
                 # Fail closed on protocol, concurrency, replay or unpaired input.

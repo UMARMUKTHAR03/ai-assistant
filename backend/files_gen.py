@@ -1,6 +1,7 @@
 """Local, private document/audio creation and PDF/image conversion."""
 
 import html
+from backend import workspace_pdf
 import io
 import csv
 import mimetypes
@@ -565,6 +566,13 @@ def convert_image_to_pdf(src_name, img_bytes):
 
 
 def convert_pdf_to_images(src_name, pdf_bytes):
+    if workspace_pdf.hosted():
+        try:
+            pages = workspace_pdf.images(pdf_bytes)
+        except workspace_pdf.PDFGuardError as exc:
+            raise FileGenerationBlocked(str(exc)) from None
+        stem = _safe_stem(src_name)
+        return [(f"{stem}_page_{i}.png", "image/png", data) for i, data in enumerate(pages, 1)]
     if not pdf_bytes.lstrip().startswith(b"%PDF-"):
         raise FileGenerationError(f"{src_name} is not a valid PDF.")
     try:

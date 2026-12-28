@@ -23,24 +23,16 @@
     const readyBadge = node("span", "Ready", "sky-ready");
     readyBadge.setAttribute("role", "status");
     readyBadge.title = "Screen, camera and microphone are off";
-    const compactMic = button("Speak one reviewed action", "mic", () => {
-        if (host.hidden || !host.classList.contains("mini") || host.classList.contains("docked")) return;
-        collapse(false);
-        mode(true);
-        void voice();
-    });
-    compactMic.classList.add("sky-compact-mic");
-    compactMic.setAttribute("aria-describedby", "sky-scope");
-    const minimize = button("Minimize Skydive", ":−", () => {
-        if (host.classList.contains("docked")) {
-            collapse(true, true);
-            minimize.focus({preventScroll:true});
-            return;
-        }
-        collapse(!host.classList.contains("mini"));
-    });
-    const dockButton = button("Dock Skydive", ":⌄", dock);
-    dockButton.classList.add("sky-dock-toggle");
+    // The compact mode reuses the *actual* form, microphone and review area
+    // from the advanced surface. Never mount a second recording pipeline.
+    host.tabIndex = -1;
+    const quickTools = node("div", null, "sky-quick-tools");
+    const quickSurface = node("div", null, "sky-quick-surface");
+    const hideButton = button("Stop and hide composer", "close", hideComposer);
+    const expandQuick = button("Expand Skydive", ":⋯", () => collapse(false));
+    expandQuick.title = "More Sky Dive tools";
+    quickTools.append(expandQuick, hideButton);
+    const minimize = button("Minimize Skydive", ":−", () => collapse(true));
     const stop = prefButton(
         "Stop",
         () => reset("Stopped. Screen, camera and microphone are off."),
@@ -50,15 +42,15 @@
         brand,
         readyBadge,
         button("Skydive settings", "gear", settings),
-        compactMic,
         stop,
         minimize,
-        dockButton,
         button("Close Skydive", "close", () => close(true)),
     );
     const body = node("div", null, "sky-body");
     body.id = "sky-body";
     minimize.setAttribute("aria-controls", body.id);
+    expandQuick.setAttribute("aria-controls", body.id);
+    expandQuick.setAttribute("aria-expanded", "false");
     const tabs = node("div", null, "sky-tabs");
     const ask = prefButton("Guide me", () => mode(false));
     const act = prefButton("ChatTPG actions", () => mode(true));
@@ -149,7 +141,7 @@
     const foot = node("small");
     foot.id = "sky-scope";
     body.append(tabs, choices, stage, examples, result, prompt, foot);
-    host.append(header, body);
+    host.append(quickSurface, quickTools, header, body);
     document.body.append(host);
 
     let perform = false,
@@ -234,7 +226,7 @@
         returnFocus = null;
         reset("");
         host.hidden = true;
-        host.classList.remove("docked");
+        delete $("#sky-open").dataset.composer;
         $("#sky-open").setAttribute("aria-expanded", "false");
         if (restoreFocus === true) {
             (visibleFocusTarget(previous) ? previous : fallbackFocus())?.focus({preventScroll:true});
@@ -244,72 +236,48 @@
         if (host.hidden || !host.style.left || !host.style.top) return;
         const rect = host.getBoundingClientRect();
         const left = Math.max(6, Math.min(innerWidth - rect.width - 6, rect.left));
-        const top = Math.max(6, Math.min(innerHeight - rect.height - 6, rect.top));
+        const top = Math.max(host.classList.contains("mini") ? quickTools.offsetHeight + 4 : 6, Math.min(innerHeight - rect.height - 6, rect.top));
         if (Math.abs(rect.left - left) > .5) host.style.left = left + "px";
         if (Math.abs(rect.top - top) > .5) host.style.top = top + "px";
     }
-    function placeDock() {
-        if (host.hidden || !host.classList.contains("docked")) return;
-        host.style.removeProperty("--sky-dock-lift");
-        const rect = host.getBoundingClientRect();
-        let top = rect.top;
-        const obstacles = [...document.querySelectorAll(".phone-tabs, #composer .composer-stack")]
-            .map(el => el.getBoundingClientRect())
-            .filter(r => r.width && r.height && r.left < rect.right && r.right > rect.left)
-            .sort((a,b) => b.top - a.top);
-        for (const obstacle of obstacles) {
-            if (top < obstacle.bottom && top + rect.height > obstacle.top) {
-                top = Math.max(6, obstacle.top - rect.height - 8);
-            }
-        }
-        host.style.setProperty("--sky-dock-lift", Math.max(0, rect.top - top) + "px");
-    }
-    function dock() {
+    function hideComposer() {
         if (host.hidden) return;
-        collapse(true);
-        host.removeAttribute("style");
-        host.classList.add("docked");
-        brandText.textContent = "Skydive";
-        minimize.title = "Restore Skydive";
-        minimize.setAttribute("aria-label", minimize.title);
-        readyBadge.textContent = "Paused";
-        placeDock();
-        minimize.focus({preventScroll:true});
+        close(true); // Stop media, permission requests, transcription, action review and native pairing.
+        $("#sky-open").dataset.composer = "paused";
     }
     function collapse(mini, initial = false) {
-        if (host.classList.contains("docked")) {
-            host.classList.remove("docked");
-            host.removeAttribute("style");
+        if (!mini && activeCall) {
+            result.textContent = "Your call is active. You can type a draft here. End the call to use Sky Dive tools.";
+            return;
         }
-        const focusInBody = body.contains(document.activeElement);
-        host.classList.toggle("mini", mini);
-        brandText.textContent = mini ? "Control computer" : "Skydive";
-        minimize.textContent = mini ? "+" : "−";
-        minimize.title = mini ? "Expand Skydive" : "Minimize Skydive";
-        minimize.setAttribute("aria-label", minimize.title);
-        minimize.setAttribute("aria-expanded", String(!mini));
-        compactMic.hidden = !mini;
-        if (mini) {
+        const wasMini = host.classList.contains("mini");
+        // Never transfer a live capture or outstanding review between surfaces.
+        const hadPauseMessage = wasMini && result.textContent.startsWith("Paused.");
+        if (mini || wasMini) {
             mediaEpoch++;
             lastAction = null;
             cancel();
             source.stop();
-            readyBadge.textContent = initial ? "Ready" : "Paused";
-            result.textContent = initial ? "" : "Paused. Screen, camera and microphone are off.";
-            if (focusInBody) minimize.focus({preventScroll:true});
-        } else field.focus({preventScroll:true});
+        }
+        host.classList.toggle("mini", mini);
+        readyBadge.textContent = initial ? "Ready" : "Paused";
+        if (mini) {
+            quickSurface.append(prompt, result);
+            if (initial) result.replaceChildren();
+            else result.textContent = "Paused. Screen, camera and microphone are off.";
+        } else {
+            body.insertBefore(result, foot);
+            body.insertBefore(prompt, foot);
+            if (hadPauseMessage) result.textContent = "Paused. Screen, camera and microphone are off.";
+        }
+        hints();
+        if (mini) host.focus({preventScroll:true});
+        else field.focus({preventScroll:true});
         clampMovedCard();
     }
     function open() {
-        if (activeCall) {
-            showTurnStatus(
-                "Use the video control in your active call, or end the call to open Skydive.",
-                true,
-            );
-            return;
-        }
+        if (workspaceSessionBlocked) return;
         const first = host.hidden;
-        const wasDocked = host.classList.contains("docked");
         if (first) {
             const focused = document.activeElement;
             returnFocus = focused?.closest("#attachment-menu") ? $("#attach") :
@@ -319,12 +287,13 @@
         closeMobileSidebar();
         closeSidebarPopovers();
         prefMenu.hidden = true;
+        if (!first) { host.focus({preventScroll:true}); return; }
         host.hidden = false;
+        host.removeAttribute("style");
+        $("#sky-open").dataset.composer = "open";
         $("#sky-open").setAttribute("aria-expanded", "true");
-        if (!source.mode) mode(false);
-        hints();
-        collapse(first || wasDocked, first);
-        if (first || wasDocked) { host.removeAttribute("style"); minimize.focus({preventScroll:true}); }
+        mode(false);
+        collapse(true, true);
     }
     function hints() {
         const photo = Boolean(source.mode);
@@ -345,7 +314,11 @@
                     field.focus();
                 }),
             );
-        field.placeholder = photo
+        const compact = host.classList.contains("mini");
+        field.setAttribute("aria-label", compact ? "Control computer" : "Ask Skydive");
+        if (compact) field.setAttribute("aria-description", "Type a request and press Enter for review. Focus this field or hover over it for More tools and Stop and hide composer.");
+        else field.removeAttribute("aria-description");
+        field.placeholder = compact ? "Control computer" : photo
             ? "Ask about this frame"
             : perform
               ? "Type or speak a command"
@@ -357,7 +330,7 @@
             :  "Review actions before opening ChatTPG tools, supported public links or the optional Windows document companion for reviewed Notepad tasks. Other apps are guidance only. " +
               (perform ? "Tap Speak one action to record once. A pause stops and transcribes for review; nothing runs automatically. " : "") +
               (matchMedia("(pointer:coarse)").matches ? "Tap Stop to stop." : "Choose Stop or press Esc twice to stop.");
-        micButton.title = perform && !photo ? "Speak one action" : "Speak to Skydive";
+        micButton.title = compact ? "Speak one reviewed action" : perform && !photo ? "Speak one action" : "Speak to Skydive";
         micButton.setAttribute("aria-label", micButton.title);
     }
     function mode(value) {
@@ -440,7 +413,7 @@
             d.close();
             reset("Current Sky Dive task cleared. Screen, camera and microphone are off.");
             // Clearing from the settings dialog returns focus to a visible control.
-            if (!host.hidden) (host.classList.contains("mini") ? minimize : field).focus({preventScroll:true});
+            if (!host.hidden) field.focus({preventScroll:true});
         });
         clearTask.disabled = host.hidden;
         d.append(
@@ -519,7 +492,7 @@
     }
     function voiceContextCurrent(session) {
         return !workspaceSessionBlocked && !document.hidden && !host.hidden &&
-            !host.classList.contains("mini") && window.account === session.account &&
+            !activeCall && host.classList.contains("mini") === session.compact && window.account === session.account &&
             perform === session.perform && source.mode === session.sourceMode &&
             (!session.oneAction || Boolean(window.account));
     }
@@ -621,8 +594,9 @@
             result.textContent = "Transcription canceled. Nothing was sent as an action.";
             return;
         }
-        const oneAction = perform && !source.mode;
-        if (workspaceSessionBlocked || document.hidden || host.hidden || host.classList.contains("mini") ||
+        const compact = host.classList.contains("mini");
+        const oneAction = (compact || perform) && !source.mode;
+        if (workspaceSessionBlocked || document.hidden || host.hidden ||
             (oneAction && !window.account)) {
             result.textContent = "Sign in and open Skydive to record an action.";
             return;
@@ -635,7 +609,7 @@
         cancel(); lastAction = null;
         const session = (recording = {
             chunks: [], frames: 0, ready: false, voiced: 0, lastVoice: 0, heardSpeech: false, noise: 0.0025,
-            oneAction, perform, sourceMode: source.mode, account: window.account, baseDraft: field.value,
+            compact, oneAction, perform, sourceMode: source.mode, account: window.account, baseDraft: field.value,
             localSpeech: micConfig?.cloud === false, quietRun: 0, quietEvidence: 0,
             language: (window.prefs?.speechLanguage || "").split("-")[0]
         });
@@ -676,13 +650,13 @@
         [
             /\b(dark|light|black)\s*(?:mode|theme)?\b/i,
             "Appearance → Theme",
-            "#settings-open",
+            "#account-menu-trigger",
             (m) => savePreferences({ theme: m[1].toLowerCase(), foreground: "", background: "" }),
         ],
         [
             /\b(voice|speaker|microphone|audio)\b/i,
             "Settings → Voice",
-            "#settings-open",
+            "#account-menu-trigger",
             () => showPreferences("voice"),
         ],
         [
@@ -694,7 +668,7 @@
         [
             /\b(settings|preferences)\b/i,
             "Settings → General",
-            "#settings-open",
+            "#account-menu-trigger",
             () => showPreferences("general"),
         ],
         [
@@ -763,7 +737,7 @@
         const proposed=reviewedCommand={command,question,account:window.account,draft:field.value};
         const current=()=>reviewedCommand===proposed && !workspaceSessionBlocked && window.account &&
             window.account===proposed.account && field.value===proposed.draft &&
-            !document.hidden && !host.hidden && !host.classList.contains("mini") && !source.mode;
+            !document.hidden && !host.hidden && !activeCall && !source.mode;
         result.textContent="Review action: "+command.title+"."+(spoken?" Check the editable words before confirming.":"");
         if (command.url) {
             result.append(node("p",command.url));
@@ -799,7 +773,7 @@
         }));
     }
     field.addEventListener("input",()=>{
-        if (!reviewedCommand && !recording && !speechWork) return;
+        if (!reviewedCommand && !lastAction && !recording && !speechWork) return;
         cancel(); lastAction = null;
         result.textContent="Draft changed. Recording or action canceled. Send it to review the new action.";
     });
@@ -840,17 +814,17 @@
             cancel();
             try {
                 await run(args);
-                if (epoch !== mediaEpoch || host.hidden || host.classList.contains("mini")) return;
+                if (epoch !== mediaEpoch || host.hidden) return;
                 show(title + " · Done");
                 if (!document.querySelector("dialog[open]")) collapse(true);
             } catch (e) {
-                if (epoch === mediaEpoch && !host.hidden && !host.classList.contains("mini"))
+                if (epoch === mediaEpoch && !host.hidden)
                     result.textContent = e.message;
             }
         };
         // The action tab is a request to propose a ChatTPG action, not to
         // execute any matched string. Only a visible review button can run it.
-        const proposed = lastAction;
+        const proposed = lastAction, draft = field.value, owner = window.account;
         const target = $(selector);
         const rect = target?.getBoundingClientRect();
         if (rect?.width && rect.right > 0 && rect.left < innerWidth) {
@@ -858,8 +832,9 @@
             marked.classList.add("sky-point");
         }
         show((perform ? "Review action: " : "Open ") + title + ".");
-        const confirm = prefButton("Do it", () => {
-            if(lastAction !== proposed || host.hidden || host.classList.contains("mini")) return;
+        const confirm = prefButton("Do it", event => {
+            if (!event.isTrusted || lastAction !== proposed || !owner || owner !== window.account ||
+                field.value !== draft || workspaceSessionBlocked || document.hidden || host.hidden || activeCall) return;
             confirm.disabled = decline.disabled = true;
             void apply();
         });
@@ -929,7 +904,11 @@
     prompt.onsubmit = async (event) => {
         event.preventDefault();
         const question = field.value.trim();
-        if (!question) return;
+        if (!question || host.hidden || workspaceSessionBlocked || document.hidden) return;
+        if (activeCall) {
+            result.textContent = "Draft kept. End the active call to review a Sky Dive action.";
+            return;
+        }
         const epoch = mediaEpoch;
         cancel();
         try {
@@ -939,11 +918,11 @@
                 selectFrame();
                 return;
             }
-            field.value = "";
+            if (!host.classList.contains("mini")) field.value = "";
             if (source.mode) await visual(question);
             else await local(question);
         } catch (e) {
-            if (epoch !== mediaEpoch || host.hidden || host.classList.contains("mini")) return;
+            if (epoch !== mediaEpoch || host.hidden) return;
             if (e.name !== "AbortError") {
                 result.textContent = e.message;
                 if (!field.value) field.value = question;
@@ -953,33 +932,29 @@
         }
     };
     let drag;
-    header.onpointerdown = (e) => {
-        if (host.classList.contains("docked") || e.target.closest("button")) return;
+    function startDrag(e) {
+        if (e.target.closest("button,input,a") || e.button !== 0) return;
         const r = host.getBoundingClientRect();
         drag = [e.clientX - r.left, e.clientY - r.top];
-        header.setPointerCapture(e.pointerId);
-    };
-    header.onpointermove = (e) => {
+        e.currentTarget.setPointerCapture(e.pointerId);
+    }
+    function moveDrag(e) {
         if (!drag) return;
         host.style.transform = "none";
         host.style.left =
             Math.max(6, Math.min(innerWidth - host.offsetWidth - 6, e.clientX - drag[0])) + "px";
         host.style.top =
-            Math.max(6, Math.min(innerHeight - host.offsetHeight - 6, e.clientY - drag[1])) + "px";
-    };
-    header.onlostpointercapture = () => {
-        drag = null;
-    };
+            Math.max(host.classList.contains("mini") ? quickTools.offsetHeight + 4 : 6, Math.min(innerHeight - host.offsetHeight - 6, e.clientY - drag[1])) + "px";
+    }
+    for (const handle of [header, prompt]) {
+        handle.onpointerdown = startDrag;
+        handle.onpointermove = moveDrag;
+        handle.onlostpointercapture = () => { drag = null; };
+    }
     // The dragged compact card has explicit coordinates. Re-clamp when
     // it expands or grows with a preview/result, not just during dragging.
     new ResizeObserver(clampMovedCard).observe(host);
-    const dockObserver = new ResizeObserver(placeDock);
-    const composer = $("#composer");
-    if (composer) dockObserver.observe(composer);
-    window.addEventListener("resize", () => {
-        host.removeAttribute("style");
-        placeDock();
-    });
+    window.addEventListener("resize", () => host.removeAttribute("style"));
     window.addEventListener(
         "keydown",
         (e) => {
@@ -992,7 +967,7 @@
                     (window.prefs.skyKey === "KeyJ" && e.code === "KeyJ" && e.shiftKey))
             ) {
                 e.preventDefault();
-                if (host.hidden || host.classList.contains("docked")) open();
+                if (host.hidden) open();
                 else collapse(!host.classList.contains("mini"));
             }
             if (!host.hidden && e.key === "Escape") {
@@ -1005,15 +980,19 @@
         },
         true,
     );
-    window.addEventListener("threadchange", () => { if (!host.hidden) close(); });
+    window.addEventListener("threadchange", () => { if (!host.hidden || $("#sky-open").dataset.composer) close(); });
     window.addEventListener("pagehide", close);
     document.addEventListener("visibilitychange", () => {
         if(document.hidden && !host.hidden) reset("Paused. Screen, camera and microphone are off. If the browser switched tabs, reopen Sky Dive and choose this tab or a local image.");
     });
-    window.addEventListener("prefchange", () => {
-        $("#sky-open").title =
-            "Skydive" + ({ Space: " · Ctrl+Space", ShiftSpace: " · Ctrl+Shift+Space", KeyJ: " · Ctrl+Shift+J" }[window.prefs.skyKey] || "");
-    });
+    function syncLauncherShortcut() {
+        const key = {Space:"Control+Space", ShiftSpace:"Control+Shift+Space", KeyJ:"Control+Shift+J"}[window.prefs?.skyKey];
+        const launcher = $("#sky-open");
+        if (key) launcher.setAttribute("aria-keyshortcuts", key);
+        else launcher.removeAttribute("aria-keyshortcuts");
+    }
+    window.addEventListener("prefchange", syncLauncherShortcut);
+    syncLauncherShortcut();
     $("#sky-open").onclick = open;
     window.openSkydive = open;
     window.closeSkydive = close;

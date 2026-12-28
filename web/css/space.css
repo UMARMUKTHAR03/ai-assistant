@@ -183,3 +183,23 @@
     #space-view .ws-tabs button:nth-child(7) {min-width:82px}
     #space-view .ws-tabs button:nth-child(8) {min-width:64px}
 }
+
+
+/* Signed-in Space only. At 1600px the measured header is 36px high;
+   the title grows with the workspace, not with the viewport. */
+#space-view .ws-create-trigger {display:inline-flex;align-items:center;justify-content:center;gap:7px}
+#space-view .ws-create-trigger::before {content:"";width:12px;height:12px;background:linear-gradient(currentColor,currentColor) center / 10px 1.6px no-repeat,linear-gradient(currentColor,currentColor) center / 1.6px 10px no-repeat}
+@media(min-width:65rem) and (pointer:fine) {
+  #space-view.space-view>header {display:grid;grid-template-columns:minmax(0,1fr) minmax(10rem,252px) 95px 48px;gap:8px}
+  #space-view>header h2 {width:100%;margin:0}
+  #space-view>header input {width:100%;min-width:0;height:36px}
+  #space-view>header .ws-create-trigger {height:36px;min-height:36px;font-family:inherit;font-size:14px;font-weight:500;line-height:20px}
+}
+.ws-dialog.ws-create-menu {position:fixed;inset:auto;margin:0;box-sizing:border-box;width:min(232px,calc(100vw - 16px));padding:6px;border:1px solid var(--border);border-radius:16px;overflow:auto;box-shadow:0 6px 24px #0003}
+.ws-create-menu::backdrop {background:transparent}
+.ws-create-menu header {margin:0 0 2px;padding-inline:8px 0}
+#ws-create-picker>button,#ws-create-picker .ws-extra-formats>button,#ws-create-picker .ws-extra-formats>summary {box-sizing:border-box;width:100%;text-align:start;padding:8px 12px;min-height:36px;font:inherit;font-size:14px;border-radius:8px;cursor:pointer}
+.ws-create-menu .ws-extra-formats>button {display:block}
+.ws-create-menu .ws-extra-formats>summary:hover {background:var(--subtle)}
+.ws-create-menu hr {border:0;border-top:1px solid var(--border);margin:4px 6px}
+@media(pointer:coarse) {#ws-create-picker.ws-create-menu :is(button,summary) {min-height:44px}}

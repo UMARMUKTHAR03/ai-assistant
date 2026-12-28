@@ -7,6 +7,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from threading import Thread
 
+from tests.browser_assistant_controls import reveal_sky_tools
 from playwright.sync_api import expect, sync_playwright
 from app import Chat, ThreadingHTTPServer
 from backend.accounts import Accounts
@@ -53,7 +54,7 @@ def exercise(browser, origin, width, height):
         else:
             go(loc("#sky-open"))
         expect(sky).to_be_visible()
-        go(sky.get_by_role("button",name="Expand Skydive"))
+        go(reveal_sky_tools(sky).get_by_role("button",name="Expand Skydive"))
     def config():
         go(sky.get_by_role("button",name="Skydive settings"))
         expect(settings).to_be_visible()
@@ -76,7 +77,8 @@ def exercise(browser, origin, width, height):
     ready(page, "window.prefs.skyKey==='ShiftSpace'")
     expect(key).to_be_enabled()
     assert json.loads(context.request.get(origin+"/api/settings").json()["config"]["ui_prefs"])["skyKey"] == "ShiftSpace"
-    expect(loc("#sky-open")).to_have_attribute("title", "Skydive · Ctrl+Shift+Space")
+    expect(loc("#sky-open")).to_have_attribute("aria-keyshortcuts", "Control+Shift+Space")
+    expect(loc("#sky-open")).to_have_attribute("title","Open Sky Dive")
     go(settings.get_by_role("button",name="Close",exact=True))
     go(sky.get_by_role("button",name="Close Skydive"))
     # A focused launcher button may activate with Space independently of the shortcut.
@@ -87,7 +89,7 @@ def exercise(browser, origin, width, height):
     expect(sky).to_be_visible()
     expect(sky.get_by_role("button",name="Expand Skydive")).to_be_visible()
     assert page.evaluate("fx.micStarts===0 && fx.screenCalls===0")
-    go(sky.get_by_role("button",name="Expand Skydive"))
+    go(reveal_sky_tools(sky).get_by_role("button",name="Expand Skydive"))
     add_image("First scoped fixture")
     assert len(visual)==1 and visual[0]["history"]==[]
     sky.get_by_label("Ask Skydive").fill("Follow up")

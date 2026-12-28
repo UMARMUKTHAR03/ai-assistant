@@ -79,7 +79,12 @@ def run():
             model.finish.set()
             expect(status).to_be_hidden()
             ready(p, "pendingReply===null")
-
+            # Compare the joined surface in the original desktop reference's
+            # dimensions/theme when capturing evidence. Other runs retain the
+            # existing medium desktop + phone regressions.
+            if os.getenv("TOD_JOIN_SCREENSHOTS"):
+                p.set_viewport_size({"width":1918, "height":1078})
+                p.evaluate("applyTheme('dark')")
             l("#call-open").click()
             ready(p, "activeCall?.connected && !activeCall.background && activeCall.phase==='Listening'")
             card, dock = l("#call-panel"), l("#tod-center-call-dock")
@@ -106,8 +111,42 @@ def run():
             assert p.evaluate("!activeCall.background")
             l("#call-mute").click()
             expect(l("#call-mute")).to_have_attribute("aria-pressed", "true")
+            # Joined center/inspector are the exact same DOM and session. No
+            # second mic open or mute-state loss on repeated Summary toggles.
+            expect(dock.locator(".joined-call-name")).to_have_text(p.evaluate("assistantName"))
+            expect(l("#call-timer")).to_be_hidden()
+            card_box = dock.bounding_box()
+            assert 210 <= card_box["width"] <= 232 and 100 <= card_box["height"] <= 132, card_box
+            a, b = [dock.locator(sel).bounding_box() for sel in ("#call-mute", "#call-end")]
+            assert 80 <= a["width"] <= 100 and a["height"] >= 44 and a["x"] < b["x"], (a,b)
+            assert dock.evaluate("e => getComputedStyle(e).backgroundColor") == "rgb(255, 255, 255)"
+            snapshot_dir = os.getenv("TOD_JOIN_SCREENSHOTS")
+            if snapshot_dir: p.screenshot(path=str(Path(snapshot_dir)/"tod-joined-center.png"))
+            p.evaluate("window.dockWitness = [centerCallDock, callMute, activeCall.id, fx.micStarts, fx.micStops]")
+            for _ in range(2):
+                l("#profile-open").click()
+                rail = l("#call-docked-profile")
+                expect(rail.locator("#tod-center-call-dock")).to_be_visible()
+                expect(rail.locator("#call-mute")).to_have_attribute("aria-pressed", "true")
+                expect(rail.get_by_role("tab",name="Activity")).to_be_visible()
+                expect(card).to_be_hidden()
+                expect(rail.locator(".summary-dock-identity [data-assistant-name]")).to_be_hidden()
+                pos = dock.bounding_box()
+                assert abs(card_box["width"]-pos["width"]) < 1 and abs(card_box["height"]-pos["height"]) < 1
+                assert pos["y"]+pos["height"] <= rail.get_by_role("tab",name="Activity").bounding_box()["y"]
+                assert p.evaluate("dockWitness[0] === document.querySelector('#tod-center-call-dock') && dockWitness[1] === document.querySelector('#call-mute') && activeCall.docked && activeCall.id === dockWitness[2] && fx.micStarts === dockWitness[3] && fx.micStops === dockWitness[4]")
+                if snapshot_dir: p.screenshot(path=str(Path(snapshot_dir)/"tod-joined-summary.png"))
+                rail.locator("#call-mute").press("Escape")
+                expect(l("#profile-open")).to_be_focused()
+                expect(l(".assistant-heading #tod-center-call-dock")).to_be_visible()
+                expect(card).to_be_hidden()
             l("#call-mute").click()
             expect(l("#call-mute")).to_have_attribute("aria-pressed", "false")
+            ready(p, "activeCall?.phase==='Listening' && !!activeCall.device?.stream")
+            p.evaluate("window.streamWitness = [activeCall.device.stream, fx.micStarts, fx.micStops]")
+            l("#profile-open").click()
+            l("#profile-open").click()
+            assert p.evaluate("activeCall.device.stream === streamWitness[0] && fx.micStarts === streamWitness[1] && fx.micStops === streamWitness[2]")
 
             call_options(p)
             expect(l("#call-dock-toggle")).to_have_attribute("aria-label", "Float call controls")

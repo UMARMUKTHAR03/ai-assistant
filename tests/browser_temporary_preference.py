@@ -4,6 +4,7 @@ import os,secrets
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from threading import Thread
+from tests.browser_sidebar_navigation import sidebar_target
 from playwright.sync_api import expect,sync_playwright
 from tests.browser_workspace_entry import Quiet
 from app import Chat,ThreadingHTTPServer
@@ -63,7 +64,7 @@ def run():
                 # Settings uses a real persistent preference without deleting the instructions text.
                 p2.locator('#temp-chat-btn').click()
                 if touch:p2.locator('#sidebar-toggle').click()
-                p2.locator('#settings-open').click()
+                sidebar_target(p2,"#account-settings").click()
                 if p2.locator('#settings-category-picker').is_visible(): p2.locator('#settings-category-picker').click()
                 p2.locator('[data-settings-cat=personalization]').click()
                 toggle=p2.get_by_role('switch',name='Use custom instructions')

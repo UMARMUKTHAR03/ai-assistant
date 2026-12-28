@@ -4,6 +4,7 @@ import os, secrets, uuid
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from threading import Thread
+from tests.browser_sidebar_navigation import sidebar_target
 from playwright.sync_api import expect, sync_playwright
 from app import Chat, ThreadingHTTPServer
 from backend.accounts import Accounts
@@ -95,8 +96,8 @@ def run():
                 expect(l('#messages')).to_contain_text('Existing TOD history fixture')
                 # Title follows pages and their existing Back-to-chat actions.
                 title('ChatTPG · TOD')
-                for opener,destination,closer,expected in [('#sidebar-space-btn','#space-view','#space-view button[aria-label="Back to chat"]','Space'),('#sidebar-plugins-btn','#plugins-view',None,'Plugins'),('#settings-open','#full-settings-view','#full-settings-back','Settings')]:
-                    drawer();l(opener).click();expect(l(destination)).to_be_visible();title('ChatTPG · '+expected)
+                for opener,destination,closer,expected in [('#sidebar-space-btn','#space-view','#space-view button[aria-label="Back to chat"]','Space'),('#sidebar-plugins-btn','#plugins-view',None,'Plugins'),('#account-settings','#full-settings-view','#full-settings-back','Settings')]:
+                    drawer();sidebar_target(p,opener).click();expect(l(destination)).to_be_visible();title('ChatTPG · '+expected)
                     if closer: l(closer).click()
                     elif mobile: l('#plugins-view-back').click()
                     else:

@@ -8,6 +8,7 @@ import secrets
 from tempfile import TemporaryDirectory
 from threading import Thread
 from uuid import uuid4
+from tests.browser_sidebar_navigation import sidebar_target
 from playwright.sync_api import expect, sync_playwright
 
 from tests.browser_assistant_controls import call_options, Quiet, MEDIA, ready
@@ -57,7 +58,7 @@ def run():
                 # Brand remains transparent and independent; profile artwork is separate.
                 expect(loc(".sidebar-brand")).to_have_text("ChatTPG")
                 expect(loc(".sidebar-brand-independence")).to_have_count(0)
-                expect(loc("#dot-mode-btn .sidebar-dot-icon use")).to_have_attribute("href", "#icon-dod-launcher")
+                expect(loc("#dot-mode-btn .sidebar-dot-icon use")).to_have_attribute("href", "#icon-sidebar-tod")
                 expect(loc("#profile-identity [data-assistant-avatar]")).to_have_attribute("href", "#icon-cloud")
                 if mobile: act(loc("#sidebar-toggle"))
                 act(loc("#dot-mode-btn"))
@@ -196,9 +197,9 @@ def run():
                 for opener, view, back in [
                     ("#sidebar-plugins-btn","#plugins-view","#plugins-view-back"),
                     ("#sidebar-space-btn","#space-view",'#space-view button[aria-label="Back to chat"]'),
-                    ("#settings-open","#full-settings-view","#full-settings-back"),
+                    ("#account-settings","#full-settings-view","#full-settings-back"),
                 ]:
-                    sidebar();act(loc(opener))
+                    sidebar();act(sidebar_target(page,opener))
                     expect(loc(view)).to_be_visible()
                     no_tod_surface()
                     assert not loc(view).get_by_text("private TOD fixture transcript").count()

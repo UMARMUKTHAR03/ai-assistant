@@ -4,6 +4,7 @@ import os,secrets,uuid
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from threading import Thread
+from tests.browser_sidebar_navigation import sidebar_target
 from playwright.sync_api import expect,sync_playwright
 from app import Chat,ThreadingHTTPServer
 from backend.accounts import Accounts
@@ -58,8 +59,8 @@ def run():
                 l=p.locator
                 def nav(selector):
                     if touch and not p.evaluate("document.body.classList.contains('mobile-sidebar-open')"):l("#sidebar-toggle").click()
-                    l(selector).click()
-                nav("#settings-open")
+                    sidebar_target(p,selector).click()
+                nav("#account-settings")
                 if l("#settings-category-picker").is_visible():l("#settings-category-picker").click()
                 l("[data-settings-cat=appearance]").click()
                 l(".theme-samples [data-mode=black]").click()
@@ -112,7 +113,7 @@ def run():
                 # Every idle theme is solid (no welcome blue); System remains
                 # light globally, Light white and Dark its existing neutral.
                 for mode,expected in [("dark","rgb(20, 23, 28)"),("light","rgb(255, 255, 255)"),("system","rgb(255, 255, 255)")]:
-                    nav("#settings-open")
+                    nav("#account-settings")
                     if l("#settings-category-picker").is_visible():l("#settings-category-picker").click()
                     l("[data-settings-cat=appearance]").click()
                     l(f".theme-samples [data-mode={mode}]").click()
