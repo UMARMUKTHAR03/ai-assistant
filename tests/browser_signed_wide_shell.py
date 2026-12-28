@@ -35,11 +35,18 @@ def exercise(p,w,h,touch):
         assert box and row and abs(box["width"]-20)<=.5 and abs(box["height"]-20)<=.5,(button,box)
         assert abs(box["x"]-row["x"]-10)<=.5,(button,box,row)
         assert glyph.evaluate("el=>{const r=el.getBBox();return r.width>0 && r.height>0}")
-    # The small TOD launcher is distinct from the central avatar and the
-    # mobile shared mark; transparent outline with two genuinely filled eyes.
+    # The distinct small TOD launcher retains its transparent outline and
+    # two filled eyes. Desktop and mobile now share that approved symbol.
     assert p.locator("symbol#icon-sidebar-tod path[fill='none']").count()==1
     assert p.locator("symbol#icon-sidebar-tod ellipse[fill='currentColor'][stroke='none']").count()==2
-    assert p.locator("symbol#icon-sidebar-tod path").get_attribute("d")!=p.locator("symbol#icon-dod-launcher path").first.get_attribute("d")
+    # Compatibility name must reference only the canonical symbol, never
+    # retain the superseded independent geometry. The mobile launcher must
+    # use that same canonical symbol directly (touch visibility and bounds
+    # are covered by browser_signed_in_icon_consistency).
+    legacy=p.locator("symbol#icon-dod-launcher")
+    expect(legacy.locator(":scope > *")).to_have_count(1)
+    expect(legacy.locator(":scope > use")).to_have_attribute("href","#icon-sidebar-tod")
+    expect(p.locator(".phone-tod-tab > svg.ui-icon > use")).to_have_attribute("href","#icon-sidebar-tod")
     assert p.locator("symbol#icon-sidebar-more-dots circle").count()==4
     assert p.locator("symbol#icon-sidebar-plugins-tiles circle, symbol#icon-sidebar-plugins-tiles rect, symbol#icon-sidebar-plugins-tiles path").count()==3
     assert rail.evaluate("e=>getComputedStyle(e).getPropertyValue('--muted').trim()")=="#afafaf"
