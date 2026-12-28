@@ -558,6 +558,10 @@ function cancelMic(errorMessage = "", focus = true) {
 }
 
 async function startMic() {
+    if (["deepseek","anthropic","groq"].includes(window.personalProvider?.provider) && !capture) {
+        showTurnStatus("Personal API pilot supports typed text only. Disconnect for dictation.",true);
+        return;
+    }
     if (capture || mic.disabled || document.querySelector(".chat")?.hidden || otherCaptureOwnsMicrophone()) {
         return;
     }

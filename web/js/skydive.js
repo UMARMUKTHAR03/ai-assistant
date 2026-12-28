@@ -276,6 +276,10 @@
         clampMovedCard();
     }
     function open() {
+        if (["deepseek","anthropic","groq"].includes(window.personalProvider?.provider)) {
+            showTurnStatus("Personal API pilot supports typed text only. Disconnect for Sky Dive.",true);
+            return;
+        }
         if (workspaceSessionBlocked) return;
         const first = host.hidden;
         if (first) {

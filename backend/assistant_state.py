@@ -299,10 +299,17 @@ class AssistantState:
             "auto_memory": "1",
             "slack_webhook_url": "",
         }
+        # The local automatic selector must distinguish an untouched default
+        # from an explicit choice, including an explicitly saved default tag.
+        # An empty saved value is an explicit request to return to Auto.
+        explicit_ollama_model = False
         with self.lock, closing(storage.connect(self.database)) as connection:
             for key, value in connection.execute("SELECT key, value FROM assistant_config"):
                 if key in defaults:
                     defaults[key] = reveal(self.database, value) if key in SECRET_KEYS else value
+                    if key == "ollama_model":
+                        explicit_ollama_model = bool(value.strip())
+        defaults["_ollama_model_explicit"] = explicit_ollama_model
         return defaults
 
     @staticmethod
@@ -330,6 +337,8 @@ class AssistantState:
         cfg = self.get_config()
         out = {}
         for key, value in cfg.items():
+            if key not in CONFIG_KEYS:
+                continue  # internal selection metadata is never a public setting
             if key in SECRET_KEYS:
                 out[key + "_configured"] = bool(value)
                 out[key + "_preview"] = ("••••" + value[-4:]) if len(value) >= 4 else ("••••" if value else "")

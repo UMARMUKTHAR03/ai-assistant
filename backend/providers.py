@@ -13,6 +13,7 @@ import httpx
 from backend.model import (DELIBERATE, ModelError, ReplyCancelled, VoiceTurnCancelled, prepare_prompt,
                            provider_error, vision_inputs)
 from backend.transcribe import TranscriptionError
+from backend import deepseek_byok, extra_text_byok
 
 OPENAI = "https://api.openai.com/v1"
 GEMINI = "https://generativelanguage.googleapis.com/v1beta"
@@ -21,6 +22,13 @@ OPENROUTER_FREE = "openrouter/free"
 VOICES = ("alloy", "ash", "coral", "echo", "fable", "nova", "onyx", "sage", "shimmer")
 MAX_SESSION = 6 * 60 * 60
 UNVERIFIED = "I couldn't verify this with a live source. Try a more specific question or a different model."
+TEXT_PILOTS = frozenset(("deepseek","anthropic","groq"))
+
+def text_pilot_name(provider):
+    return "DeepSeek" if provider=="deepseek" else extra_text_byok.provider_name(provider)
+
+def text_pilot_only(provider):
+    return deepseek_byok.TEXT_ONLY if provider=="deepseek" else extra_text_byok.text_only(provider)
 
 
 def api_headers(provider, key):
@@ -40,6 +48,12 @@ def supports_chat(provider, model):
 
 
 def discover(provider, key):
+    if not isinstance(provider,str):
+        raise ValueError("Choose a supported provider.")
+    if provider == "deepseek":
+        return deepseek_byok.discover(key)
+    if provider in extra_text_byok.NAMES:
+        return extra_text_byok.discover(provider,key)
     if provider not in ("openai", "gemini") or not isinstance(key, str) or not re.fullmatch(r"[!-~]{12,512}", key):
         raise ValueError("Choose OpenAI or Gemini and enter a valid API key.")
     url = (OPENAI if provider == "openai" else GEMINI) + "/models"
@@ -89,12 +103,15 @@ class Connection:
 
 class HostedPersonalAPI:
     """Optional pilot, distinct from local configuration and free OAuth."""
-    def __init__(self, origin, emails):
+    def __init__(self, origin, emails, *, deepseek=False, anthropic=False, groq=False):
         from backend.hosted_oauth import test_email_allowlist
         url = urlsplit(origin)
         if url.scheme != "https" or not url.hostname or url.username or url.password or url.path or url.query or url.fragment:
             raise ValueError("An exact HTTPS origin is required.")
         self.origin, self.host = origin, url.netloc
+        self.deepseek = deepseek is True
+        self.anthropic = anthropic is True
+        self.groq = groq is True
         self.emails = test_email_allowlist(emails)
         if not self.emails:
             raise ValueError("An exact pilot allowlist is required.")
@@ -104,7 +121,10 @@ class HostedPersonalAPI:
         if env.get("OXYGEN_HOSTED_BYOK") != "1" or env.get("OXYGEN_UNIFIED_ENTRY") != "pilot":
             return None
         try:
-            return cls(env.get("BOT_ORIGIN", ""), env.get("OXYGEN_HOSTED_BYOK_TEST_EMAILS", ""))
+            return cls(env.get("BOT_ORIGIN", ""), env.get("OXYGEN_HOSTED_BYOK_TEST_EMAILS", ""),
+                       deepseek=env.get("OXYGEN_HOSTED_DEEPSEEK_BYOK")=="1",
+                       anthropic=env.get("OXYGEN_HOSTED_ANTHROPIC_BYOK")=="1",
+                       groq=env.get("OXYGEN_HOSTED_GROQ_BYOK")=="1")
         except ValueError:
             return None
 
@@ -182,10 +202,11 @@ class SessionConnections:
         if data.get("activeRevision") != (active[1].revision if active else ""):
             raise ValueError("The connection expired or changed. Refresh API settings.")
 
-    def change(self, session, owner, data, *, hosted=False):
+    def change(self, session, owner, data, *, hosted=False, allow_deepseek=False, allow_anthropic=False, allow_groq=False):
         if not isinstance(data, dict):
             raise ValueError("Invalid connection request.")
         action = data.get("action")
+        pilot_allowed={"deepseek":allow_deepseek is True,"anthropic":allow_anthropic is True,"groq":allow_groq is True}
         if hosted:
             allowed = {
                 "discover": {"action","activeRevision","provider","key","consent"},
@@ -200,6 +221,8 @@ class SessionConnections:
                 raise ValueError("Explicit provider and billing consent is required.")
         if action == "discover":
             provider, key = data.get("provider"), data.get("key")
+            if isinstance(provider,str) and provider in TEXT_PILOTS and not (hosted and pilot_allowed[provider]):
+                raise ValueError(text_pilot_name(provider)+" pilot is unavailable for this sign-in.")
             marker = _Discovery()
             with self.lock:
                 if hosted: self._check_hosted(session, owner, data)
@@ -236,6 +259,8 @@ class SessionConnections:
                 raise ValueError("The connection expired or changed. Reopen API settings.")
             conn = row[1]
             model, search, speech = data.get("model"), data.get("search"), data.get("speech", "")
+            if conn.provider in TEXT_PILOTS and (not (hosted and pilot_allowed[conn.provider]) or search!="off" or speech):
+                raise ValueError(text_pilot_name(conn.provider)+" pilot supports text only, without search or provider audio.")
             if model not in conn.models or search not in ("auto", "always", "off"):
                 raise ValueError("Choose an available model and search mode.")
             if speech != "" and (conn.provider != "openai" or speech not in VOICES):
@@ -338,6 +363,18 @@ class PersonalAdapter:
 
     def reply(self, messages, *, instructions="", memory=(), articles=(), progress=None, cancelled=None, voice_call=False, frame=None):
         effort = self.effort
+        if self.conn.provider in TEXT_PILOTS:
+            if (voice_call or frame is not None or self.search or not messages
+                    or messages[-1].get("role")!="user" or messages[-1].get("attachments")
+                    or messages[-1].get("images") or not isinstance(messages[-1].get("content"),str)):
+                raise ModelError(text_pilot_only(self.conn.provider))
+            started = perf_counter()
+            transport=deepseek_byok if self.conn.provider=="deepseek" else extra_text_byok
+            answer = transport.reply(self.conn,messages[-1]["content"],cancelled)
+            if progress:
+                progress({"effort":"fast","fragment":answer,
+                          "modelCompleteMs":round((perf_counter()-started)*1000)})
+            return answer
         if self.conn.provider == "openrouter":
             if (voice_call or frame is not None or self.search or not messages
                     or messages[-1].get("role")!="user" or messages[-1].get("attachments")

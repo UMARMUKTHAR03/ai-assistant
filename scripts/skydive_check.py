@@ -10,6 +10,31 @@ from playwright.sync_api import expect, sync_playwright
 from scripts.navigation import url, shots
 
 
+def expand_skydive(page):
+    """Reveal the compact pill's tools with a real user interaction first."""
+    sky = page.locator("#skydive")
+    expect(sky).to_be_visible()
+    if sky.evaluate("el => el.classList.contains('mini')"):
+        field = sky.get_by_role("textbox", name="Control computer", exact=True)
+        tools = sky.locator(".sky-quick-tools")
+        expand = sky.get_by_role("button", name="Expand Skydive", exact=True)
+        expect(expand).to_have_attribute("aria-expanded", "false")
+        if sky.evaluate("el => matchMedia('(pointer:coarse)').matches"):
+            field.tap()
+        else:
+            sky.locator("form").hover()
+        expect(tools).to_have_css("opacity", "1")
+        expect(tools).to_have_css("pointer-events", "auto")
+        # Verify the real pointer target after disclosure rather than forcing
+        # a click through an intentionally concealed control.
+        assert expand.evaluate("""el => {
+            const r=el.getBoundingClientRect();
+            return el.contains(document.elementFromPoint(r.x+r.width/2,r.y+r.height/2));
+        }"""), "Revealed Sky Dive action is not a reachable hit target"
+        expand.click()
+    expect(sky.locator(".sky-body")).to_be_visible()
+    expect(sky).not_to_have_class("mini")
+
 def check(browser):
     page = browser.new_page(viewport={"width": 1366, "height": 768}, permissions=["camera", "microphone"])
     page.set_default_timeout(15000)
@@ -24,7 +49,7 @@ def check(browser):
     page.wait_for_selector("#message:enabled")
     page.wait_for_selector("#mic:enabled")
     page.keyboard.press("Control+Space")
-    page.locator("#skydive").get_by_role("button",name="Expand Skydive").click()
+    expand_skydive(page)
     ask = page.locator("#skydive input[type=text]")
     ask.fill("Find voice settings")
     ask.press("Enter")
@@ -35,6 +60,7 @@ def check(browser):
     page.click("#full-settings-back")
     page.keyboard.press("Escape")
     page.click("#sky-open")
+    expand_skydive(page)
     with page.expect_file_chooser() as chooser:
         page.get_by_role("button", name="Image or video", exact=True).click()
     chooser.value.set_files({"name": "sample.png", "mimeType": "image/png", "buffer": screenshot})

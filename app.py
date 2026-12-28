@@ -26,7 +26,7 @@ from uuid import uuid4
 
 from backend import conversations, content_search, projects, file_privacy, file_trash, providers, screen_guide
 from backend.local_images import visitor_workspace
-from backend import tod_lookup_activity
+from backend import tod_lookup_activity, deepseek_byok
 from backend.assistant_state import AssistantState, AssistantUnavailable, call_uuid, record_activity
 from backend.attachments import (
     IMAGE_EXTENSIONS, AttachmentError, MAX_ATTACHMENTS, MAX_TOTAL_ATTACHMENT_BYTES,
@@ -575,10 +575,11 @@ class Chat:
              request_id=None, generation=None, timing=None, reuse_attachments_from=None,
              edit_message_id=None, thread_id="dot", resolved_thread=None, temporary_context=None, personalized=False, personal=None, visual_frame=None, draft_project="General", draft_project_id=None, study_mode=None, plan_only=False):
         attachments = list(attachments)
-        current_text_only=bool(personal and personal.provider=="openrouter")
+        current_text_only=bool(personal and (personal.provider=="openrouter" or personal.provider in providers.TEXT_PILOTS))
+        text_provider = providers.text_pilot_name(personal.provider)+" pilot" if personal and personal.provider in providers.TEXT_PILOTS else "OpenRouter free"
         if current_text_only and (attachments or reuse_attachments_from is not None or edit_message_id is not None or
                 voice[0] is not None or visual_frame or plan_only or study_mode is True or detect_file_action(content)):
-            raise AssistantUnavailable("OpenRouter free is for a new typed text message only, without files, voice, Study or Plan.")
+            raise AssistantUnavailable(text_provider+" is for a new typed text message only, without files, voice, Study or Plan.")
         is_draft = (thread_id == "__draft__")
         if is_draft:
             try: draft_project = projects.project_name(draft_project or "General", general=True)
@@ -713,7 +714,7 @@ class Chat:
                 )
                 if current_text_only:
                     if studying:
-                        raise AssistantUnavailable("Turn off Study to send a current text message with OpenRouter free.")
+                        raise AssistantUnavailable("Turn off Study to send a current text message with "+text_provider+".")
                     instructions, memory = "", []
                 elif thread_id == "__temp__":
                     context = temporary_context or []
@@ -806,7 +807,7 @@ class Chat:
                     options["articles"] = articles
                 if progress is not None:
                     options.update(progress=progress, cancelled=cancelled, voice_call=(voice_session is not None))
-                elif request_id is not None:
+                elif request_id is not None or (personal and personal.provider in providers.TEXT_PILOTS):
                     options["cancelled"] = cancelled
                 model_started = perf_counter()
                 try:
@@ -1095,7 +1096,10 @@ class Handler(BaseHTTPRequestHandler):
             cleanup = isinstance(data,dict) and data.get("action") in ("disconnect","discard")
             if not cleanup and not accounts.allow("provider:" + self.owner, 6 if hosted else 15):
                 return self._json(429, {"error": "Wait a minute before changing connections again."})
-            result = accounts.providers.change(self.session_id, self.owner, data, hosted=hosted)
+            result = accounts.providers.change(self.session_id, self.owner, data, hosted=hosted,
+                                                   allow_deepseek=getattr(self,"hosted_deepseek",False),
+                                                   allow_anthropic=getattr(self,"hosted_anthropic",False),
+                                                   allow_groq=getattr(self,"hosted_groq",False))
         except (ValueError, ModelError, RecursionError) as exc:
             message = str(exc) if isinstance(exc, ModelError) or type(exc) is ValueError else "Invalid connection request."
             return self._json(400, {"error": message})
@@ -1461,6 +1465,18 @@ class Handler(BaseHTTPRequestHandler):
         except (AttributeError, RecursionError, ValueError):
             self._json(HTTPStatus.BAD_REQUEST, {"error": "Enter a message to send."})
             return
+        pilot_markers={"deepseek":"deepSeekCurrentTurn","anthropic":"anthropicCurrentTurn","groq":"groqCurrentTurn"}
+        pilot_provider=self.personal.provider if self.personal and self.personal.provider in providers.TEXT_PILOTS else None
+        supplied={name for name,marker in pilot_markers.items() if payload.get(marker) is True}
+        if supplied and supplied!={pilot_provider}:
+            return self._json(409,{"error":"Personal text pilot connection changed. Reconnect before sending."})
+        if pilot_provider:
+            if (supplied!={pilot_provider} or not message
+                    or len(message.encode("utf-8"))>deepseek_byok.MAX_INPUT_BYTES or "voice" in payload
+                    or payload.get("frame") is not None or payload.get("attachments")
+                    or payload.get("reuseAttachmentsFrom") is not None or payload.get("editMessageId") is not None
+                    or payload.get("studyMode") is True or payload.get("planOnly") is True):
+                return self._json(400,{"error":providers.text_pilot_only(pilot_provider)+" Use up to 8,000 UTF-8 bytes."})
         router = self.personal and self.personal.provider=="openrouter"
         if router:
             if (payload.get("openRouterCurrentTurn") is not True or not message or "voice" in payload
@@ -1547,6 +1563,12 @@ class Handler(BaseHTTPRequestHandler):
         timing = {}
         resolved_thread = {"id": thread_id}
         label = "stream" if stream else "reply"
+        def disconnected():
+            if self.personal and self.personal.provider in providers.TEXT_PILOTS:
+                accounts=getattr(self.server,"accounts",None)
+                if not accounts or accounts.providers.get(self.session_id,self.owner) is not self.personal:
+                    return True
+            return self._client_disconnected()
         self.log_message("Text send %s started", label)
         if stream:
             def send(event):
@@ -2210,7 +2232,7 @@ def local_personal_keys_allowed(bind_host, env):
 def main():
     parser = argparse.ArgumentParser(description="Run the local browser assistant.")
     parser.add_argument("--mock", action="store_true", help="Use a simulated model.")
-    parser.add_argument("--model", default=DEFAULT_MODEL, help="Ollama model tag.")
+    parser.add_argument("--model", help="Explicit Ollama model tag (otherwise choose an installed local model conservatively).")
     parser.add_argument("--host", default=os.environ.get("BOT_HOST") or HOST, help="Bind host (0.0.0.0 for LAN/online host).")
     parser.add_argument("--port", type=int, default=int(os.environ.get("PORT") or 8000), help="HTTP port (0 for a free port).")
     parser.add_argument("--database", type=Path, help="Override the SQLite database path.")
@@ -2232,7 +2254,7 @@ def main():
             parser.error("Use a dedicated data directory and real providers with accounts.")
 
     def factory(path):
-        adapter = MockAdapter() if args.mock else HybridRouterAdapter(args.model, AssistantState(path).get_config)
+        adapter = MockAdapter() if args.mock else HybridRouterAdapter(args.model or DEFAULT_MODEL, AssistantState(path).get_config, auto_local_model=args.model is None)
         workspace = Chat(path, adapter, local_visitor=hosted and visitor_workspace(args.host, os.getenv("BOT_ORIGIN", "")))
         workspace.start_recaps()
         workspace.scheduler.start()
@@ -2266,7 +2288,7 @@ def main():
             from backend.unified_runtime import configured_entry
             server.oxygen_unified = configured_entry(ROOT, accounts)
             from backend.shared_free_text import SharedFreeText
-            server.shared_free_text = SharedFreeText.from_env(os.environ,server.oxygen_unified)
+            server.shared_free_text = SharedFreeText.from_env(os.environ,server.oxygen_unified,accounts)
         display_host = "127.0.0.1" if args.host == "0.0.0.0" else args.host
         print(f"Open http://{display_host}:{server.server_port}/", flush=True)
         try:

@@ -449,19 +449,25 @@ async function sendChatMessage(turn) {
         const data = await queueReply(async () => {
             const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(TEXT_REPLY_TIMEOUT)]);
             const openRouter=window.personalProvider?.provider==="openrouter";
-            if(openRouter && (turn.attachments?.length || turn.reuseAttachmentsFrom || turn.editMessageId || turn.studyMode || turn.planOnly))
-                throw new Error("OpenRouter free sends only the current typed message. Disconnect for files, editing, Study or Plan.");
+            const pilotProvider=window.personalProvider?.provider;
+            const pilotName=({deepseek:"DeepSeek",anthropic:"Claude",groq:"Groq"})[pilotProvider];
+            const textOnly=openRouter||Boolean(pilotName);
+            if(textOnly && (turn.attachments?.length || turn.reuseAttachmentsFrom || turn.editMessageId || turn.studyMode || turn.planOnly))
+                throw new Error((pilotName?pilotName+" pilot":"OpenRouter free")+" sends only the current typed message. Disconnect for files, editing, Study or Plan.");
             const payload = {
                 message: turn.message,
                 openRouterCurrentTurn: openRouter ? true : undefined,
+                deepSeekCurrentTurn: pilotProvider==="deepseek" ? true : undefined,
+                anthropicCurrentTurn: pilotProvider==="anthropic" ? true : undefined,
+                groqCurrentTurn: pilotProvider==="groq" ? true : undefined,
                 attachments: turn.attachments,
                 requestId: turn.id,
                 generation,
                 threadId: turn.threadId,
                 draftProject: turn.threadId === "__draft__" ? (turn.project || "General") : undefined,
                 draftProjectId: turn.threadId === "__draft__" ? turn.projectId : undefined,
-                personalized: !openRouter && turn.threadId === "__temp__" && window.tempPersonalized === true,
-                temporaryContext: !openRouter && turn.threadId === "__temp__" ? visibleMessages.slice(-12).map(({role,content}) => ({role,content})) : undefined,
+                personalized: !textOnly && turn.threadId === "__temp__" && window.tempPersonalized === true,
+                temporaryContext: !textOnly && turn.threadId === "__temp__" ? visibleMessages.slice(-12).map(({role,content}) => ({role,content})) : undefined,
                 studyMode:turn.studyMode,
                 planOnly:turn.planOnly === true,
                 stream: true,
@@ -2434,8 +2440,10 @@ form.addEventListener("submit", async (event) => {
     const rawMessage = input.value.trim();
     const files = [...selectedFiles];
     const openRouter=window.personalProvider?.provider==="openrouter";
-    if(openRouter && (activeReplyQuote || files.length || window.planForThisTurn?.() === true)){
-        showTurnStatus("OpenRouter free sends only your current typed text. Remove the quote/files or turn off Plan, or disconnect this provider.",true);
+    const pilotName=({deepseek:"DeepSeek",anthropic:"Claude",groq:"Groq"})[window.personalProvider?.provider];
+    const textOnly=openRouter||Boolean(pilotName);
+    if(textOnly && (activeReplyQuote || files.length || window.planForThisTurn?.() === true)){
+        showTurnStatus((pilotName?pilotName+" pilot":"OpenRouter free")+" sends only your current typed text. Remove the quote/files or turn off Plan, or disconnect this provider.",true);
         return;
     }
     if ((!rawMessage && !files.length) || send.disabled || composing) {
@@ -2447,7 +2455,7 @@ form.addEventListener("submit", async (event) => {
         showTurnStatus("The assistant is paused. Choose Resume in Assistant actions.", true);
         return;
     }
-    if (!openRouter && activeThreadId === "dot" && !files.length && !activeReplyQuote && window.offerDotTask?.(rawMessage)) return;
+    if (!textOnly && activeThreadId === "dot" && !files.length && !activeReplyQuote && window.offerDotTask?.(rawMessage)) return;
     const generation = assistantGeneration;
     const planOnly = window.planForThisTurn?.() === true;
     input.readOnly = true;

@@ -6,11 +6,11 @@ import json
 import os
 import re
 import sqlite3
-from backend import storage
+from backend import storage, local_ollama_profile
 from contextlib import closing, contextmanager
 from http.client import HTTPConnection, HTTPException
 from socket import SHUT_RDWR
-from threading import Event, Thread
+from threading import Event, Lock, Thread
 from time import perf_counter
 
 import httpx
@@ -202,18 +202,75 @@ class OllamaAdapter:
     def __init__(self, name, reasoning="fast"):
         self.reasoning = reasoning
         self.name = name if ":" in name.rsplit("/", 1)[-1] else f"{name}:latest"
+        self.local_selection = None
+        self._local_catalog_cache = None
+        self._local_show_cache = None
 
     @property
     def setup_message(self):
+        if local_ollama_profile.loopback_profile_enabled():
+            return "Choose an installed model in Model & API or install one yourself. No model will be downloaded automatically."
         return f"Run ollama pull {self.name} in PowerShell, then reload this page."
+
+    def discover_local_models(self):
+        if self._local_catalog_cache is None:
+            try:
+                response = self._request("GET", "/api/tags", timeout=3, max_bytes=local_ollama_profile.MAX_TAG_BYTES)
+                self._local_catalog_cache = (local_ollama_profile.parse_tags(response), "")
+            except OllamaUnavailable:
+                self._local_catalog_cache = ({}, "Start Ollama and retry model discovery. No model was downloaded.")
+            except (ModelError, ValueError, TypeError, KeyError, RecursionError) as exc:
+                message = str(exc) if isinstance(exc, (ModelError, ValueError)) else "Ollama returned an invalid model list. Retry model discovery."
+                self._local_catalog_cache = ({}, message)
+        return self._local_catalog_cache
+
+    def local_model_details(self, name=None):
+        name = name or self.name
+        if name == self.name and self._local_show_cache is not None:
+            return self._local_show_cache
+        try:
+            details = self._request("POST", "/api/show", {"model": name}, timeout=4,
+                                    max_bytes=local_ollama_profile.MAX_SHOW_BYTES)
+            details = details if isinstance(details, dict) else {}
+        except (ModelError, ValueError, TypeError, KeyError, RecursionError):
+            details = {}
+        if name == self.name:
+            self._local_show_cache = details
+        return details
+
+    def local_status(self):
+        catalog, error = self.discover_local_models()
+        if self.local_selection and self.local_selection.get("manualRequired"):
+            return {"ready": False, "message": self.local_selection["reason"]}
+        if error:
+            return {"ready": False, "message": error}
+        if local_ollama_profile.cloud_tag(self.name) or self.name not in catalog:
+            return {"ready": False, "message": f"The selected model {self.name} is not listed as an installed local model. {self.setup_message}"}
+        details = self.local_model_details()
+        caps = local_ollama_profile.capabilities(details)
+        if local_ollama_profile.remote_metadata(details) or caps and "completion" not in caps and "chat" not in caps:
+            return {"ready": False, "message": f"The selected model {self.name} does not report local chat completion support. Choose another installed model in Model & API."}
+        if self.local_selection and self.local_selection.get("automatic") and "completion" not in caps and "chat" not in caps:
+            return {"ready": False, "message": "Could not verify completion capability for the automatic model. Retry or choose an installed model manually."}
+        reason = self.local_selection.get("reason", "") if self.local_selection else ""
+        return {"ready": True, "message": reason or f"Running locally with {self.name}", "capabilities": caps}
+
+    def _require_local_selection(self):
+        if self.local_selection is not None:
+            result = self.local_status()
+            if not result.get("ready"):
+                raise ModelError(result["message"])
 
     def warmup(self):
         try:
+            self._require_local_selection()
             self._request("POST", "/api/chat", {"model": self.name, "messages": [], "keep_alive": "15m"}, timeout=30)
         except ModelError:
             pass
 
     def list_models(self):
+        if local_ollama_profile.loopback_profile_enabled():
+            return list(self.discover_local_models()[0])
         try:
             response = self._request("GET", "/api/tags", timeout=3)
             return sorted(model["name"] for model in response.get("models", []))
@@ -221,6 +278,8 @@ class OllamaAdapter:
             return []
 
     def status(self):
+        if local_ollama_profile.loopback_profile_enabled():
+            return self.local_status()
         try:
             response = self._request("GET", "/api/tags", timeout=3)
             names = {model["name"] for model in response["models"]}
@@ -248,6 +307,7 @@ class OllamaAdapter:
         }
 
     def reply(self, messages, *, instructions="", memory=(), articles=(), progress=None, cancelled=None, voice_call=None):
+        self._require_local_selection()
         is_voice = (progress is not None) if voice_call is None else voice_call
         prompt, simple, latest, reference = prepare_prompt(
             messages, instructions=instructions, memory=memory, articles=articles, is_voice=is_voice
@@ -391,6 +451,8 @@ class OllamaAdapter:
         raise ModelError("Ollama did not finish the reply. Try again.")
 
     def call_recap(self, exchanges):
+        if self.local_selection is not None and not self.local_status().get("ready"):
+            return None
         sentences = []
         transcript = []
         for exchange in exchanges:
@@ -441,7 +503,7 @@ class OllamaAdapter:
             return None
         return "\n".join(dict.fromkeys(sentences[index - 1] for index in ids))
 
-    def _request(self, method, path, payload=None, *, timeout, cancelled=None):
+    def _request(self, method, path, payload=None, *, timeout, cancelled=None, max_bytes=None):
         body = None if payload is None else json.dumps(payload).encode("utf-8")
         headers = {} if body is None else {"Content-Type": "application/json"}
         try:
@@ -451,7 +513,10 @@ class OllamaAdapter:
                 connection.request(method, path, body=body, headers=headers)
                 with closing(connection.getresponse()) as response:
                     self._check_status(response, method)
-                    return json.loads(response.read())
+                    raw = response.read() if max_bytes is None else response.read(max_bytes + 1)
+                    if max_bytes is not None and len(raw) > max_bytes:
+                        raise ModelError("Ollama metadata exceeds the safe inspection limit.")
+                    return json.loads(raw)
         except ConnectionError as exc:
             if cancelled is not None and cancelled():
                 raise ReplyCancelled from None
@@ -767,10 +832,13 @@ class EmbeddedAdapter(OpenAICompatAdapter):
 class HybridRouterAdapter:
     """Dynamically selects Ollama (local default), Gemini, or OpenAI based on saved config."""
 
-    def __init__(self, default_ollama, config_getter):
+    def __init__(self, default_ollama, config_getter, *, auto_local_model=True):
         self.database = None
         self.default_ollama = default_ollama
         self.config_getter = config_getter
+        self.auto_local_model = bool(auto_local_model and default_ollama == DEFAULT_MODEL)
+        self._auto_lock = Lock()
+        self._auto_choice = None
 
     def _active(self):
         cfg = self.config_getter()
@@ -789,6 +857,9 @@ class HybridRouterAdapter:
                 "gemini_model": os.getenv("BOT_GEMINI_MODEL"),
             }
         provider = cfg.get("provider", "ollama")
+        if provider != "ollama" and local_ollama_profile.loopback_profile_enabled():
+            with self._auto_lock:
+                self._auto_choice = None
         if provider == "embedded" and os.getenv("BOT_HOSTED") == "1":
             return EmbeddedAdapter(cfg["reasoning"]), cfg
         if provider == "gemini":
@@ -801,9 +872,71 @@ class HybridRouterAdapter:
             ), cfg
         return self._local_ollama(cfg), cfg
 
+    def _explicit_local_model(self, cfg):
+        # Other config getters may not supply persistence metadata. Treat a
+        # nonempty name from those callers conservatively as an explicit choice.
+        return bool(cfg.get("_ollama_model_explicit", bool(cfg.get("ollama_model"))))
+
     def _local_ollama(self, cfg=None):
         cfg = cfg or self.config_getter()
-        return OllamaAdapter(cfg.get("ollama_model") or self.default_ollama, cfg.get("reasoning", "fast"))
+        if not local_ollama_profile.loopback_profile_enabled():
+            return OllamaAdapter(cfg.get("ollama_model") or self.default_ollama, cfg.get("reasoning", "fast"))
+        reasoning = cfg.get("reasoning", "fast")
+        explicit = self._explicit_local_model(cfg)
+        name = (cfg.get("ollama_model") if explicit else None) or self.default_ollama
+        with self._auto_lock:
+            if explicit or not self.auto_local_model:
+                self._auto_choice = None
+                adapter = OllamaAdapter(name, reasoning)
+                adapter.local_selection = {"automatic": False, "model": adapter.name,
+                    "manualRequired": False, "reason": ""}
+                return adapter
+            probe = OllamaAdapter(self.default_ollama, reasoning)
+            catalog, error = probe.discover_local_models()
+            available = None
+            selected = None
+            details = None
+            if error:
+                reason = error + " Choose an installed model manually when Ollama is available."
+            elif not catalog:
+                reason = "No installed local Ollama models were found. Choose or install a model yourself; no download is started automatically."
+            elif self._auto_choice and catalog.get(self._auto_choice["model"]) == self._auto_choice["size"]:
+                # Reuse the initial fit while the same model stays installed;
+                # loading its weights changes free RAM and must not thrash models.
+                previous = self._auto_choice
+                details = probe.local_model_details(previous["model"])
+                caps = local_ollama_profile.capabilities(details)
+                if "completion" in caps or "chat" in caps:
+                    selected = previous
+                    reason = previous["reason"]
+                else:
+                    reason = "The automatic model's local completion metadata could not be verified. Retry or choose another installed model manually."
+            else:
+                self._auto_choice = None
+                available = local_ollama_profile.available_ram_bytes()
+                if not available:
+                    reason = "Available physical RAM could not be measured reliably. Choose an installed model manually in Model & API; no model was selected automatically. GPU memory is not assumed."
+                else:
+                    reason = "No installed, known chat model passed the conservative RAM and completion checks. Choose an installed model manually in Model & API. No model will be downloaded."
+                    for candidate, size in local_ollama_profile.safe_candidates(catalog, available):
+                        details = probe.local_model_details(candidate)
+                        caps = local_ollama_profile.capabilities(details)
+                        if "completion" in caps or "chat" in caps:
+                            reason = local_ollama_profile.recommendation_reason(candidate, size, available)
+                            selected = {"model": candidate, "size": size, "available": available, "reason": reason}
+                            self._auto_choice = selected
+                            break
+            if selected:
+                adapter = OllamaAdapter(selected["model"], reasoning)
+                adapter._local_catalog_cache = (catalog, error)
+                adapter._local_show_cache = details
+                adapter.local_selection = {"automatic": True, "model": adapter.name, "manualRequired": False,
+                    "reason": reason, "availableRamBytes": selected["available"], "modelBytes": selected["size"],
+                    "estimatedRamBytes": local_ollama_profile.memory_estimate(selected["size"])}
+                return adapter
+            probe.local_selection = {"automatic": True, "model": "", "manualRequired": True,
+                "reason": reason, "availableRamBytes": available}
+            return probe
 
     def status(self):
         active, cfg = self._active()
@@ -813,6 +946,27 @@ class HybridRouterAdapter:
         info["reasoning"] = cfg.get("reasoning", "fast")
         if isinstance(active, EmbeddedAdapter):
             info["installedOllamaModels"] = []
+            return info
+        if local_ollama_profile.loopback_profile_enabled():
+            if isinstance(active, OllamaAdapter):
+                info["installedOllamaModels"] = active.list_models()
+                selection = dict(active.local_selection or {})
+                if selection:
+                    selection["autoAvailable"] = self.auto_local_model
+                    if not info.get("ready"):
+                        selection["reason"] = info.get("message", "The selected model is unavailable.")
+                        selection["manualRequired"] = True
+                    if selection.get("automatic") and selection.get("manualRequired"):
+                        info["model"] = ""  # no automatic model was selected
+                    info["localOllamaSelection"] = selection
+            else:
+                # An explicitly selected BYOK provider is not an automatic
+                # fallback. Only list installed local alternatives, no chat.
+                info["installedOllamaModels"] = OllamaAdapter(self.default_ollama).list_models()
+                explicit = self._explicit_local_model(cfg)
+                info["localOllamaSelection"] = {"automatic": self.auto_local_model and not explicit, "autoAvailable": self.auto_local_model,
+                    "model": (cfg.get("ollama_model") if explicit else None) or (self.default_ollama if not self.auto_local_model else ""), "manualRequired": False,
+                    "reason": "Local model selection is inactive while the explicitly chosen API provider is active."}
             return info
         installed = self._local_ollama(cfg).list_models()
         if os.getenv("BOT_HOSTED") == "1":
@@ -837,6 +991,8 @@ class HybridRouterAdapter:
                     options["progress"]({"modelFirstMs": 0, "fragment": result, "modelCompleteMs": 0})
                 return result
         active, cfg = self._active()
+        if isinstance(active, OllamaAdapter):
+            active._require_local_selection()
         level = cfg.get("reasoning", "fast")
         if not options.get("voice_call"):
             auto = json.loads(self.config_getter().get("ui_prefs") or "{}").get("autoEffort", True)
@@ -863,7 +1019,7 @@ class HybridRouterAdapter:
                 elif isinstance(active, OllamaAdapter) and "vision" not in active.status().get("capabilities", []):
                     # Prefer a local vision model only for this turn. Never send local data to a remote fallback.
                     vision = os.getenv("BOT_VISION_MODEL", "qwen3-vl:2b")
-                    if vision in self.status()["installedOllamaModels"]:
+                    if not local_ollama_profile.loopback_profile_enabled() and vision in self.status()["installedOllamaModels"]:
                         active = OllamaAdapter(vision)
                     else:
                         options["instructions"] = options.get("instructions", "") + (

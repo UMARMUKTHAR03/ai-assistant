@@ -9,9 +9,11 @@
                     <option value="gemini">Google Gemini API</option>
                     <option value="openai">OpenAI / Compatible API</option>
                 </select>
+                <label id="cfg-ollama-auto-row" class="checkbox-row" hidden><input id="cfg-ollama-auto" type="checkbox"> Automatically choose a compatible installed local model</label>
                 <label for="cfg-ollama-model">Local Ollama model tag</label>
-                <input id="cfg-ollama-model" type="text" list="ollama-models-list" placeholder="qwen3:1.7b">
+                <input id="cfg-ollama-model" type="text" list="ollama-models-list" placeholder="Choose an installed Ollama model">
                 <datalist id="ollama-models-list"></datalist>
+                <p id="cfg-ollama-selection-note" role="status" class="profile-meta" hidden></p>
                 <label for="cfg-gemini-key">Gemini API key <span id="cfg-gemini-status" class="key-badge"></span></label>
                 <input id="cfg-gemini-key" type="password" autocomplete="off" placeholder="Leave blank to keep existing key">
                 <label for="cfg-gemini-model">Gemini model</label>

@@ -4,19 +4,17 @@ This guide describes the **account workspace** model router. For public guest ch
 
 ## Local setup
 
-Install Ollama, start it, and run these commands on the same machine as the Python application.
+Install and start Ollama on the same machine as the Python application. If you already have models, you do not need any new downloads. If you have none, install an appropriate model yourself after reviewing its size. For example, a small text model is `qwen3:0.6b`; `qwen3:1.7b` is the original default, and `qwen3-vl:2b` is an optional vision model. Model weights stay outside the repository. Keep the Ollama API private.
 
-```sh
-ollama pull qwen3:1.7b
-ollama pull qwen3:0.6b
-ollama pull qwen3-vl:2b
-```
+In the **single-user loopback installation** (no `--accounts`/`BOT_HOSTED`, no public or remote provider endpoint), Model & API can automatically recommend an installed chat model. It reads the bounded `/api/tags` list, a limited number of `/api/show` capability responses and available physical RAM. It only automatically uses known, exact, installed local chat tags whose reported model bytes plus conservative runtime allowance fit an intentionally limited share of available RAM. Bigger installed models can be chosen on a machine with more available memory; reported byte size is not an intelligence benchmark. GPU/VRAM capacity is not measured, the RAM fit is an estimate rather than a guarantee of speed or memory use, and unavailable hardware or capability metadata causes a clear manual-selection state. It never pulls a model, activates a paid provider or sends a prompt to test a recommendation. A successful automatic choice stays stable while installed so loading weights does not cause repeated model changes.
 
-The first model is the default. The second offers a smaller CPU option. The third is optional and enables image analysis. The three downloads together take approximately 3.8 GB. Model weights stay outside the repository. Keep the Ollama API private.
+Open the composer model selector or **Model & API settings** to choose one of the installed models manually. Explicit saved names (including the original default) and explicit `--model TAG` launch choices are not silently replaced. If that model is missing or unsuitable for the request, the UI explains the problem; choose another installed model or explicitly return to Auto. Recognizable cloud-backed Ollama tags are excluded in this local profile. An explicitly selected, user-configured OpenAI or Gemini API provider remains separate; the app never switches to it as a local fallback, and its usage may be billed by that provider.
 
-After starting the app, open the composer model selector. The list comes from the Ollama tags endpoint. Thinking appears only when the selected model advertises that capability. Voice replies always use fast mode. Small models can make factual mistakes. The app uses a bounded decimal calculator for standalone numeric queries.
+Account mode, local account/Compose configurations using `BOT_HOSTED=1`, Render and operator-configured private inference endpoints retain their existing hosted-like provider and model-allowlist policy. They do not enable hardware auto-profiling merely because a client sends a localhost Host or Origin header. A separate trusted local-operator installation mode, if needed, requires an independent review.
 
-Uploaded images for the current turn are resolved from the account database, resized to at most 768 pixels on the longer side, and encoded as JPEG for a vision model. A local text model can switch to an installed local vision model for that turn. Without one, the text model receives metadata and available OCR text. CPU image inference can take minutes. For an OpenAI-compatible or Gemini connection, choose a model with image input support.
+Thinking appears only when the selected model advertises that capability. Voice replies always use fast mode. Small models can make factual mistakes. The app uses a bounded decimal calculator for standalone numeric queries.
+
+Uploaded images for the current turn are resolved from the account database, resized to at most 768 pixels on the longer side, and encoded as JPEG for a vision model. In the new local profile, select a compatible installed vision model explicitly; a text-only selection stays selected and receives metadata and available OCR text instead of silently substituting a different model. The existing hosted operator vision selection policy is unchanged. CPU image inference can take minutes. For an explicitly selected OpenAI-compatible or Gemini connection, choose a model with image input support.
 
 ## Response effort
 

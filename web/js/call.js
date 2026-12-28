@@ -1339,6 +1339,10 @@ window.addEventListener("threadchange", () => {
     if (pendingCallSetup) clearCallSetup(pendingCallSetup);
 });
 callOpen.addEventListener("click", async () => {
+    if (["deepseek","anthropic","groq"].includes(window.personalProvider?.provider) && !activeCall) {
+        showTurnStatus("Personal API pilot supports typed text only. Disconnect for voice calls.",true);
+        return;
+    }
     if (pendingCallSetup) {
         clearCallSetup(pendingCallSetup);
         return;

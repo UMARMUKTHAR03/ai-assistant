@@ -10,7 +10,7 @@ import secrets
 import sqlite3
 from backend import storage
 import threading
-from backend.providers import SessionConnections
+from backend.providers import SessionConnections, TEXT_PILOTS, text_pilot_name
 import time
 from urllib.parse import urlsplit
 
@@ -239,6 +239,10 @@ class Accounts:
                             "SELECT 1 FROM oxygen_firebase_native_identity WHERE owner=? AND project=?",(uid,project)).fetchone())
                 except sqlite3.Error:
                     pass
+        h.hosted_deepseek = bool(h.hosted_personal_keys and getattr(pilot,"deepseek",False))
+        h.hosted_anthropic = bool(h.hosted_personal_keys and getattr(pilot,"anthropic",False))
+        h.hosted_groq = bool(h.hosted_personal_keys and getattr(pilot,"groq",False))
+        allowed_text={"deepseek":h.hosted_deepseek,"anthropic":h.hosted_anthropic,"groq":h.hosted_groq}
         if path in ("/auth/password", "/auth/logout-others") and h.command == "POST":
             if not self.allow("security:" + uid, 6):
                 return h._json(429, {"error": "Try again in a minute."})
@@ -264,7 +268,7 @@ class Accounts:
             h._json(200, {"ok":True})
             return False
         if path == "/account.js":
-            body = "window.account=" + json.dumps(dict(name=name, email=email, passwordManagement="local" if legacy_password and not unified else "sign-in-provider", referenceCatalog=bool(unified), driveOAuth=bool(oauth and oauth.authorized("drive",h.oauth_email)), openRouterOAuth=bool(oauth and oauth.authorized("openrouter",h.oauth_email)), hostedPersonalAPI=h.hosted_personal_keys, sessionContext=workspace_context(token), **({"storageKey":"phone-"+uid,"signInMethod":"phone"} if email is None else {}))) + ";"
+            body = "window.account=" + json.dumps(dict(name=name, email=email, passwordManagement="local" if legacy_password and not unified else "sign-in-provider", referenceCatalog=bool(unified), driveOAuth=bool(oauth and oauth.authorized("drive",h.oauth_email)), openRouterOAuth=bool(oauth and oauth.authorized("openrouter",h.oauth_email)), hostedPersonalAPI=h.hosted_personal_keys, hostedDeepSeekAPI=h.hosted_deepseek, hostedAnthropicAPI=h.hosted_anthropic, hostedGroqAPI=h.hosted_groq, sessionContext=workspace_context(token), **({"storageKey":"phone-"+uid,"signInMethod":"phone"} if email is None else {}))) + ";"
             h._send(200, body.encode(), "text/javascript; charset=utf-8")
             return False
         if path == "/api/session" and h.command == "GET":
@@ -277,7 +281,8 @@ class Accounts:
         connection = self.providers.get(h.session_id, uid)
         h.personal = connection if (connection and (
             (connection.provider == "openrouter" and oauth and oauth.authorized("openrouter",h.oauth_email)) or
-            (connection.provider != "openrouter" and (getattr(h.server,"local_personal_keys",False) is True or h.hosted_personal_keys)))) else None
+            (connection.provider in TEXT_PILOTS and allowed_text[connection.provider]) or
+            (connection.provider not in TEXT_PILOTS and connection.provider!="openrouter" and (getattr(h.server,"local_personal_keys",False) is True or h.hosted_personal_keys)))) else None
         if path in ("/api/skydive", "/api/chat", "/api/tts", "/api/transcribe", "/api/transcribe/preview") and h.command == "POST":
             if h.personal and h.hosted_personal_keys and (context is None or h.headers.get_all("Origin") != [pilot.origin] or h.headers.get_all("Sec-Fetch-Site") not in (None,["same-origin"])):
                 h.close_connection = True
@@ -285,6 +290,19 @@ class Accounts:
                 return False
             if h.headers.get("X-Oxygen-Provider", "") != (h.personal.revision if h.personal else ""):
                 h._json(409, {"error": "API connection changed or expired. Refresh before sending."})
+                return False
+        if h.personal and h.personal.provider in TEXT_PILOTS and h.command=="POST":
+            if path in ("/api/chat","/api/skydive","/api/tts","/api/transcribe","/api/transcribe/preview") and h.headers.get_all("X-Oxygen-Provider") != [h.personal.revision]:
+                h.close_connection=True
+                h._json(409,{"error":"API connection changed or expired. Refresh before sending."})
+                return False
+            if path in ("/api/skydive","/api/tts","/api/transcribe","/api/transcribe/preview"):
+                h.close_connection=True
+                h._json(400,{"error":text_pilot_name(h.personal.provider)+" pilot supports typed text only. Disconnect for voice or Sky Dive."})
+                return False
+            if path=="/api/chat" and not self.allow("typed-pilot:"+uid,6):
+                h.close_connection=True
+                h._json(429,{"error":"Personal text pilot request limit reached. Retry in a minute."})
                 return False
         h.chat = self.workspace(uid)
         return True

@@ -8,36 +8,55 @@ from http.cookies import SimpleCookie, CookieError
 import json
 import re
 import sqlite3
-from threading import Event, Lock
+from threading import BoundedSemaphore, Event, Lock
 from time import monotonic, time
 from urllib.parse import urlsplit
 from backend import storage
 from backend.accounts import digest, workspace_context
 from backend.hosted_oauth import test_email_allowlist
 from backend.signup_provisioning import VERIFIED_SESSION_PREFIX
+from backend.shared_free_budget import DisabledSharedBudget, DurableTextBudget
+
+SHARED_SYSTEM = ("You are ChatTPG's independent shared text assistant, not ChatGPT or an OpenAI service. "
+    "Answer briefly and accurately in the user's language. You receive only the submitted message, "
+    "not account data, memory, earlier chats or files. If details are missing, ask the user. "
+    "This turn cannot invoke tools, search the web or perform actions; do not claim otherwise.")
 
 
 class SharedFreeText:
-    def __init__(self, origin, emails, guest_api):
+    def __init__(self, origin, emails, guest_api, budget):
         from groq_adapter import GroqAdapter
-        from server import Limits
         url = urlsplit(origin)
         if (url.scheme != "https" or not url.hostname or url.username or url.password
                 or url.path or url.query or url.fragment or not emails
                 or guest_api.origin != origin or type(guest_api.state.provider) is not GroqAdapter):
             raise ValueError("Unavailable shared text configuration.")
         self.origin, self.host, self.api = origin, url.netloc, guest_api
-        self.owner_budgets = {email: Limits(day=6, minute=2, hour=2, parallel=1) for email in emails}
-        self.running, self.seen, self.lock = {}, {}, Lock()
+        self.owner_budgets = {email: BoundedSemaphore(1) for email in emails}
+        self.budget = budget
+        self.running, self.lock = {}, Lock()
 
     @classmethod
-    def from_env(cls, env, unified):
-        if not unified or any(env.get(flag)!="1" for flag in
-                ("OXYGEN_SHARED_FREE_TEXT_PILOT","OXYGEN_GROQ_FREE_PLAN_REVIEWED","OXYGEN_GROQ_NO_SPEND_CONFIRMED")):
+    def from_env(cls, env, unified, accounts=None):
+        if not unified or env.get("OXYGEN_SHARED_FREE_TEXT_PILOT") != "1":
             return None
+        # An explicitly requested guarded pilot must not inadvertently leave
+        # any of its shared text callers operating on the ephemeral counter.
         try:
-            return cls(env.get("BOT_ORIGIN",""),test_email_allowlist(env.get("OXYGEN_SHARED_FREE_TEXT_TEST_EMAILS","")),unified.guest_api)
-        except (AttributeError,ValueError,ImportError):
+            api = unified.guest_api
+            active = api.state.quota.active
+            api.state.quota = DisabledSharedBudget(active)
+            if any(env.get(flag) != "1" for flag in
+                   ("OXYGEN_GROQ_FREE_PLAN_REVIEWED","OXYGEN_GROQ_NO_SPEND_CONFIRMED")):
+                return None
+            emails = test_email_allowlist(env.get("OXYGEN_SHARED_FREE_TEXT_TEST_EMAILS", ""))
+            if not emails or accounts is None or not storage.production_ready():
+                return None
+            budget = DurableTextBudget(accounts.db, active)
+            pilot = cls(env.get("BOT_ORIGIN",""),emails,api,budget)
+            api.state.quota = budget
+            return pilot
+        except (AttributeError,ValueError,ImportError,sqlite3.Error):
             return None
 
     def _authorize(self, h):
@@ -113,7 +132,7 @@ class SharedFreeText:
                 if value.get("consent") is not True:
                     raise ValueError
                 # Same guest validator, no arbitrary history, instructions, tools or images.
-                prompt=rows(json.dumps({"message":value["message"],"context":[]}).encode(),system_prompt=self.api.state.text_system_prompt)
+                prompt=rows(json.dumps({"message":value["message"],"context":[]}).encode(),system_prompt=SHARED_SYSTEM)
         except (ValueError,TypeError,OSError,RecursionError):
             return h._json(400,{"error":"Invalid shared text request or missing consent."})
         key=(h.session_id,rid)
@@ -140,26 +159,23 @@ class SharedFreeText:
                         raise ProviderError(409,"Shared text session changed.")
         turn=CheckedTurn()
         with self.lock:
-            now=monotonic()
-            self.seen={k:t for k,t in self.seen.items() if now-t<86400}
-            if key in self.seen or key in self.running or len(self.running)>=16 or len(self.seen)>=128:
+            if key in self.running or len(self.running)>=16:
                 return h._json(409,{"error":"Shared text request already used. Start a new request."})
             self.running[key]=turn
         owner_budget=self.owner_budgets[email]
-        shared=self.api.state.quota
+        shared=self.budget
         acquired=[]
         def limited(wait=30):
             return h._json(429,{"error":"Shared free text limit reached. Try again later.","retryAfter":wait})
         try:
-            for gate in (self.api.workers,owner_budget.active,shared.active):
+            if self.api.state.quota is not shared:
+                return h._json(503,{"error":"Shared free text unavailable. No automatic fallback."})
+            for gate in (self.api.workers,owner_budget,shared.active):
                 if not gate.acquire(False): return limited()
                 acquired.append(gate)
             turn.check(force=True)
-            wait=owner_budget.charge(email)
+            wait=shared.charge(bucket(h.client_address[0]),owner=h.owner,request=rid)
             if wait: return limited(wait)
-            wait=shared.charge(bucket(h.client_address[0]))
-            if wait: return limited(wait)
-            with self.lock: self.seen[key]=monotonic()
             result=self.api.state.provider.complete(prompt,turn,lambda _:None)
             turn.check(force=True)
             reply=result.get("reply")

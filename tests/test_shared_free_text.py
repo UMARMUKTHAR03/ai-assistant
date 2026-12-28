@@ -1,5 +1,6 @@
 """Synthetic current-account shared free text pilot. No network model calls."""
 import json
+import sqlite3
 import sys
 import unittest
 import uuid
@@ -23,6 +24,11 @@ class SharedFreeTests(unittest.TestCase):
     setup_pilot=test_hosted_byok.HostedBYOK.setup_pilot
 
     def configure(self):
+        # Production activation never accepts local SQLite; mock the preflight
+        # status for isolated SQL/HTTP tests, never for a real provider call.
+        ready=patch("backend.storage.production_ready",return_value=True)
+        ready.start()
+        self.addCleanup(ready.stop)
         self.setup_pilot()
         self.server.hosted_personal_api=None
         unified=self.server.oxygen_unified
@@ -31,7 +37,7 @@ class SharedFreeTests(unittest.TestCase):
         self.api=api
         self.env={"BOT_ORIGIN":unified.origin,"OXYGEN_SHARED_FREE_TEXT_TEST_EMAILS":"first@example.org,other@example.org",
                   "OXYGEN_SHARED_FREE_TEXT_PILOT":"1","OXYGEN_GROQ_FREE_PLAN_REVIEWED":"1","OXYGEN_GROQ_NO_SPEND_CONFIRMED":"1"}
-        self.server.shared_free_text=SharedFreeText.from_env(self.env,unified)
+        self.server.shared_free_text=SharedFreeText.from_env(self.env,unified,self.accounts)
 
     def payload(self, **options):
         return {"requestId":uuid.uuid4().hex,"message":"வணக்கம்!","consent":True,**options}
@@ -39,8 +45,8 @@ class SharedFreeTests(unittest.TestCase):
     def test_disabled_and_exact_operator_gate(self):
         self.configure()
         for flag in ("OXYGEN_SHARED_FREE_TEXT_PILOT","OXYGEN_GROQ_FREE_PLAN_REVIEWED","OXYGEN_GROQ_NO_SPEND_CONFIRMED"):
-            self.assertIsNone(SharedFreeText.from_env({**self.env,flag:"0"},self.server.oxygen_unified))
-        self.assertIsNone(SharedFreeText.from_env({**self.env,"OXYGEN_SHARED_FREE_TEXT_TEST_EMAILS":"*"},self.server.oxygen_unified))
+            self.assertIsNone(SharedFreeText.from_env({**self.env,flag:"0"},self.server.oxygen_unified,self.accounts))
+        self.assertIsNone(SharedFreeText.from_env({**self.env,"OXYGEN_SHARED_FREE_TEXT_TEST_EMAILS":"*"},self.server.oxygen_unified,self.accounts))
         self.server.shared_free_text=None
         self.assertEqual(self.a.post(ROUTE,json=self.payload()).status_code,404)
 
@@ -75,7 +81,8 @@ class SharedFreeTests(unittest.TestCase):
             self.assertEqual(self.b.post(ROUTE,json=self.payload()).status_code,200)
             self.assertEqual(self.b.post(ROUTE,json=self.payload()).status_code,429)
             self.assertEqual(model.call_count,2)
-        self.assertEqual(len(self.api.state.quota.events),3)
+        with sqlite3.connect(self.accounts.db) as db:
+            self.assertEqual(db.execute("SELECT count(*) FROM oxygen_shared_text_reservations_v1").fetchone()[0],3)
 
     def test_provider_failure_and_incomplete_are_not_fallback(self):
         self.configure()
@@ -125,3 +132,51 @@ class SharedFreeTests(unittest.TestCase):
                 self.assertEqual(res.status_code,409)
                 self.assertNotIn("reply",res.json())
             finally: worker.join(5)
+
+    def test_durable_activation_failure_blocks_shared_guest_transport(self):
+        from server import bucket
+        self.configure()
+        with patch("backend.storage.production_ready",return_value=False):
+            self.assertIsNone(SharedFreeText.from_env(self.env,self.server.oxygen_unified,self.accounts))
+            with self.assertRaises(ProviderError) as exc:
+                self.api.state.quota.charge(bucket("127.0.0.1"))
+            self.assertEqual(exc.exception.status,503)
+            with patch.object(self.api.state.provider,"complete") as model:
+                self.assertEqual(self.a.post(ROUTE,json=self.payload()).status_code,503)
+                model.assert_not_called()
+
+    def test_reservations_and_replay_survive_new_pilot_instance(self):
+        self.configure()
+        with patch.object(self.api.state.provider,"complete",return_value={"reply":"ok","model":MODEL}) as model:
+            data=self.payload()
+            self.assertEqual(self.a.post(ROUTE,json=data).status_code,200)
+            self.server.shared_free_text=SharedFreeText.from_env(self.env,self.server.oxygen_unified,self.accounts)
+            self.assertEqual(self.a.post(ROUTE,json=data).status_code,409)
+            self.assertEqual(self.a.post(ROUTE,json=self.payload()).status_code,200)
+            self.assertEqual(self.a.post(ROUTE,json=self.payload()).status_code,429)
+            self.assertEqual(model.call_count,2)
+
+    def test_registry_failure_prevents_provider_call(self):
+        self.configure()
+        with patch.object(self.api.state.provider,"complete") as model:
+            # Authorization uses independent registry reads, so isolate failure
+            # of the reservation write rather than just failing authorization.
+            with sqlite3.connect(self.accounts.db) as db:
+                db.execute("DROP TABLE oxygen_shared_text_reservations_v1")
+            self.assertEqual(self.a.post(ROUTE,json=self.payload()).status_code,503)
+            model.assert_not_called()
+
+    def test_real_guest_text_handler_and_signed_in_share_same_ledger(self):
+        self.configure()
+        self.server.oxygen_unified.handle=self.api.handle
+        with patch.object(self.api.state.provider,"complete",return_value={"reply":"ok","model":MODEL}) as model:
+            self.assertEqual(self.a.post("/v1/text",json={"message":"guest fixture","context":[]}).status_code,200)
+            self.assertEqual(self.a.post(ROUTE,json=self.payload()).status_code,200)
+            self.assertEqual(self.b.post(ROUTE,json=self.payload()).status_code,200)
+            self.assertEqual(self.b.post("/v1/text",json={"message":"another guest","context":[]}).status_code,429)
+            self.assertEqual(model.call_count,3)
+        with patch("backend.storage.production_ready",return_value=False):
+            self.assertIsNone(SharedFreeText.from_env(self.env,self.server.oxygen_unified,self.accounts))
+        with patch.object(self.api.state.provider,"complete") as model:
+            self.assertEqual(self.a.post("/v1/text",json={"message":"guest fixture","context":[]}).status_code,503)
+            model.assert_not_called()

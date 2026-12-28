@@ -156,7 +156,11 @@
         const connect = () => {
             discard();
             info.textContent = "Use a restricted API key with a spending limit. Only connect on a host you trust.";
-            const provider = choose("Provider", [["openai","OpenAI"], ["gemini","Google Gemini"]]);
+            const choices=[["openai","OpenAI"], ["gemini","Google Gemini"]];
+            if (hosted && window.account?.hostedDeepSeekAPI === true) choices.push(["deepseek","DeepSeek · text pilot"]);
+            if (hosted && window.account?.hostedAnthropicAPI === true) choices.push(["anthropic","Claude · text pilot"]);
+            if (hosted && window.account?.hostedGroqAPI === true) choices.push(["groq","Groq · text pilot"]);
+            const provider = choose("Provider",choices);
             const label = prefNode("label","API key");
             const key = prefNode("input");
             Object.assign(key, {type:"password", autocomplete:"off", spellcheck:false, maxLength:512, placeholder:"Paste your API key"});
@@ -179,15 +183,16 @@
             content.append(getModels);
         };
         const showModels = conn => {
-            const model = choose(conn.provider === "openai" ? "OpenAI model" : "Gemini model",
+            const pilotName=({deepseek:"DeepSeek",anthropic:"Claude",groq:"Groq"})[conn.provider];
+            const model = choose(conn.provider === "openai" ? "OpenAI model" : pilotName ? pilotName+" model" : "Gemini model",
                 conn.models.map(id => [id,id]), conn.model);
-            const search = choose("Web search", [["auto","Auto · current questions"],["always","Always"],["off","Off"]], conn.search);
+            const search = choose("Web search",pilotName ? [["off","Off · text only"]] : [["auto","Auto · current questions"],["always","Always"],["off","Off"]], conn.search);
             const speech = choose("Dictation & voice", [["","Host or device audio"],
                 ...["alloy","ash","coral","echo","fable","nova","onyx","sage","shimmer"].map(name => [name,"OpenAI · " + name])], conn.speech);
             content.replaceChildren(model.label, search.label);
             if (conn.provider === "openai") content.append(speech.label,
                 prefNode("small","OpenAI speech sends recordings for transcription and replies for AI voice playback. Both cost extra."));
-            content.append(prefNode("p","The provider receives your messages, relevant history, instructions, memories and attached content. Model, search and audio charges apply. Some models may lack tool access."));
+            content.append(prefNode("p",pilotName ? pilotName+" receives only the current typed text message. The selected model can charge your account. No history, memory, files, search, voice or computer control are sent. Disconnect to use those features. No fallback." : "The provider receives your messages, relevant history, instructions, memories and attached content. Model, search and audio charges apply. Some models may lack tool access."));
             const consent = prefNode("input"); consent.type = "checkbox";
             const consentLabel = prefNode("label", "I authorize the selected provider to receive this content and charge my own account. There is no automatic paid fallback.");
             consentLabel.prepend(consent);

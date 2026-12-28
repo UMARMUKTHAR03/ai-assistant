@@ -1329,7 +1329,8 @@
     };
     label.textContent = "Instant";
     const showModel = window.refreshModel = ({config = {}, modelStatus = {}}) => {
-        const id = modelStatus.model || config[config.provider + "_model"];
+        const automaticUnavailable=modelStatus.localOllamaSelection?.automatic && modelStatus.localOllamaSelection?.manualRequired;
+        const id = automaticUnavailable ? "" : modelStatus.model || config[config.provider + "_model"];
         const effort = {fast:"Instant",medium:"Medium",high:"High",thinking:"Thinking"}[modelStatus.reasoning || config.reasoning] || "Instant";
         label.dataset.effort = modelStatus.personal ? id : effort;
         label.dataset.id = id || "";
@@ -1379,7 +1380,9 @@
             const list = make("div");
             list.hidden = true;
             list.id = "configured-model-options";
-            const pickModel = button((status.model || status.provider || "Model") + "  ›",()=>{
+            const selection=status.localOllamaSelection;
+            const localChoice=selection?.automatic && selection?.manualRequired ? "Choose installed model" : status.model || status.provider || "Model";
+            const pickModel = button(localChoice + "  ›",()=>{
                 list.hidden=!list.hidden;
                 pickModel.setAttribute("aria-expanded",String(!list.hidden));
                 fitTools(models);
@@ -1394,7 +1397,9 @@
             const effortLabel = make("span","Response effort","model-effort-label");
             const effortScale = make("div","","model-effort-scale");
             for (const name of names) effortScale.append(make("span",name));
-            models.replaceChildren(pickModel,list,effortLabel,title,slider,effortScale,details);
+            models.replaceChildren(pickModel,list);
+            if(selection?.reason) models.append(make("small",selection.reason));
+            models.append(effortLabel,title,slider,effortScale,details);
             fitTools(models);
         } catch (error) {models.replaceChildren(make("small",error.message));}
         models.append(button("Model & API settings", () => {closeModelMenu(false); window.openProvider();}));

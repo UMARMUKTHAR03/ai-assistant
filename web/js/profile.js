@@ -650,7 +650,25 @@ const settingsSaveStatus = document.querySelector("#settings-save-status");
 function populateLocalProviderSettings(data) {
     const cfg = data.config || {};
     document.querySelector("#cfg-provider").value = cfg.provider || "ollama";
-    document.querySelector("#cfg-ollama-model").value = cfg.ollama_model || "qwen3:1.7b";
+    const localModel = document.querySelector("#cfg-ollama-model");
+    const automaticRow = document.querySelector("#cfg-ollama-auto-row");
+    const automatic = document.querySelector("#cfg-ollama-auto");
+    const selectionNote = document.querySelector("#cfg-ollama-selection-note");
+    const selection = data.modelStatus?.localOllamaSelection;
+    if (automaticRow && automatic && selectionNote) {
+        automaticRow.hidden = !selection;
+        selectionNote.hidden = !selection;
+        automatic.checked = selection?.automatic === true;
+        automatic.disabled = !selection || selection.autoAvailable !== true;
+        localModel.disabled = Boolean(selection && automatic.checked);
+        localModel.value = selection ? (automatic.checked ? selection.model || "" : selection.model || cfg.ollama_model || "") : cfg.ollama_model || "qwen3:1.7b";
+        selectionNote.textContent = selection?.reason || (selection ? "An explicitly chosen model stays selected until you change it. No model is downloaded automatically." : "");
+        automatic.onchange = () => {
+            localModel.disabled = automatic.checked;
+            selectionNote.textContent = automatic.checked ? "Save to choose from installed local models using the available RAM. No download or paid fallback." : "Choose one of the installed local models. Your choice will stay selected until you change it.";
+            if (!automatic.checked) localModel.focus();
+        };
+    } else localModel.value = cfg.ollama_model || "qwen3:1.7b";
     document.querySelector("#cfg-gemini-model").value = cfg.gemini_model || "gemini-2.5-flash";
     document.querySelector("#cfg-openai-model").value = cfg.openai_model || "gpt-4o-mini";
     document.querySelector("#cfg-tts-mode").value = cfg.tts_mode || "auto";
@@ -1080,6 +1098,18 @@ document.querySelector("#settings-form")?.addEventListener("submit", async (even
         search_provider: document.querySelector("#cfg-search-provider").value,
         auto_memory: document.querySelector("#cfg-auto-memory").checked ? "1" : "0",
     };
+    const automaticRow=document.querySelector("#cfg-ollama-auto-row");
+    const automatic=document.querySelector("#cfg-ollama-auto");
+    if(automaticRow && !automaticRow.hidden && automatic) {
+        const chosen=document.querySelector("#cfg-ollama-model").value.trim();
+        if(automatic.checked) payload.ollama_model=""; // explicitly return to automatic selection
+        else if(chosen) payload.ollama_model=chosen;
+        else if(payload.provider==="ollama") {
+            settingsSaveStatus.className="turn-status error";
+            settingsSaveStatus.textContent="Choose an installed local model or use automatic selection.";
+            return;
+        } else delete payload.ollama_model;
+    }
     const gk = document.querySelector("#cfg-gemini-key").value.trim();
     const ok = document.querySelector("#cfg-openai-key").value.trim();
     const sk = document.querySelector("#cfg-search-key").value.trim();
