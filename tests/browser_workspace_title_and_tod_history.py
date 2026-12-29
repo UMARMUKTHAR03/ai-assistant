@@ -104,6 +104,22 @@ def run():
                 expect(l('.work-bar')).to_be_hidden()
                 expect(l('#home-suggestions')).to_be_hidden()
                 expect(l('.composer-wrap')).to_have_css('visibility','hidden')
+                # The startup fence hides only route-bound content, never the
+                # mobile drawer's only visible opener or the desktop rail.
+                if mobile:
+                    expect(l('#sidebar-toggle')).to_be_visible()
+                    expect(l('#sidebar-toggle')).to_have_attribute('aria-expanded','false')
+                    l('#sidebar-toggle').click()
+                    expect(l('#sidebar-toggle')).to_have_attribute('aria-expanded','true')
+                    expect(l('#sidebar')).to_be_visible()
+                    l('#sidebar-close-btn').click()
+                    expect(l('#sidebar-toggle')).to_have_attribute('aria-expanded','false')
+                else:
+                    expect(l('#sidebar-toggle')).to_be_hidden()
+                    expect(l('#sidebar-close-btn')).to_be_visible()
+                expect(l('#thread-header-title')).to_be_hidden()
+                expect(l('#profile-identity')).to_be_hidden()
+                expect(l('#assistant-menu')).to_be_hidden()
                 p.evaluate('window.releaseRoute()')
                 p.wait_for_function("() => typeof window.releaseTodHistory==='function'")
                 expect(l('#dot-intro')).to_be_hidden();expect(l('#dot-history-message')).to_be_visible()

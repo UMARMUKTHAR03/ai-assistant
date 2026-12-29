@@ -214,8 +214,17 @@ def run(entry_only=False):
                     assert p.evaluate("bootStatusRequests")==1, "Startup must not issue redundant model status requests"
 
                 def go_plugins():
-                    if width<600 and not p.locator("body").evaluate("e=>e.classList.contains('mobile-sidebar-open')"):
-                        p.locator("#sidebar-toggle").click()
+                    opener = p.locator("#sidebar-toggle")
+                    if width<600:
+                        if not p.locator("body").evaluate("e=>e.classList.contains('mobile-sidebar-open')"):
+                            expect(opener).to_be_visible()
+                            expect(opener).to_have_attribute("aria-expanded","false")
+                            opener.click()
+                        expect(opener).to_have_attribute("aria-expanded","true")
+                        expect(p.locator("#sidebar")).to_be_visible()
+                    else:
+                        expect(opener).to_be_hidden()
+                        expect(p.locator("#sidebar-close-btn")).to_be_visible()
                     p.locator("#sidebar-plugins-btn").click()
 
                 def back_to_chat():
