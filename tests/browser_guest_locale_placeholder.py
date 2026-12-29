@@ -27,7 +27,10 @@ def run():
                 unexpected.append((r.request.method,u.path));return r.abort()
             c.route("**/*",route)
             p=c.new_page();p.on("pageerror",lambda e:errors.append(str(e)));p.goto(APP)
-            expect(p.locator("#voice")).to_have_attribute("title","Start Voice")
+            def voice_label(label):
+                expect(p.locator("#voice")).to_have_attribute("title",label)
+                expect(p.locator("#voice")).to_have_attribute("aria-label",label)
+            voice_label("Start Voice")
             baseline=measure(p);assert baseline["composerHeight"]==52,baseline
             def set_locale(lang):
                 p.goto(APP+"#?panel=settings")
@@ -41,10 +44,12 @@ def run():
                 assert p.evaluate("document.documentElement.scrollWidth<=innerWidth")
                 return m
             set_locale("ta")
+            voice_label("குரல் பயன்முறையைத் தொடங்கவும்")
             local=readable();assert local["value"]=="" and "ChatTPG" in local["placeholder"],local
-            p.reload();expect(p.locator("html")).to_have_attribute("lang","ta");expect(p.locator("#voice")).to_have_attribute("title","Start Voice")
+            p.reload();expect(p.locator("html")).to_have_attribute("lang","ta");voice_label("குரல் பயன்முறையைத் தொடங்கவும்")
             reload=readable();assert reload["value"]=="" and reload["placeholder"]==local["placeholder"]
             set_locale("en")
+            voice_label("Start Voice")
             english=readable();assert english["composerHeight"]==baseline["composerHeight"] and english["placeholder"]==baseline["placeholder"]
             # Resize the visible composer; do not discard an unsent draft or
             # trigger any network work when switching a local preference.

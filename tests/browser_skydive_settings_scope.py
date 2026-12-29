@@ -116,8 +116,16 @@ def exercise(browser, origin, width, height):
     config()
     go(settings.get_by_role("button",name="Model & API"))
     expect(sky).to_be_hidden()
-    expect(loc("#settings-dialog")).to_be_visible()
-    assert len(visual)==3 and not outside and not errors, (outside, errors)
+    # The Model & API entry now opens its dedicated full Settings page and
+    # embedded provider panel, not the retired generic Settings dialog.
+    expect(loc("#settings-dialog")).to_be_hidden()
+    expect(loc("#full-settings-view")).to_be_visible()
+    expect(loc("#settings-page-heading")).to_have_text("Model & API")
+    provider = page.get_by_role("dialog", name="Model & API")
+    expect(provider).to_be_visible()
+    assert provider.evaluate("el=>el.closest('#full-settings-view')!==null")
+    assert len(visual)==3 and page.evaluate("fx.micStarts===0 && fx.screenCalls===0")
+    assert not outside and not errors, (outside, errors)
     context.close()
     print(f"PASS {width}x{height}: new shortcut persisted, no automatic capture, current task scope reset, real Voice/Model entries, unavailable controls disclosed", flush=True)
 

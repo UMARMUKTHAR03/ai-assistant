@@ -109,7 +109,7 @@ def exercise(page, width, height, touch, theme):
     # key, model switch, or inference is performed; subsequent chat remains MockAdapter.
     page.evaluate("""()=>{const real=request;request=async(path,opts)=>{
       const v=await real(path,opts);
-      if(path==="/api/settings"&&!opts) return {...v,modelStatus:{...v.modelStatus,
+      if(path==="/api/settings"&&(!opts?.method||opts.method==="GET")) return {...v,modelStatus:{...v.modelStatus,
         model:"fixture-local-a",provider:"ollama",reasoning:"fast",ready:true,
         installedOllamaModels:["fixture-local-a","fixture-local-b"]}};
       return v;};}""")
