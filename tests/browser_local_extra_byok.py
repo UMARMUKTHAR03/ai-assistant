@@ -85,7 +85,7 @@ def run():
             ctx.route("**/*",route)
             assert ctx.request.post(origin+"/auth/register",headers={"Origin":origin},data={"name":"Local fixture","email":secrets.token_hex(5)+"@example.test","password":secrets.token_urlsafe(16)}).ok
             page=ctx.new_page();page.on("pageerror",lambda e:errors.append(str(e)))
-            page.goto(origin);ready(page,"window.account && typeof window.openProvider==='function' && !input.disabled")
+            page.goto(origin);ready(page,"window.account && typeof window.openProvider==='function' && (document.querySelector('#message')?.disabled===false)")
             page.evaluate("window.openProvider()")
             d=page.get_by_role("dialog",name="Model & API")
             expect(d.get_by_placeholder("Paste your API key")).to_be_visible()
@@ -93,7 +93,7 @@ def run():
             assert d.get_by_role("combobox").locator("option").evaluate_all("xs=>xs.map(x=>x.value)")==["openai","gemini"]
             d.get_by_role("button",name="Close",exact=True).click()
             server.local_text_byok=True
-            page.reload();ready(page,"window.account?.localTextBYOK && !input.disabled && typeof window.openProvider==='function'")
+            page.reload();ready(page,"window.account?.localTextBYOK && (document.querySelector('#message')?.disabled===false) && typeof window.openProvider==='function'")
             with patch.object(ds,"_client",side_effect=lambda:httpx.Client(transport=httpx.MockTransport(upstream),follow_redirects=False,trust_env=False)):
                 page.evaluate("window.openProvider()")
                 expect(d.get_by_placeholder("Paste your API key")).to_be_visible()
@@ -112,7 +112,7 @@ def run():
                 assert not page.evaluate("Boolean(window.personalProvider)")
                 d.get_by_role("checkbox").check();d.get_by_role("button",name="Connect",exact=True).click()
                 expect(d).to_have_count(0)
-                ready(page,"window.personalProvider?.model==='deepseek-browser-fixture' && !input.disabled")
+                ready(page,"window.personalProvider?.model==='deepseek-browser-fixture' && (document.querySelector('#message')?.disabled===false)")
                 page.locator("#message").fill("One reviewed local typed message")
                 page.locator("#send").click()
                 ready(page,"document.body.innerText.includes('Reply only') && !pendingTextTurns.size")
@@ -131,7 +131,7 @@ def run():
                 assert d.get_by_role("combobox").first.locator("option").evaluate_all("xs=>xs.map(x=>x.value)")==["openrouter/free"]
                 d.get_by_role("checkbox").check();d.get_by_role("button",name="Connect",exact=True).click()
                 expect(d).to_have_count(0)
-                ready(page,"window.personalProvider?.model==='openrouter/free' && !input.disabled")
+                ready(page,"window.personalProvider?.model==='openrouter/free' && (document.querySelector('#message')?.disabled===false)")
                 page.locator("#message").fill("One free key message");page.locator("#send").click()
                 ready(page,"document.body.innerText.includes('Router free reply') && !pendingTextTurns.size")
                 page.evaluate("window.openProvider()");expect(d.get_by_role("button",name="Check free quota")).to_be_visible()

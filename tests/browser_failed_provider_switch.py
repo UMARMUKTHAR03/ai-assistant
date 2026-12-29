@@ -131,7 +131,7 @@ def run_case(pw, hosted):
                 p = ctx.new_page()
                 p.on("pageerror",lambda e:errors.append(str(e)))
                 p.goto(origin)
-                ready(p,"window.account && chatReady && !input.disabled")
+                ready(p,"window.account && typeof chatReady!=='undefined' && chatReady && (document.querySelector('#message')?.disabled===false)")
                 d = open_settings(p)
                 d.get_by_role("combobox").first.select_option(provider)
                 d.get_by_placeholder("Paste your API key").fill(key)
@@ -142,7 +142,7 @@ def run_case(pw, hosted):
                 with p.expect_response(lambda r:r.url==origin+"/api/provider" and r.request.method=="POST" and r.request.post_data_json.get("action")=="connect",timeout=20000) as connected:
                     d.get_by_role("button",name="Connect",exact=True).click()
                 assert connected.value.status==200
-                ready(p,f"window.personalProvider?.model==='{first}' && !input.disabled")
+                ready(p,f"window.personalProvider?.model==='{first}' && (document.querySelector('#message')?.disabled===false)")
                 expect(d).to_have_count(0)
                 first_revision = p.evaluate("window.personalProvider.revision")
                 p.locator("#message").fill("Hello fixture.")

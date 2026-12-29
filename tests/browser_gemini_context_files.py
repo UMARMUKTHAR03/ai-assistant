@@ -54,7 +54,7 @@ def run():
                 pending=server.accounts.providers.change(session,owner,discover("gemini-typed",key),local_text=True,current=lambda:True)["pending"]
             server.accounts.providers.change(session,owner,selection(pending),local_text=True,current=lambda:True)
             with patch.object(bounds,"_client",side_effect=lambda:httpx.Client(transport=httpx.MockTransport(upstream),trust_env=False,follow_redirects=False)):
-                page.goto(origin);ready(page,"window.personalProvider?.provider==='gemini-typed' && !input.disabled")
+                page.goto(origin);ready(page,"window.personalProvider?.provider==='gemini-typed' && (document.querySelector('#message')?.disabled===false)")
                 # Use normal chat, not TOD. Starting on TOD deliberately
                 # hides sharing control; new chat enters ordinary draft.
                 if page.evaluate("activeThreadId")== "dot":

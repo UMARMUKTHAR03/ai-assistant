@@ -82,7 +82,7 @@ def run():
       # A prior host response/failure arrives after new model confirmation.
       p.evaluate('failed=>window.releaseInitialStatus(failed)',scenario=='late failure')
       p.evaluate("window.releaseInitialHistory()")
-     ready(p,"!input.disabled && canStartWorkspaceCapture()")
+     ready(p,"(document.querySelector('#message')?.disabled===false) && canStartWorkspaceCapture()")
      assert p.evaluate("window.personalProvider.revision")==rev
      expect(p.locator('#composer-model-label')).to_have_text('deepseek-chat')
      # Now hold a real older menu read, use the same authorized model-switch
@@ -125,7 +125,7 @@ def run():
       p.get_by_role("button",name="Refresh workspace",exact=True).click()
       ready(p,"typeof window.releaseInitialStatus==='function' && typeof window.releaseInitialHistory==='function'")
       p.evaluate("window.releaseInitialStatus(false);window.releaseInitialHistory()")
-      ready(p,"!input.disabled && window.personalProvider?.model==='deepseek-chat' && canStartWorkspaceCapture()")
+      ready(p,"(document.querySelector('#message')?.disabled===false) && window.personalProvider?.model==='deepseek-chat' && canStartWorkspaceCapture()")
       assert p.evaluate("window.personalProvider.revision")==observed['personal']['revision']
       print("PASS uncertain committed switch blocks capture and sending until verified refresh",flush=True)
      assert not ext and not err,(ext,err)

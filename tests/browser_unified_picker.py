@@ -3,7 +3,7 @@ from playwright.sync_api import expect
 from tests.browser_assistant_controls import ready
 
 def linked_picker(page,key):
-    ready(page,"!window.personalProvider && window.account?.personalAudioBYOK && !input.disabled")
+    ready(page,"!window.personalProvider && window.account?.personalAudioBYOK && (document.querySelector('#message')?.disabled===false)")
     # Enter by the same composer model selector the user opens.
     page.locator("#composer-model-pill").click()
     page.get_by_role("button",name="Model & API settings",exact=True).click()
@@ -72,7 +72,7 @@ def agentrouter_picker(page,key,seen,accounts):
         provider_buckets=[name for name in accounts.buckets if name.startswith("provider:")]
         assert len(provider_buckets)==1,provider_buckets
         accounts.buckets.pop(provider_buckets[0])
-    ready(page,"!window.personalProvider && !input.disabled")
+    ready(page,"!window.personalProvider && (document.querySelector('#message')?.disabled===false)")
     page.locator("#composer-model-pill").click()
     page.get_by_role("button",name="Model & API settings",exact=True).click()
     d=page.get_by_role("dialog",name="Model & API")
@@ -104,7 +104,7 @@ def agentrouter_picker(page,key,seen,accounts):
         d.get_by_role("button",name="Connect",exact=True).click()
     assert saved.value.ok and mic_refresh.value.ok
     expect(d).to_have_count(0)
-    ready(page,"window.personalProvider?.provider==='agentrouter' && window.personalProvider.generationAvailable && !input.disabled")
+    ready(page,"window.personalProvider?.provider==='agentrouter' && window.personalProvider.generationAvailable && (document.querySelector('#message')?.disabled===false)")
     assert seen==[("GET","/v1/models")],seen
     page.locator("#message").fill("One manually authorized AgentRouter message")
     page.locator("#send").click()
@@ -137,7 +137,7 @@ def agentrouter_picker(page,key,seen,accounts):
         d.get_by_role("button",name="Disconnect",exact=True).click()
     assert saved.value.ok and mic_refresh.value.ok
     expect(d).to_have_count(0)
-    ready(page,"!window.personalProvider && !input.disabled")
+    ready(page,"!window.personalProvider && (document.querySelector('#message')?.disabled===false)")
     assert seen==[("GET","/v1/models"),("POST","/v1/chat/completions")],seen
 
 def auto_voice_picker(page,key,accounts):
@@ -147,7 +147,7 @@ def auto_voice_picker(page,key,accounts):
         for name in list(accounts.buckets):
             if name.startswith("provider:") or name.startswith("audio-provider:"):
                 accounts.buckets.pop(name)
-    ready(page,"!window.personalProvider && window.account?.personalAudioBYOK && !input.disabled")
+    ready(page,"!window.personalProvider && window.account?.personalAudioBYOK && (document.querySelector('#message')?.disabled===false)")
     page.locator("#composer-model-pill").click()
     page.get_by_role("button",name="Model & API settings",exact=True).click()
     d=page.get_by_role("dialog",name="Model & API")

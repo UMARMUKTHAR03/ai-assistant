@@ -8,7 +8,7 @@ from unittest.mock import patch
 import json, os, secrets, sqlite3, ssl, subprocess, time
 from urllib.parse import parse_qs,urlsplit
 import httpx
-from playwright.sync_api import expect,sync_playwright
+from playwright.sync_api import Error as PlaywrightError,expect,sync_playwright
 from app import Chat
 from backend.accounts import Accounts,digest
 from backend.firebase_native import NativeFirebaseExchange
@@ -43,7 +43,7 @@ def close_and_reload(page,dialog,thread=None,keyboard=False):
     assert actual=={"view":None,"thread":thread,"chatHidden":False,"settingsHidden":True},actual
     expect(page.locator("#full-settings-view")).to_be_hidden()
     expect(page.locator(".chat")).to_be_visible()
-    ready(page,"window.account && !input.disabled")
+    ready(page,"window.account && (document.querySelector('#message')?.disabled===false)")
     assert parse_qs(urlsplit(page.url).query)==({"thread":[thread]} if thread else {})
 
 def run():
@@ -116,19 +116,41 @@ def run():
                 browser=pw.chromium.launch(executable_path=os.getenv("OXYGEN_TEST_CHROMIUM"),args=["--disable-background-networking"])
                 uid="0"*31+"1";ctx,p,session=context(browser,"first",uid)
                 server.accounts.providers.connect_authorized_openrouter(session,uid,"synthetic-oauth-key")
-                p.goto(origin);ready(p,"window.account?.hostedOwnerRouterKey && !input.disabled && window.personalProvider?.provider==='openrouter'")
+                # Deliberately pause the deferred chat script after account.js
+                # has hydrated the verified session. This is the actual CI101
+                # observation window: the HTML composer exists but its global
+                # lexical binding does not. Prove polling remains false until
+                # the real application enables the textarea.
+                held=[]
+                def hold_chat_script(route):held.append(route)
+                ctx.route(origin+"/chat.js",hold_chat_script)
+                p.goto(origin,wait_until="commit")
+                ready(p,"window.account?.hostedOwnerRouterKey && typeof input==='undefined' && document.querySelector('#message')?.disabled===true")
+                assert len(held)==1
+                try:
+                    p.evaluate("Boolean(window.account && !input.disabled)")
+                except PlaywrightError as error:
+                    assert "ReferenceError" in str(error) and "input is not defined" in str(error),str(error)
+                else:
+                    raise AssertionError("Expected the exact early lexical-binding race")
+                assert not p.evaluate("Boolean(window.account && document.querySelector('#message')?.disabled===false)")
+                held.pop().continue_()
+                ctx.unroute(origin+"/chat.js",hold_chat_script)
+                p.wait_for_load_state("domcontentloaded")
+                ready(p,"window.account?.hostedOwnerRouterKey && (document.querySelector('#message')?.disabled===false) && window.personalProvider?.provider==='openrouter'")
+                print("PASS held deferred chat.js reproduces CI101 early input ReferenceError; DOM readiness remains false until actual enabled composer",flush=True)
                 assert not p.evaluate("window.account.personalAudioBYOK")
                 p.evaluate("window.openProvider()");d=p.get_by_role("dialog",name="Model & API")
                 expect(d.get_by_role("button",name="Disconnect",exact=True)).to_be_visible()
                 assert d.get_by_placeholder("Paste your API key").count()==0 and not seen
                 with p.expect_navigation(wait_until="domcontentloaded"):
                     d.get_by_role("button",name="Disconnect",exact=True).click()
-                ready(p,"window.account?.hostedOwnerRouterKey && !window.personalProvider && !input.disabled")
+                ready(p,"window.account?.hostedOwnerRouterKey && !window.personalProvider && (document.querySelector('#message')?.disabled===false)")
                 assert p.evaluate("window.account.personalAudioBYOK")
                 # Render the actual embedded form through its picker entry, first
                 # without an audio entitlement, then with it restored server-side.
                 with patch.dict(os.environ,{"OXYGEN_HOSTED_AUDIO_BYOK":"0"}):
-                    p.reload();ready(p,"window.account?.hostedOwnerRouterKey && !window.account.personalAudioBYOK && !input.disabled")
+                    p.reload();ready(p,"window.account?.hostedOwnerRouterKey && !window.account.personalAudioBYOK && (document.querySelector('#message')?.disabled===false)")
                     p.locator("#composer-model-pill").click();p.get_by_role("button",name="Model & API settings",exact=True).click()
                     expect(d.get_by_placeholder("Paste your API key")).to_be_visible()
                     expect(d.locator("summary").filter(has_text="Advanced voice settings")).to_have_count(0)
@@ -136,7 +158,7 @@ def run():
                     expect(d.locator("summary").filter(has_text="Advanced voice settings")).to_have_count(0)
                     close_and_reload(p,d)
                     expect(p.locator("#composer-model-pill")).to_be_visible()
-                p.reload();ready(p,"window.account?.personalAudioBYOK && !input.disabled")
+                p.reload();ready(p,"window.account?.personalAudioBYOK && (document.querySelector('#message')?.disabled===false)")
                 p.locator("#composer-model-pill").click();p.get_by_role("button",name="Model & API settings",exact=True).click()
                 expect(d.get_by_placeholder("Paste your API key")).to_be_visible()
                 d.locator("summary").filter(has_text="More settings").click()
@@ -144,7 +166,7 @@ def run():
                 # Reload while the Model & API settings are still explicitly
                 # open: the durable Settings URL must remain supported.
                 assert parse_qs(urlsplit(p.url).query)=={"view":["settings"],"section":["provider"]}
-                p.reload();ready(p,"window.account?.personalAudioBYOK && !input.disabled")
+                p.reload();ready(p,"window.account?.personalAudioBYOK && (document.querySelector('#message')?.disabled===false)")
                 expect(d.get_by_placeholder("Paste your API key")).to_be_visible()
                 # Retiring the old embedded dialog on a category switch must
                 # not let its asynchronous close hide the successor page.
@@ -165,12 +187,12 @@ def run():
                                         (saved,"Provider return saved marker",(390,844),False)):
                     p.set_viewport_size({"width":size[0],"height":size[1]})
                     p.goto(origin+"/?thread="+thread+"&view=settings&section=provider")
-                    ready(p,"window.account?.personalAudioBYOK && !input.disabled")
+                    ready(p,"window.account?.personalAudioBYOK && (document.querySelector('#message')?.disabled===false)")
                     expect(d.get_by_placeholder("Paste your API key")).to_be_visible()
                     close_and_reload(p,d,thread,keyboard)
                     expect(p.locator("#conversation")).to_contain_text(marker)
                 p.set_viewport_size({"width":1363,"height":936})
-                p.goto(origin);ready(p,"window.account?.personalAudioBYOK && !input.disabled")
+                p.goto(origin);ready(p,"window.account?.personalAudioBYOK && (document.querySelector('#message')?.disabled===false)")
                 print("PASS immediate embedded provider close/reload, keyboard, retained open Settings, category switch, TOD and mobile saved chat route",flush=True)
                 p.evaluate("window.openProvider()")
                 expect(d.get_by_placeholder("Paste your API key")).to_be_visible()
@@ -204,7 +226,7 @@ def run():
                 expect(d.get_by_role("button",name="Connect",exact=True)).to_be_visible()
                 assert d.get_by_role("combobox").first.locator("option").evaluate_all("xs=>xs.map(x=>x.value)")==["openrouter/free"]
                 d.get_by_role("checkbox").check();d.get_by_role("button",name="Connect",exact=True).click();expect(d).to_have_count(0)
-                ready(p,"window.personalProvider?.provider==='openrouter-free-key' && !input.disabled")
+                ready(p,"window.personalProvider?.provider==='openrouter-free-key' && (document.querySelector('#message')?.disabled===false)")
                 p.locator("#message").fill("Owner manual key message");p.locator("#send").click()
                 ready(p,"document.body.innerText.includes('Owner manual router reply') && !pendingTextTurns.size")
                 assert seen==[("GET","/api/v1/key"),("GET","/api/v1/models"),("GET","/api/v1/key"),("GET","/api/v1/credits"),("POST","/api/v1/chat/completions")]
@@ -221,14 +243,14 @@ def run():
                 assert gemini_seen==["GET","GET"] and audio_seen==["GET","GET","GET","GET"]
                 agentrouter_picker(p,agentrouter_key,agentrouter_seen,server.accounts)
                 other,q,_=context(browser,"other","0"*31+"2")
-                q.goto(origin);ready(q,"window.account && !input.disabled")
+                q.goto(origin);ready(q,"window.account && (document.querySelector('#message')?.disabled===false)")
                 assert not q.evaluate("window.account.hostedOwnerRouterKey || window.account.personalAudioBYOK")
                 q.evaluate("window.openProvider()")
                 expect(q.get_by_role("button",name="Connect with OpenRouter")).to_be_visible()
                 assert q.get_by_placeholder("Paste your API key").count()==0
                 other.close()
                 with sqlite3.connect(server.accounts.db) as db:db.execute("DELETE FROM oxygen_verified_workspace_session WHERE digest=?",(session,))
-                p.reload();ready(p,"window.account && !input.disabled")
+                p.reload();ready(p,"window.account && (document.querySelector('#message')?.disabled===false)")
                 assert not p.evaluate("window.account.hostedOwnerRouterKey || window.account.personalAudioBYOK")
                 p.evaluate("window.openProvider()")
                 expect(p.get_by_role("dialog",name="Model & API")).to_be_visible()
