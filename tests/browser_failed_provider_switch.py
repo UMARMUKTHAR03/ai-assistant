@@ -139,9 +139,11 @@ def run_case(pw, hosted):
                 d.get_by_role("button",name="Get models").click()
                 d.get_by_role("combobox").first.select_option(first)
                 d.get_by_role("checkbox").check()
-                d.get_by_role("button",name="Connect",exact=True).click()
-                expect(d).to_have_count(0)
+                with p.expect_response(lambda r:r.url==origin+"/api/provider" and r.request.method=="POST" and r.request.post_data_json.get("action")=="connect",timeout=20000) as connected:
+                    d.get_by_role("button",name="Connect",exact=True).click()
+                assert connected.value.status==200
                 ready(p,f"window.personalProvider?.model==='{first}' && !input.disabled")
+                expect(d).to_have_count(0)
                 first_revision = p.evaluate("window.personalProvider.revision")
                 p.locator("#message").fill("Hello fixture.")
                 p.locator("#send").click()
@@ -154,10 +156,15 @@ def run_case(pw, hosted):
                 # Failed text no longer blocks the compact same-key switch.
                 menu=model_menu(p)
                 expect(menu.get_by_role("button",name=first,exact=True)).to_have_attribute("aria-current","true")
-                menu.get_by_role("button",name=second,exact=True).click()
+                # A successful same-key switch is asynchronous. Wait for
+                # the exact select-model response, rather than assuming the
+                # menu closes inside a fixed short UI timeout under CI load.
+                with p.expect_response(lambda r:r.url==origin+"/api/provider" and r.request.method=="POST" and r.request.post_data_json.get("action")=="select-model",timeout=20000) as switched:
+                    menu.get_by_role("button",name=second,exact=True).click()
+                assert switched.value.status==200
+                ready(p,f"window.personalProvider?.model==='{second}'")
                 expect(menu).to_be_hidden()
                 expect(p.locator("dialog[open]")).to_have_count(0)
-                ready(p,f"window.personalProvider?.model==='{second}'")
                 assert p.evaluate("window.personalProvider.revision") != first_revision
                 expect(failed).to_have_attribute("data-pending-turn",original_id)
                 expect(failed.locator(".turn-status.error")).to_be_visible()
@@ -186,9 +193,14 @@ def run_case(pw, hosted):
                 expect(stopped.locator(".turn-status")).to_have_text("Stopped.")
                 release.set()
                 menu=model_menu(p)
-                menu.get_by_role("button",name=first,exact=True).click()
-                expect(menu).to_be_hidden()
+                # A successful same-key switch is asynchronous. Wait for
+                # the exact select-model response, rather than assuming the
+                # menu closes inside a fixed short UI timeout under CI load.
+                with p.expect_response(lambda r:r.url==origin+"/api/provider" and r.request.method=="POST" and r.request.post_data_json.get("action")=="select-model",timeout=20000) as switched:
+                    menu.get_by_role("button",name=first,exact=True).click()
+                assert switched.value.status==200
                 ready(p,f"window.personalProvider?.model==='{first}'")
+                expect(menu).to_be_hidden()
                 expect(stopped.get_by_role("button",name="Retry with "+first,exact=True)).to_be_visible()
                 assert calls == [("catalog",None),(first,"Hello fixture."),(second,"Hello fixture."),(second,"Stopped fixture.")],calls
                 # Synthetic state only: exercise the real active work predicate

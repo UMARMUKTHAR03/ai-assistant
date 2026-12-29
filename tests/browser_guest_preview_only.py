@@ -67,6 +67,11 @@ def run():
                     assert page.evaluate("window.guestCaptureAttempts") ==0 and not choosers and not requests
                     modal.get_by_role("button",name="Close dialog").click()
                     expect(modal).to_be_hidden()
+                    # Native dialog.close() hides immediately; the close event
+                    # retires the auth chooser and stored unsent draft on the
+                    # next event task. Assert completed cleanup before opening
+                    # another chooser; do not mistake hidden for cleaned up.
+                    page.wait_for_function("()=>sessionStorage.getItem('chattpg.guest-draft.v1')===null && authChooserTrigger===null", timeout=5000)
                 gate(lambda:page.locator("#dictate").click())
                 gate(lambda:page.locator("#voice").click())
                 for selector in ("#attach","#search-mode","#tools-menu [data-dialog='files']","#tools-menu [data-dialog='create']","#tools-menu [data-dialog='research']"):
