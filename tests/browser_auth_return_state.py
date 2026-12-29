@@ -56,7 +56,11 @@ def run():
             # The tab marker is not authentication. While the simulated bridge
             # is unresolved, display no credential form or intermediate card.
             expect(p.locator("#status")).to_have_text("Checking sign-in…")
-            expect(p.locator("#status")).to_be_visible()
+            # Keep the real status in the accessibility tree without painting
+            # a progress badge. The visual loader carries no success claim.
+            expect(p.locator("#status")).to_have_attribute("role","status")
+            expect(p.locator("#status")).to_have_css("clip-path","inset(50%)")
+            assert p.locator(".auth-column").evaluate("e=>getComputedStyle(e,'::after').animationName")=="chattpg-auth-wait"
             expect(p.locator("#auth-title")).to_be_hidden()
             expect(p.locator("#auth-form")).to_be_hidden()
             expect(p.locator(".auth-column")).to_have_css("box-shadow","none")

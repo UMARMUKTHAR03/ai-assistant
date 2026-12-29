@@ -41,6 +41,25 @@ class HostedTests(unittest.TestCase):
         self.assertIn("HttpOnly",response.headers["set-cookie"])
         return fields
 
+    def test_refresh_reads_are_owned_and_lightweight(self):
+        self.assertEqual(self.a.get("/api/settings?scope=preferences").status_code,401)
+        self.signup(self.a,"RefreshA");self.signup(self.b,"RefreshB")
+        created=self.a.post("/api/conversations",json={"action":"create","title":"Private refresh fixture"})
+        self.assertEqual(created.status_code,200)
+        cid=created.json()["created"]["id"]
+        own=self.a.get("/api/history",params={"thread":cid,"route":"1"})
+        self.assertEqual(own.status_code,200)
+        self.assertEqual(own.json()["conversationMeta"]["title"],"Private refresh fixture")
+        denied=self.b.get("/api/history",params={"thread":cid,"route":"1"})
+        self.assertEqual(denied.status_code,404)
+        self.assertNotIn("Private refresh fixture",denied.text)
+        self.assertNotIn("conversationMeta",self.b.get("/api/history",params={"thread":cid}).json())
+        from unittest.mock import patch
+        with patch.object(Handler,"_model_status",side_effect=AssertionError("Lightweight route must not check a model")):
+            self.assertEqual(set(self.a.get("/api/settings?scope=preferences").json()),{"config"})
+            self.assertEqual(set(self.a.get("/api/settings?scope=preferences").json()["config"]),{"ui_prefs"})
+            self.assertEqual(set(self.a.get("/api/settings?scope=plugins").json()),{"plugins"})
+
     def test_head_matches_public_pages_without_returning_a_body(self):
         for route in ("/", "/api/health"):
             with self.subTest(route=route):

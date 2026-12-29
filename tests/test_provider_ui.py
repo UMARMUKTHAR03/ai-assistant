@@ -39,7 +39,7 @@ class ConnectionFlow(unittest.TestCase):
             models = {"data":[{"id":"gpt-4.1-mini"},{"id":"gpt-4.1"}]}
             with patch("backend.providers.httpx.get",return_value=httpx.Response(200,json=models)):
                 dialog.get_by_text("Get models",exact=True).tap()
-                dialog.get_by_label("OpenAI model").select_option("gpt-4.1-mini")
+                dialog.get_by_label("Model ID",exact=True).select_option("gpt-4.1-mini")
             dialog.get_by_text("Connect",exact=True).tap()
             expect(dialog).to_have_count(0)
             self.assertFalse(page.evaluate("k => [localStorage,sessionStorage].some(s=>JSON.stringify(s).includes(k))", key))
@@ -56,8 +56,28 @@ class ConnectionFlow(unittest.TestCase):
             expect(page.locator("#composer-model-label")).to_have_text("gpt-4.1-mini")
             page.click("#composer-model-pill")
             page.get_by_role("button",name="Model & API settings",exact=True).click()
+            # Existing credentials do not need rediscovery. Changing the model
+            # is a draft; Cancel must not change session state or send the key.
+            expect(dialog.get_by_text("Connected",exact=True)).to_be_visible()
+            active=page.evaluate("window.personalProvider.revision")
+            dialog.get_by_label("Model ID",exact=True).select_option("gpt-4.1")
+            expect(dialog.get_by_role("button",name="Save changes",exact=True)).to_be_visible()
+            dialog.get_by_role("button",name="Cancel",exact=True).click()
+            expect(dialog.get_by_label("Model ID",exact=True)).to_have_value("gpt-4.1-mini")
+            self.assertEqual(page.evaluate("window.personalProvider.revision"),active)
+            # A changed connection in another tab must not be silently adopted.
+            status_route="**/api/status"
+            page.route(status_route,lambda r:r.fulfill(json={"personal":{"revision":"other-tab"}}))
+            dialog.get_by_role("button",name="Check status",exact=True).click()
+            expect(dialog.get_by_role("button",name="Refresh workspace",exact=True)).to_be_visible()
+            expect(dialog.get_by_label("Model ID",exact=True)).to_have_count(0)
+            self.assertEqual(page.evaluate("window.personalProvider.revision"),active)
+            page.unroute(status_route)
+            dialog.get_by_role("button",name="Close",exact=True).click()
+            page.click("#composer-model-pill")
+            page.get_by_role("button",name="Model & API settings",exact=True).click()
             dialog.get_by_text("More settings",exact=True).click()
-            dialog.get_by_text("Manage connection",exact=True).click()
+            expect(dialog.get_by_role("heading",name="Manage connection",exact=True)).to_be_visible()
             dialog.get_by_text("Disconnect",exact=True).click()
             expect(dialog).to_have_count(0)
             self.assertFalse(self.accounts.providers.entries)

@@ -57,7 +57,7 @@ def exercise(browser,origin,width,height):
             go(p.locator(".phone-grid").get_by_role("button",name="Skydive",exact=True))
         else:go(p.locator("#sky-open"))
         expect(sky).to_have_class("mini");expect(field).to_be_visible()
-        expect(sky.locator(".sky-quick-tools button")).to_have_count(2)
+        expect(sky.locator(".sky-quick-tools button")).to_have_count(1)
         expect(sky.get_by_role("button",name="Expand Skydive")).to_have_count(0)
         expect(sky.locator(".sky-body")).to_be_hidden()
         expect(mic).to_have_accessible_name("Speak one reviewed action")
@@ -89,25 +89,18 @@ def exercise(browser,origin,width,height):
     p.evaluate("fx.grantMic()");ready(p,"fx.lateMicStops===1&&!window.skydiveMicActive()")
     assert not transcriptions
     # Text instruction requires its own explicit review and executes nothing.
-    field.fill("Open YouTube");field.press("Enter")
+    # Non-user submission only proposes a review; a trusted Send itself tries
+    # the exact public address, with no preparatory grant control or blank tab.
+    field.fill("Open YouTube");p.evaluate("document.querySelector('#skydive form').requestSubmit()")
     expect(result).to_contain_text("Review action")
     expect(result.get_by_role("link")).to_have_attribute("rel","noopener noreferrer")
     go(result.get_by_role("button",name="Cancel action"));field.fill("")
-    # Real desktop/mobile lazy arm: no unwanted tab, blocked popup retains
-    # the exact reviewed destination, then Stop fully revokes the scope.
     before_pages=len(ctx.pages)
-    go(sky.get_by_role("button",name="Allow browser actions",exact=True))
-    expect(result).to_contain_text("3 minutes or 5 commands")
-    go(result.get_by_role("button",name="Cancel",exact=True))
-    expect(result).to_have_text("Nothing opened.")
-    go(sky.get_by_role("button",name="Allow browser actions",exact=True))
-    go(result.get_by_role("button",name="Enable dedicated tab",exact=True))
-    expect(result).to_contain_text("Browser access enabled")
-    assert len(ctx.pages)==before_pages
-    reachable(sky.get_by_role("button",name="Prepare voice tab"))
+    expect(hide).to_have_text("End")
+    expect(sky.get_by_role("button",name="Allow browser actions")).to_have_count(0)
     p.evaluate("window.fixtureOpen=window.open;window.open=()=>null")
     field.fill("Open YouTube");field.press("Enter")
-    expect(result).to_contain_text("Browser blocked the dedicated tab. Nothing opened")
+    expect(result).to_contain_text("Browser blocked the tab")
     expect(result.get_by_role("link")).to_have_attribute("href","https://www.youtube.com/")
     assert len(ctx.pages)==before_pages and not outside
     p.evaluate("window.open=window.fixtureOpen")

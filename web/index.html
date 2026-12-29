@@ -413,7 +413,7 @@
                             <button id="temp-chat-btn" class="icon-btn temp-chat-btn" type="button" aria-label="Temporary chat" title="Temporary chat (not saved)" aria-pressed="false" hidden>
                                 <svg class="ui-icon" aria-hidden="true"><use href="#icon-react"/></svg>
                             </button>
-                            <button id="call-open" type="button" aria-pressed="false" aria-label="Start a call" title="Start a call" aria-controls="call-panel">
+                            <button id="call-open" aria-describedby="tod-call-scope" type="button" aria-pressed="false" aria-label="Start a call" title="Start a call" aria-controls="call-panel">
                                 <svg class="ui-icon" aria-hidden="true"><use href="#icon-phone"/></svg>
                             </button>
                             <button id="profile-open" class="desktop-profile-only" type="button" aria-label="Open assistant panel" title="Open assistant panel" aria-expanded="false" aria-controls="call-panel">
@@ -421,6 +421,7 @@
                             </button>
                         </div>
                     </div>
+                    <p id="tod-call-scope" hidden><label><input type="checkbox" id="tod-call-continue" checked> Keep call audio on across chats and tabs</label>. Mute or End to stop the mic.</p>
                 </header>
 
                 <section class="conversation" aria-label="Conversation" role="log" id="conversation">
@@ -428,14 +429,15 @@
                         <h1 id="home-hero-title">Where should we begin?</h1>
                         <p id="home-hero-sub" class="profile-meta" hidden></p>
                     </div>
-                    <p class="empty" id="workspace-route-message" role="status">Loading conversation…</p>
+                    <p class="empty" id="workspace-route-message" role="status">Opening workspace…</p>
+                    <div class="empty" id="saved-history-status" role="status" hidden><span>Loading chat…</span> <button type="button" hidden>Retry</button></div>
                     <p class="empty" id="empty">Your conversation with TOD will appear here.</p>
                     <p class="empty" id="dot-history-message" role="status" hidden></p>
                     <section id="dot-intro" hidden>
                         <h1>Meet <span data-assistant-name>TOD</span></h1>
                         <p>Start a conversation or tell me how you like to work.</p>
                         <div>
-                            <button type="button" id="dot-talk"><svg class="ui-icon" aria-hidden="true"><use href="#icon-phone"/></svg>Start a call</button>
+                            <button type="button" id="dot-talk" aria-describedby="tod-call-scope"><svg class="ui-icon" aria-hidden="true"><use href="#icon-phone"/></svg>Start a call</button>
                             <button type="button" id="dot-remind"><svg class="ui-icon" aria-hidden="true"><use href="#icon-reminder"/></svg>Schedule</button>
                             <button type="button" data-avatar-picker><svg class="ui-icon" aria-hidden="true"><use href="#icon-edit"/></svg>Customize</button>
                         </div>

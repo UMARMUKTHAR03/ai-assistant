@@ -150,9 +150,9 @@ def exercise(page,w,h,touch):
     page.evaluate("async()=>{await prefQueue;}")
     assert page.evaluate("window.prefs.accent")=="Green"
     page.reload();page.wait_for_function("()=>window.account&&window.prefs?.accent==='Green'&&document.documentElement.dataset.theme==='black'")
-    nav("#account-settings");picker=l("#settings-category-picker")
-    if picker.is_visible() and picker.get_attribute("aria-expanded")!="true":picker.click()
-    l('[data-settings-cat=appearance]').click()
+    # Reload retains the selected Settings category on desktop and mobile.
+    expect(l("#full-settings-view")).to_be_visible()
+    expect(l("#settings-page-heading")).to_have_text("Appearance")
     expect(content.get_by_role("group",name="Color mode").get_by_role("button",name="Pure black")).to_have_attribute("aria-pressed","true")
     expect(content.get_by_role("combobox",name="Accent")).to_have_value("Green")
     if OUT:page.screenshot(path=str(OUT/f"{w}-theme-imported-black.png"))
@@ -162,9 +162,9 @@ def exercise(page,w,h,touch):
     poison="https://example.test/private-synthetic-marker"
     page.evaluate("value=>prefPost('/api/settings',{ui_prefs_patch:{background:value}})",poison)
     page.reload();page.wait_for_function("value=>window.account&&window.prefs?.background===value",arg=poison)
-    nav("#account-settings");picker=l("#settings-category-picker")
-    if picker.is_visible() and picker.get_attribute("aria-expanded")!="true":picker.click()
-    l('[data-settings-cat=appearance]').click()
+    # Reload retains the selected Settings category on desktop and mobile.
+    expect(l("#full-settings-view")).to_be_visible()
+    expect(l("#settings-page-heading")).to_have_text("Appearance")
     content.get_by_role("button",name="Copy",exact=True).click()
     dialog=page.get_by_role("dialog",name="Copy theme",exact=True)
     expect(dialog).to_contain_text("Could not copy this appearance preset")

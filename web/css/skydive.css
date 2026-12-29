@@ -186,8 +186,7 @@ body.call-active #call-video .ui-icon {width:1.16rem;height:1.16rem}
   box-shadow:0 2px 6px #0003;font-size:1.05rem;
 }
 #skydive.mini .sky-quick-tools .ui-icon {width:15px;height:15px}
-#skydive.mini .sky-quick-tools .sky-arm {width:auto;min-width:44px;padding:0 .65rem;font-size:.78rem}
-#skydive.mini[data-browser-armed=true] .sky-quick-tools .sky-arm {background:#276443}
+#skydive.mini .sky-quick-tools .sky-end {width:auto;min-width:44px;min-height:32px;padding:0 .65rem;font-size:.78rem}
 #skydive.mini .sky-quick-tools button:hover {background:#55585b}
 #skydive.mini .sky-result:not(:empty) {
   margin:.45rem auto 0;max-width:100%;max-height:min(25dvh,9rem);overflow:auto;
@@ -205,7 +204,7 @@ body.call-active #call-video .ui-icon {width:1.16rem;height:1.16rem}
   /* Keep the right-side quick tools below header navigation on touch screens. */
   #skydive.mini .sky-quick-tools {right:0;opacity:1;pointer-events:auto}
   #skydive.mini .sky-quick-tools button {width:44px;height:44px}
-  #skydive.mini .sky-quick-tools .sky-arm {width:auto}
+  #skydive.mini .sky-quick-tools .sky-end {width:auto;min-height:44px}
 }
 @media(prefers-reduced-motion:reduce) {
   #skydive.mini .sky-quick-tools {transition:none}
@@ -227,3 +226,5 @@ body.call-active #call-video .ui-icon {width:1.16rem;height:1.16rem}
    Pending/active/held/transcribing and a reviewed action retain topmost
    Stop/Cancel controls; the draft itself is never hidden or reset. */
 body:has(#attachment-menu:not([hidden])) #skydive.mini[data-mic-state=idle]:not(:has(.sky-result :is(button,a))) {z-index:2}
+
+#skydive.mini .sky-result button {min-height:44px}

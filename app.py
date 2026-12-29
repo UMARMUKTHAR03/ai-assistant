@@ -1488,10 +1488,16 @@ class Handler(BaseHTTPRequestHandler):
                 self._json(200, preview)
         elif path_only == "/api/history":
             try:
+                meta = None
+                if query_params.get("route") == ["1"]:
+                    meta = self.chat.state.conversation_meta(thread_id)
+                    if meta is None:
+                        return self._json(HTTPStatus.NOT_FOUND, {"error":"Conversation is unavailable."})
                 self._json(HTTPStatus.OK, {
                     "messages": self.chat.history(thread_id=thread_id),
                     "calls": self.chat.state.call_cards(thread_id=thread_id),
                     "thread": thread_id,
+                    **({"conversationMeta":meta} if meta is not None else {}),
                 })
             except sqlite3.Error as exc:
                 self._database_error(exc)
@@ -1514,19 +1520,21 @@ class Handler(BaseHTTPRequestHandler):
                 self._database_error(exc)
         elif path_only == "/api/settings":
             try:
+                scope = query_params.get("scope", [])
+                if scope == ["preferences"]:
+                    return self._json(HTTPStatus.OK, {"config":{"ui_prefs":self.chat.state.get_config().get("ui_prefs","{}")}})
                 raw_cfg = self.chat.state.get_config()
                 tts = tts_capabilities(raw_cfg)
                 tasks = self.chat.scheduler.list_tasks()
+                catalog = plugin_catalog(raw_cfg, scheduler_count=len(tasks),
+                    browser_active=self.chat.browser.status()["active"], browser_available=self.chat.browser.enabled,
+                    tts_caps=tts)
+                if scope == ["plugins"]:
+                    return self._json(HTTPStatus.OK, {"plugins":catalog})
                 self._json(HTTPStatus.OK, {
                     "config": self.chat.state.public_config(),
                     "tts": tts,
-                    "plugins": plugin_catalog(
-                        raw_cfg,
-                        scheduler_count=len(tasks),
-                        browser_active=self.chat.browser.status()["active"],
-                        browser_available=self.chat.browser.enabled,
-                        tts_caps=tts,
-                    ),
+                    "plugins": catalog,
                     "modelStatus": self._model_status(),
                 })
             except sqlite3.Error as exc:

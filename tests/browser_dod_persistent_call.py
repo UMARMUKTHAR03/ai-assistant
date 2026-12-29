@@ -91,6 +91,8 @@ def run():
                 page.evaluate("fx.grantLateMic()")
                 ready(page,"fx.latePermissionStops===1 && activeCall===null")
                 page.evaluate("() => {openMicrophone=fx.syntheticOpenMicrophone;}")
+                expect(loc("#tod-call-scope")).to_be_visible()
+                loc("#tod-call-continue").uncheck()
                 page.evaluate("fx.rejectCall=true")
                 act(loc("#call-open"))
                 ready(page, "activeCall?.phase==='Microphone unavailable'")
@@ -149,13 +151,15 @@ def run():
                     expect(loc("#sidebar-call-dot")).to_be_visible()
                     assert loc("#sidebar-call-dot .sidebar-call-label").evaluate("(el)=>el.getBoundingClientRect().width<=1 && el.getBoundingClientRect().height<=1")
                     act(loc("#sidebar-close-btn"))
-                # Same session but no invisible recording/playback, call HUD, badge,
+                # Same session, still marked active, but no unapproved recording/playback,
                 # callbacks or draft leakage when another workspace view is opened.
                 def no_tod_surface():
-                    for selector in ("#call-panel","#call-bar","#sidebar-call-dot","#transcript-pane",
+                    for selector in ("#call-panel","#call-bar","#transcript-pane",
                                      "#call-docked-profile",".dot-call-secondary","#side-rail"):
                         expect(loc(selector)).to_be_hidden()
-                    expect(loc("#dot-mode-btn")).not_to_have_attribute("data-active-call","")
+                    expect(loc("#dot-mode-btn")).to_have_attribute("data-active-call","")
+                    expect(loc("#sidebar-call-dot")).not_to_have_attribute("hidden","")
+                    expect(loc("#tod-away-controls")).to_contain_text("audio paused")
                     assert page.evaluate("!document.body.classList.contains('call-active') && !document.body.classList.contains('dot-call-active')")
                     assert page.evaluate("activeCall?.suspended && !activeCall.device && !handleCallText")
                     assert page.evaluate("activeCall.id") == session

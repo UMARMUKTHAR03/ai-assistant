@@ -1361,7 +1361,17 @@
     };
     label.textContent = "Instant";
     const showModel = window.refreshModel = ({config = {}, modelStatus = {}}) => {
+        if(workspaceSessionBlocked||workspaceModelPendingEpoch!==null)return;
+        if(typeof modelStatus.ready==="boolean"){
+            if((modelStatus.personal?.revision||"")!==(window.personalProvider?.revision||"")){
+                invalidateWorkspaceModelStatus();
+                showTurnStatus("Model connection changed. Refresh the workspace.",true);
+                return;
+            }
+            workspaceStatusResolved=true;
+        }
         window.updateSharedDemoStatus?.(modelStatus);
+        if(typeof syncDictationUI==="function")syncDictationUI();
         if(window.sharedDemoSelected?.()){
             label.dataset.effort="Qwen";label.dataset.id=modelStatus.sharedMain?.model||"Qwen";label.textContent="Qwen";
             pill.title="Qwen · Free demo";pill.setAttribute("aria-label","Choose AI model: Qwen free demo");return;
@@ -1378,17 +1388,22 @@
     };
     const configure = async data => {
         closeModelMenu(true);
-        const value = await post("settings", data);
-        showModel(value);
-        chatReady = Boolean(value.modelStatus?.ready);
-        syncLockState();
-        showTurnStatus(chatReady ? "" : value.modelStatus?.message || "Model is unavailable.", !chatReady);
+        if(workspaceModelPendingEpoch!==null||providerWorkBusy())throw Error("Finish the active conversation or model change first.");
+        const mutationEpoch=beginWorkspaceModelMutation();
+        try{
+            const value = await post("settings", data);
+            if(!currentWorkspaceModelEpoch(mutationEpoch))return;
+            settleWorkspaceModelMutation(mutationEpoch);
+            chatReady = Boolean(value.modelStatus?.ready);
+            showModel(value);syncLockState();
+            showTurnStatus(chatReady ? "" : value.modelStatus?.message || "Model is unavailable.", !chatReady);
+        }finally{settleWorkspaceModelMutation(mutationEpoch);}
     };
     const changeProvider=()=>{closeModelMenu(false);window.openProviderSettings({changeProvider:true});};
     const openModels = async () => {
         if (!models.hidden) {closeModelMenu(true);return;}
         models.hidden = false;
-        const epoch=++modelMenuEpoch;
+        const epoch=++modelMenuEpoch,readModelEpoch=workspaceModelEpoch;
         const stillOpen=()=>epoch===modelMenuEpoch&&!models.hidden;
         pill.setAttribute("aria-expanded","true");
         models.setAttribute("aria-label","Choose model");
@@ -1398,10 +1413,12 @@
         try {
             const value = await request("/api/settings",{cache:"no-store"});
             if(!stillOpen())return;
+            if(!currentWorkspaceModelEpoch(readModelEpoch)||workspaceModelPendingEpoch!==null){closeModelMenu(false);return;}
             const {config, modelStatus: status} = value;
             const personal=status.personal;
             // Do not adopt another tab's revision or silently route to the host.
             if((personal?.revision||"")!==(window.personalProvider?.revision||"")){
+                invalidateWorkspaceModelStatus();
                 if(window.sharedDemoSelected?.())window.updateSharedDemoStatus?.({});
                 models.replaceChildren(make("small","Connection changed in another tab. Refresh the workspace."),
                     button("Refresh workspace",()=>location.reload()),button("Change provider",changeProvider));
@@ -1413,25 +1430,32 @@
                 const rows=make("div",null,"compact-model-options");
                 const statusLine=make("small","");statusLine.setAttribute("role","status");statusLine.hidden=true;
                 const pick=(name,selected,action)=>{
-                    const item=button("",async()=>{
-                        if(!stillOpen())return;
+                    const item=button("",async(event)=>{
+                        if(!stillOpen()||!currentWorkspaceModelEpoch(readModelEpoch)){closeModelMenu(false);return;}
                         const controls=[...models.querySelectorAll("button")];controls.forEach(x=>x.disabled=true);
-                        try{await action();if(stillOpen())closeModelMenu(true);}
+                        try{await action(event);if(stillOpen())closeModelMenu(true);}
                         catch(error){statusLine.hidden=false;statusLine.textContent=error.message;controls.forEach(x=>x.disabled=false);}
                     },"model-choice-row");item.append(make("span",name));if(selected){item.append(icon("check"));item.setAttribute("aria-current","true");}rows.append(item);
                 };
-                pick(status.sharedMain?"Qwen · Free demo":"Qwen · Unavailable",window.sharedDemoSelected(),()=>{window.selectSharedDemoMode(true);showModel(value);syncLockState();});
+                pick(status.sharedMain?"Qwen · Free demo":"Qwen · Unavailable",window.sharedDemoSelected(),event=>{
+                    window.selectSharedDemoMode(true);
+                    if(event?.isTrusted)window.acknowledgeSharedRecipient?.();
+                    chatReady=Boolean(status.ready);showModel(value);syncLockState();
+                });
+                const disclosure=make("small",window.sharedRecipientCopy,"compact-model-capability");
+                disclosure.id="shared-mode-recipient";
+                rows.firstElementChild?.setAttribute("aria-describedby",disclosure.id);
                 if(personal){
                     for(const id of (window.canSelectConnectedModel?.(personal)?personal.models:[personal.model])||[]){
                         pick(id,!window.sharedDemoSelected()&&id===personal.model,async()=>{
                             if(id!==personal.model)await window.selectConnectedModel(id,personal.revision);
                             window.selectSharedDemoMode(false);
-                            if(id===personal.model)showModel(value);
+                            if(id===personal.model){chatReady=Boolean(status.ready);showModel(value);}
                             syncLockState();
                         });
                     }
                 }
-                models.replaceChildren(make("strong","Choose model","compact-provider-heading"),rows,statusLine,
+                models.replaceChildren(make("strong","Choose model","compact-provider-heading"),disclosure,rows,statusLine,
                     button("Manage providers",changeProvider,"compact-provider-settings"));
                 fitTools(models);return;
             }
@@ -1443,7 +1467,7 @@
                 statusLine.hidden=true;
                 for(const id of direct?(personal.models||[]):[personal.model].filter(Boolean)){
                     const opt=button("",async()=>{
-                        if(!stillOpen())return;
+                        if(!stillOpen()||!currentWorkspaceModelEpoch(readModelEpoch)){closeModelMenu(false);return;}
                         if(id===personal.model){closeModelMenu(true);return;}
                         // Explicit model choice, same authorized key and consent.
                         const controls=[...models.querySelectorAll("button")];
@@ -1537,7 +1561,7 @@
                 }).catch(()=>{});
             }
             fitTools(models);
-        } catch (error) {if(!stillOpen())return;if(window.sharedDemoSelected?.())window.updateSharedDemoStatus?.({});models.replaceChildren(make("small",error.message));}
+        } catch (error) {if(!stillOpen()||!currentWorkspaceModelEpoch(readModelEpoch))return;if(window.sharedDemoSelected?.())window.updateSharedDemoStatus?.({});models.replaceChildren(make("small",error.message));}
         models.append(button("Model & API settings", () => {closeModelMenu(false); window.openProviderSettings();}));
         fitTools(models);
     };
@@ -1546,11 +1570,16 @@
         // Local settings publish readiness from their validated GET/POST; a
         // late close-time GET cannot replace a newer opening's model label.
         if(document.querySelector('#settings-form[data-local-personal-keys="true"]'))return;
+        const readEpoch=workspaceModelEpoch;
         try {
             const data = await request("/api/settings");
+            if(!currentWorkspaceModelEpoch(readEpoch)||workspaceModelPendingEpoch!==null)return;
+            if((data.modelStatus?.personal?.revision||"")!==(window.personalProvider?.revision||"")){
+                invalidateWorkspaceModelStatus();showTurnStatus("Model connection changed. Refresh the workspace.",true);return;
+            }
             showModel(data);
             if (chatReady) showTurnStatus("");
-        } catch (e) {showTurnStatus(e.message,true);}
+        } catch (e) {if(currentWorkspaceModelEpoch(readEpoch))showTurnStatus(e.message,true);}
     });
     document.addEventListener("pointerdown", e => {
         if (!apps.contains(e.target) && !switcher.contains(e.target)) closeApps();
@@ -1953,12 +1982,6 @@
     newChatBtn.addEventListener("click", () => {greeting++; syncShell();});
     window.addEventListener("prefchange", syncShell);
     window.addEventListener("threadchange", () => {
-        const url = new URL(location.href);
-        // Launch shortcuts are one-shot. Preserve the actual conversation on refresh.
-        url.searchParams.delete("view");
-        if (!["__temp__","__draft__"].includes(activeThreadId)) url.searchParams.set("thread",activeThreadId);
-        else url.searchParams.delete("thread");
-        history.replaceState(null, "", url);
         syncWorkspaceTitle();
     });
     window.addEventListener("DOMContentLoaded", async () => {
@@ -1967,7 +1990,7 @@
         renderPins();
         if (!savedTheme && !window.prefs?.theme) applyTheme("light");
         syncShell();
-        try {showModel(await request("/api/settings"));} catch { /* The model menu reports provider errors. */ }
+        // The boot status request owns model readiness; preferences already share one settings read.
     });
     window.assistantActions = (actions, text, index) => {
         if (text) {

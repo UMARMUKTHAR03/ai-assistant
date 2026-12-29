@@ -100,12 +100,14 @@ def run():
                 p.evaluate("window.releaseTodHistory=window.failTodHistory=null;sessionStorage.setItem('hold-tod','1');sessionStorage.setItem('hold-route','1')")
                 p.reload(wait_until='domcontentloaded')
                 p.wait_for_function("() => typeof window.releaseRoute==='function'")
-                expect(l('#workspace-route-message')).to_be_visible()
+                # A known TOD route renders immediately, even while model
+                # status is held. Only inference waits for readiness.
+                expect(l('#workspace-route-message')).to_be_hidden()
+                expect(l('#dot-history-message')).to_be_visible()
                 expect(l('.work-bar')).to_be_hidden()
                 expect(l('#home-suggestions')).to_be_hidden()
-                expect(l('.composer-wrap')).to_have_css('visibility','hidden')
-                # The startup fence hides only route-bound content, never the
-                # mobile drawer's only visible opener or the desktop rail.
+                expect(l('#dot-intro')).to_be_hidden()
+                expect(l('#message')).to_be_disabled()
                 if mobile:
                     expect(l('#sidebar-toggle')).to_be_visible()
                     expect(l('#sidebar-toggle')).to_have_attribute('aria-expanded','false')
@@ -118,8 +120,8 @@ def run():
                     expect(l('#sidebar-toggle')).to_be_hidden()
                     expect(l('#sidebar-close-btn')).to_be_visible()
                 expect(l('#thread-header-title')).to_be_hidden()
-                expect(l('#profile-identity')).to_be_hidden()
-                expect(l('#assistant-menu')).to_be_hidden()
+                expect(l('#profile-identity')).to_be_visible()
+                expect(l('#assistant-menu')).to_be_visible()
                 p.evaluate('window.releaseRoute()')
                 p.wait_for_function("() => typeof window.releaseTodHistory==='function'")
                 expect(l('#dot-intro')).to_be_hidden();expect(l('#dot-history-message')).to_be_visible()

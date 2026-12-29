@@ -147,15 +147,25 @@ def exercise(browser,origin,seed=None):
     p.evaluate('(rev)=>{window.personalSpeech.tts={provider:"groq",model:"canopylabs/orpheus-v1-english",revision:rev,voice:"troy"};}',TTS)
     p.locator('#call-open').click();assert len(dialogs)==1 and not events and p.evaluate('!activeCall && fx.micStarts===0')
     consent[0]=True;p.locator('#call-open').click();ready(p,'activeCall?.personalVoice && activeCall.phase==="Listening"')
-    assert p.evaluate('callBackground.disabled && document.querySelector("#call-video").disabled')
+    assert p.evaluate('!callBackground.disabled && activeCall.background && document.querySelector("#call-video").disabled')
     p.evaluate('fx.speakTurn()');ready(p,'activeCall?.phase==="Listening" && activeCall.lines.length===2 && fx.plays>=2')
     assert events[:2]==['/api/transcribe','/api/chat'] and events.count('/api/tts')>=2
     assert not p.evaluate('fx.deviceAttempts')
+    # Leave during an actual generated turn; reply remains private to TOD.
+    original=p.evaluate("({id:activeCall.id, t:activeCall.startedAt, opens:fx.micStarts})")
+    p.locator("#new-chat-btn").click();ready(p,'activeThreadId==="__draft__" && !input.disabled')
+    expect(p.locator("#sidebar-call-dot")).to_be_visible()
+    expect(p.locator("#tod-away-controls")).to_be_visible()
+    assert p.evaluate("activeCall.id") == original["id"] and p.evaluate("activeCall.startedAt") == original["t"]
+    assert p.evaluate("fx.micStarts") == original["opens"] and p.evaluate("!handleCallText && !!activeCall.device")
+    p.evaluate("fx.speakTurn()");ready(p,'activeCall?.lines.length===4 && activeCall.phase==="Listening"')
+    assert not p.locator("#messages").get_by_text(spoken[0]).count()
+    p.locator("#dot-mode-btn").click();ready(p,'activeThreadId==="dot" && callViewVisible(activeCall)')
     # An intermittent chat failure is distinct from TTS quota. Do not
     # synthesize, retry or silently switch providers; the next deliberate
     # utterance may still succeed after the error.
     chat_fail[0]=True;before=len(events)
-    p.evaluate('fx.speakTurn()');ready(p,'activeCall?.phase==="Listening" && activeCall.lines.length===3')
+    p.evaluate('fx.speakTurn()');ready(p,'activeCall?.phase==="Listening" && activeCall.lines.length===5')
     expect(p.locator('#call-detail')).to_contain_text('Google Gemini ended the connection')
     assert events[before:]==['/api/transcribe','/api/chat']
     chat_fail[0]=False
@@ -166,7 +176,7 @@ def exercise(browser,origin,seed=None):
     assert not p.evaluate('fx.deviceAttempts')
     expect(p.locator('#turn-status')).to_contain_text('Selected API voice usage limit reached')
     p.wait_for_timeout(150)
-    assert history and history[-1]['voice']==2
+    assert history and history[-1]['voice']==3
     # Same precise account/key selection may start again without a second popup.
     tts_fail[0]=False;p.locator('#call-open').click();ready(p,'activeCall?.personalVoice && activeCall.phase==="Listening"')
     assert len(dialogs)==2

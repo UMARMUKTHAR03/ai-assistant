@@ -636,3 +636,44 @@ body.signin-page[data-auth-settling] :is(#auth-title,#auth-project,.auth-footer)
 body.signin-page[data-auth-settling] #status {
   margin:0; padding:0; border:0; background:transparent; text-align:center;
 }
+
+/* Before-login interactive forms share a narrow open column, a single
+   credential notice and quiet centered actions. QR/phone/onboarding stay
+   functionally separate from this account chooser. */
+body.oxygen-auth.signin-page #auth-title {
+  font-size:clamp(1.5rem,5vw,1.75rem);font-weight:500;letter-spacing:-.025em;
+}
+body.oxygen-auth.signin-page .auth-project {margin-block:.35rem .85rem}
+body.oxygen-auth.signin-page #auth-form[data-protected-choices] {gap:.55rem}
+body.oxygen-auth.signin-page #auth-form[data-protected-choices] .provider:not(:disabled):not(#apple-login) {
+  justify-content:center;text-align:center;font-weight:550;background:transparent;
+}
+body.oxygen-auth.signin-page #auth-form :is(#apple-unavailable,#phone-unavailable) .unavailable-note {
+  background:transparent;padding-inline:0;
+}
+/* Keep the real associated field label accessible; the visible placeholder
+   names the empty address field. On the password step the address and edit
+   action remain explicitly labeled. */
+body.oxygen-auth.signin-page #auth-form:not([data-owned-password]) .auth-field:has(#auth-email)>label[for="auth-email"] {
+  position:absolute;inline-size:1px;block-size:1px;margin:-1px;padding:0;overflow:hidden;clip-path:inset(50%);white-space:nowrap;
+}
+body.oxygen-auth.signin-page #auth-form .auth-links {gap:0 .65rem}
+body.oxygen-auth.signin-page:has(#auth-form:not([hidden])) .auth-column {margin-block:auto}
+body.oxygen-auth.signin-page:has(#auth-form:not([hidden])) .auth-footer {margin-block-start:.6rem}
+/* The SDK and server determine completion, never a visual state. No visible
+   "finishing/checking" badge on the intermediate return; announce its real
+   status to assistive technology and show a non-verbal loading indicator.
+   Removing data-auth-settling on failure restores the readable error/retry. */
+body.signin-page[data-auth-settling] #status {
+  position:absolute;inline-size:1px;block-size:1px;margin:-1px!important;
+  padding:0!important;overflow:hidden;clip-path:inset(50%);white-space:nowrap;
+}
+body.signin-page[data-auth-settling] .auth-column::after {
+  content:"";display:block;inline-size:22px;block-size:22px;margin:auto;
+  border:2px solid var(--line);border-top-color:var(--ink);border-radius:50%;
+  animation:chattpg-auth-wait .75s linear infinite;
+}
+@keyframes chattpg-auth-wait {to{transform:rotate(1turn)}}
+@media(prefers-reduced-motion:reduce) {
+  body.signin-page[data-auth-settling] .auth-column::after {animation:none}
+}

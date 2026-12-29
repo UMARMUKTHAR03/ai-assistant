@@ -195,3 +195,48 @@ body.workspace-route-loading #conversation > :not(#workspace-route-message) {vis
 .api-simple .api-actions button:not(.primary), .api-simple .api-details button:not(.primary) {font-weight:500}
 .api-simple .api-back-row button {background:transparent;border:0;text-decoration:underline}
 .api-simple .api-secondary-options {margin-top:1rem}
+
+/* Models & API: the existing Settings shell owns the sidebar, top-level
+   navigation and theme. Only this pane mirrors the supplied flat form. */
+#full-settings-content > .api-settings-page {position:relative}
+.api-settings-page > #settings-page-heading {padding:0 3rem .85rem 0;margin:0;border-bottom:1px solid var(--line);font-weight:650}
+.api-settings-page > .settings-page-description {margin:.85rem 0 1.3rem}
+.api-settings-page .api-panel.api-simple[open] {width:100%;max-width:none}
+.api-settings-page .api-simple > h2 {position:absolute;inset-block-start:0;inset-inline-end:0;margin:0}
+.api-settings-page .api-simple > h2 button {min-height:36px;min-width:36px;margin:0}
+.api-simple .api-reference-field {display:grid;gap:.35rem;font-size:.9rem;font-weight:550;min-width:0}
+.api-simple .api-reference-field :is(.api-field-choice,.api-key-mask,.api-model-awaiting) {
+    display:flex;align-items:center;justify-content:space-between;min-width:0;min-height:44px;
+    width:100%;box-sizing:border-box;margin:0;border:1px solid var(--border);border-radius:.6rem;
+    padding:.6rem .7rem;background:var(--surface);color:var(--ink);text-align:start;font:inherit;font-weight:400}
+.api-simple .api-field-choice::after {content:"";width:.45rem;height:.45rem;border-inline-end:2px solid;border-block-end:2px solid;transform:rotate(45deg);margin-inline:.3rem}
+.api-simple .api-key-mask {letter-spacing:.15em}
+.api-simple .api-connection-state {display:inline-flex;align-items:center;gap:.4rem;font-size:.82rem;font-weight:500}
+.api-simple .api-connection-state[data-connected=true]::before {content:"✓";display:grid;place-items:center;width:1rem;height:1rem;border-radius:50%;background:#177946;color:white;font-size:.72rem}
+.api-simple .api-fields {gap:1rem}
+.api-simple .api-form-footer {border-block-start:1px solid var(--line);padding-block-start:.75rem;justify-content:flex-end;gap:.55rem}
+.api-simple .api-actions.api-form-footer button {flex:0 1 auto;min-width:5rem;width:auto;padding-inline:1rem}
+.api-simple .api-secondary-group {display:flex;flex-wrap:wrap;align-items:center;gap:.35rem .65rem}
+.api-simple .api-secondary-group h3 {flex-basis:100%;font-size:.9rem;font-weight:600;margin:.5rem 0 .15rem}
+.api-simple .api-secondary-group a {color:inherit;text-decoration:underline}
+
+.api-simple .api-state-line {display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:.25rem .7rem}
+.api-simple .api-state-line .api-status-check {width:auto;min-height:36px;margin:0;padding:.25rem .45rem;border:0;background:transparent;color:var(--ink);font:inherit;font-size:.82rem}
+@media(pointer:coarse) {.api-simple .api-state-line .api-status-check,.api-settings-page .api-simple > h2 button {min-height:44px;min-width:44px}}
+
+.api-simple .api-reference-field .api-model-awaiting {color:var(--muted);background:transparent}
+
+/* The shell caps generic settings controls at 52%. Reference fields share
+   one pair of edges across the full right pane at every breakpoint. */
+#full-settings-content .api-simple .api-fields :is(.api-field-choice,.api-key-mask,.api-model-awaiting,select,input:not([type=checkbox])) {
+    box-sizing:border-box;width:100%;max-width:none;min-height:44px;
+    border:1px solid color-mix(in srgb,var(--ink) 40%,var(--surface));border-radius:.6rem;
+    padding:.6rem .8rem;background:transparent;color:var(--ink);font:inherit;font-weight:400}
+#full-settings-content .api-simple .api-form-footer button {
+    background:transparent;border:1px solid var(--border);border-radius:.7rem;max-width:100%}
+#full-settings-content .api-simple .api-form-footer .primary {
+    background:var(--ink);color:var(--page);font-weight:600;border-color:var(--ink)}
+#full-settings-content .api-simple .api-status-check,
+#full-settings-content .api-simple > h2 button {background:transparent;color:var(--ink);border:0}
+#full-settings-content .api-simple .api-status-check {font-weight:500}
+#full-settings-content .api-simple > h2 button {font-size:1.4rem;line-height:1}

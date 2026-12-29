@@ -116,14 +116,14 @@ def exercise(browser, origin, width, height):
     assert sky.locator("form").evaluate("f=>getComputedStyle(f).backgroundColor")== "rgb(61, 63, 67)"
     assert 0<=quick_field.bounding_box()["x"]<compact_mic.bounding_box()["x"]<width
     assert sky.locator(".sky-quick-tools").evaluate("e=>getComputedStyle(e).pointerEvents")== "auto"
-    expect(sky.locator(".sky-quick-tools button")).to_have_count(2)
+    expect(sky.locator(".sky-quick-tools button")).to_have_count(1)
     page.keyboard.press("Tab")
     expect(quick_field).to_be_focused()
     assert sky.locator("form").evaluate("e=>getComputedStyle(e).outlineStyle")!="none"
     sky.focus();page.mouse.move(2,height-2)
     proof("compact-control")
     quick_field.fill("Open YouTube")
-    quick_field.press("Enter")
+    page.evaluate("document.querySelector('#skydive form').requestSubmit()")
     expect(result).to_contain_text("Review action: Open YouTube")
     expect(quick_field).to_have_value("Open YouTube")
     expect(result.get_by_role("link")).to_have_attribute("rel","noopener noreferrer")
@@ -163,7 +163,7 @@ def exercise(browser, origin, width, height):
     # Minimize from the question with the keyboard, restoring reachable focus.
     page.keyboard.press("Control+Space")
     expect(sky).to_have_class("mini")
-    expect(sky.locator(".sky-quick-tools button")).to_have_count(2)
+    expect(sky.locator(".sky-quick-tools button")).to_have_count(1)
     expect(sky).to_be_focused()
     assert page.evaluate("fx.micStarts===0 && fx.screenCalls===0")
     open_sky_tools(page)
@@ -235,7 +235,7 @@ def exercise(browser, origin, width, height):
     reveal_sky_tools(sky);go(hide)
     page.evaluate("fx.beforeCallMic=fx.micStarts; activeCall={phase:'Listening'}")
     enter()
-    quick_field.fill("Open YouTube");quick_field.press("Enter")
+    quick_field.fill("Open YouTube");page.evaluate("document.querySelector('#skydive form').requestSubmit()")
     expect(result).to_contain_text("Draft kept")
     expect(result.get_by_role("link")).to_have_count(0)
     go(compact_mic)

@@ -34,6 +34,11 @@ window.fetch=(url,opts)=>{
             window.releaseBootHistory=()=>resolve(response);
         }));
     }
+    if(path==="/api/settings" && new URL(url,location.href).searchParams.get("scope")==="preferences" &&
+        sessionStorage.getItem("qa-delay-preferences")==="1"){
+        sessionStorage.removeItem("qa-delay-preferences");
+        return result.then(response=>new Promise(resolve=>{window.releaseBootPrefs=()=>resolve(response);}));
+    }
     if(path==="/api/status") {
         window.bootStatusRequests=(window.bootStatusRequests||0)+1;
         if(!window.bootStatusHeld){
@@ -249,11 +254,13 @@ def run(entry_only=False):
                 assert p.evaluate("document.activeElement?.outerHTML")==focus_before
                 expect(p.locator(".chat")).to_be_hidden()
                 expect(p.locator("#space-view")).to_be_hidden()
-                assert p.evaluate("activeThreadId")== "__draft__"
+                assert p.evaluate("activeThreadId")== thread
                 back_to_chat()
                 expect(p.locator(".chat")).to_be_visible()
-                assert p.evaluate("activeThreadId")== "__draft__"
-                print(f"PASS {width}x{height}: immediate Plugins + Browse stays selected and Back returns to draft",flush=True)
+                # Mobile Back returns to the retained linked chat; desktop
+                # New Chat deliberately clears it.
+                assert p.evaluate("activeThreadId")== (thread if width<600 else "__draft__")
+                print(f"PASS {width}x{height}: immediate Plugins + Browse stays selected, Back returns to linked chat or explicit draft",flush=True)
 
                 # Without a later UI action, a valid explicit private thread
                 # wins over the stored preferred workspace and is URL-stable.
@@ -360,14 +367,17 @@ def run(entry_only=False):
                 expect(p.locator("#space-view")).to_be_hidden()
                 expect(p.locator(".chat")).to_be_visible()
                 assert p.evaluate("activeThreadId")== "__draft__"
-                assert not urlsplit(p.url).query
+                assert parse_qs(urlsplit(p.url).query)=={"view":["chat"]}
                 print(f"PASS {width}x{height}: saved workspace and explicit New Chat shortcut retain precedence",flush=True)
 
                 # Another action after entering a non-chat surface, but before
                 # initialization, must also win if that surface is closed again.
+                p.evaluate("sessionStorage.setItem('qa-delay-preferences','1')")
                 open_delayed()
+                p.wait_for_function("() => typeof window.releaseBootPrefs==='function'")
                 go_plugins()
                 back_to_chat()
+                p.evaluate("window.releaseBootPrefs()")
                 finish()
                 expect(p.locator("#space-view")).to_be_hidden()
                 expect(p.locator(".chat")).to_be_visible()

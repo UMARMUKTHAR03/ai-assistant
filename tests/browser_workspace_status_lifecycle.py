@@ -51,7 +51,7 @@ def run():
                     const original=request;
                     request=async(path,opts)=>{
                         if(path==='/api/mic' && fx.deferMic){fx.deferMic=false;return new Promise(resolve=>fx.finishMic=resolve);}
-                        if(path==='/api/settings' && fx.deferSettings){fx.deferSettings=false;return new Promise((resolve,reject)=>{fx.settingsResolve=resolve;fx.settingsReject=reject;});}
+                        if(path==='/api/settings?scope=plugins' && fx.deferSettings){fx.deferSettings=false;return new Promise((resolve,reject)=>{fx.settingsResolve=resolve;fx.settingsReject=reject;});}
                         return original(path,opts);
                     }
                     micConfig=null;fx.deferMic=true;

@@ -57,7 +57,7 @@ def run():
         origin=f"http://127.0.0.1:{server.server_port}"
         Thread(target=server.serve_forever,daemon=True).start()
         try:
-            browser=pw.chromium.launch(executable_path=os.getenv("OXYGEN_TEST_CHROMIUM"),args=["--disable-background-networking"])
+            browser=pw.chromium.launch(executable_path=os.getenv("OXYGEN_TEST_CHROMIUM"),args=["--disable-background-networking","--use-fake-device-for-media-stream"])
             for width,height in [(1363,936),(390,844),(320,568)]:
                 mobile=width<=672
                 ctx=browser.new_context(viewport=dict(width=width,height=height),is_mobile=mobile,has_touch=mobile,service_workers="block")
@@ -85,18 +85,16 @@ def run():
                 def tod():
                     sidebar();act(l("#dot-mode-btn"))
                     ready(p,"activeThreadId==='dot' && !input.disabled && !document.querySelector('.chat').hidden")
-                tod();act(l("#call-open"))
-                ready(p,"activeCall?.connected && !activeCall.background && activeCall.phase==='Listening'")
+                tod();expect(l("#tod-call-scope")).to_be_visible();act(l("#call-open"))
+                ready(p,"activeCall?.connected && activeCall.background && activeCall.phase==='Listening'")
                 assert not dialogs
-                # Every new call defaults to foreground. Explicit, visible,
-                # revocable per-call opt-in lives in More > Call options.
+                # Starting the visibly disclosed ongoing call accepts its current scope.
+                # The connected caller can narrow it again in More > Call options.
                 call_options(p,act)
                 background=l("#call-background")
                 expect(background).to_be_visible()
-                expect(background).to_have_attribute("aria-pressed","false")
-                expect(background).to_contain_text("Listen and reply outside TOD")
-                act(background);ready(p,"activeCall.background")
                 expect(background).to_have_attribute("aria-pressed","true")
+                expect(background).to_contain_text("Listen and reply outside TOD")
                 act(background);ready(p,"!activeCall.background")
                 expect(background).to_have_attribute("aria-pressed","false")
                 act(background);ready(p,"activeCall.background")
@@ -110,6 +108,7 @@ def run():
                     assert p.evaluate("!document.body.classList.contains('call-active') && !handleCallText && !activeCall.suspended")
                     assert p.evaluate("activeCall.id")==session
                     expect(l("#dot-mode-btn #sidebar-call-dot")).not_to_have_attribute("hidden","")
+                    expect(l("#tod-away-controls")).to_be_visible()
                     assert l(".sidebar-call-dot").count()==1
                     assert "TOD call active" in p.title()
                 for opener,target,back in [
@@ -158,12 +157,12 @@ def run():
                 assert "TOD call muted" in p.title()
                 act(l("#call-mute"));ready(p,"!activeCall.muted && activeCall.phase==='Listening'")
                 sidebar();act(l("#new-chat-btn"));ready(p,"activeThreadId==='__draft__'");hidden_panels()
-                p.keyboard.press("Alt+Shift+m");ready(p,"activeCall.muted && !activeCall.device")
+                act(l("#tod-away-controls button",has_text="Mute"));ready(p,"activeCall.muted && !activeCall.device")
                 p.keyboard.press("Alt+Shift+m");assert p.evaluate("activeCall.muted")
                 tod();act(l("#call-mute"));ready(p,"!activeCall.muted && activeCall.phase==='Listening'")
                 p.evaluate("fx.holdPlayback=true; fx.turn()");ready(p,"typeof fx.releasePlayback==='function'")
                 sidebar();act(l("#new-chat-btn"));ready(p,"activeThreadId==='__draft__'");hidden_panels()
-                plays=p.evaluate("fx.plays");p.keyboard.press("Alt+Shift+e");ready(p,"activeCall===null && fx.micStarts===fx.micStops")
+                plays=p.evaluate("fx.plays");act(l("#tod-away-controls button",has_text="End"));ready(p,"activeCall===null && fx.micStarts===fx.micStops")
                 p.evaluate("fx.releasePlayback()")
                 assert p.evaluate("fx.plays")==plays
                 expect(l("#dot-mode-btn #sidebar-call-dot")).to_have_attribute("hidden","")
@@ -198,7 +197,7 @@ def run():
                     assert p.locator("#message").input_value()==""
                 # A second tab logging out invalidates this document and stops
                 # its active mic; no private transcript may enter another account.
-                tod();act(l("#call-open"));ready(p,"activeCall?.connected")
+                tod();expect(l("#tod-call-scope")).to_be_visible();act(l("#call-open"));ready(p,"activeCall?.connected")
                 alt=ctx.new_page();alt.goto(origin,wait_until="domcontentloaded");ready(alt,"!!window.account && !input.disabled")
                 p.evaluate("""()=>{Object.defineProperty(document,'hidden',{configurable:true,get:()=>true});document.dispatchEvent(new Event('visibilitychange'));}""")
                 assert alt.evaluate("""async()=>{const r=await workspaceFetch('/auth/logout',{method:'POST'});return r.ok}""")
@@ -206,6 +205,40 @@ def run():
                 assert not external and not errors,(external,errors)
                 print(f"PASS {width}x{height}: per-call consent, same microphone across Plugins/Space/Settings/New Chat, synthetic tab visibility, real local voice request and private persistence, delayed mocked output, accessible mute/end, no reply spill, cross-tab logout",flush=True)
                 ctx.close()
+            # Hardware-free native MediaStreamTrack. Only the device source is
+            # replaced with browser-generated silence: production openMicrophone,
+            # AudioContext, AudioWorklet and track release all remain genuine.
+            native=browser.new_context(service_workers="block")
+            native.route("**/*",lambda r:r.continue_() if r.request.url.startswith(origin+"/") else r.abort())
+            assert native.request.post(origin+"/auth/register",headers={"Origin":origin},data={
+                "name":"Native mic fixture","email":secrets.token_hex(8)+"@example.test",
+                "password":secrets.token_urlsafe(17)}).ok
+            a=native.new_page();a.goto(origin,wait_until="domcontentloaded")
+            ready(a,"window.account && !input.disabled && micConfig?.ready")
+            a.locator("#dot-mode-btn").click();ready(a,"activeThreadId==='dot' && !input.disabled")
+            expect(a.locator("#tod-call-scope")).to_be_visible()
+            a.evaluate("""() => {
+                const generated=new AudioContext({sampleRate:16000});
+                const signal=generated.createConstantSource(), output=generated.createMediaStreamDestination();
+                signal.offset.value=0;signal.connect(output);signal.start();
+                const track=output.stream.getAudioTracks()[0];
+                Object.defineProperty(navigator.mediaDevices,'getUserMedia',{configurable:true,value:async()=>{
+                    await generated.resume();return new MediaStream([track]);
+                }});
+                window.releaseProbe=async()=>{signal.stop();await generated.close()};
+            }""")
+            a.locator("#call-open").click()
+            ready(a,"activeCall?.connected && activeCall.device?.stream?.getAudioTracks()[0]?.readyState==='live'")
+            stamp=a.evaluate("window.probeTrack=activeCall.device.stream.getAudioTracks()[0];({s:activeCall.id,t:activeCall.startedAt,track:probeTrack.id})")
+            a.locator("#new-chat-btn").click();ready(a,"activeThreadId==='__draft__' && !input.disabled")
+            other=native.new_page();other.goto("about:blank");other.bring_to_front()
+            assert a.evaluate("({s:activeCall.id,t:activeCall.startedAt,track:activeCall.device.stream.getAudioTracks()[0].id})")==stamp
+            assert a.evaluate("probeTrack.readyState==='live' && !handleCallText")
+            a.bring_to_front();a.locator("#tod-away-controls button",has_text="End").click()
+            ready(a,"!activeCall && probeTrack.readyState==='ended'")
+            expect(a.locator("#sidebar-call-dot")).to_be_hidden()
+            a.evaluate("releaseProbe()");native.close()
+            print("PASS browser-generated native audio input: AudioWorklet/track established, same unbroken track and call identity after New Chat and second tab; End releases track. No device/provider test.",flush=True)
             browser.close()
         finally:
             model.release.set();server.shutdown();server.server_close()

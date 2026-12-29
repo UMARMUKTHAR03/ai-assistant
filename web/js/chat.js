@@ -32,6 +32,24 @@ const TEXT_REPLY_TIMEOUT = 600_000;
 let selectedFiles = [];
 let readingFiles = false;
 let chatReady = false;
+// Route rendering may precede provider status; a visible TOD or chat is not
+// permission to start capture under an unresolved host/personal selection.
+let workspaceStatusResolved=false, workspaceModelEpoch=0, workspaceModelPendingEpoch=null;
+// Boot and menu snapshots are read-only observations from a specific model
+// generation. A newer explicit choice or uncertain mutation retires them.
+function beginWorkspaceModelMutation(){
+    ++workspaceModelEpoch;
+    workspaceModelPendingEpoch=workspaceModelEpoch;
+    workspaceStatusResolved=false;
+    chatReady=false;
+    syncLockState();
+    return workspaceModelEpoch;
+}
+function currentWorkspaceModelEpoch(epoch){return !workspaceSessionBlocked&&epoch===workspaceModelEpoch;}
+function settleWorkspaceModelMutation(epoch){if(workspaceModelPendingEpoch===epoch)workspaceModelPendingEpoch=null;}
+function invalidateWorkspaceModelStatus(){settleWorkspaceModelMutation(beginWorkspaceModelMutation());}
+function canStartWorkspaceCapture(){return workspaceStatusResolved&&workspaceModelPendingEpoch===null&&!workspaceSessionBlocked&&!savedRouteBlocked();}
+
 let composing = false;
 let handleCallText;
 let chatTail = Promise.resolve();
@@ -53,6 +71,38 @@ let activeThreadId = "__draft__";
 let threadEpoch = 0;
 // A cleared message list is not evidence of an empty TOD history.
 let dotHistoryState = "unconfirmed";
+let savedHistoryState = "confirmed";
+let routeConversationMeta = null;
+const savedRouteId = id => typeof id === "string" && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(id);
+function readWorkspaceRoute(){
+    const params=new URLSearchParams(location.search);
+    const view=params.get("view");
+    const section=params.get("section");
+    const thread=params.get("thread");
+    const allowed=["chat","new","work","space","plugins","settings","coding"];
+    return {view:allowed.includes(view)?view:null,section:section&&/^[A-Za-z][A-Za-z0-9-]{0,36}$/.test(section)?section:null,
+        thread:thread==="dot"||savedRouteId(thread)?thread:null};
+}
+window.writeWorkspaceRoute=(view="chat",section=null)=>{
+    if(workspaceSessionBlocked)return;
+    const url=new URL(location.href);
+    url.searchParams.delete("view");url.searchParams.delete("section");url.searchParams.delete("thread");
+    if(activeThreadId==="dot"||savedRouteId(activeThreadId))url.searchParams.set("thread",activeThreadId);
+    if(["work","space","plugins","settings","coding"].includes(view))url.searchParams.set("view",view);
+    else if(view==="chat"&&activeThreadId==="__draft__"&&window.prefs?.workspace!=="Chat")url.searchParams.set("view","chat");
+    if(["space","plugins","settings"].includes(view)&&section&&/^[A-Za-z][A-Za-z0-9-]{0,36}$/.test(section))url.searchParams.set("section",section);
+    history.replaceState(null,"",url);
+};
+function currentWorkspaceRoute(){
+    if(!document.querySelector("#plugins-view")?.hidden)return ["plugins",document.querySelector("[data-plugin-tab].is-active")?.dataset.pluginTab];
+    if(!document.querySelector("#space-view")?.hidden)return ["space",window.spaceRouteCategory?.()];
+    if(!document.querySelector("#full-settings-view")?.hidden)return ["settings",document.querySelector("[data-settings-cat].is-active")?.dataset.settingsCat];
+    if(!document.querySelector("#coding-view")?.hidden)return ["coding"];
+    return [activeThreadId==="__draft__"&&typeof workMode!=="undefined"&&workMode==="work"?"work":"chat"];
+}
+window.syncWorkspaceRoute=()=>window.writeWorkspaceRoute(...currentWorkspaceRoute());
+function savedRouteBlocked(){return savedRouteId(activeThreadId)&&savedHistoryState!=="confirmed";}
+const routeRead=(path)=>request(path,{signal:AbortSignal.timeout(15000)});
 // Full-page navigation is independent of the selected conversation. A view
 // chosen while the initial requests load must win over startup preferences.
 let workspaceViewEpoch = 0;
@@ -123,6 +173,47 @@ function providerWorkBusy() {
 // Explicit mode is latched independently of availability. Keep only a tab's
 // session and expected connection revision, never a credential or message.
 const sharedSelectionKey="chattpg.shared-main-selection.v1";
+const sharedDisclosureKey="chattpg.shared-recipient-reviewed.v1";
+const sharedDisclosure="Text replies use Groq. Live questions may use public sources if research is on. Only this message, no chat history or files. Shared limits apply; no paid fallback.";
+let sharedConsentMemory="",sharedReview=null;
+const sharedConsentIdentity=()=>window.sharedDemoReady()?JSON.stringify([modeAccount(),modeRevision()]):"";
+function sharedDisclosureAccepted(){
+    const scope=sharedConsentIdentity();
+    if(!scope)return false;
+    if(scope===sharedConsentMemory)return true;
+    try{return sessionStorage.getItem(sharedDisclosureKey)===scope;}catch{return false;}
+}
+function acceptSharedDisclosure(){
+    const scope=sharedConsentIdentity();
+    if(!scope)return false;
+    sharedConsentMemory=scope;
+    try{sessionStorage.setItem(sharedDisclosureKey,scope);}catch{}
+    return true;
+}
+window.sharedRecipientCopy=sharedDisclosure;
+window.acknowledgeSharedRecipient=acceptSharedDisclosure;
+function requestSharedRecipientReview(){
+    if(sharedReview?.open)return;
+    const snapshot={scope:sharedConsentIdentity(),thread:threadEpoch,view:workspaceViewEpoch,
+        generation:assistantGeneration,text:input.value};
+    if(!snapshot.scope)return;
+    const dlg=prefDialog("Free demo");dlg.id="shared-recipient-review";sharedReview=dlg;
+    dlg.append(prefNode("p",sharedDisclosure));
+    dlg.append(prefButton("Cancel",()=>dlg.close()),
+        prefButton("Send message",event=>{
+            if(!event.isTrusted||!dlg.open||workspaceSessionBlocked||snapshot.scope!==sharedConsentIdentity()||
+                snapshot.thread!==threadEpoch||snapshot.view!==workspaceViewEpoch||
+                snapshot.generation!==assistantGeneration||snapshot.text!==input.value||
+                selectedFiles.length||activeReplyQuote||send.disabled){
+                dlg.close();showTurnStatus("The selected chat or model changed. Review and send again.",true);return;
+            }
+            if(!acceptSharedDisclosure()){dlg.close();return;}
+            dlg.close();form.requestSubmit();
+        },"primary"));
+    dlg.addEventListener("close",()=>{if(sharedReview===dlg)sharedReview=null;});
+    dlg.querySelector("button:not([aria-label])")?.focus();
+}
+window.addEventListener("threadchange",()=>{if(sharedReview?.open)sharedReview.close();});
 let sharedModeScope=null,selectionLoaded=false;
 const modeAccount=()=>window.account?.sessionContext||"";
 const modeRevision=()=>window.personalProvider?.revision||"";
@@ -145,23 +236,26 @@ window.sharedDemoAudioLocked=()=>window.sharedDemoSelected()&&(!window.sharedDem
 window.confirmPersonalProviderSelection=revision=>{if(revision&&revision===modeRevision())storeSharedMode(null);};
 window.confirmProviderDisconnect=()=>{if(sharedModeScope)storeSharedMode({account:modeAccount(),revision:""});};
 window.selectSharedDemoMode=enabled=>{
+    if(workspaceModelPendingEpoch!==null)throw Error("Wait for the current model change.");
     if((typeof providerWorkBusy==="function"&&providerWorkBusy()) || readingFiles || activeCall || capture || activeSendingTurn())throw Error("Finish the current reply, recording, attachment or call before switching models.");
     if(enabled && !window.sharedMain)throw Error("Shared demo is not available for this login.");
     if(!enabled&&!window.personalProvider)throw Error("Connect a personal provider first.");
+    ++workspaceModelEpoch;
     storeSharedMode(enabled?{account:modeAccount(),revision:modeRevision()}:null);
     refreshPendingTextRetryLabels();syncSharedDemoNotice();window.syncSearch?.();
 };
-const sharedDemoNotice=document.createElement("small");sharedDemoNotice.className="shared-main-notice";sharedDemoNotice.hidden=true;sharedDemoNotice.setAttribute("role","status");
-document.querySelector("#attachment-area").after(sharedDemoNotice);
+// Recipient information belongs to the explicit model selection and the first
+// shared send, never to a banner that reappears with every keystroke.
+const sharedRecipientDesc=document.createElement("span");
+sharedRecipientDesc.id="shared-recipient-description";
+sharedRecipientDesc.className="sr-only";
+sharedRecipientDesc.textContent=sharedDisclosure;
+form.append(sharedRecipientDesc);
 function syncSharedDemoNotice(){
-    const selected = window.sharedDemoSelected();
-    // Disclose the recipient while composing, not as an always-present quota
-    // banner. Full rolling limits remain in Settings → Usage.
-    sharedDemoNotice.hidden = !selected || !input.value.trim();
-    if (!selected) return;
-    sharedDemoNotice.textContent = window.sharedDemoReady()
-        ? "Text replies use Groq. Live questions may use public sources if research is on. No chat history or files."
-        : "Shared demo unavailable. Nothing will be sent.";
+    const active=window.sharedDemoSelected()&&!activeSendingTurn();
+    sharedRecipientDesc.hidden=!active;
+    if(active)send.setAttribute("aria-describedby",sharedRecipientDesc.id);
+    else if(send.getAttribute("aria-describedby")===sharedRecipientDesc.id)send.removeAttribute("aria-describedby");
 }
 window.updateSharedDemoStatus=status=>{ensureSharedMode(status);window.sharedMain=status?.sharedMain||null;syncSharedDemoNotice();syncGeminiContextControl();window.syncSearch?.();};
 function textProviderRevision() {
@@ -230,6 +324,7 @@ function refreshPendingTextRetryLabels() {
 }
 
 function syncSendButton() {
+    syncSharedDemoNotice();
     window.syncVoiceButton?.();
     window.syncStudyMode?.();
     window.syncPlanMode?.();
@@ -248,7 +343,7 @@ function syncSendButton() {
         send.setAttribute("aria-label", "Send message");
         send.title = "Send message";
         sendIcon.setAttribute("href", "#icon-send");
-        send.disabled = !chatReady || assistantPaused || readingFiles || inDictation || Boolean(window.providerMutationBusy?.());
+        send.disabled = !chatReady || savedRouteBlocked() || assistantPaused || readingFiles || inDictation || Boolean(window.providerMutationBusy?.());
     }
 }
 
@@ -498,6 +593,13 @@ function queueReply(send, shouldSend = () => true, visible = () => true) {
 }
 
 function submitTextTurn(turn) {
+    // Retry/edit controls also enter here; a disabled composer alone does not
+    // protect a direct retry after an uncertain or unfinished model change.
+    if(workspaceSessionBlocked||!workspaceStatusResolved||workspaceModelPendingEpoch!==null||(!chatReady&&!handleCallText)){
+        showTurnStatus("Confirm the current model connection before sending.",true);return false;
+    }
+    if(window.sharedDemoSelected()&&!sharedDisclosureAccepted()){showTurnStatus("Review the free demo recipient before sending.",true);return false;}
+    if(savedRouteBlocked()){showTurnStatus("Load this conversation before sending. Retry the conversation.",true);return false;}
     if(window.providerMutationBusy?.()){showTurnStatus("Wait for the model connection to finish changing.",true);return false;}
     if (assistantPaused) {
         showTurnStatus("Resume the assistant before sending.", true);
@@ -2041,7 +2143,11 @@ function showHistory(messages) {
     dotHistoryMessage.textContent = dotHistoryMessage.hidden ? "" : dotHistoryState === "unavailable"
         ? "Could not load your TOD conversation. Reopen TOD to try again." : "Loading conversation…";
     dotIntro.hidden = items.length > 0 || !isDot || dotHistoryState !== "confirmed";
-    empty.hidden = items.length > 0 || isEmptyOxygenHome || isDot;
+    empty.hidden = items.length > 0 || isEmptyOxygenHome || isDot || savedRouteBlocked();
+    const savedStatus=document.querySelector("#saved-history-status");
+    savedStatus.hidden=!savedRouteBlocked();
+    savedStatus.querySelector("span").textContent=savedHistoryState==="unavailable"?"Could not load this conversation.":"Loading chat…";
+    savedStatus.querySelector("button").hidden=savedHistoryState!=="unavailable";
     window.syncShell?.();
     conversation.scrollTop = conversation.scrollHeight;
     syncScrollBottom();
@@ -2684,6 +2790,9 @@ form.addEventListener("submit", async (event) => {
         return;
     }
     if (window.studyChanging?.()) {showTurnStatus("Wait for the Study setting to finish saving.");return;}
+    if(window.sharedDemoSelected()&&!sharedDisclosureAccepted()){
+        requestSharedRecipientReview();return;
+    }
     const message = activeReplyQuote ? `> ${activeReplyQuote}\n\n${rawMessage}` : rawMessage;
     if (assistantPaused) {
         showTurnStatus("The assistant is paused. Choose Resume in Assistant actions.", true);
@@ -2963,16 +3072,17 @@ async function runThreadAction(action, conv, extra = {}) {
 }
 
 function syncLockState() {
-    const activeMeta = threadListData.find((c) => c.id === activeThreadId);
+    const activeMeta = threadListData.find((c) => c.id === activeThreadId) || (routeConversationMeta?.id===activeThreadId?routeConversationMeta:null);
     const locked = Boolean(activeMeta?.locked);
     if (input) {
-        input.disabled = !chatReady || locked || assistantPaused;
+        input.disabled = !chatReady || savedRouteBlocked() || locked || assistantPaused;
         input.placeholder = locked ? "Read-only chat. Unlock to reply or retrieve hidden chat files." : "Send a message";
     }
     document.body.classList.toggle("assistant-paused",assistantPaused);
     document.querySelector("#assistant-paused-badge").hidden = !assistantPaused;
     document.querySelector("#paused-composer").hidden = !assistantPaused;
     window.syncShell?.();
+    if(typeof syncDictationUI==="function")syncDictationUI();
     syncSendButton();
 }
 
@@ -3022,8 +3132,10 @@ async function loadConversations() {
         return;
     }
     try {
-        const data = await request("/api/conversations");
+        const data = await routeRead("/api/conversations");
+        if(workspaceSessionBlocked)return;
         threadListData = data.conversations || [];
+        if(routeConversationMeta)routeConversationMeta=threadListData.find(c=>c.id===routeConversationMeta.id)||routeConversationMeta;
         window.projectCatalog = data.projects || [];
         renderFilteredConversations();
         syncLockState();
@@ -3032,7 +3144,7 @@ async function loadConversations() {
     }
 }
 
-async function switchThread(threadId, {preserveView = false} = {}) {
+async function switchThread(threadId, {preserveView = false, boot=false, retry=false} = {}) {
     if (workspaceSessionBlocked) return;
     const epoch = ++threadEpoch;
     document.body.classList.add("workspace-route-loading");
@@ -3050,6 +3162,8 @@ async function switchThread(threadId, {preserveView = false} = {}) {
         window.tempPersonalized = threadId === "__temp__" && window.prefs?.temporaryPersonalized === true;
     }
     activeThreadId = threadId || "dot";
+    routeConversationMeta = null;
+    savedHistoryState=savedRouteId(activeThreadId)?"loading":"confirmed";
     syncChatRegionLabel();
     dotHistoryState = activeThreadId === "dot" ? "loading" : "unconfirmed";
     window.dispatchEvent(new Event("threadchange"));
@@ -3086,6 +3200,8 @@ async function switchThread(threadId, {preserveView = false} = {}) {
     if (!preserveView && typeof closeSpaceView === "function") closeSpaceView();
     const viewEpoch = workspaceViewEpoch;
     document.body.classList.remove("workspace-route-loading");
+    if (!preserveView)window.syncWorkspaceRoute();
+    syncLockState();
     if (isDraft || isTemp) {
         syncLockState();
         renderFilteredConversations();
@@ -3097,28 +3213,45 @@ async function switchThread(threadId, {preserveView = false} = {}) {
     }
     const focusOnEntry = focusIntentEpoch;
     try {
-        const data = await request(`/api/history?thread=${encodeURIComponent(activeThreadId)}`);
-        if (epoch !== threadEpoch) return;
-        if (isDot && !Array.isArray(data.messages)) throw new Error("Invalid TOD history response.");
+        const data = await routeRead(`/api/history?thread=${encodeURIComponent(activeThreadId)}${savedRouteId(activeThreadId)?"&route=1":""}`);
+        if (epoch !== threadEpoch || workspaceSessionBlocked) return;
+        if (!Array.isArray(data.messages)) throw new Error("Invalid conversation history response.");
+        if(savedRouteId(activeThreadId)){
+            if(data.conversationMeta?.id!==activeThreadId)throw Error("Conversation metadata unavailable.");
+            routeConversationMeta=data.conversationMeta;
+            savedHistoryState="confirmed";
+            if(threadHeaderTitle)setThreadHeaderTitle(routeConversationMeta.title);
+        }
         savedCallCards = data.calls || [];
         if (isDot) dotHistoryState = "confirmed";
         showHistory(data.messages || []);
         scheduleRecapPoll();
-    } catch {
+    } catch(error) {
         if (epoch === threadEpoch && !workspaceSessionBlocked) {
-            if (isDot) {
-                dotHistoryState = "unavailable";
-                showHistory(visibleMessages);
+            if(savedRouteId(activeThreadId)&&error.status===404){
+                // The owner-scoped history endpoint confirmed a missing link;
+                // network failures must not silently discard the original URL.
+                await switchThread("__draft__", {preserveView:workspaceViewEpoch!==viewEpoch||preserveView,boot});
+                window.syncWorkspaceRoute();
+                showTurnStatus("Conversation is unavailable.",true);
+                return;
             }
+            if (isDot) dotHistoryState = "unavailable";
+            else if(savedRouteId(activeThreadId))savedHistoryState="unavailable";
+            showHistory(visibleMessages);
             showTurnStatus("Could not switch conversation.", true);
         }
     }
     if (epoch !== threadEpoch || workspaceSessionBlocked) return;
-    await loadConversations();
+    syncLockState();
+    if (!boot)await loadConversations();
     if (!preserveView && epoch === threadEpoch && viewEpoch === workspaceViewEpoch &&
         focusOnEntry === focusIntentEpoch && !workspaceSessionBlocked && !matchMedia("(max-width:42rem)").matches) input?.focus();
 }
 
+document.querySelector("#saved-history-status button")?.addEventListener("click",()=>{
+    if(savedRouteBlocked())void switchThread(activeThreadId);
+});
 function closeMobileSidebar() {
     document.body.classList.remove("mobile-sidebar-open");
     sidebarToggle?.setAttribute("aria-expanded","false");
@@ -3385,47 +3518,65 @@ document.querySelector("#menu-create-image")?.addEventListener("click", () => {
 });
 
 async function start() {
-    const statusRequest = request("/api/status");
-    const [status] = await Promise.allSettled([statusRequest, loadConversations()]);
-    await window.prefsReady;
-    if (workspaceSessionBlocked) return;
-    if (status.status === "fulfilled") {window.setPersonalProvider?.(status.value.personal);window.updateSharedDemoStatus?.(status.value);window.refreshModel?.({modelStatus:status.value});}
-    const requested = new URLSearchParams(location.search).get("thread");
-    const target = new URLSearchParams(location.search).get("view") === "new" ? "__draft__"
-        : requested === "dot" ? "dot" : threadListData.find(c => c.id === requested)?.id;
-    if (!threadEpoch) {
-        if (workspaceViewEpoch) {
-            // Initialize the underlying draft, not the view the user already
-            // selected. No hiding panels, closing the drawer or stealing focus.
-            await switchThread("__draft__", {preserveView:true});
-        } else {
-            const previousView = workspaceViewEpoch;
-            await switchThread(target || (window.prefs?.workspace === "Dot" ? "dot" : "__draft__"));
-            // One epoch for this startup thread switch; a later view/thread
-            // change wins, including while the linked conversation is loading.
-            if (threadEpoch === 1 && workspaceViewEpoch === previousView + 1 && !workspaceSessionBlocked && !target) {
-                if (window.prefs?.workspace === "Work") document.querySelector('[data-work-mode="work"]').click();
-                if (window.prefs?.workspace === "Space") sidebarSpaceBtn.click();
-            }
+    const route=readWorkspaceRoute(), bootModelEpoch=workspaceModelEpoch;
+    const statusRequest=routeRead("/api/status").then(value=>({status:"fulfilled",value}),()=>({status:"rejected"}));
+    window.bootStatusReady=statusRequest;
+    const conversationsRequest=loadConversations();
+    const initialView=workspaceViewEpoch;
+    function openView(view,section){
+        if(view==="plugins")void openPluginsView({tab:section||"plugins"});
+        else if(view==="space")void window.openSpaceView(section||"Suggested");
+        else if(view==="settings")showPreferences(document.querySelector('[data-settings-cat="'+(section||"general")+'"]')?section||"general":"general");
+        else if(view==="coding")void window.openCoding({boot:true});
+        else if(view==="work")document.querySelector('[data-work-mode="work"]').click();
+    }
+    let routePromise;
+    if(!threadEpoch&&(route.thread||route.view)){
+        const view=route.view;
+        const full=["plugins","space","settings","coding"].includes(view);
+        const target=view==="new"||view==="work"?"__draft__":route.thread||"__draft__";
+        routePromise=switchThread(target,{preserveView:full,boot:true});
+        if(view)openView(view,route.section);
+    } else {
+        // The default preference is only needed without an explicit route.
+        // Do not block on the model or conversations while choosing the shell.
+        await window.prefsReady;
+        if(workspaceSessionBlocked)return;
+        if(!threadEpoch&&workspaceViewEpoch===initialView){
+            const choice=window.prefs?.workspace;
+            routePromise=switchThread(choice==="Dot"?"dot":"__draft__",{boot:true});
+            if(choice==="Work")openView("work");
+            if(choice==="Space")openView("space");
+        }else if(!threadEpoch){
+            routePromise=switchThread("__draft__",{preserveView:true,boot:true});
         }
     }
-    if (workspaceSessionBlocked) return;
-    if (status.status === "fulfilled") {
-        modelStatus.textContent = status.value.message;
-        if (status.value.download) {
-            download.href = status.value.download;
-            download.hidden = false;
-        }
-        if (status.value.ready) {
-            chatReady = true;
+    const status=await statusRequest;
+    // UI route/history has already started. Readiness only gates model sends.
+    await window.prefsReady;
+    if(workspaceSessionBlocked)return;
+    await Promise.allSettled([routePromise]);
+    void conversationsRequest;
+    if(workspaceSessionBlocked)return;
+    window.syncWorkspaceRoute();
+    // One synchronous publication: no history/prefs await may interleave a
+    // newer successful Connect or model choice with this old boot snapshot.
+    if(currentWorkspaceModelEpoch(bootModelEpoch)&&workspaceModelPendingEpoch===null){
+        if(status.status==="fulfilled"){
+            window.setPersonalProvider?.(status.value.personal);
+            chatReady=Boolean(status.value.ready);
+            window.updateSharedDemoStatus?.(status.value);
+            window.refreshModel?.({modelStatus:status.value});
+            modelStatus.textContent=status.value.message;
+            if(status.value.download){download.href=status.value.download;download.hidden=false;}
             syncLockState();
-            resizeComposer();
-        } else if (!status.value.ready) {
-            showTurnStatus("No model available. Choose a model or configure a provider in the composer.", true);
+            if(chatReady)resizeComposer();
+            else showTurnStatus("No model available. Choose a model or configure a provider in the composer.",true);
+        }else{
+            workspaceStatusResolved=false;chatReady=false;syncLockState();
+            modelStatus.textContent="Could not check the model. Make sure the app is running, then reload.";
+            showTurnStatus("No model available. Choose a model or configure a provider in the composer.",true);
         }
-    } else {
-        modelStatus.textContent = "Could not check the model. Make sure the app is running, then reload.";
-        showTurnStatus("No model available. Choose a model or configure a provider in the composer.", true);
     }
     // One-tab, short-lived guest draft handoff. Do not expose the draft in an
     // existing conversation or automatically send it to any provider.
@@ -3442,7 +3593,7 @@ async function start() {
     }catch{}
     if(status.status === "fulfilled") {
         await window.consumeConnectorIntent?.();
-        if(!window.sharedDemoSelected())void window.maybeShowHostedDemoNotice?.(status.value);
+        if(currentWorkspaceModelEpoch(bootModelEpoch)&&!window.sharedDemoSelected())void window.maybeShowHostedDemoNotice?.(status.value);
     }
 }
 

@@ -249,7 +249,7 @@ def exercise(browser, origin, width, height):
     with ctx.expect_page() as popup:
         go(link)
     tab = popup.value
-    tab.wait_for_load_state("domcontentloaded")
+    tab.wait_for_url("https://www.youtube.com/")
     assert tab.url == "https://www.youtube.com/" and tab.evaluate("window.opener===null")
     tab.close()
     assert external == [None] and not blocked

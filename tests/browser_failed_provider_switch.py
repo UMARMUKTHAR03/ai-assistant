@@ -164,6 +164,8 @@ def run_case(pw, hosted):
                 assert switched.value.status==200
                 ready(p,f"window.personalProvider?.model==='{second}'")
                 expect(menu).to_be_hidden()
+                expect(p.locator("#turn-status")).to_have_text("")
+                expect(p.locator("#composer-model-label")).to_have_text(second)
                 expect(p.locator("dialog[open]")).to_have_count(0)
                 assert p.evaluate("window.personalProvider.revision") != first_revision
                 expect(failed).to_have_attribute("data-pending-turn",original_id)
@@ -201,6 +203,8 @@ def run_case(pw, hosted):
                 assert switched.value.status==200
                 ready(p,f"window.personalProvider?.model==='{first}'")
                 expect(menu).to_be_hidden()
+                expect(p.locator("#turn-status")).to_have_text("")
+                expect(p.locator("#composer-model-label")).to_have_text(first)
                 expect(stopped.get_by_role("button",name="Retry with "+first,exact=True)).to_be_visible()
                 assert calls == [("catalog",None),(first,"Hello fixture."),(second,"Hello fixture."),(second,"Stopped fixture.")],calls
                 # Synthetic state only: exercise the real active work predicate

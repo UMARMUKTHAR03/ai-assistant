@@ -15,9 +15,9 @@ def linked_picker(page,key):
     expect(d.get_by_role("checkbox")).to_have_count(0)
     assert d.evaluate("el=>getComputedStyle(el).borderTopWidth==='0px'")
     d.get_by_role("button",name="Get models",exact=True).click()
-    expect(d.get_by_label("Google Gemini model")).to_have_value("gemini-3.5-flash-lite")
-    # Chat-only is an explicit opt-out, then optional manual voice remains.
-    d.get_by_role("checkbox",name="Chat only",exact=False).check()
+    expect(d.get_by_label("Model ID",exact=True)).to_have_value("gemini-3.5-flash-lite")
+    # Chat-only is the default. A separate explicit opt-in is needed for voice.
+    expect(d.get_by_role("checkbox",name="Also use this key",exact=False)).not_to_be_checked()
     d.get_by_role("checkbox").first.check()
     with page.expect_response(lambda r:r.url.endswith("/api/provider") and r.request.method=="POST",timeout=15000) as saved, page.expect_response(lambda r:r.url.endswith("/api/mic") and r.request.method=="GET",timeout=15000) as mic_refresh:
         d.get_by_role("button",name="Connect",exact=True).click()
@@ -90,7 +90,7 @@ def agentrouter_picker(page,key,seen,accounts):
     expect(keyfield).to_have_value(key);assert not seen
     d.get_by_role("checkbox").last.check()
     d.get_by_role("button",name="Get models",exact=True).click()
-    expect(d.get_by_label("AgentRouter model",exact=True)).to_have_value("claude-agentrouter-fixture")
+    expect(d.get_by_label("Model ID",exact=True)).to_have_value("claude-agentrouter-fixture")
     assert seen==[("GET","/v1/models")],seen
     expect(d.get_by_label("Web search")).to_have_count(0)
     expect(d.get_by_role("button",name="Connect & set up voice")).to_have_count(0)
@@ -160,9 +160,13 @@ def auto_voice_picker(page,key,accounts):
     expect(d.get_by_role("checkbox")).to_have_count(0)
     assert d.evaluate("el=>getComputedStyle(el).borderTopWidth==='0px'")
     d.get_by_role("button",name="Get models",exact=True).click()
-    expect(d.get_by_label("Google Gemini model")).to_have_value("gemini-3.5-flash-lite")
+    expect(d.get_by_label("Model ID",exact=True)).to_have_value("gemini-3.5-flash-lite")
     # Single explicit authorization, with compatible voice setup included.
     # Refusal must not submit anything; auto-setup does not start capture.
+    voice_option=d.get_by_role("checkbox",name="Also use this key",exact=False)
+    expect(voice_option).not_to_be_checked()
+    d.get_by_role("checkbox",name="Authorize this model",exact=False).check()
+    voice_option.check()
     consent=d.get_by_role("checkbox",name="Authorize chat and configure",exact=False)
     expect(consent).not_to_be_checked()
     expect(d.get_by_role("button",name="Connect & set up voice")).to_have_count(0)
@@ -187,10 +191,31 @@ def auto_voice_picker(page,key,accounts):
     assert page.evaluate("!capture && !activeCall && !pendingCallSetup")
     assert not page.evaluate("k=>[localStorage,sessionStorage].some(s=>JSON.stringify(s).includes(k))",key)
     page.evaluate("window.openProviderSettings()")
-    expect(d.get_by_text("Google Gemini · Connected",exact=True)).to_be_visible()
+    expect(d.get_by_text("Connected",exact=True)).to_be_visible()
+    expect(d.get_by_role("button",name="Change provider: Google Gemini")).to_be_visible()
+    expect(d.get_by_label("Model ID",exact=True)).to_have_value("gemini-3.5-flash-lite")
+    expect(d.locator(".api-key-mask")).to_have_text("••••••••")
+    assert key not in d.inner_html()
+    for width,height in [(320,568),(390,844),(1363,936)]:
+        page.set_viewport_size({"width":width,"height":height})
+        assert d.evaluate("el=>el.scrollWidth <= el.clientWidth + 1")
+        expect(page.get_by_role("heading",name="Models & API",exact=True)).to_have_count(1)
+        title=page.locator("#settings-page-heading").bounding_box()
+        model=d.get_by_label("Model ID",exact=True).bounding_box()
+        provider=d.get_by_role("button",name="Change provider: Google Gemini").bounding_box()
+        keyfield=d.locator(".api-key-mask").bounding_box()
+        assert model and title and provider and keyfield and model["x"]>=0 and model["x"]+model["width"]<=width+1
+        for field in (provider,model):
+            assert abs(field["width"]-keyfield["width"])<2 and abs(field["x"]-keyfield["x"])<2,(width,field,keyfield)
+        assert keyfield["width"]>width*.55 if width<600 else keyfield["width"]>550
+    before=list(sent)
+    d.get_by_role("button",name="Check status",exact=True).click()
+    expect(d.get_by_role("status")).to_contain_text("No chat or provider request was sent.")
+    assert before==sent
+
     expect(d.get_by_role("button",name="Save changes")).to_have_count(0)
     d.get_by_text("More settings",exact=True).click()
-    d.get_by_text("Manage connection",exact=True).click()
+    expect(d.get_by_role("heading",name="Manage connection",exact=True)).to_be_visible()
     d.get_by_role("button",name="Disconnect",exact=True).click()
     expect(d).to_have_count(0)
     ready(page,"!window.personalProvider && !window.personalSpeech?.stt && !window.personalSpeech?.tts")

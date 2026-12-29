@@ -762,18 +762,19 @@ async function openSettingsDialog() {
     settingsSaveStatus.className="turn-status";
     settingsSaveStatus.textContent="Loading current settings…";
     settingsDialog.showModal();
+    const readEpoch=workspaceModelEpoch;
     try {
         const data=await request("/api/settings",{cache:"no-store",signal:AbortSignal.timeout(45000)});
-        if(!localSettingsCurrent(epoch,scope,account))return;
+        if(!localSettingsCurrent(epoch,scope,account)||!currentWorkspaceModelEpoch(readEpoch)||workspaceModelPendingEpoch!==null)return;
         populateSettingsUI(data,true);
         localSettingsLoaded=true;
         localSettingsControls(false);
         settingsSaveStatus.textContent="";
-        applyLocalModelStatus(data);
+        ++workspaceModelEpoch;applyLocalModelStatus(data);
     } catch (error) {
-        if(!localSettingsCurrent(epoch,scope,account))return;
+        if(!localSettingsCurrent(epoch,scope,account)||!currentWorkspaceModelEpoch(readEpoch))return;
         localSettingsControls(true);
-        chatReady=false;syncLockState();
+        invalidateWorkspaceModelStatus();
         settingsSaveStatus.className="turn-status error";
         settingsSaveStatus.textContent="Could not load current settings. Close and reopen to retry.";
     }
@@ -818,7 +819,7 @@ async function openPluginsView({tab="plugins"}={}) {
     pluginsCatalogData = [];
     renderPluginsDirectory();
     try {
-        const res = await request("/api/settings");
+        const res = await routeRead("/api/settings?scope=plugins");
         if (serial !== pluginCatalogSerial || workspaceSessionBlocked || pluginsViewEl.hidden) return;
         pluginsCatalogData = res.plugins || [];
         pluginCatalogState = "ready";
@@ -867,6 +868,7 @@ function selectPluginTab(tab,{query="",category="all"}={}) {
     referencePage=1;
     syncDirectoryCategories(category);
     renderPluginsDirectory();
+    if (!pluginsViewEl.hidden)window.writeWorkspaceRoute("plugins",activePluginTab);
     if (activePluginTab==="archive") void refreshWorkspaceReference();
 }
 document.querySelector("#plugins-close-x")?.addEventListener("click", () => pluginsDialog?.close());
@@ -894,6 +896,7 @@ let workMode = "chat";
 document.querySelectorAll("[data-work-mode]").forEach((btn) => {
     btn.addEventListener("click", () => {
         workMode = btn.dataset.workMode === "work" ? "work" : "chat";
+        window.syncWorkspaceRoute();
         document.querySelectorAll("[data-work-mode]").forEach((b) => {
             const active = b.dataset.workMode === workMode;
             b.classList.toggle("is-active", active);
@@ -1072,6 +1075,7 @@ function closeSpaceView() {
     if (fullSettingsEl) {window.closeEmbeddedProviderSettings?.();fullSettingsEl.hidden = true;}
     const chatEl = document.querySelector(".chat");
     if (chatEl) chatEl.hidden = false;
+    window.syncWorkspaceRoute();
 }
 
 document.querySelector("#space-view-grid")?.addEventListener("click", () => {
@@ -1095,6 +1099,7 @@ document.querySelector("#more-coding-btn")?.addEventListener("click", () => {
     closeSpaceView();
     document.querySelector(".chat").hidden = true;
     if (codingViewEl) codingViewEl.hidden = false;
+    window.writeWorkspaceRoute("coding");
 });
 document.querySelector("#coding-back-btn")?.addEventListener("click", closeSpaceView);
 document.querySelector("#coding-task-form")?.addEventListener("submit", async (e) => {
@@ -1134,6 +1139,11 @@ document.querySelector("#settings-close-btn")?.addEventListener("click", () => {
 document.querySelector("#settings-form")?.addEventListener("submit", async (event) => {
     event.preventDefault();
     if(!localSettingsForm()||!localSettingsLoaded||localSettingsSaving||!settingsDialog.open||workspaceSessionBlocked)return;
+    if(workspaceModelPendingEpoch!==null||providerWorkBusy()){
+        settingsSaveStatus.className="turn-status error";
+        settingsSaveStatus.textContent="Finish the active conversation or model change first.";
+        return;
+    }
     const epoch=localSettingsEpoch,account=window.account,scope=account?.sessionContext||null;
     const payload = {
         provider: document.querySelector("#cfg-provider").value,
@@ -1169,14 +1179,15 @@ document.querySelector("#settings-form")?.addEventListener("submit", async (even
     settingsSaveStatus.className="turn-status";
     settingsSaveStatus.textContent="Saving settings…";
     // A failing/ambiguous settings change must not dispatch to the previous provider.
-    chatReady=false;syncLockState();
+    const mutationEpoch=beginWorkspaceModelMutation();
     try {
         const res = await request("/api/settings", {
             method: "POST",signal:AbortSignal.timeout(45000),
             headers: {"Content-Type": "application/json"},
             body: JSON.stringify(payload),
         });
-        if(!localSettingsCurrent(epoch,scope,account))return;
+        if(!localSettingsCurrent(epoch,scope,account)||!currentWorkspaceModelEpoch(mutationEpoch))return;
+        settleWorkspaceModelMutation(mutationEpoch);
         populateSettingsUI(res,true);
         applyLocalModelStatus(res);
         settingsSaveStatus.className = "turn-status";
@@ -1186,11 +1197,12 @@ document.querySelector("#settings-form")?.addEventListener("submit", async (even
         settingsSaveStatus.className = "turn-status error";
         settingsSaveStatus.textContent = error.message;
     } finally {
+        settleWorkspaceModelMutation(mutationEpoch);
         localSettingsSaving=false;
         if(localSettingsCurrent(epoch,scope,account))localSettingsControls(!localSettingsLoaded);
-        else if(account===window.account&&scope===(window.account?.sessionContext||null)){
-            // A forced close or changing session cannot publish a stale save.
-            chatReady=false;syncLockState();
+        else if(account===window.account&&scope===(window.account?.sessionContext||null)&&currentWorkspaceModelEpoch(mutationEpoch)){
+            // A forced close cannot publish a possibly changed model.
+            workspaceStatusResolved=false;chatReady=false;syncLockState();
         }
     }
 });
@@ -1472,7 +1484,8 @@ function applySavedPreferences(saved) {
         window.prefs.dotVoice = typeof saved.voice==="string" ? saved.voice : "";
     }
 }
-window.prefsReady = request("/api/settings").then(({config}) => {
+window.bootSettingsReady = routeRead("/api/settings?scope=preferences");
+window.prefsReady = window.bootSettingsReady.then(({config}) => {
     applySavedPreferences(JSON.parse(config.ui_prefs || "{}"));
 }).catch(() => {}).finally(applyPreferences);
 window.addEventListener("chattpg:appearancechange",()=>{
@@ -2262,6 +2275,7 @@ function appearancePresetDialog(importing) {
 async function renderFullSettings(cat = activeSettingsCat, options={}) {
     window.closeEmbeddedProviderSettings?.();
     activeSettingsCat = cat;
+    if(!fullSettingsViewEl.hidden)window.writeWorkspaceRoute("settings",cat);
     const page = prefNode("section");
     const navItem = prefNav.querySelector('[data-settings-cat="'+cat+'"]');
     if(!navItem)return;

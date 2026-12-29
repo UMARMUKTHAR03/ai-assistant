@@ -239,7 +239,7 @@ function guestEmailEntry(signup,target,status){
   divider.setAttribute("aria-hidden","true");
   const label=document.createElement("label");label.htmlFor="guest-auth-email";label.textContent="Email address for ChatTPG";
   const email=document.createElement("input");email.id=label.htmlFor;email.type="email";email.required=true;
-  email.maxLength=254;email.autocomplete="email";email.autocapitalize="none";email.spellcheck=false;email.placeholder="you@example.com";
+  email.maxLength=254;email.autocomplete="email";email.autocapitalize="none";email.spellcheck=false;email.placeholder="Email address";
   // No field name: even if script handling failed, there is no address to serialize.
   const send=document.createElement("button");send.type="submit";send.className="pill primary guest-email-continue";
   send.textContent="Continue";send.setAttribute("aria-label","Continue with email");
@@ -389,7 +389,7 @@ async function paintMethods(signup){
           modeLinks.append(forgot);
         }
       }
-      if(modeLinks.childElementCount)actions.after(modeLinks);
+      if(modeLinks.childElementCount){modeLinks.prepend(back);actions.after(modeLinks);}
     }
   }catch{if(version===chooserVersion&&modal.open){
     for(const method of Object.keys(methodLinks))methodContent(methodLinks[method],method,labels[method]);

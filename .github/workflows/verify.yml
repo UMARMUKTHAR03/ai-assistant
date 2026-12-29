@@ -38,6 +38,8 @@ jobs:
       - name: Preserve explicit navigation during signed-in boot
         run: |
           python -m tests.browser_workspace_boot_navigation
+          python -m tests.browser_workspace_refresh_routes
+          python -m tests.browser_model_boot_order
       - name: Verify signed-in dynamic titles and TOD history loading
         run: |
           python -m tests.browser_workspace_title_and_tod_history

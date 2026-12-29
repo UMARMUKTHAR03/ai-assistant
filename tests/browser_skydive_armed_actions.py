@@ -59,7 +59,7 @@ def exercise(browser,origin):
                 return r.fulfill(json={"outcome":"transcript","text":"Open YouTube"})
             events.append("wrong-local")
             return r.fulfill(json={"outcome":"no-speech"})
-        if url in (YOUTUBE,GITHUB,"https://www.google.com/") and req.is_navigation_request():
+        if url in (YOUTUBE,GITHUB,"https://www.google.com/","https://www.youtube.com/results?search_query=blue+moon","https://www.google.com/search?q=weather") and req.is_navigation_request():
             assert req.headers.get("referer") is None, "Dedicated navigation must not expose the app referrer"
             outside.append(url)
             return r.fulfill(content_type="text/html",body="<title>Fixture public destination</title><h1>Fixture public destination</h1>")
@@ -100,6 +100,16 @@ def exercise(browser,origin):
         if personal:
             ready(page,"typeof window.fxReleaseSkyBootStatus==='function'")
             assert not page.evaluate("chatReady"), "Fixture must exercise mic-ready before boot hydration"
+            # Fixed typed public navigation is independent of provider readiness;
+            # a microphone action must not capture under unresolved provider status.
+            page.locator("#sky-open").click()
+            expect(page.locator("#skydive")).to_have_class("mini")
+            page.locator("#sky-mic").click()
+            expect(page.locator("#skydive .sky-result")).to_contain_text("Wait for the current conversation and model connection")
+            assert page.evaluate("!window.skydiveMicActive() && !workspaceStatusResolved")
+            before=len(events)
+            page.locator("#skydive .sky-end").click()
+            assert len(events)==before
             # Old test set mocked key revisions here. The real startup
             # would overwrite them when this held status completes.
             page.evaluate("window.fxReleaseSkyBootStatus()")
@@ -125,23 +135,6 @@ def exercise(browser,origin):
     result=sky.locator(".sky-result"); mic=sky.locator("#sky-mic")
     def typed(cmd):
         field.fill(cmd);field.press("Enter")
-    def arm(prepare=True):
-        # Approval grants scoped access but does not open an unwanted blank tab.
-        pages_before=len(context.pages)
-        sky.get_by_role("button",name="Allow browser actions",exact=True).click()
-        expect(result).to_contain_text("3 minutes or 5 commands")
-        assert sky.get_attribute("data-browser-armed") is None and len(context.pages)==pages_before
-        result.get_by_role("button",name="Enable dedicated tab",exact=True).click()
-        expect(result).to_contain_text("Browser access enabled")
-        assert len(context.pages)==pages_before
-        if not prepare:return None
-        with context.expect_page() as confirmed:
-            sky.get_by_role("button",name="Prepare voice tab",exact=True).click()
-        popup=confirmed.value
-        expect(result).to_contain_text("Voice tab prepared")
-        assert popup.url=="about:blank"
-        page.bring_to_front()
-        return popup
     def record():
         field.fill("")
         mic.click()
@@ -149,152 +142,157 @@ def exercise(browser,origin):
         page.evaluate("fx.samples(new Float32Array(16000).fill(.12))")
     open_sky()
     stop=sky.get_by_role("button",name="Stop and hide composer",exact=True)
-    expect(stop).to_be_visible();assert sky.locator(".sky-quick-tools").evaluate("el=>getComputedStyle(el).opacity")=="1"
-    typed("Open YouTube")
+    expect(stop).to_have_text("End")
+    expect(sky.locator(".sky-quick-tools button")).to_have_count(1)
+    assert len(context.pages)==1 and not outside
+    # Programmatic submissions still require an explicit trusted click.
+    field.fill("Open YouTube")
+    page.evaluate("document.querySelector('#skydive form').requestSubmit()")
     expect(result).to_contain_text("Review action")
+    expect(result.get_by_role("link")).to_have_count(1)
+    result.get_by_role("link").evaluate("a=>a.click()")
     assert not outside
     result.get_by_role("button",name="Cancel action").click()
     expect(result).to_contain_text("Action canceled")
-    assert not outside and len(context.pages)==1
-    typed("Open YouTube")
-    expect(result).to_contain_text("Review action")
-    with context.expect_page() as confirmed:
-        result.get_by_role("button",name="Enable direct browser actions").click()
-    popup=confirmed.value
-    popup.wait_for_url(YOUTUBE)
-    assert outside==[YOUTUBE] and page.url.startswith(origin) and popup.evaluate("window.opener===null")
+    # The user's Send is already a trusted explicit fixed-homepage request.
+    with context.expect_page() as approved:
+        typed("Open YouTube")
+    youtube=approved.value;youtube.wait_for_url(YOUTUBE)
+    assert outside==[YOUTUBE] and youtube.evaluate("window.opener===null")
     page.bring_to_front()
-    expect(result).to_contain_text("Navigation requested")
     expect(field).to_have_value("")
-    # A follow-up names no site: resolve the last reviewed target; never leak
-    # the typed keywords until the concrete destination is explicitly opened.
+    expect(result).to_be_empty()
     typed("search there for blue moon")
     expect(result.get_by_role("link")).to_have_attribute("href","https://www.youtube.com/results?search_query=blue+moon")
-    expect(result.get_by_role("button",name="Search in dedicated tab")).to_be_visible()
-    typed("அதில் மேகம் தேடுங்க");expect(result).to_contain_text("Search YouTube for")
-    typed("switch tab");expect(result).to_contain_text("Focus your dedicated Sky Dive tab")
-    assert outside==[YOUTUBE]
-    # Programmatic submission and non-positive/quoted commands do not navigate.
-    field.fill("Open GitHub")
-    page.evaluate("document.querySelector('#skydive form').requestSubmit()")
-    expect(result).to_contain_text("Review action")
-    for refusal in ('Do not open Google','"Open GitHub"','Open Google then open GitHub'):
-        typed(refusal)
-        expect(result).to_contain_text("No action taken")
-    typed("Search YouTube for fixture")
-    expect(result).to_contain_text("Review action")
-    assert outside==[YOUTUBE]
-    typed("Open GitHub")
-    # Browser isolation may prohibit re-navigation after the opener is severed.
-    # Never loosen opener security to force reuse. A reviewed new tab remains available.
-    expect(result).to_contain_text("The dedicated tab is unavailable. Nothing opened")
-    expect(result.get_by_role("link",name="Open in your browser (new tab)")).to_have_attribute("href",GITHUB)
-    assert outside==[YOUTUBE] and popup.url==YOUTUBE and page.url.startswith(origin)
-    popup.close()
-    with context.expect_page() as confirmed:
-        result.get_by_role("button",name="Enable direct browser actions").click()
-    popup=confirmed.value
-    popup.wait_for_url(GITHUB)
-    assert outside==[YOUTUBE,GITHUB] and page.url.startswith(origin) and len(context.pages)==2
-    # Stop revokes future navigation and never closes a page the user opened.
-    stop.click();assert not popup.is_closed();popup.close()
-    page.locator("#sky-open").click();arm(prepare=False)
-    with context.expect_page() as confirmed:
-        typed("Open Google")
-    popup=confirmed.value;popup.wait_for_url("https://www.google.com/")
-    assert outside[-1]=="https://www.google.com/"
+    assert outside==[YOUTUBE] and len(context.pages)==2
+    typed("அதில் மேகம் தேடுங்க")
+    expect(result).to_contain_text("Search YouTube for")
+    typed("switch tab")
+    expect(result).to_contain_text("Focus your Sky Dive browser tab")
+    typed("search there for blue moon")
+    with context.expect_page() as searched:
+        result.get_by_role("link").click()
+    search=searched.value;search.wait_for_url("https://www.youtube.com/results?search_query=blue+moon")
+    assert search.evaluate("window.opener===null") and outside==[YOUTUBE,search.url]
     page.bring_to_front()
+    expect(result).to_be_empty()
+    # Browser isolation leaves the previous external page untouched; the one
+    # reviewed query opens a new scoped tab, not a hidden preparatory tab.
+    assert youtube.url==YOUTUBE
+    for refusal in ('Do not open Google','"Open GitHub"','Open Google then open GitHub'):
+        typed(refusal);expect(result).to_contain_text("No action taken")
+    assert len(outside)==2
+    with context.expect_page() as approved:
+        typed("Open Google")
+    google=approved.value;google.wait_for_url("https://www.google.com/")
+    page.bring_to_front()
+    expect(field).to_have_value("")
     typed("search there for weather")
     expect(result.get_by_role("link")).to_have_attribute("href","https://www.google.com/search?q=weather")
-    # Security isolation prohibits replacing this cross-origin window on Chromium.
-    # No silent fallback, extra tab, or query to any backend/provider on failure.
-    previous=list(outside)
-    result.get_by_role("button",name="Search in dedicated tab").click()
-    expect(result).to_contain_text("Could not use the dedicated tab")
-    assert outside==previous and len(context.pages)==2
-    expect(result.get_by_role("link")).to_have_attribute("href","https://www.google.com/search?q=weather")
-    stop.click();popup.close()
-    outside.pop()  # independent lazy-arm fixture; prior assertions track modal-linked sequence
-    page.locator("#sky-open").click();popup=arm()
-    # Explicit consent denial cannot start a shared speech call.
-    allow[0]=False
-    field.fill("");mic.click()
+    # Cancellation never transmits keywords and End leaves existing user tabs.
+    result.get_by_role("button",name="Cancel action").click()
+    stop.click()
+    assert not google.is_closed() and len(outside)==3
+    for t in [youtube,search,google]:t.close()
+    page.locator("#sky-open").click()
+    typed("search there for something");expect(result).to_contain_text("Name the site to search first")
+    field.fill("")
+    allow[0]=False;mic.click()
     assert not events and page.evaluate("fx.micStarts")==0
-    allow[0]=True
-    spoken[0]="Do not open YouTube"
-    record();page.evaluate("fx.samples(new Float32Array(24000))")
+    allow[0]=True;spoken[0]="Do not open YouTube"
+    record();page.evaluate("fx.samples(new Float32Array(24000))");mic.click()
     expect(field).to_have_value("Do not open YouTube")
-    assert outside==[YOUTUBE,GITHUB] and events.count("speech")==1
+    assert len(outside)==3 and events.count("speech")==1
     quota[0]=True
-    record();page.evaluate("fx.samples(new Float32Array(24000))")
-    expect(result).to_contain_text("Shared speech limit reached")
-    assert events.count("speech")==2 and "wrong-local" not in events
+    record();mic.click();expect(result).to_contain_text("Shared speech limit reached")
     quota[0]=False;spoken[0]="Open YouTube"
-    record();page.evaluate("fx.samples(new Float32Array(24000))")
-    popup.wait_for_url(YOUTUBE)
-    assert outside==[YOUTUBE,GITHUB,YOUTUBE] and events.count("speech")==3 and page.url.startswith(origin)
-    page.bring_to_front()
+    record();mic.click()
+    expect(result.get_by_role("link")).to_have_attribute("href",YOUTUBE)
+    assert len(outside)==3
+    with context.expect_page() as spoken_open:
+        result.get_by_role("link").click()
+    spoken_tab=spoken_open.value;spoken_tab.wait_for_url(YOUTUBE)
+    page.bring_to_front();expect(field).to_have_value("")
     spoken[0]="search there for வானம்"
     record();mic.click()
     expect(result).to_contain_text("Search YouTube for")
-    assert "search_query=" in result.get_by_role("link").get_attribute("href") and outside==[YOUTUBE,GITHUB,YOUTUBE]
-    stop.click();popup.close()
+    assert "search_query=" in result.get_by_role("link").get_attribute("href") and len(outside)==4
+    stop.click();spoken_tab.close()
     page.locator("#sky-open").click()
-    typed("search there for something");expect(result).to_contain_text("Name the site to search first")
     typed("write in it: hello");expect(result).to_contain_text("Choose the document first")
     typed("open notepad");result.get_by_role("button",name="Do it").click()
     expect(page.get_by_role("dialog")).to_contain_text("Windows document companion")
     page.get_by_role("dialog").evaluate("d=>d.close()")
     typed("write in it: hello");expect(result).to_contain_text("Type: hello")
-    assert not outside[-1].endswith("hello")
     result.get_by_role("button",name="Do it").click()
     page.get_by_role("button",name="Stop & disconnect").click()
     typed("write in it: hello");expect(result).to_contain_text("Choose the document first")
     stop.click()
-    page.locator("#sky-open").click();popup=arm()
-    stop.click();assert popup.is_closed()
     page.locator("#sky-open").click()
-    typed("Open YouTube");expect(result).to_contain_text("Review action")
-    assert outside==[YOUTUBE,GITHUB,YOUTUBE] and not errors,errors
     page.clock.install()
-    popup=arm()
+    with context.expect_page() as approved:
+        typed("Open GitHub")
+    tab=approved.value;tab.wait_for_url(GITHUB);page.bring_to_front()
+    expect(field).to_have_value("")
     page.clock.fast_forward(180100)
-    typed("Open GitHub");expect(result).to_contain_text("Review action")
-    assert popup.is_closed() and outside==[YOUTUBE,GITHUB,YOUTUBE] and not errors,errors
-    # A blocked popup never claims success or replaces the app tab.
+    typed("search there for fixture");expect(result).to_contain_text("Name the site to search first")
+    assert not tab.is_closed();tab.close()
+    # Browser popup-block does not launch a hidden request or fake success.
     page.evaluate("window.open=()=>null")
-    result.get_by_role("button",name="Enable direct browser actions").click()
-    expect(result).to_contain_text("Browser blocked the dedicated tab. Nothing opened")
-    expect(result.get_by_role("link",name="Open in your browser (new tab)")).to_have_attribute("href",GITHUB)
-    assert page.url.startswith(origin) and outside==[YOUTUBE,GITHUB,YOUTUBE]
+    typed("Open GitHub")
+    expect(result).to_contain_text("Browser blocked the tab")
+    expect(result.get_by_role("link")).to_have_attribute("href",GITHUB)
+    assert len(outside)==5 and page.url.startswith(origin)
     page.clock.resume()
     open_sky(personal=True)
     record();mic.click()
     expect(field).to_have_value("Open YouTube")
     expect(result).to_contain_text("Review action")
-    assert events.count("personal-speech")==1 and events.count("speech")==4 and "wrong-local" not in events
-    assert outside==[YOUTUBE,GITHUB,YOUTUBE] and not errors,errors
-    # Actual managed-pane action is distinct from external window links. The
-    # transport/viewport are synthetic but go through the real browser UI.
-    typed("Open Google")
-    result.get_by_role("button",name="Open in TOD browser",exact=True).click()
-    expect(page.locator("#browser-pane")).to_be_visible()
-    expect(page.locator("#browser-live-img")).to_be_visible()
-    assert browser_actions==[{"action":"navigate","url":"https://www.google.com/","manual":False}]
-    page.locator("#browser-takeover").click()
-    expect(page.locator("#browser-control-label")).to_have_text("You have control")
-    page.get_by_role("button",name="Stop browser session").click()
-    expect(page.locator("#browser-live-img")).to_be_hidden()
-    assert browser_actions[-1]=={"action":"close"}
-    page.locator("#browser-close").click()
-    browser_state["managedAvailable"]=False
-    page.locator("#sky-open").click();typed("Open Google")
-    before=list(browser_actions)
-    result.get_by_role("button",name="Open in TOD browser",exact=True).click()
-    expect(page.locator("#browser-direct-link")).to_be_visible()
-    expect(page.locator("#browser-direct-link a")).to_have_attribute("href","https://www.google.com/")
-    assert browser_actions==before and outside==[YOUTUBE,GITHUB,YOUTUBE] and not errors,errors
+    assert events.count("personal-speech")==1 and events.count("speech")==4 and "wrong-local" not in events and not errors,errors
     context.close()
+
+def mobile(browser,origin):
+    ctx=browser.new_context(viewport={"width":390,"height":844},has_touch=True,is_mobile=True,service_workers="block")
+    visited=[];errors=[]
+    def route(r):
+        if r.request.url.startswith(origin+"/") or r.request.url.startswith("blob:"):return r.continue_()
+        if r.request.is_navigation_request() and r.request.url in (YOUTUBE,"https://www.youtube.com/results?search_query=moon"):
+            assert r.request.headers.get("referer") is None
+            visited.append(r.request.url);return r.fulfill(content_type="text/html",body="<title>Fixture</title>")
+        return r.abort()
+    ctx.route("**/*",route)
+    assert ctx.request.post(origin+"/auth/register",headers={"Origin":origin},
+        data={"name":"Mobile Sky","email":token_urlsafe(8)+"@example.test","password":token_urlsafe(20)}).ok
+    page=ctx.new_page();page.on("pageerror",lambda e:errors.append(str(e)))
+    page.goto(origin,wait_until="domcontentloaded")
+    ready(page,"window.account&&chatReady&&micConfig?.ready&&typeof window.openSkydive==='function'")
+    page.locator(".phone-tabs").get_by_role("button",name="More",exact=True).tap()
+    page.locator(".phone-grid").get_by_role("button",name="Skydive",exact=True).tap()
+    sky=page.locator("#skydive");field=sky.get_by_role("textbox",name="Control computer")
+    end=sky.get_by_role("button",name="Stop and hide composer")
+    result=sky.locator(".sky-result")
+    expect(end).to_have_text("End")
+    expect(sky.locator(".sky-quick-tools button")).to_have_count(1)
+    assert end.bounding_box()["height"]>=44 and len(ctx.pages)==1
+    field.fill("Open YouTube")
+    with ctx.expect_page() as approved:
+        sky.get_by_role("button",name="Send to Skydive").tap()
+    tab=approved.value;tab.wait_for_url(YOUTUBE);page.bring_to_front()
+    expect(field).to_have_value("");expect(result).to_be_empty()
+    field.fill("Search there for moon")
+    sky.get_by_role("button",name="Send to Skydive").tap()
+    link=result.get_by_role("link")
+    expect(link).to_have_attribute("href","https://www.youtube.com/results?search_query=moon")
+    assert visited==[YOUTUBE]
+    with ctx.expect_page() as approved:
+        link.tap()
+    search=approved.value;search.wait_for_url("https://www.youtube.com/results?search_query=moon")
+    assert search.evaluate("window.opener===null") and visited==[YOUTUBE,search.url]
+    page.bring_to_front();expect(result).to_be_empty()
+    end.tap();expect(sky).to_be_hidden()
+    assert not tab.is_closed() and not search.is_closed() and not errors,errors
+    ctx.close()
+    print("PASS touch 390: one End control, actual typed destination and one reviewed contextual query, browser isolation, End",flush=True)
 
 def run():
     with TemporaryDirectory() as tmp,sync_playwright() as pw:
@@ -304,7 +302,7 @@ def run():
         Thread(target=server.serve_forever,daemon=True).start()
         try:
             b=pw.chromium.launch(executable_path=os.getenv("OXYGEN_TEST_CHROMIUM"),args=["--disable-background-networking"])
-            exercise(b,origin);b.close()
-            print("PASS actual dedicated new-tab typed and spoken fixed navigation; one-click consent starts first command; app tab retained; opener isolated; Stop/expiry/blocked popup and untrusted/negative/quoted commands; shared quota and exact personal STT; no real provider")
+            exercise(b,origin);mobile(b,origin);b.close()
+            print("PASS compact End only; actual trusted typed and reviewed spoken navigation, contextual Tamil/query/target switching, browser isolation, End/expiry/blocked popup, untrusted/negative/quoted commands, native draft, shared quota and personal STT; no real provider")
         finally:server.shutdown();server.server_close()
 if __name__=="__main__":run()

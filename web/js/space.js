@@ -40,6 +40,7 @@ const additionalCategories=['Favorites','Audio','Videos','Trash'];
 const categories=[...primaryCategories,...additionalCategories];
 let state={files:[],folders:[]},trash={files:[],retentionDays:30},category='Suggested',folder='',grid=false,order='Recently modified',q='',imageOrigin='all',fileOrigin='all';
 let listSerial=0,loadState='idle';
+window.spaceRouteCategory=()=>category;
 const ext=f=>f.name.split('.').pop().toLowerCase();
 function kind(f){
     if(/^(pptx)$/.test(ext(f)))return 'Slides';
@@ -121,6 +122,7 @@ function viewButton(label,click,path){
 const gridBtn=viewButton('Grid view',()=>{grid=true;render()},'M4 4h6v6H4zM14 4h6v6h-6zM4 14h6v6H4zM14 14h6v6h-6z');
 const listBtn=viewButton('List view',()=>{grid=false;render()},'M4 6h2m4 0h10M4 12h2m4 0h10M4 18h2m4 0h10');
 function syncControls(){
+    if(!space.hidden)window.writeWorkspaceRoute('space',category);
     nav.querySelectorAll('[data-space-category]').forEach(b=>{
         const active=b.dataset.spaceCategory===category;b.classList.toggle('chosen',active);b.setAttribute('aria-pressed',String(active));
     });
@@ -238,6 +240,7 @@ window.openSpaceView=guard(async target=>{
         folder=q=search.value='';
     }
     show(space);
+    window.writeWorkspaceRoute('space',category);
     await loadView();
 });
 async function newFolder(){
@@ -802,8 +805,15 @@ const modelButton=btn(toolbar,'Model',async()=>{
     const d=modal('Select model');
     el('small',status.message||status.model,d);
     for(const model of status.installedOllamaModels||[])btn(d,model,async()=>{
-        await request('/api/settings',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({provider:'ollama',ollama_model:model})});
-        modelButton.textContent=model;d.close();
+        if(workspaceModelPendingEpoch!==null||providerWorkBusy())throw Error("Finish the active conversation or model change first.");
+        const mutationEpoch=beginWorkspaceModelMutation();
+        try{
+            const updated=await request('/api/settings',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({provider:'ollama',ollama_model:model})});
+            if(!currentWorkspaceModelEpoch(mutationEpoch))return;
+            settleWorkspaceModelMutation(mutationEpoch);
+            chatReady=Boolean(updated.modelStatus?.ready);window.refreshModel(updated);syncLockState();
+            modelButton.textContent=model;d.close();
+        }finally{settleWorkspaceModelMutation(mutationEpoch);}
     });
     if(!window.account)btn(d,'Model settings',()=>{d.close();openSettingsDialog()});
 },'Coding model');
@@ -864,13 +874,16 @@ btn(commands,'Download',()=>{
     const a=el('a');a.href=url;a.download=filename;a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);
 });
 btn(coding.querySelector('header'),'×',()=>closeSpaceView(),'Back to chat');
-window.openCoding=guard(async()=>{
+window.openCoding=guard(async({boot=false}={})=>{
     show(coding);
+    window.writeWorkspaceRoute("coding");
+    const viewEpoch=workspaceViewEpoch,modelEpoch=workspaceModelEpoch;
     $('#sidebar-more-menu')?.setAttribute('hidden','');
     if(!controls.children.length)await loadFile(filename);
-    const status=await request('/api/status');
-    modelButton.textContent=status.model||'Model';
-    task.focus();
+    const result=boot?await window.bootStatusReady:{status:"fulfilled",value:await routeRead('/api/status')};
+    if(coding.hidden||viewEpoch!==workspaceViewEpoch||workspaceSessionBlocked)return;
+    modelButton.textContent=currentWorkspaceModelEpoch(modelEpoch)?result.value?.model||'Model':window.personalProvider?.model||'Model';
+    if(!boot)task.focus();
 });
 $('#more-coding-btn')?.addEventListener('click',e=>{e.stopImmediatePropagation();window.openCoding()},{capture:true});
 })();

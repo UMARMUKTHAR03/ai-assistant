@@ -44,7 +44,7 @@
     };
     let compactSwitchBusy=false,panelMutations=0;
     window.providerMutationBusy=()=>compactSwitchBusy||panelMutations>0;
-    const modelWorkBusy=()=>window.providerMutationBusy() || (typeof providerWorkBusy==="function"?providerWorkBusy():Boolean(activeCall || capture || pendingTextTurns.size || window.sharedVoiceBusy?.()));
+    const modelWorkBusy=()=>workspaceModelPendingEpoch!==null || window.providerMutationBusy() || (typeof providerWorkBusy==="function"?providerWorkBusy():Boolean(activeCall || capture || pendingTextTurns.size || window.sharedVoiceBusy?.()));
     const providerNames=Object.freeze({
         openai:"OpenAI","openai-typed":"OpenAI",gemini:"Google Gemini","gemini-typed":"Google Gemini",
         deepseek:"DeepSeek",anthropic:"Claude",groq:"Groq",openrouter:"OpenRouter","openrouter-free-key":"OpenRouter",agentrouter:"AgentRouter"
@@ -69,16 +69,17 @@
         if(model===before.model)return before;
         if(modelWorkBusy())throw Error("Finish your call, recording or reply before switching models.");
         compactSwitchBusy=true;
-        const previousReady=chatReady;let changed=false;
-        chatReady=false;syncLockState();
+        const previousReady=chatReady,previousResolved=workspaceStatusResolved;let changed=false;
+        const mutationEpoch=beginWorkspaceModelMutation();
         try{
             const result=await prefPost("/api/provider",{action:"select-model",activeRevision:revision,model});
             changed=true;
-            if(!current()||!result.personal||result.personal.provider!==before.provider||result.personal.model!==model||
+            if(!current()||!currentWorkspaceModelEpoch(mutationEpoch)||!result.personal||result.personal.provider!==before.provider||result.personal.model!==model||
                 !result.personal.revision)throw Error("Model selection changed. Refresh the workspace.");
             const settings=await request("/api/settings",{cache:"no-store"});
-            if(!current()||settings.modelStatus?.personal?.revision!==result.personal.revision)
+            if(!current()||!currentWorkspaceModelEpoch(mutationEpoch)||settings.modelStatus?.personal?.revision!==result.personal.revision)
                 throw Error("Model selection changed. Refresh the workspace.");
+            settleWorkspaceModelMutation(mutationEpoch);
             window.setPersonalProvider(result.personal);
             window.confirmPersonalProviderSelection?.(result.personal.revision);
             if(Object.hasOwn(result,"personalSpeech"))window.personalSpeech=result.personalSpeech;
@@ -86,17 +87,33 @@
             chatReady=Boolean(settings.modelStatus?.ready);
             syncLockState();
             await setupMic();
-            if(current())showTurnStatus("Using "+model+".");
+            if(current()&&currentWorkspaceModelEpoch(mutationEpoch))showTurnStatus("");
             return result.personal;
         }catch(error){
-            if(current()){
-                // If the server may already have mutated the credential,
-                // keep messages blocked until the workspace is refreshed.
-                chatReady=changed||error.status===409?false:previousReady;
-                syncLockState();
+            if(current()&&currentWorkspaceModelEpoch(mutationEpoch)){
+                // A validation/rate response is not itself proof the old
+                // revision survived. Reconfirm that exact connection before
+                // restoring readiness; unknown network/commit failures stay
+                // locked until an explicit recheck/reload.
+                let verified=null;
+                if(!changed&&previousResolved&&[400,429].includes(error.status)){
+                    try{
+                        const status=await routeRead("/api/status");
+                        if(current()&&currentWorkspaceModelEpoch(mutationEpoch)&&
+                            status.personal?.revision===before.revision&&status.personal?.provider===before.provider&&
+                            status.personal?.model===before.model&&typeof status.ready==="boolean")verified=status;
+                    }catch{}
+                }
+                if(current()&&currentWorkspaceModelEpoch(mutationEpoch)){
+                    settleWorkspaceModelMutation(mutationEpoch);
+                    chatReady=Boolean(verified?.ready&&previousReady);
+                    workspaceStatusResolved=Boolean(verified);
+                    if(verified)window.refreshModel({modelStatus:verified});
+                    syncLockState();
+                }
             }
             throw error;
-        }finally{compactSwitchBusy=false; if(current())syncSendButton();}
+        }finally{settleWorkspaceModelMutation(mutationEpoch);compactSwitchBusy=false; if(current())syncSendButton();}
     };
     const caption=(text,css="api-caption")=>prefNode("p",text,css);
     const consentBox=text=>{
@@ -287,7 +304,16 @@
         // Only the embedded Manage Providers page uses this layout. Leave the
         // approved composer picker, OAuth flow and separate voice editor alone.
         const simple=Boolean(mount) && initialSection==="chat";
-        if(simple)dialog.classList.add("api-simple");
+        if(simple){
+            dialog.classList.add("api-simple");
+            mount.classList.add("api-settings-page");
+            // Keep the Settings navigation, existing close control and modal
+            // label. The right pane needs one visible title, not two.
+            mount.querySelector("#settings-page-heading").textContent="Models & API";
+            mount.querySelector(".settings-page-description").textContent="Choose a provider and model for your chats.";
+            const heading=dialog.querySelector("h2");
+            heading.firstChild.remove();heading.setAttribute("role","presentation");
+        }
         const niceName=p=>providerNames[p]||p;
         function compactOptions(){
             if(!simple)return;
@@ -297,7 +323,13 @@
             const more=previous||details("More settings");
             more.classList.add("api-secondary-options");
             more.replaceChildren(more.querySelector("summary"));
-            for(const option of content.querySelectorAll(":scope > details"))more.append(option);
+            for(const option of content.querySelectorAll(":scope > details")){
+                if(["Usage & limits","Key security & usage","Manage connection"].includes(option.firstElementChild?.textContent)){
+                    const section=prefNode("section",null,"api-secondary-group");
+                    section.append(prefNode("h3",option.firstElementChild.textContent),...Array.from(option.children).slice(1));
+                    option.remove();more.append(section);
+                }else more.append(option);
+            }
             if(voiceAttached)more.append(voice);
             if(more.children.length>1)dialog.append(more);else more.remove();
         }
@@ -308,6 +340,9 @@
             if (busy || !current() || modelWorkBusy()) return;
             if (strict) data.activeRevision = window.personalProvider?.revision || "";
             busy = true;++panelMutations;syncSendButton();
+            const willMutate=["connect","update","disconnect"].includes(data.action);
+            const mutationEpoch=willMutate?beginWorkspaceModelMutation():workspaceModelEpoch;
+            const currentModel=()=>current()&&currentWorkspaceModelEpoch(mutationEpoch);
             panel.setLocked(true);content.inert = true;
             dialog.querySelector("h2 button").disabled=true;
             info.textContent = data.action === "discover" ? "Getting your models…" : "Updating connection…";
@@ -315,16 +350,17 @@
                 const result = await prefPost("/api/provider", data);
                 if (result.pending) {
                     pending = result.pending;
-                    if (current()) showModels(pending);
+                    if (currentModel()) showModels(pending);
                     else discard();
                     return;
                 }
                 pending = null;
-                if(!current())return;
+                if(!currentModel())return;
                 const settings = await request("/api/settings",{cache:"no-store"});
-                if(!current())return;
+                if(!currentModel())return;
                 if(strict && (settings.modelStatus?.personal?.revision||"")!==(result.personal?.revision||""))
                     throw Error("Model connection changed. Refresh the workspace.");
+                if(willMutate)settleWorkspaceModelMutation(mutationEpoch);
                 window.setPersonalProvider(result.personal);
                 if(["connect","update"].includes(data.action)&&result.personal)window.confirmPersonalProviderSelection?.(result.personal.revision);
                 if(data.action==="disconnect")window.confirmProviderDisconnect?.();
@@ -335,8 +371,8 @@
                 await setupMic();
                 // The model pill already names the selection. Errors remain visible;
                 // don't leave a connected/quota/test-message instruction in the chat.
+                if(!currentModel())return;
                 showTurnStatus("");
-                if(!current())return;
                 const voiceNeedsAttention=result.speechSetup && Object.values(result.speechSetup).some(state=>
                     !["connected","already-connected","kept-override","not-supported"].includes(state));
                 if(result.speechSetup && result.personal && (!simple||voiceNeedsAttention)){
@@ -350,9 +386,11 @@
                 info.textContent = error.message;
             } finally {
                 busy = content.inert = false;
+                if(willMutate)settleWorkspaceModelMutation(mutationEpoch);
                 --panelMutations;syncSendButton();
                 panel.setLocked(false);
                 dialog.querySelector("h2 button").disabled=false;
+                if(simple&&current()&&data.action==="discover"&&pending)content.querySelector("select")?.focus();
             }
         };
         const discard = () => {
@@ -361,7 +399,7 @@
         };
         dialog.addEventListener("close", discard);
         dialog.addEventListener("cancel", event => {if (busy) event.preventDefault();});
-        const connect = (extended=false) => {
+        const connect = (extended=false,selected="") => {
             discard();
             info.textContent = "";
             const typedEnabled=localText || verifiedText || ownerRouter;
@@ -376,7 +414,7 @@
             // This limited catalog preview is scoped to the exact owner gate
             // or local typed mode, not the general verified-user pilot.
             if(!extended && (ownerRouter || localText || publicPersonal))choices.push(["agentrouter","AgentRouter · own credits"]);
-            const provider = choose("Provider",choices);
+            const provider = choose("Provider",choices,choices.some(([id])=>id===selected)?selected:"");
             const {label,key}=keyField();
             dialog.addEventListener("close", () => { key.value = ""; }, {once:true});
             const consent=consentBox("Use my own key on this ChatTPG server and selected provider. Charges may apply to my account.");
@@ -414,7 +452,13 @@
                 catalogPrompt,providerNotice);
             if (strict) content.append(consent.field);
             syncProviderNotice();
-            content.append(actions(getModels),details("Key security & usage",caption("Enter an API key, not your account password. Use a restricted key with a spending limit, only on a host you trust. The server holds the key in memory for this login for up to six hours; disconnect or sign out to remove it. Catalog access does not verify quota or inference access.")));
+            const getActions=actions(getModels);if(simple)getActions.classList.add("api-form-footer");
+            if(simple){
+                const awaiting=prefNode("div",null,"api-reference-field");
+                awaiting.append(prefNode("span","Model ID"),prefNode("div","Available after key verification","api-model-awaiting"));
+                content.append(awaiting);
+            }
+            content.append(getActions,details("Key security & usage",caption("Enter an API key, not your account password. Use a restricted key with a spending limit, only on a host you trust. The server holds the key in memory for this login for up to six hours; disconnect or sign out to remove it. Catalog access does not verify quota or inference access.")));
             if(window.personalProvider)content.append(actions(prefButton("Back to current model",()=>showModels(window.personalProvider))));
             if(extended)content.append(actions(prefButton("Standard provider setup",()=>connect())));
             else {
@@ -428,26 +472,77 @@
             }
             compactOptions();
         };
-        const showModels = (conn,edit=false) => {
+        // These fields are projections of session metadata; never reconstruct or
+        // return even a partial key to the browser. Discovery is not a connection.
+        function sessionFields(conn,isPending){
+            const provider=prefNode("div",null,"api-reference-field");
+            const changeProvider=prefButton(niceName(conn.provider),()=>{
+                const extended=["openai","gemini"].includes(conn.provider)&&(localText||verifiedText||ownerRouter);
+                connect(extended,conn.provider);
+                content.querySelector("select")?.focus();
+            },"api-field-choice");
+            changeProvider.setAttribute("aria-label","Change provider: "+niceName(conn.provider));
+            provider.append(prefNode("span","Provider"),changeProvider);
+            const key=prefNode("div",null,"api-reference-field");
+            const mask=prefNode("div","••••••••","api-key-mask");
+            mask.setAttribute("aria-hidden","true");
+            const state=prefNode("span",isPending?"Models loaded":"Connected","api-connection-state");
+            state.dataset.connected=String(!isPending);
+            state.setAttribute("aria-label",isPending?"Catalog loaded; not yet connected":niceName(conn.provider)+" connected");
+            const statusRow=prefNode("div",null,"api-state-line");
+            statusRow.append(state);
+            if(!isPending){
+                const check=prefButton("Check status",async()=>{
+                    if(!current()||busy||check.disabled)return;
+                    check.disabled=true;
+                    const readEpoch=workspaceModelEpoch;
+                    try{
+                        const result=await request("/api/status",{cache:"no-store"});
+                        if(!current()||!check.isConnected||!currentWorkspaceModelEpoch(readEpoch)||workspaceModelPendingEpoch!==null)return;
+                        if(result.personal?.revision!==conn.revision||window.personalProvider?.revision!==conn.revision){
+                            invalidateWorkspaceModelStatus();
+                            panel.hideVoice();
+                            dialog.querySelector(":scope > .api-secondary-options")?.remove();
+                            content.replaceChildren(caption("This connection changed or expired."),prefButton("Refresh workspace",()=>location.reload()));
+                            info.textContent="Refresh before using this connection.";
+                            return;
+                        }
+                        info.textContent="Connected for this login. No chat or provider request was sent.";
+                    }catch{if(current()&&check.isConnected)info.textContent="Could not check the connection. Try again.";}
+                    finally{check.disabled=false;}
+                },"api-status-check");
+                statusRow.append(check);
+            }
+            key.append(prefNode("span","API key"),mask,statusRow);
+            return [provider,key];
+        }
+        const showModels = (conn,edit=false,selectedModel=conn.model) => {
             const agentrouter=conn.provider==="agentrouter";
             const typed=textOnlyProviders.has(conn.provider);
             const name=providerNames[conn.provider]||"Provider";
             if(simple&&!pending&&!edit){
-                const manage=details("Manage connection",
-                    prefButton("Use another key",()=>connect()),
+                const model=choose("Model ID",conn.models.map(id=>[id,id]),conn.model);
+                // Selecting a different model is a draft. Reuse the approved
+                // connection, disclose its scope, and wait for explicit Save.
+                // No second catalog request and no credential re-entry.
+                model.select.onchange=()=>{if(model.select.value!==conn.model){
+                    showModels(conn,true,model.select.value);content.querySelector("select")?.focus();
+                }};
+                const manage=details("Manage connection",prefButton("Use another key",()=>connect(false,conn.provider)),
                     prefButton("Edit connection",()=>showModels(conn,true)),
                     prefButton("Disconnect",()=>change({action:"disconnect"})));
-                content.replaceChildren(caption(name+" · Connected","api-provider-name"),caption(conn.model),manage);
+                content.replaceChildren(...sessionFields(conn,false),model.label,manage);
                 if(usageLinks[conn.provider])content.append(details("Usage & limits",usageLink(conn.provider)));
                 info.textContent="";compactOptions();return;
             }
 
-            const model = choose((conn.provider==="openrouter-free-key"?"OpenRouter free":name)+" model", conn.models.map(id => [id,id]), conn.model);
+            const modelLabel=(conn.provider==="openrouter-free-key"?"OpenRouter free":name)+" model";
+            const model = choose(simple?"Model ID":modelLabel, conn.models.map(id => [id,id]), selectedModel);
             const search = choose("Web search",typed ? [["off","Off · text only"]] : [["auto","Auto · current questions"],["always","Always"],["off","Off"]], conn.search);
             const speech = choose("Dictation & voice", [["","Host or device audio"],
                 ...["alloy","ash","coral","echo","fable","nova","onyx","sage","shimmer"].map(name => [name,"OpenAI · " + name])], conn.speech);
             content.replaceChildren(...(simple?[]:[caption(pending?"2 of 2 · Select a model":"Connected provider","api-step")]),
-                prefNode("div",name,"api-provider-name"),model.label);
+                ...(simple?sessionFields(conn,Boolean(pending)):[prefNode("div",name,"api-provider-name")]),model.label);
             if(!typed)content.append(search.label); // Unsupported search is disclosed below, not a misleading disabled control.
             if (conn.provider === "openai") content.append(speech.label,caption("Provider dictation and AI voice may have additional charges."));
             const disclosure=agentrouter
@@ -459,32 +554,42 @@
             const canAutoSpeech=Boolean(window.account?.personalAudioBYOK && window.canSelectConnectedModel(conn) && conn.autoSpeechSlots?.length);
             const consent=consentBox(agentrouter?"I authorize the selected AgentRouter model to receive my manually submitted current message.":"I authorize the selected provider to receive this content and charge my own account. No automatic paid fallback.");
             const freeCredit=consentBox("I confirm I will use only granted AgentRouter free credits; this account has no payment card, paid funding or top-ups. No automatic app retry or fallback.");
-            const chatOnly=consentBox("Chat only (do not configure voice now)");
+            // Chat is the default. Never turn a chat grant into a mic/voice grant.
+            const audioChoice=consentBox(simple?"Also use this key for supported voice features":"Chat only (do not configure voice now)");
+            const withVoice=()=>canAutoSpeech&&(simple?audioChoice.input.checked:!audioChoice.input.checked);
             if(pending&&canAutoSpeech){
                 const syncConsent=()=>{
                     consent.input.checked=false;
-                    consent.field.querySelector("span").textContent=chatOnly.input.checked
+                    consent.field.querySelector("span").textContent=!withVoice()
                         ?"Authorize this model for chat on my own account. Usage may be billed."
                         :"Authorize chat and configure compatible microphone and spoken replies with this same key. Future recordings and spoken reply text use this provider. No recording starts now. Confirm your free quota; usage may be billed.";
                 };
-                syncConsent();chatOnly.input.addEventListener("change",syncConsent);
+                syncConsent();audioChoice.input.addEventListener("change",syncConsent);
             }
+            if(simple)model.select.addEventListener("change",()=>{
+                consent.input.checked=false;freeCredit.input.checked=false;
+            });
             const useModel=()=>{
                 if (strict && !consent.input.checked) {consent.input.focus(); return;}
                 if(agentrouter && !freeCredit.input.checked){freeCredit.input.focus();return;}
                 change({action: pending ? "connect" : "update", model:model.select.value,
                     search:search.select.value, speech:speech.select.value, revision:conn.revision,
-                    ...(strict ? {consent:true} : {}), ...(agentrouter?{freeCreditOnly:true}:{}), ...(pending&&canAutoSpeech&&!chatOnly.input.checked?{autoSpeech:true}:{})});
+                    ...(strict ? {consent:true} : {}), ...(agentrouter?{freeCreditOnly:true}:{}), ...(pending&&withVoice()?{autoSpeech:true}:{})});
             };
             const apply = prefButton(pending ? "Connect" : "Save changes", () => useModel(), "primary");
             if (strict) content.append(consent.field);
             if(agentrouter)content.append(freeCredit.field);
-            if(pending&&canAutoSpeech)content.append(simple?chatOnly.field:details("Connection options",chatOnly.field));
-            content.append(actions(apply));
-            const secondary=actions(prefButton(pending?"Back":"Use another key",()=>connect()));
-            if(simple&&pending){secondary.classList.add("api-back-row");}
-            if (!pending) secondary.append(prefButton("Disconnect", () => change({action:"disconnect"})));
-            content.append(secondary);
+            if(pending&&canAutoSpeech)content.append(simple?audioChoice.field:details("Connection options",audioChoice.field));
+            if(simple){
+                const toolbar=actions(prefButton(pending?"Back":"Cancel",()=>pending?connect(["openai","gemini"].includes(conn.provider)&&(localText||verifiedText||ownerRouter),conn.provider):showModels(conn)),apply);
+                toolbar.classList.add("api-form-footer");
+                content.append(toolbar);
+            }else{
+                content.append(actions(apply));
+                const secondary=actions(prefButton(pending?"Back":"Use another key",()=>connect()));
+                if(!pending)secondary.append(prefButton("Disconnect",()=>change({action:"disconnect"})));
+                content.append(secondary);
+            }
             if(pending&&!canAutoSpeech)content.append(caption(conn.linkedSpeechSlots?.length&&window.account?.personalAudioBYOK
                 ?"Automatic voice setup is unavailable for this connection. Compatible manual voice options are in Advanced voice settings."
                 :"Voice is not configured by this chat connection."));
@@ -512,9 +617,11 @@
             compactOptions();
         };
         try {
+            const readEpoch=workspaceModelEpoch;
             const status = await request("/api/status");
-            if(!current())return;
+            if(!current()||!currentWorkspaceModelEpoch(readEpoch)||workspaceModelPendingEpoch!==null)return;
             if (strict && (status.personal?.revision || "") !== (window.personalProvider?.revision || "")) {
+                invalidateWorkspaceModelStatus();
                 content.replaceChildren(prefNode("p","Connection changed. Refresh before switching models."),prefButton("Refresh workspace",()=>location.reload()));
                 info.textContent=""; return;
             }

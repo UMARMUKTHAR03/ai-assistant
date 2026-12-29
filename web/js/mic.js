@@ -275,7 +275,7 @@ function showPreviewIssue(session, message, seconds=0) {
 function syncDictationUI() {
     const active = capture !== null;
     const transcribing = capture?.phase === "transcribing";
-    const ready = Boolean((micConfig?.ready || sharedDictationAvailable() || ownerDictationConfigured()) && micSupported);
+    const ready = Boolean(canStartWorkspaceCapture() && (micConfig?.ready || sharedDictationAvailable() || ownerDictationConfigured()) && micSupported);
     dictationBar.hidden = !active;
     mic.hidden = active || window.prefs?.dictation === false;
     // A stopped recording no longer has a waveform. Keep one genuine
@@ -759,6 +759,7 @@ function holdOwnerRecording(session) {
 }
 
 async function startMic() {
+    if(!capture&&!canStartWorkspaceCapture()){showTurnStatus("Wait for the current conversation and model connection before using the microphone.",true);return;}
     if(window.sharedDemoSelected?.()&&!capture&&(window.sharedDemoAudioLocked?.()||!ownerDictationConfigured())){showTurnStatus("Select your connected model for microphone access. Shared demo text does not use your key.",true);return;}
     if(window.providerMutationBusy?.() && !capture){showTurnStatus("Wait for the model connection to finish changing.",true);return;}
     if(window.personalProvider?.provider==="agentrouter" && !capture){

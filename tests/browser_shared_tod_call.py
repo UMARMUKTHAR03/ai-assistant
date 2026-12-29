@@ -174,7 +174,7 @@ def exercise(browser,origin,viewport=(1363,936)):
     p.wait_for_timeout(200);events.clear()
     start();ready(p,'activeCall?.sharedTOD && activeCall.phase==="Listening"')
     assert p.locator("#shared-voice-options").count()==0
-    assert p.evaluate('callBackground.disabled && !activeCall.background && document.querySelector("#call-video").disabled')
+    assert p.evaluate('!callBackground.disabled && activeCall.background && document.querySelector("#call-video").disabled')
     p.evaluate('fx.speakTurn()');ready(p,'activeCall?.phase==="Listening" && activeCall.lines.length===2 && fx.micStarts>=2')
     assert [e[0] for e in events][:3]==['start','turn','local-speech']
     assert p.evaluate('fx.plays')==1
@@ -189,8 +189,20 @@ def exercise(browser,origin,viewport=(1363,936)):
     expect(p.locator('#turn-status')).to_contain_text('Shared call limit reached')
     p.wait_for_timeout(200);assert len(history)==1 and history[0]['voice']==1
     limit[0]=False;start();ready(p,'activeCall?.sharedTOD && activeCall.phase==="Listening"')
-    sidebar('#sidebar-plugins-btn');ready(p,'!activeCall && chatSurface.hidden')
-    p.wait_for_timeout(200);assert sum(op=='end' for op,_,_ in events)>=2
+    stamp=p.evaluate('({id:activeCall.id,t:activeCall.startedAt,m:fx.micStarts})')
+    end_count=sum(op=='end' for op,_,_ in events)
+    sidebar('#sidebar-plugins-btn');ready(p,'!!activeCall && chatSurface.hidden')
+    expect(p.locator('#tod-away-controls')).to_be_visible()
+    assert p.evaluate('!handleCallText && activeCall.device && activeCall.background')
+    assert stamp==p.evaluate('({id:activeCall.id,t:activeCall.startedAt,m:fx.micStarts})')
+    p.evaluate("Object.defineProperty(document,'hidden',{configurable:true,get:()=>true});document.dispatchEvent(new Event('visibilitychange'));fx.speakTurn()")
+    ready(p,'activeCall?.phase==="Listening" && activeCall.lines.length===2')
+    p.evaluate("delete document.hidden;document.dispatchEvent(new Event('visibilitychange'))")
+    assert sum(op=='end' for op,_,_ in events)==end_count
+    assert not p.locator('#plugins-view').get_by_text('Synthetic first speech').count()
+    act(p.locator('#tod-away-controls button',has_text='End'));ready(p,'!activeCall')
+    p.wait_for_timeout(200);assert sum(op=='end' for op,_,_ in events)==end_count+1
+    assert history[-1]['session']==stamp['id'] and history[-1]['threadId']=='dot'
     # Real shared call entry/turn with synthetic device availability. The
     # fallback must speak the same Tamil reply via empty, same-request server
     # local retrieval; it is not another STT, LLM, or external TTS attempt.
@@ -292,7 +304,7 @@ def exercise(browser,origin,viewport=(1363,936)):
     assert count('cloud-speech')==0 and count('local-speech')==0
     expect(p.locator('#turn-status')).to_contain_text('No compatible on-device voice')
     assert not forbidden and not errors,(forbidden,errors)
-    ctx.close();print(f'PASS {viewport[0]}x{viewport[1]}: consent denied no mic/provider, late setup cap, account-change setup/capture cancellation, short hosted turns, local-only playback, mute/late cancel, quota end, foreground navigation stop, definitive pre-start local-only fallback, no duplicate/uncertain playback, mute/end and exact native-owner denial and actual replaced-cookie stale speech suppression. Synthetic source only.',flush=True)
+    ctx.close();print(f'PASS {viewport[0]}x{viewport[1]}: consent denied no mic/provider, late setup cap, account-change setup/capture cancellation, short hosted turns, local-only playback, mute/late cancel, quota end, continuous navigation / tab audio with visible Mute/End, definitive pre-start local-only fallback, no duplicate/uncertain playback, mute/end and exact native-owner denial and actual replaced-cookie stale speech suppression. Synthetic source only.',flush=True)
 
 if __name__=='__main__':
     with TemporaryDirectory() as tmp,sync_playwright() as pw:

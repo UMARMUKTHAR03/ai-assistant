@@ -444,6 +444,16 @@ class AssistantState:
                 for cid, title, mode, pinned, locked, archived, space, created, updated, study in rows
             ]
 
+    def conversation_meta(self, thread_id):
+        with self.lock, closing(storage.connect(self.database)) as connection:
+            row = connection.execute(
+                "SELECT id,title,mode,pinned,locked,archived,space,created_at,updated_at,study FROM conversations WHERE id=?",
+                (str(thread_id),)).fetchone()
+        if row is None:
+            return None
+        cid,title,mode,pinned,locked,archived,space,created_at,updated_at,study=row
+        return {"id":cid,"title":title,"mode":mode,"pinned":bool(pinned),"locked":bool(locked),"archived":bool(archived),"space":space,"createdAt":created_at,"updatedAt":updated_at,"studyMode":bool(study)}
+
     def create_conversation(self, title="New chat", mode="chat", space="General", project_id=None):
         from uuid import uuid4
         cid = str(uuid4())

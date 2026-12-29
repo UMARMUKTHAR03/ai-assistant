@@ -116,8 +116,13 @@ def run():
                 p.get_by_label("Start screen").select_option("Dot")
                 p.wait_for_function("() => prefs.workspace==='Dot'")
                 assert prefs()["workspace"]=="Dot"
+                # Reload retains the current Settings page; a fresh workspace
+                # launch without an explicit route follows the new preference.
                 p.reload()
-                p.wait_for_function("() => (activeThreadId==='dot')")
+                expect(p.locator("#full-settings-view")).to_be_visible()
+                expect(p.locator("#settings-page-heading")).to_have_text("General")
+                p.goto(origin)
+                p.wait_for_function("() => (activeThreadId==='dot' && chatReady)")
                 profile()
                 expect(listing.locator("h3")).to_have_text(["In progress","Paused"])
                 expect(listing.locator("[data-task-id]").first).to_contain_text("Newest scheduled fixture")

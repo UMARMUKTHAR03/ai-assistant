@@ -61,7 +61,7 @@ def main():
                 if not mobile:
                     act(summary);expect(summary).to_have_attribute("aria-expanded","true")
                     expect(l("#profile-identity")).to_be_hidden()
-                act(l("#call-open"));ready(p,"activeCall?.connected && !activeCall.background")
+                act(l("#call-open"));ready(p,"activeCall?.connected && activeCall.background")
                 assert not dialogs
                 expect(l("#call-open")).to_have_attribute("aria-pressed","true")
                 expect(l("#call-open")).to_have_attribute("aria-label","Active call")

@@ -78,7 +78,7 @@ def run():
         class Probe(Quiet):
             def _json(self, status, value):
                 # Observe status only, after actual authenticated handler completed.
-                if self.path == "/api/settings" and self.command == "GET" and not release_settings.is_set():
+                if self.path == "/api/settings?scope=plugins" and self.command == "GET" and not release_settings.is_set():
                     saw_settings.set()
                     assert release_settings.wait(20)
                 if self.path == STATE and self.command == "GET":
@@ -237,7 +237,8 @@ def run():
                 server.local_personal_keys=True
                 page.reload()
                 page.wait_for_function("() => (document.querySelector('#settings-form[data-local-personal-keys=true]') && !document.querySelector('#message').disabled)")
-                apps()
+                expect(page.locator("#plugins-view")).to_be_visible()
+                expect(page.get_by_role("tab",name="Reference directory archive",exact=True)).to_have_attribute("aria-selected","true")
                 for name,identifier in (("Google Drive",DRIVE_ID),("GitHub",GITHUB_ID),("Outlook Email",OUTLOOK_ID)):
                     row,local=reference_detail(page,name,identifier)
                     expect(local).to_contain_text("separate local-only connector")

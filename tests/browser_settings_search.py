@@ -3,6 +3,7 @@ Disposable account and locally served app; no real provider operations.
 """
 import json
 from pathlib import Path
+from urllib.parse import urljoin
 
 from tests.browser_sidebar_navigation import sidebar_target
 from playwright.sync_api import expect
@@ -47,7 +48,7 @@ def exercise(p, width, height, touch):
     expect(live).to_be_enabled()
     if desired: expect(live).to_be_checked()
     else: expect(live).not_to_be_checked()
-    parsed = json.loads(p.request.get(p.url.rstrip("/") + "/api/settings").json()["config"]["ui_prefs"])
+    parsed = json.loads(p.request.get(urljoin(p.url,"/api/settings")).json()["config"]["ui_prefs"])
     assert parsed["liveTranscript"] is desired
 
     search.fill("parental controls")
@@ -70,7 +71,7 @@ def exercise(p, width, height, touch):
     accent = content.get_by_role("combobox", name="Accent")
     accent.select_option("Purple")
     expect(accent).to_be_enabled()
-    assert json.loads(p.request.get(p.url.rstrip("/") + "/api/settings").json()["config"]["ui_prefs"])["accent"] == "Purple"
+    assert json.loads(p.request.get(urljoin(p.url,"/api/settings")).json()["config"]["ui_prefs"])["accent"] == "Purple"
     # Failed color change restores last server-acknowledged color.
     background = content.get_by_label("Background", exact=True)
     old = background.input_value()

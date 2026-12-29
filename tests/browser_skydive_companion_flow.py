@@ -219,7 +219,7 @@ def run():
             submit("Open YouTube")
             with ctx.expect_page() as popup:
                 link.click()
-            opened=popup.value;opened.wait_for_load_state("domcontentloaded")
+            opened=popup.value;opened.wait_for_url("https://www.youtube.com/")
             assert opened.url=="https://www.youtube.com/" and opened.evaluate("window.opener===null")
             assert external==[("https://www.youtube.com/",None)],external
             opened.close()

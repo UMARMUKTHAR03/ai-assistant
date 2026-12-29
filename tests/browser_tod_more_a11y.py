@@ -133,7 +133,7 @@ def run():
                 assert page.evaluate("!assistantPaused && profile.name==='TOD'")
                 # Active call keeps the same three primary controls, semantic
                 # submenu buttons, and actual owner-scoped session.
-                act(call);ready(page,"activeCall?.connected && !activeCall.background")
+                act(call);ready(page,"activeCall?.connected && activeCall.background")
                 assert not dialogs
                 session=page.evaluate("activeCall.id")
                 expect(l(".header-actions > :visible")).to_have_count(3)

@@ -166,6 +166,7 @@ def exercise(p,origin,ctx):
     p.evaluate("fx.finishMic({ready:true,test:true,message:'Synthetic mic'})")
     ready(p,'micConfig?.ready')
     assert p.evaluate('activeCall===null && fx.micStarts===0')
+    loc('#tod-call-continue').uncheck()  # queued private draft during a foreground-audio-only call
     loc('#call-open').click()
     ready(p,"activeCall?.phase==='Listening'")
     loc('#profile-open').click()
@@ -208,7 +209,7 @@ def exercise(p,origin,ctx):
     loc('#new-chat-btn').click();ready(p,'activeCall?.suspended && !handleCallText')
     assert p.evaluate("activeCall.id")==session
     assert p.evaluate('fx.micStops===2 && fx.streams[1].stops===1')
-    expect(loc('#call-bar')).to_be_hidden();expect(loc('#sidebar-call-dot')).to_be_hidden()
+    expect(loc('#call-bar')).to_be_hidden();expect(loc('#sidebar-call-dot')).to_be_visible()
     expect(editor).to_have_value('');expect(loc('#selected-files > *')).to_have_count(0)
     loc('#dot-mode-btn').click();expect(editor).to_have_value('only in the original chat')
     expect(loc('#selected-files')).to_contain_text('local-only.txt')
