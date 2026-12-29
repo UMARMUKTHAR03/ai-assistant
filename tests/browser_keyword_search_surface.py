@@ -212,7 +212,7 @@ def run():
                 # The partial release still searches but never advertises
                 # or starts an unverified managed browser.
                 p.evaluate('searchFixture.state={active:false,restricted:true,control:"dot",managedAvailable:false}')
-                expect(l("#browser-welcome")).to_contain_text("Hosted browser control is temporarily unavailable")
+                expect(l("#browser-welcome")).to_contain_text("Search here to see results in this pane")
                 go=l("#browser-form button[type=submit]:not(#browser-search-submit)")
                 expect(go).to_be_enabled()
                 expect(go).to_have_text("Review link")
@@ -270,7 +270,7 @@ def run():
                 expect(direct_link).to_have_count(0)
                 assert "fixture-not-a-secret" not in direct.inner_text()
                 address.fill("example safe link");address.press("Enter")
-                expect(results).to_contain_text("Hosted browser control is temporarily unavailable")
+                expect(results).to_contain_text("Opens in a separate tab")
                 expect(results.get_by_role("button",name="Open in TOD browser")).to_have_count(0)
                 expect(results.get_by_role("link",name="Open in your browser (new tab)")).to_have_count(2)
                 assert p.evaluate("searchFixture.actions.length")==before+1

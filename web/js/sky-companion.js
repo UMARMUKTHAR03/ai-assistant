@@ -199,7 +199,7 @@
             catch {stop();return;}
             status.textContent="Awaiting your local review. Use the Windows helper to review or decline, or Stop & disconnect here. Nothing executes automatically.";
         };
-        d.append(status,prerequisites,instructions,connect,tools,prefButton("Stop & disconnect",stop));
+        d.append(status,prerequisites,instructions,connect,tools,prefButton("Stop & disconnect",()=>{window.dispatchEvent(new Event("skydive-document-stop"));stop();}));
         d.addEventListener("close",()=>{if(session===s) stop();},{once:true});
     }
     window.addEventListener("pagehide",stop);

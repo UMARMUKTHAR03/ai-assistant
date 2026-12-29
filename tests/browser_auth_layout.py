@@ -129,8 +129,8 @@ def run():
                 expect(page.locator(".auth-footer")).to_contain_text("Sign-in provided by Firebase.")
                 expect(page.locator("#auth-form")).to_be_visible()
                 expect(page.locator("#auth-form")).to_have_attribute("data-protected-choices","")
-                expect(page.locator("#auth-project")).to_have_css("border-radius","12px")
-                expect(page.locator("#google-login")).to_have_css("border-radius","14px")
+                expect(page.locator("#auth-project")).to_have_css("border-radius","0px")
+                expect(page.locator("#google-login")).to_have_css("border-radius","999px")
                 box=page.locator("#auth-form").bounding_box();assert 0<box["width"]<=384
                 assert abs(box["x"]+box["width"]/2-width/2)<=1
                 if width>=500:assert box["width"]==384
@@ -156,7 +156,7 @@ def run():
                     assert not calls and not off_origin
 
                 expect(page.locator("#auth-password")).to_be_hidden()
-                expect(page.locator("#auth-password-help")).to_contain_text("Never enter your Google, Apple or ChatGPT password")
+                expect(page.locator("#auth-password-help")).to_contain_text("Use only your ChatTPG password, not a password from another service.")
                 capture("login")
                 if width==390 and theme=="light":
                     key="oxygen:connector-intent:v1"
@@ -187,13 +187,14 @@ def run():
                 expect(page.locator("#auth-email")).not_to_be_editable()
                 expect(page.locator(".auth-field:has(#auth-email) .auth-edit-address")).to_be_visible()
                 expect(page.locator("#status")).to_have_text("")
+                capture("password")
                 second=page.locator("#auth-form").bounding_box()
                 assert abs(second["x"]+second["width"]/2-width/2)<=1 and second["width"]<=384
                 for selector,height_min in (("#auth-email",56),("#auth-password",56),("#auth-form button[type=submit]",52)):
                     actual=page.locator(selector).bounding_box()
                     assert actual["height"]>=height_min and abs(actual["width"]-second["width"])<1,(selector,actual,second)
                 assert page.locator(".auth-edit-address").bounding_box()["height"]>=44
-                expect(page.locator("#auth-password-help")).to_have_css("border-radius","10px")
+                expect(page.locator("#auth-password-help")).to_have_css("border-radius","0px")
                 neutral_auth()
                 expect(page.locator("#auth-password")).to_have_css("outline-color","rgb(32, 32, 32)")
                 expect(page.locator("#auth-password")).to_have_css("outline-width","2px")

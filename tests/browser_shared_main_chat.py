@@ -60,12 +60,13 @@ def run_case(browser,width,height):
                 ctx.route('**/*',lambda r:r.continue_() if r.request.url.startswith(origin+'/') else outside.append(r.request.url) or r.abort())
                 page=ctx.new_page();page.on('pageerror',lambda e:errors.append(str(e)));page.on("request",lambda req:posts.append(req.url) if req.method=="POST" else None);page.goto(origin)
                 ready(page,'window.sharedDemoSelected?.() && chatReady && !input.disabled')
-                expect(page.locator('#composer-model-label')).to_have_text('Qwen');expect(page.locator('.shared-main-notice')).to_be_visible();expect(page.locator('#general-free-text-dialog')).to_have_count(0)
-                page.locator('#message').fill('Main first');page.locator('#send').click();ready(page,"document.body.innerText.includes('Qwen fixture: Main first') && !pendingTextTurns.size")
+                expect(page.locator('#composer-model-label')).to_have_text('Qwen');expect(page.locator('.shared-main-notice')).to_be_hidden();expect(page.locator('#general-free-text-dialog')).to_have_count(0)
+                page.locator('#message').fill('Main first');expect(page.locator('.shared-main-notice')).to_have_text('Text replies use Groq. Live questions may use public sources if research is on. No chat history or files.');page.locator('#send').click();ready(page,"document.body.innerText.includes('Qwen fixture: Main first') && !pendingTextTurns.size")
                 thread=page.evaluate('activeThreadId');assert thread!='__draft__'
                 # Explicit source consent is separately toggleable even on
                 # Qwen. A factual response uses no Qwen turn or paid fallback.
-                indicator=page.locator('#research-indicator');expect(indicator).to_be_visible()
+                indicator=page.locator('#research-indicator');expect(indicator).to_be_hidden()
+                page.locator('#attach').click();page.locator('#more-composer-tools').click();expect(indicator).to_be_visible()
                 indicator.click();rd=page.get_by_role('dialog',name='Online research')
                 expect(rd).to_be_visible()
                 if not page.evaluate('Boolean(profile?.onlineResearch)'):
@@ -77,7 +78,7 @@ def run_case(browser,width,height):
                     assert topic=="weather" and kw.get("fixed_only") is True
                     source_calls.append(message);return [weather]
                 with patch('app.find_sources',side_effect=source):
-                    page.locator('#message').fill('What is the weather in Abu Dhabi now?');page.locator('#send').click()
+                    page.locator('#message').fill('What is the weather in Abu Dhabi now?');expect(page.locator('.shared-main-notice')).to_contain_text('public sources');page.locator('#send').click()
                     ready(page,"document.body.innerText.includes('Synthetic source: Abu Dhabi 24.5°C.') && !pendingTextTurns.size")
                 assert len(source_calls)==1 and len(payloads)==1 and not personal
                 assert page.get_by_text('Open-Meteo',exact=False).count()
@@ -91,7 +92,7 @@ def run_case(browser,width,height):
                 assert page.evaluate("async()=>{window.personalSpeech={stt:{revision:'fixture'}};try{await workspaceFetch('/api/transcribe',{method:'POST'});return false}catch(e){return e.message.includes('does not use your key')}finally{window.personalSpeech={}}}")
                 page.locator('#composer-model-pill').click();menu=page.locator('#configured-model-menu');expect(menu.get_by_role('button',name='Qwen · Free demo')).to_be_visible();expect(menu.get_by_label('Response effort')).to_have_count(0)
                 menu.get_by_role('button',name='Manage providers').click();d=page.get_by_role('dialog',name='Model & API');expect(d).to_be_visible()
-                d.get_by_role('combobox').first.select_option('deepseek');d.get_by_placeholder('Paste your API key').fill('synthetic-own-key');d.get_by_role('checkbox').first.check();d.get_by_role('button',name='Get models').click();expect(d.get_by_role('button',name='Connect',exact=True)).to_be_visible();d.get_by_role('checkbox').first.check();d.get_by_role('button',name='Connect',exact=True).click();ready(page,"window.personalProvider?.model==='deepseek-chat' && !window.sharedDemoSelected() && !input.disabled")
+                d.get_by_role('combobox').first.select_option('deepseek');d.get_by_placeholder('Paste your API key').fill('synthetic-own-key');expect(d.get_by_role('checkbox')).to_have_count(0);expect(d).to_contain_text('Get models sends this key to DeepSeek');d.get_by_role('button',name='Get models').click();expect(d.get_by_role('button',name='Connect',exact=True)).to_be_visible();d.get_by_role('checkbox').first.check();d.get_by_role('button',name='Connect',exact=True).click();ready(page,"window.personalProvider?.model==='deepseek-chat' && !window.sharedDemoSelected() && !input.disabled")
                 rev=page.evaluate('window.personalProvider.revision')
                 page.locator('#composer-model-pill').click();menu.get_by_role('button',name='Qwen · Free demo').click();ready(page,'window.sharedDemoRetained()');assert page.evaluate('window.personalProvider.revision')==rev
                 assert page.evaluate("async()=>{try{await workspaceFetch('/api/tts',{method:'POST',body:'{}'});return false;}catch(e){return e.message.includes('does not use your key')}}")
@@ -104,8 +105,10 @@ def run_case(browser,width,height):
                 server.general_free_text=general;page.goto(origin+'?thread='+thread);ready(page,'window.sharedDemoReady()&&window.sharedDemoRetained()')
                 page.evaluate("window.setPersonalProvider({...window.personalProvider,revision:'stale-fixture'})");assert page.evaluate('window.sharedDemoSelected()&&!window.sharedDemoReady()')
                 page.goto(origin+'?thread='+thread);ready(page,'window.sharedDemoReady()&&window.sharedDemoRetained()')
-                page.locator('#message').fill('Main second');page.locator('#send').click();ready(page,"document.body.innerText.includes('Qwen fixture: Main second') && !pendingTextTurns.size")
-                assert page.evaluate('activeThreadId')==thread and payloads[-1][1:]==[{'role':'user','content':'Main second'}] and not personal
+                mixed='Explain solar energy in three bullet points, find one current reliable online source with its link, and generate a simple illustration of a solar panel if supported. Clearly identify any unavailable feature.'
+                page.locator('#message').fill(mixed);page.locator('#send').click()
+                ready(page,"document.body.innerText.includes('Qwen fixture: Explain solar energy in three bullet points') && document.body.innerText.includes('no link was retrieved') && document.body.innerText.includes('no image was generated') && !pendingTextTurns.size")
+                assert page.evaluate('activeThreadId')==thread and payloads[-1][1:]==[{'role':'user','content':'Explain solar energy in three bullet points'}] and not personal
                 page.locator('#composer-model-pill').click();menu.get_by_role('button',name='deepseek-reasoner').click();ready(page,"!window.sharedDemoSelected() && window.personalProvider?.model==='deepseek-reasoner'");expect(page.locator('#composer-model-label')).to_have_text('deepseek-reasoner');expect(page.locator('#composer-model-pill')).to_have_attribute('aria-label','Choose DeepSeek model: deepseek-reasoner');assert page.evaluate('window.personalProvider.revision')!=rev
                 page.locator('#message').fill('Own typed');page.locator('#send').click();ready(page,"document.body.innerText.includes('Own fixture reply') && !pendingTextTurns.size")
                 assert personal==[[{"role":"user","content":"Own typed"}]] and len(payloads)==2 and page.evaluate('activeThreadId')==thread

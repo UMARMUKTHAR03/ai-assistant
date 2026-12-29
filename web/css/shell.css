@@ -801,3 +801,13 @@ body.tod-model-picker:not(.call-active) .composer-stack:not(:has(#dictation-bar:
 @media(pointer:coarse) {
     .model-select.compact-model-menu .model-choice-row,body.tod-model-picker:not(.call-active) #composer-model-pill:not([hidden]) {min-height:44px}
 }
+
+/* The one rail opener doubles as our own brand mark when collapsed. */
+#sidebar-close-btn .rail-brand-mark {display:none}
+@media(min-width:42.01rem) {
+  body.sidebar-collapsed #sidebar-close-btn .rail-brand-mark {display:block;width:24px;height:24px}
+  body.sidebar-collapsed #sidebar-close-btn .ui-icon {display:none}
+}
+
+.context-sharing-active:not([hidden]) {align-self:flex-start;border:0;background:transparent;color:var(--muted);font:inherit;font-size:.8rem;text-decoration:underline;cursor:pointer}
+#secondary-composer-tools .gemini-context-consent:not([hidden]) {min-height:36px;cursor:pointer;line-height:1.35}

@@ -118,7 +118,7 @@ def run():
                     expect(page.locator("#auth-password")).to_have_accessible_name("ChatTPG password")
                     expect(page.locator("#auth-password")).to_have_attribute("aria-describedby", "auth-password-help")
                     expect(page.locator("#auth-password-help")).to_be_visible()
-                    expect(page.locator("#auth-password-help")).to_contain_text("Never enter your Google, Apple or ChatGPT password")
+                    expect(page.locator("#auth-password-help")).to_contain_text("Use only your ChatTPG password, not a password from another service.")
                     assert_readable(page.locator("#auth-project"))
                     assert_readable(page.locator("#auth-project a"))
                     assert_readable(page.locator("#auth-email-mode"))

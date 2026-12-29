@@ -11,11 +11,12 @@ def linked_picker(page,key):
     expect(d.get_by_placeholder("Paste your API key")).to_be_visible()
     d.get_by_role("combobox").select_option("gemini-typed")
     d.get_by_placeholder("Paste your API key").fill(key)
-    d.get_by_role("checkbox").check()
+    expect(d).to_contain_text("Get models sends this key to Google Gemini")
+    expect(d.get_by_role("checkbox")).to_have_count(0)
+    assert d.evaluate("el=>getComputedStyle(el).borderTopWidth==='0px'")
     d.get_by_role("button",name="Get models",exact=True).click()
     expect(d.get_by_label("Google Gemini model")).to_have_value("gemini-3.5-flash-lite")
     # Chat-only is an explicit opt-out, then optional manual voice remains.
-    d.locator("summary").filter(has_text="Connection options").click()
     d.get_by_role("checkbox",name="Chat only",exact=False).check()
     d.get_by_role("checkbox").first.check()
     with page.expect_response(lambda r:r.url.endswith("/api/provider") and r.request.method=="POST",timeout=15000) as saved, page.expect_response(lambda r:r.url.endswith("/api/mic") and r.request.method=="GET",timeout=15000) as mic_refresh:
@@ -155,7 +156,9 @@ def auto_voice_picker(page,key,accounts):
     expect(d.get_by_placeholder("Paste your API key")).to_be_visible()
     d.get_by_role("combobox").select_option("gemini-typed")
     d.get_by_placeholder("Paste your API key").fill(key)
-    d.get_by_role("checkbox").check()
+    expect(d).to_contain_text("Get models sends this key to Google Gemini")
+    expect(d.get_by_role("checkbox")).to_have_count(0)
+    assert d.evaluate("el=>getComputedStyle(el).borderTopWidth==='0px'")
     d.get_by_role("button",name="Get models",exact=True).click()
     expect(d.get_by_label("Google Gemini model")).to_have_value("gemini-3.5-flash-lite")
     # Single explicit authorization, with compatible voice setup included.
@@ -178,14 +181,16 @@ def auto_voice_picker(page,key,accounts):
     with page.expect_response(lambda r:r.url.endswith("/api/provider") and r.request.method=="POST",timeout=20000) as saved, page.expect_response(lambda r:r.url.endswith("/api/mic") and r.request.method=="GET",timeout=20000) as mic_refresh:
         d.get_by_role("button",name="Connect",exact=True).click()
     assert saved.value.ok and mic_refresh.value.ok
-    expect(d.get_by_role("status")).to_contain_text("Mic: connected · Spoken replies: connected",timeout=15000)
+    expect(d).to_have_count(0,timeout=15000)
     ready(page,"window.personalSpeech?.stt?.linked && window.personalSpeech?.tts?.linked")
     assert sent==[("connect",True)],sent
     assert page.evaluate("!capture && !activeCall && !pendingCallSetup")
     assert not page.evaluate("k=>[localStorage,sessionStorage].some(s=>JSON.stringify(s).includes(k))",key)
-    d.locator("summary").filter(has_text="Advanced voice settings").click()
-    expect(d.get_by_text("Connected",exact=True)).to_have_count(2)
-    d.locator("summary").filter(has_text="Advanced voice settings").click()
+    page.evaluate("window.openProviderSettings()")
+    expect(d.get_by_text("Google Gemini · Connected",exact=True)).to_be_visible()
+    expect(d.get_by_role("button",name="Save changes")).to_have_count(0)
+    d.get_by_text("More settings",exact=True).click()
+    d.get_by_text("Manage connection",exact=True).click()
     d.get_by_role("button",name="Disconnect",exact=True).click()
     expect(d).to_have_count(0)
     ready(page,"!window.personalProvider && !window.personalSpeech?.stt && !window.personalSpeech?.tts")

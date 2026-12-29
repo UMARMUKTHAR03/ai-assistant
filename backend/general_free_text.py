@@ -8,6 +8,7 @@ from contextlib import closing
 from dataclasses import dataclass, field
 from http.cookies import CookieError, SimpleCookie
 import json
+import logging
 import re
 import sqlite3
 from threading import Event, Lock, Timer
@@ -143,13 +144,14 @@ class GeneralFreeText:
         except (ValueError,TypeError):raise ModelError('Use up to 500 characters for the shared demo.') from None
         pilot=self
         class CheckedTurn(Turn):
+            provider_deadline=20  # Main composer only. Not client-configurable.
             def __init__(self):self.stopped=Event();self.last_auth=0.0
             def check(self,force=False):
                 if self.stopped.is_set() or cancelled():raise ProviderError(409,'Shared turn ended.')
                 if force or monotonic()-self.last_auth>.25:
                     self.last_auth=monotonic()
                     if pilot._authorize(h,main=True)!=email or not thread_current():raise ProviderError(409,'Shared turn ended.')
-        turn=CheckedTurn();acquired=[]
+        turn=CheckedTurn();acquired=[];reserved=False
         try:
             gates=[self.api.workers,self.budget.active,self.owner_pilot.owner_gate(email) if email in self.owner_pilot.owner_budgets else self.owner_pilot.visitor_gate]
             for gate in gates:
@@ -158,18 +160,29 @@ class GeneralFreeText:
             turn.check(force=True)
             wait=self.budget.charge(bucket(h.client_address[0]),owner=h.owner,request=request_id,public_demo=email not in self.owner_pilot.owner_budgets)
             if wait:raise ModelError('Shared demo limit reached. Try again later. No paid fallback.')
+            reserved=True
             turn.check(force=True)
             result=self.provider.complete(prompt,turn,lambda _:None)
             turn.check(force=True)
             reply=result.get('reply')
             if not self.safe_main_text(h,reply) or len(reply)>6000 or result.get('model')!=MODEL or result.get('truncated') is True:
-                raise ModelError('Shared demo did not return a complete reply. No fallback.')
+                raise ModelError('Shared demo did not return a complete reply. One attempt was reserved; no reply was saved. No fallback.')
             return reply.strip()
         except ProviderError as exc:
             if exc.status==409:raise ReplyCancelled from None
-            if exc.status==429:raise ModelError('Shared demo limit reached. Try again later. No paid fallback.') from None
-            raise ModelError('Shared demo unavailable. No fallback.') from None
-        except (ValueError,TypeError,AttributeError,OSError):raise ModelError('Shared demo unavailable. No fallback.') from None
+            if not reserved:
+                raise ModelError('Could not confirm shared capacity. No model request was sent.') from None
+            logging.getLogger(__name__).warning("Shared model reply failed: %s", exc.status if exc.status in (429,502,503,504) else "other")
+            reason={
+                429:'The shared provider reached its rate limit.',
+                504:'The shared provider timed out.',
+                502:'The shared provider did not return a valid, complete reply.',
+            }.get(exc.status,'The shared provider could not complete this request.')
+            raise ModelError(reason+' One attempt was reserved; no reply was saved. No fallback.') from None
+        except TimeoutError:
+            raise ModelError(('The shared provider timed out. One attempt was reserved; no reply was saved.' if reserved else 'Could not confirm shared capacity. No model request was sent.')+' No fallback.') from None
+        except (ValueError,TypeError,AttributeError,OSError):
+            raise ModelError(('The shared request did not complete. One attempt was reserved; no reply was saved.' if reserved else 'Could not confirm shared capacity. No model request was sent.')+' No fallback.') from None
         finally:
             for gate in reversed(acquired):gate.release()
 

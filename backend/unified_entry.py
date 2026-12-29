@@ -1,9 +1,13 @@
 """Opt-in, same-host entry point. Native account routes stay default-off."""
+from contextlib import closing
 from http.cookies import CookieError, SimpleCookie
 import json
 import re
+import sqlite3
+import time
 from urllib.parse import urlsplit
 
+from backend import storage
 from backend.accounts import digest
 from backend.verification_mail import MailRateLimited
 from backend.signup_provisioning import NeedsOnboarding,InvalidOnboarding
@@ -66,6 +70,13 @@ class UnifiedEntry:
         if path in ("/oxygen-app", "/oxygen-app/") or path.startswith("/oxygen-app/"):
             if h.headers.get_all("Host") != [self.host]:
                 h._json(403, {"error": "Open ChatTPG at its own address."})
+                return True
+            # The public URL is often bookmarked while signed out. On return,
+            # route a still-current browser cookie back to the canonical sign-in
+            # gate. This lookup selects a destination, never serves private data.
+            if (path in ("/oxygen-app", "/oxygen-app/", "/oxygen-app/index.html")
+                    and h.command in ("GET", "HEAD")
+                    and self._resume_workspace(h)):
                 return True
             return self.guest.handle(h)
         mail = path == "/auth/firebase/verification-email"
@@ -130,6 +141,36 @@ class UnifiedEntry:
             if prior:
                 accounts.revoke_session_connections(h.server,digest(prior))
             h._json(200, {"ok": True, "next": "/"})
+        return True
+
+    @staticmethod
+    def _resume_workspace(h):
+        cookies = h.headers.get_all("Cookie") or []
+        if len(cookies) != 1:
+            return False
+        jar = SimpleCookie()
+        try:
+            jar.load(cookies[0])
+        except CookieError:
+            return False
+        candidate = jar.get("bot_session")
+        if not candidate or not re.fullmatch(r"(?:v2\.)?[A-Za-z0-9_-]{43}",candidate.value):
+            return False
+        try:
+            with closing(storage.connect(h.server.accounts.db)) as db:
+                valid = db.execute("SELECT 1 FROM sessions WHERE digest=? AND expires>?",
+                                   (digest(candidate.value),time.time())).fetchone()
+        except sqlite3.Error:
+            # A temporary registry outage isn't evidence of logout.
+            h._json(503,{"error":"Account access is temporarily unavailable. Try again shortly."})
+            return True
+        if not valid:
+            return False
+        h.send_response(303)
+        h.send_header("Location","/")
+        h.send_header("Cache-Control","no-store")
+        h.send_header("Content-Length","0")
+        h.end_headers()
         return True
 
     def _page(self, h, path):

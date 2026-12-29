@@ -99,9 +99,13 @@ FRESH_INTENT = re.compile(r"\b(?:latest|current|recent|today.s|this week.s)\s+(?
 
 
 def automatic_source_allowed(message):
-    # Conservative: never interpret a quoted, negated or hypothetical lookup
-    # as permission to leave the workspace.
-    if not isinstance(message,str) or len(message)>300: return False
+    # Keep the stricter network routing limit independent of local-only classification.
+    return is_plain_instruction(message, max_length=300)
+
+
+def is_plain_instruction(message, *, max_length):
+    # Never interpret a quoted, negated or hypothetical action as an instruction.
+    if not isinstance(message,str) or len(message)>max_length: return False
     if re.search(r"(?i)(?:AIza[A-Za-z0-9_-]{20,}|(?:sk|gsk|rk|pk)[_-][A-Za-z0-9_-]{16,}|Bearer\s+[A-Za-z0-9._~-]{16,}|-----BEGIN (?:[A-Z]+ )*PRIVATE KEY-----)",message):return False
     if re.search(r"\b(?:don.t|do not|never|no need to|avoid|without|not asking|pretend|hypothetical|imagine|suppose|example|translate|quote|explain how to|if i (?:ask|say))\b|வேண்டாம்|தேடாத",message,re.I):
         return False

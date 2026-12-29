@@ -1561,6 +1561,7 @@
     const home = $("#home-hero");
     const suggestions = $("#home-suggestions");
     const workBar = make("div","","work-bar");
+    workBar.hidden = true;
     const projectBtn = button("Choose project", chooseProject);
     const filesBtn = button("Files", pick);
     const pluginsBtn = button("Plugins", () => sidebarPluginsBtn.click());
@@ -1606,6 +1607,8 @@
     secondaryTools.setAttribute("role","group");
     secondaryTools.setAttribute("aria-label","Additional composer tools");
     secondaryTools.append(studyTool,planTool,flashcardTool,documentTool,scheduledTool,workHistoryTool);
+    // Research is an optional tool, not a separate control below every message.
+    secondaryTools.append(document.getElementById("research-indicator"),geminiContextLabel);
     const desktopToolHover = matchMedia("(min-width:60rem) and (hover:hover) and (pointer:fine)");
     let moreHoverTimer = 0, morePinned = false;
     function positionAdditionalTools() {

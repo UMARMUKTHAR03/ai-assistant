@@ -56,6 +56,8 @@ class ConnectionFlow(unittest.TestCase):
             expect(page.locator("#composer-model-label")).to_have_text("gpt-4.1-mini")
             page.click("#composer-model-pill")
             page.get_by_role("button",name="Model & API settings",exact=True).click()
+            dialog.get_by_text("More settings",exact=True).click()
+            dialog.get_by_text("Manage connection",exact=True).click()
             dialog.get_by_text("Disconnect",exact=True).click()
             expect(dialog).to_have_count(0)
             self.assertFalse(self.accounts.providers.entries)

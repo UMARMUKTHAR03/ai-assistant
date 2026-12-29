@@ -65,7 +65,7 @@ function clearAuthMethod(){try{sessionStorage.removeItem(authMethodKey);sessionS
 function chooserMark(){const mark=document.createElement("img");mark.src="./assets/oxygen-mark.svg";mark.alt="";mark.width=24;mark.height=24;return mark;}
 let previewFeatureGate=false;
 function guestAuthDescription(signup){
-  return (previewFeatureGate?"Sign in to try the free demo. ":(signup?"Create an account to save your chats. ":"Continue to your workspace. "))+"ChatTPG is independent, not an OpenAI service.";
+  return (previewFeatureGate?"Sign in to try the free demo. ":(signup?"Create an account to save your chats. ":""))+"ChatTPG is independent, not an OpenAI service.";
 }
 function clearAuthModalExtras(){
   $("auth-modal-links")?.remove();

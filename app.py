@@ -45,7 +45,7 @@ from backend.model import (
     ReplyCancelled, VoiceTurnCancelled, detect_auto_memory,
 )
 from backend.research import find_sources, research_unavailable, topic_for, search_browser_web, browser_search_provider, current_topic, automatic_source_allowed
-from backend import source_budget, source_diagnostics
+from backend import source_budget, source_diagnostics, shared_demo_capabilities
 from backend.scheduler import DotScheduler
 from backend.tts_engine import synthesize_speech, tts_capabilities
 from backend.transcribe import (
@@ -603,6 +603,7 @@ class Chat:
 
         lookup_id = None
         source_failure=None
+        shared_text, unsupported = shared_demo_capabilities.split_request(content) if shared_demo else (content, ())
 
         def lookup_sources(topic_name):
             nonlocal lookup_id,source_failure
@@ -621,7 +622,7 @@ class Chat:
                     if selected_current:
                         verify_personal_session()
                         if cancelled(): raise ReplyCancelled
-                        result = find_sources(topic_name, content, fixed_only=True)
+                        result = find_sources(topic_name, shared_text, fixed_only=True)
                         verify_personal_session()
                         if cancelled(): raise ReplyCancelled
                     elif cfg.get("search_provider", "builtin") != "builtin" and cfg.get("search_api_key"):
@@ -671,11 +672,11 @@ class Chat:
         # a provider web/tool call or a private context envelope.
         selected_current = bool(((current_text_only and personal_current) or (not current_text_only and not personal)) and not context_action and
             not attachments and not voice_session and not visual_frame and not plan_only and not reminder and
-            not detect_file_action(content) and current_topic(content))
+            (not shared_demo or automatic_source_allowed(content)) and not detect_file_action(shared_text) and current_topic(shared_text))
         if current_text_only and personal and personal.key in content:raise ModelError("Remove API credentials from the message before sending.")
         if selected_current:
             context_enabled = False
-            topic = current_topic(content)
+            topic = current_topic(shared_text)
         # Personal web tools have their own, explicit per-session consent.
         personal_search = bool(not selected_current and not plan_only and personal and personal.search != "off" and automatic_source_allowed(content) and
                                (topic or personal.search == "always"))
@@ -850,6 +851,7 @@ class Chat:
                 # Don't expose generated files or text until the guarded commit.
             if file_action is not None and thread_id == "__temp__":
                 raise AssistantUnavailable("Use a saved chat to generate files.")
+            notices = shared_demo_capabilities.notice_text(unsupported, research_enabled=research_enabled) if unsupported else ()
             if selected_current:
                 verify_personal_session()
                 if cancelled():raise ReplyCancelled
@@ -859,11 +861,22 @@ class Chat:
                     answer=articles[0]["detail"]
                 else:
                     answer="\n\n".join(f"{item['title']} [{i}]\n{item['detail']}" for i,item in enumerate(articles[:3],1))
+                if notices: answer="\n\n".join((answer,*notices))
             elif shared_demo:
                 verify_personal_session()
                 if cancelled():raise ReplyCancelled
-                answer=shared_demo(content,cancelled)
+                model_started=perf_counter()
+                try:
+                    answer=shared_demo(shared_text,cancelled) if shared_text else ""
+                except ReplyCancelled:
+                    raise
+                except ModelError as exc:
+                    if not notices: raise
+                    raise ModelError(" ".join((str(exc), *notices))) from None
+                finally:
+                    if shared_text and timing is not None:timing["model"]=(perf_counter()-model_started)*1000
                 verify_personal_session()
+                answer="\n\n".join(part for part in (answer,*notices) if part)
             elif context_enabled:
                 pass
             elif file_action is not None:
@@ -1954,7 +1967,15 @@ class Handler(BaseHTTPRequestHandler):
         session_alive=False
         def disconnected(force=False):
             nonlocal checked_at,session_alive
-            if shared_demo and (not shared_demo._authorize(self,main=True) or not shared_thread_current()):return True
+            if shared_demo:
+                # Poll socket/generation cheaply for every chunk. Registry reads
+                # are bounded; explicit dispatch/commit/publication gates always
+                # bypass the short-lived successful-check cache.
+                now=perf_counter()
+                if force or now-checked_at>=.25:
+                    session_alive=bool(shared_demo._authorize(self,main=True) and shared_thread_current())
+                    checked_at=perf_counter()
+                if not session_alive:return True
             if guarded_personal and not shared_demo:
                 if gemini_context_consent and not self._gemini_context_allowed():return True
                 if typed_personal and verified_text:

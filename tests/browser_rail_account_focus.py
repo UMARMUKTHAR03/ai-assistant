@@ -39,8 +39,14 @@ def run():
                 p.wait_for_function("()=>window.account && !input.disabled")
                 side=p.locator("#sidebar");opener=p.locator("#sidebar-close-btn")
                 if not touch:
+                    expect(opener.locator(".rail-brand-mark")).to_be_hidden()
                     opener.focus();opener.press("Enter")
                     expect(opener).to_have_attribute("aria-expanded","false")
+                    mark=opener.locator(".rail-brand-mark")
+                    expect(mark).to_be_visible(); expect(opener.locator(".ui-icon")).to_be_hidden()
+                    assert mark.locator("use").evaluate("el=>el.getAttribute('href')==='#icon-rail-brand' && el.getBBox().width>0")
+                    assert mark.bounding_box()["width"]==24
+                    expect(opener).to_have_accessible_name("Expand sidebar")
                     assert abs(side.bounding_box()["width"]-52)<.5,side.bounding_box()
                     r=opener.bounding_box()
                     assert all(abs(r[k]-v)<.5 for k,v in zip(("x","y","width","height"),(8,8,36,36))),r
@@ -58,6 +64,7 @@ def run():
                     assert abs(side.bounding_box()["width"]-260)<.5,side.bounding_box()
                 else:
                     p.locator("#sidebar-toggle").click()
+                expect(opener.locator(".rail-brand-mark")).to_be_hidden()
                 account=p.locator("#account-menu-trigger");account.click()
                 menu=p.locator("#account-menu-panel");sub=p.locator("#account-submenu-panel")
                 help=menu.get_by_role("button",name="Help",exact=True)

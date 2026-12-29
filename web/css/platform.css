@@ -175,3 +175,18 @@ body:not(.chat-thread-mode):not(.call-active) .chat-header {background:var(--cha
 .api-embedded.api-unified h2 {margin:0 0 .8rem;font-size:1.05rem}
 .api-embedded .api-actions button {max-width:none}
 .api-embedded .api-tabs button {max-width:none}
+
+/* Before a route is bound, never paint the previous draft/project or its tools. */
+#workspace-route-message {display:none}
+body.workspace-route-loading #workspace-route-message {display:block}
+body.workspace-route-loading .chat-header,
+body.workspace-route-loading .composer-wrap,
+body.workspace-route-loading #conversation > :not(#workspace-route-message) {visibility:hidden}
+
+/* Manage Providers is a page within Settings, not another card. */
+.api-panel.api-unified.api-embedded.api-simple[open] {margin:0;padding:.25rem 0 1rem;border:0;border-radius:0;box-shadow:none;background:transparent}
+.api-simple .api-fields {gap:.75rem}
+.api-simple .api-fields [hidden] {display:none!important}
+.api-simple .api-actions button:not(.primary), .api-simple .api-details button:not(.primary) {font-weight:500}
+.api-simple .api-back-row button {background:transparent;border:0;text-decoration:underline}
+.api-simple .api-secondary-options {margin-top:1rem}

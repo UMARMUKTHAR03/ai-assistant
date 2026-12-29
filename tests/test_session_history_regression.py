@@ -110,6 +110,46 @@ class VerifiedSessionTests(unittest.TestCase):
         self.assertEqual(status,401)
         self.assertEqual(headers["X-Oxygen-Sign-In"],"/auth/firebase/login")
 
+    def test_bookmarked_guest_entry_resumes_existing_session_not_an_expired_one(self):
+        from backend.guest_static import GuestStatic
+        guest=GuestStatic(Path(__file__).resolve().parents[1]/"public-preview-dist")
+        self.server.oxygen_unified.guest=guest
+        token,_=self.login()
+        # Simulate leaving and returning to a bookmark at the public landing
+        # URL, with the same durable registry but no in-process verifier cache.
+        self.now+=1200
+        self.issuer=SignupProvisioning(db=self.accounts.db, project="oxygen-test",
+            verifier=lambda tok:self.claims.get(tok), get_user=self.user, limit=10,
+            minimum_age=13,clock=lambda:self.now,qr_enabled=True,extended_sessions=True)
+        self.server.oxygen_unified.signup_exchange=self.issuer
+        with patch("time.time",return_value=self.now):
+            for method,path in (("GET","/oxygen-app/"),("HEAD","/oxygen-app"),("GET","/oxygen-app/index.html")):
+                status,headers,body=self.req(method,path,token=token)
+                self.assertEqual((status,headers.get("Location"),body),(303,"/",b""))
+                self.assertEqual(headers["Cache-Control"],"no-store")
+                self.assertNotIn("Set-Cookie",headers)
+            self.down=True
+            self.assertEqual(self.req("GET","/",token=token)[0],503)
+            self.down=False
+            self.assertEqual(self.req("GET","/",token=token)[0],200)
+            self.assertEqual(self.session(token)[0],200)
+            with patch.object(storage,"connect",side_effect=storage.StorageUnavailable("fixture")):
+                self.assertEqual(self.req("GET","/oxygen-app/",token=None)[0],200)
+                status,headers,_=self.req("GET","/oxygen-app/",token=token)
+                self.assertEqual(status,503)
+                self.assertNotIn("Set-Cookie",headers)
+                self.assertNotIn("X-Oxygen-Sign-In",headers)
+            self.assertEqual(self.req("GET","/oxygen-app/scripts/guest-auth-startup.js",token=token)[0],200)
+        # The return path must not renew or recreate the cookie, even at expiry.
+        self.now+=2401
+        with patch("time.time",return_value=self.now):
+            status,headers,body=self.req("GET","/oxygen-app/",token=token)
+            self.assertEqual(status,200)
+            self.assertNotIn("Set-Cookie",headers)
+            self.assertIn(b"Guest chat",body)
+            self.assertEqual(self.session(token)[0],401)
+            self.assertEqual(self.req("GET","/account.js",token=token)[0],401)
+
     def test_provider_expiry_logout_replacement_outage_revocation(self):
         token,cookie=self.login(life=120)
         self.assertIn("Max-Age=120",cookie)

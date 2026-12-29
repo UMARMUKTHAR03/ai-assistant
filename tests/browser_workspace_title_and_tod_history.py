@@ -17,6 +17,10 @@ const fetchOriginal=window.fetch.bind(window);
 window.fetch=(url,opts)=>{
   const response=fetchOriginal(url,opts);
   const parsed=new URL(url,location.href);
+  if(parsed.pathname==='/api/status' && sessionStorage.getItem('hold-route')==='1') {
+    sessionStorage.removeItem('hold-route');
+    return response.then(value=>new Promise(resolve=>{window.releaseRoute=()=>resolve(value);}));
+  }
   if(parsed.pathname==='/api/history' && parsed.searchParams.get('thread')==='dot' && sessionStorage.getItem('hold-tod')==='1') {
     sessionStorage.removeItem('hold-tod');
     return response.then(value=>new Promise((resolve,reject)=>{window.releaseTodHistory=()=>resolve(value);window.failTodHistory=()=>reject(new Error('fixture failure'));}));
@@ -72,6 +76,8 @@ def run():
                 # Existing TOD data: use the real local chat endpoint, not a private file or account.
                 post('/api/chat',threadId='dot',message='Existing TOD history fixture',requestId=str(uuid.uuid4()))
                 drawer();p.evaluate("window.releaseTodHistory=window.failTodHistory=null;sessionStorage.setItem('hold-tod','1')")
+                # Simulate a previous project draft/work bar before pressing TOD.
+                p.evaluate("window.draftProject='Previous project';window.syncShell()")
                 l('#dot-mode-btn').click()
                 p.wait_for_function("() => typeof window.releaseTodHistory==='function'")
                 title('ChatTPG · TOD')
@@ -82,14 +88,23 @@ def run():
                 expect(l('#dot-intro')).to_be_hidden()
                 expect(l('#dot-history-message')).to_have_text('Loading conversation…')
                 expect(l('#dot-history-message')).to_be_visible()
+                expect(l('.work-bar')).to_be_hidden()
+                expect(l('#home-suggestions')).to_be_hidden()
+                expect(l('#home-hero')).to_be_hidden()
                 shot('tod-loading')
                 p.evaluate('window.releaseTodHistory()')
                 expect(l('#messages')).to_contain_text('Existing TOD history fixture')
                 expect(l('#dot-intro')).to_be_hidden()
                 expect(l('#dot-history-message')).to_be_hidden()
                 # The same guard applies to reloading a private TOD link.
-                p.evaluate("window.releaseTodHistory=window.failTodHistory=null;sessionStorage.setItem('hold-tod','1')")
+                p.evaluate("window.releaseTodHistory=window.failTodHistory=null;sessionStorage.setItem('hold-tod','1');sessionStorage.setItem('hold-route','1')")
                 p.reload(wait_until='domcontentloaded')
+                p.wait_for_function("() => typeof window.releaseRoute==='function'")
+                expect(l('#workspace-route-message')).to_be_visible()
+                expect(l('.work-bar')).to_be_hidden()
+                expect(l('#home-suggestions')).to_be_hidden()
+                expect(l('.composer-wrap')).to_have_css('visibility','hidden')
+                p.evaluate('window.releaseRoute()')
                 p.wait_for_function("() => typeof window.releaseTodHistory==='function'")
                 expect(l('#dot-intro')).to_be_hidden();expect(l('#dot-history-message')).to_be_visible()
                 p.evaluate('window.releaseTodHistory()')

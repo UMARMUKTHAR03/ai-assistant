@@ -96,8 +96,12 @@ def exercise(browser,origin,width,height):
     # Real desktop/mobile lazy arm: no unwanted tab, blocked popup retains
     # the exact reviewed destination, then Stop fully revokes the scope.
     before_pages=len(ctx.pages)
-    p.once("dialog",lambda dialog:dialog.accept())
     go(sky.get_by_role("button",name="Allow browser actions",exact=True))
+    expect(result).to_contain_text("3 minutes or 5 commands")
+    go(result.get_by_role("button",name="Cancel",exact=True))
+    expect(result).to_have_text("Nothing opened.")
+    go(sky.get_by_role("button",name="Allow browser actions",exact=True))
+    go(result.get_by_role("button",name="Enable dedicated tab",exact=True))
     expect(result).to_contain_text("Browser access enabled")
     assert len(ctx.pages)==before_pages
     reachable(sky.get_by_role("button",name="Prepare voice tab"))

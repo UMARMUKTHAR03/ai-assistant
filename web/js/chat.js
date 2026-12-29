@@ -154,12 +154,14 @@ window.selectSharedDemoMode=enabled=>{
 const sharedDemoNotice=document.createElement("small");sharedDemoNotice.className="shared-main-notice";sharedDemoNotice.hidden=true;sharedDemoNotice.setAttribute("role","status");
 document.querySelector("#attachment-area").after(sharedDemoNotice);
 function syncSharedDemoNotice(){
-    const selected=window.sharedDemoSelected();sharedDemoNotice.hidden=!selected;
-    if(!selected)return;
-    if(!window.sharedDemoReady()){sharedDemoNotice.textContent="Qwen shared demo unavailable. Recheck this model or choose a connected provider explicitly. Nothing will be sent automatically.";return;}
-    const quota=window.sharedMain;
-    const limit=Number.isInteger(quota.dailyRemaining)?"Up to "+quota.dailyRemaining+" shared attempts left in the rolling day."+(quota.available===false?" Currently limited.":""):"Shared limits currently unavailable.";
-    sharedDemoNotice.textContent=limit+" Send shares only this message with Groq; current weather/news/score questions use public sources when Online research is enabled. No history or files.";
+    const selected = window.sharedDemoSelected();
+    // Disclose the recipient while composing, not as an always-present quota
+    // banner. Full rolling limits remain in Settings → Usage.
+    sharedDemoNotice.hidden = !selected || !input.value.trim();
+    if (!selected) return;
+    sharedDemoNotice.textContent = window.sharedDemoReady()
+        ? "Text replies use Groq. Live questions may use public sources if research is on. No chat history or files."
+        : "Shared demo unavailable. Nothing will be sent.";
 }
 window.updateSharedDemoStatus=status=>{ensureSharedMode(status);window.sharedMain=status?.sharedMain||null;syncSharedDemoNotice();syncGeminiContextControl();window.syncSearch?.();};
 function textProviderRevision() {
@@ -178,7 +180,14 @@ const geminiContextCopy=document.createElement("span");
 geminiContextCopy.textContent="Share recent chat + selected file excerpts with Gemini";
 geminiContextLabel.title="Only this chat, exact account and provider connection: bounded recent messages and current selected file text. No other chats, raw files, personal memory or web tools. Eligible free project only; quota not verified.";
 geminiContextLabel.append(geminiContextCheck,geminiContextCopy);
-document.querySelector("#attachment-area").after(geminiContextLabel);
+// The optional consent belongs with the tools it enables, not above every chat.
+const contextSharingActive = document.createElement("button");
+contextSharingActive.type="button";contextSharingActive.className="context-sharing-active";
+contextSharingActive.hidden=true;
+contextSharingActive.addEventListener("click",()=>{
+    geminiContextCheck.checked=false;geminiContextCheck.dispatchEvent(new Event("change"));input.focus();
+});
+document.querySelector("#attachment-area").after(contextSharingActive);
 let geminiContextScope="";
 function syncGeminiContextControl(){
     const provider=window.personalProvider?.provider;
@@ -194,6 +203,8 @@ function syncGeminiContextControl(){
     const scope=eligible && accountScope?JSON.stringify([accountScope,textProviderRevision(),activeThreadId]):"";
     if(scope!==geminiContextScope){geminiContextCheck.checked=false;geminiContextScope=scope;}
     geminiContextLabel.hidden=!scope || ["dot","__temp__"].includes(activeThreadId);
+    contextSharingActive.hidden=geminiContextLabel.hidden || !geminiContextCheck.checked;
+    contextSharingActive.textContent="Context sharing with "+(name||"provider")+" on · Turn off";
 }
 function geminiContextForThread(thread){
     syncGeminiContextControl();
@@ -201,6 +212,7 @@ function geminiContextForThread(thread){
 }
 window.addEventListener("threadchange",syncGeminiContextControl);
 geminiContextCheck.addEventListener("change",()=>{
+    syncGeminiContextControl();
     if(!geminiContextCheck.checked && activeSendingTurn()?.geminiContextConsent)stopPendingTurn();
 });
 function pendingTextRetryLabel(turn) {
@@ -256,6 +268,7 @@ let activeReplyQuote = "";
 let lastComposerPad = 104;
 
 function resizeComposer() {
+    syncSharedDemoNotice();
     if (!input) {
         return;
     }
@@ -582,7 +595,7 @@ async function sendChatMessage(turn) {
     syncSendButton();
     try {
         const data = await queueReply(async () => {
-            const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(TEXT_REPLY_TIMEOUT)]);
+            const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(turn.sharedDemo ? 60_000 : TEXT_REPLY_TIMEOUT)]);
             if (turn.providerRevision !== textProviderRevision() || turn.sharedDemo && !window.sharedDemoReady())
                 throw new Error("Model connection changed. Retry using the selected model.");
             if(turn.geminiContextConsent && !geminiContextForThread(turn.threadId))
@@ -730,7 +743,8 @@ async function sendChatMessage(turn) {
             turn.streamingText = "";
             if (turn.work) window.recordWork(turn, error.name === "AbortError" ? "Cancelled" : "Failed");
             turn.state = error.name === "AbortError" ? "stopped" : "failed";
-            turn.error = error.name === "AbortError" ? "Stopped." : formatTextError(error);
+            turn.error = error.name === "AbortError" ? "Stopped." :
+                turn.sharedDemo && error.name === "TimeoutError" ? "Timed out waiting for the shared reply. An attempt may already have been reserved. No automatic retry." : formatTextError(error);
             showHistory(visibleMessages);
             void refreshProfile();
         }
@@ -2662,7 +2676,7 @@ form.addEventListener("submit", async (event) => {
         showTurnStatus("Document context supports readable text, PDF, Word, Excel and PowerPoint files only.",true);return;
     }
     if(textOnly && (activeReplyQuote || (files.length && !geminiContext) || window.planForThisTurn?.() === true)){
-        showTurnStatus((pilotName?pilotName+" pilot":"OpenRouter free")+" sends only your current typed text. Enable supported file sharing, remove the quote/files or turn off Plan.",true);
+        showTurnStatus((pilotName?pilotName+" pilot":"OpenRouter free")+" sends only your current typed text. For file sharing, open + → More tools. Otherwise remove the quote/files or turn off Plan.",true);
         return;
     }
     if(geminiContext && !rawMessage){showTurnStatus("Enter a question about the selected document.",true);return;}
@@ -3021,6 +3035,7 @@ async function loadConversations() {
 async function switchThread(threadId, {preserveView = false} = {}) {
     if (workspaceSessionBlocked) return;
     const epoch = ++threadEpoch;
+    document.body.classList.add("workspace-route-loading");
     interruptTextSends(true);
     if (!activeCall) stopReading();
     clearReplyQuote();
@@ -3031,10 +3046,6 @@ async function switchThread(threadId, {preserveView = false} = {}) {
     window.changeDraft?.(threadId);
     window.draftProject = "";
     window.draftProjectId = null;
-    if (!preserveView && typeof closeSpaceView === "function") {
-        closeSpaceView();
-    }
-    const viewEpoch = workspaceViewEpoch;
     if (activeThreadId !== threadId) {
         window.tempPersonalized = threadId === "__temp__" && window.prefs?.temporaryPersonalized === true;
     }
@@ -3071,8 +3082,11 @@ async function switchThread(threadId, {preserveView = false} = {}) {
     if (!preserveView) closeMobileSidebar();
     callCardNodes.clear();
     savedCallCards = [];
+    showHistory([]);
+    if (!preserveView && typeof closeSpaceView === "function") closeSpaceView();
+    const viewEpoch = workspaceViewEpoch;
+    document.body.classList.remove("workspace-route-loading");
     if (isDraft || isTemp) {
-        showHistory([]);
         syncLockState();
         renderFilteredConversations();
         if (!preserveView) {
@@ -3081,7 +3095,6 @@ async function switchThread(threadId, {preserveView = false} = {}) {
         }
         return;
     }
-    showHistory([]);
     const focusOnEntry = focusIntentEpoch;
     try {
         const data = await request(`/api/history?thread=${encodeURIComponent(activeThreadId)}`);

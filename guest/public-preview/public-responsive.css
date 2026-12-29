@@ -1323,3 +1323,28 @@ body[data-guest-auth] #demo-sidebar-account a:focus-visible,
     width:100%;
   }
 }
+
+/* Guest account surfaces: one dialog surface, readable account disclosure,
+   distinct ChatTPG identity and truthful unavailable-method labels. */
+#info.guest-auth-chooser:not(.guest-qr-mode) {
+  background:var(--panel); padding-block:22px 14px;
+}
+#info.guest-auth-chooser:not(.guest-qr-mode) h2 {text-align:center}
+#info.guest-auth-chooser:not(.guest-qr-mode) #dialog-description {
+  padding:0; margin:6px auto 16px; border:0 solid transparent; border-radius:0;
+  background:transparent; text-align:center;
+}
+#info.guest-auth-chooser:not(.guest-qr-mode) .dialog-actions {gap:7px}
+#info.guest-auth-chooser:not(.guest-qr-mode) [data-auth-method]:not(form),
+#info.guest-auth-chooser:not(.guest-qr-mode) .guest-email-entry :is(input,.guest-email-continue) {
+  border-radius:999px;
+}
+#info.guest-auth-chooser:not(.guest-qr-mode) [data-auth-method]:not(form):not([data-unavailable]) {
+  display:flex; gap:8px; justify-content:center; align-items:center; text-align:center;
+}
+body[data-guest-auth] #sidebar .sidebar-account {
+  margin-inline:0; padding-inline:20px; padding-block-start:16px;
+}
+body[data-guest-auth] #sidebar .sidebar-account .pill {
+  background:var(--panel); color:var(--fg); border:1px solid var(--line);
+}

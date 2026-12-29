@@ -102,6 +102,22 @@ def run():
                     d.get_by_role("button",name="Disconnect",exact=True).click()
                 ready(p,"window.account?.hostedOwnerRouterKey && !window.personalProvider && !input.disabled")
                 assert p.evaluate("window.account.personalAudioBYOK")
+                # Render the actual embedded form through its picker entry, first
+                # without an audio entitlement, then with it restored server-side.
+                with patch.dict(os.environ,{"OXYGEN_HOSTED_AUDIO_BYOK":"0"}):
+                    p.reload();ready(p,"window.account?.hostedOwnerRouterKey && !window.account.personalAudioBYOK && !input.disabled")
+                    p.locator("#composer-model-pill").click();p.get_by_role("button",name="Model & API settings",exact=True).click()
+                    expect(d.get_by_placeholder("Paste your API key")).to_be_visible()
+                    expect(d.locator("summary").filter(has_text="Advanced voice settings")).to_have_count(0)
+                    d.get_by_role("combobox").select_option("gemini-typed")
+                    expect(d.locator("summary").filter(has_text="Advanced voice settings")).to_have_count(0)
+                    d.get_by_role("button",name="Close",exact=True).click()
+                p.reload();ready(p,"window.account?.personalAudioBYOK && !input.disabled")
+                p.locator("#composer-model-pill").click();p.get_by_role("button",name="Model & API settings",exact=True).click()
+                expect(d.get_by_placeholder("Paste your API key")).to_be_visible()
+                d.locator("summary").filter(has_text="More settings").click()
+                expect(d.locator("summary").filter(has_text="Advanced voice settings")).to_be_visible()
+                d.get_by_role("button",name="Close",exact=True).click()
                 p.evaluate("window.openProvider()")
                 expect(d.get_by_placeholder("Paste your API key")).to_be_visible()
                 choose=d.get_by_role("combobox")

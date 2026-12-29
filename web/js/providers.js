@@ -284,6 +284,24 @@
         }
         const panel=modelPanel("Model & API",window.account?.personalAudioBYOK===true,initialSection,mount);
         const {dlg:dialog,content,info,current}=panel;
+        // Only the embedded Manage Providers page uses this layout. Leave the
+        // approved composer picker, OAuth flow and separate voice editor alone.
+        const simple=Boolean(mount) && initialSection==="chat";
+        if(simple)dialog.classList.add("api-simple");
+        const niceName=p=>providerNames[p]||p;
+        function compactOptions(){
+            if(!simple)return;
+            const voice=panel.voice.closest("details");
+            const voiceAttached=Boolean(voice && dialog.contains(voice));
+            const previous=dialog.querySelector(":scope > .api-secondary-options");
+            const more=previous||details("More settings");
+            more.classList.add("api-secondary-options");
+            more.replaceChildren(more.querySelector("summary"));
+            for(const option of content.querySelectorAll(":scope > details"))more.append(option);
+            if(voiceAttached)more.append(voice);
+            if(more.children.length>1)dialog.append(more);else more.remove();
+        }
+
         panel.setupVoice(()=>initVoice(panel));
         let pending, busy = false;
         const change = async data => {
@@ -315,11 +333,13 @@
                 chatReady = Boolean(settings.modelStatus.ready);
                 syncLockState();
                 await setupMic();
-                showTurnStatus(result.personal?.provider==="agentrouter"
-                    ? "AgentRouter model saved. Confirm your free-credit balance before testing. No automatic app retry or fallback."
-                    : result.personal ? "Connected to " + result.personal.model + ". Verify your quota, then send a test message." : "Back to the host model.");
+                // The model pill already names the selection. Errors remain visible;
+                // don't leave a connected/quota/test-message instruction in the chat.
+                showTurnStatus("");
                 if(!current())return;
-                if(result.speechSetup && result.personal){
+                const voiceNeedsAttention=result.speechSetup && Object.values(result.speechSetup).some(state=>
+                    !["connected","already-connected","kept-override","not-supported"].includes(state));
+                if(result.speechSetup && result.personal && (!simple||voiceNeedsAttention)){
                     showModels(result.personal);
                     const statuses={"connected":"connected","already-connected":"already connected","kept-override":"existing custom connection kept","unavailable":"unavailable","not-supported":"not supported","changed":"connection changed; retry"};
                     info.textContent="Mic: "+(statuses[result.speechSetup.stt]||"not confirmed")+" · Spoken replies: "+(statuses[result.speechSetup.tts]||"not confirmed")+". Catalog access does not verify quota or actual audio.";
@@ -366,17 +386,18 @@
             const linkNotice="Only connect AgentRouter if your account has granted free credits and no paid funding. This app cannot independently verify the balance or daily allowance. Requests go to agentrouter.org; no automatic app retry, top-up or alternate-provider fallback.";
             const syncProviderNotice=()=>{
                 const ar=provider.select.value==="agentrouter";
-                catalogPrompt.textContent=ar?"Request the AgentRouter model catalog with your key. This does not prove generation access.":"Verify your key to load the real models available from this provider. No chat request is sent.";
-                providerNotice.textContent=ar?linkNotice:"Only OpenRouter connections are constrained to free models. For other providers, check your own free tier or budget.";
+                catalogPrompt.textContent=simple&&!ar?"Get models sends this key to "+niceName(provider.select.value)+" through ChatTPG to list models. It does not send a chat message.":ar?"Request the AgentRouter model catalog with your key. This does not prove generation access.":"Verify your key to load the real models available from this provider. No chat request is sent.";
+                providerNotice.hidden=simple&&!ar;providerNotice.textContent=ar?linkNotice:"Only OpenRouter connections are constrained to free models. For other providers, check your own free tier or budget.";
                 consent.field.querySelector("span").textContent=ar
                     ?"Authorize the ChatTPG server to use my own AgentRouter key for its catalog and manually sent text."
                     :"Use my own key on this ChatTPG server and selected provider. Charges may apply to my account.";
+                consent.field.hidden=simple&&!ar;
                 if(ar)consent.field.after(freeCredit.field);
                 else freeCredit.field.remove();
             };
             provider.select.onchange=()=>{key.value="";consent.input.checked=freeCredit.input.checked=false;syncProviderNotice();};
             const getModels = prefButton("Get models", () => {
-                if (strict && !consent.input.checked) {consent.input.focus(); return;}
+                if (strict && (!simple||provider.select.value==="agentrouter") && !consent.input.checked) {consent.input.focus(); return;}
                 const agentrouter=provider.select.value==="agentrouter";
                 if(agentrouter && !freeCredit.input.checked){freeCredit.input.focus();return;}
                 const value = key.value.trim();
@@ -384,8 +405,12 @@
                 key.value = "";
                 change({action:"discover", provider:provider.select.value, key:value, ...(strict ? {consent:true} : {}), ...(agentrouter?{freeCreditOnly:true}:{})});
             }, "primary");
+            if(simple){
+                catalogPrompt.id="provider-catalog-disclosure";
+                getModels.setAttribute("aria-describedby",catalogPrompt.id);
+            }
             key.onkeydown = e => { if (e.key === "Enter") getModels.click(); };
-            content.replaceChildren(caption(extended?"Advanced · Connect extended model tools":"1 of 2 · Connect a provider","api-step"),provider.label,label,
+            content.replaceChildren(...(simple?[]:[caption(extended?"Advanced · Connect extended model tools":"1 of 2 · Connect a provider","api-step")]),provider.label,label,
                 catalogPrompt,providerNotice);
             if (strict) content.append(consent.field);
             syncProviderNotice();
@@ -401,16 +426,27 @@
                 }));
                 if(extra.length)content.append(details("More connection options",...extra));
             }
+            compactOptions();
         };
-        const showModels = conn => {
+        const showModels = (conn,edit=false) => {
             const agentrouter=conn.provider==="agentrouter";
             const typed=textOnlyProviders.has(conn.provider);
             const name=providerNames[conn.provider]||"Provider";
+            if(simple&&!pending&&!edit){
+                const manage=details("Manage connection",
+                    prefButton("Use another key",()=>connect()),
+                    prefButton("Edit connection",()=>showModels(conn,true)),
+                    prefButton("Disconnect",()=>change({action:"disconnect"})));
+                content.replaceChildren(caption(name+" · Connected","api-provider-name"),caption(conn.model),manage);
+                if(usageLinks[conn.provider])content.append(details("Usage & limits",usageLink(conn.provider)));
+                info.textContent="";compactOptions();return;
+            }
+
             const model = choose((conn.provider==="openrouter-free-key"?"OpenRouter free":name)+" model", conn.models.map(id => [id,id]), conn.model);
             const search = choose("Web search",typed ? [["off","Off · text only"]] : [["auto","Auto · current questions"],["always","Always"],["off","Off"]], conn.search);
             const speech = choose("Dictation & voice", [["","Host or device audio"],
                 ...["alloy","ash","coral","echo","fable","nova","onyx","sage","shimmer"].map(name => [name,"OpenAI · " + name])], conn.speech);
-            content.replaceChildren(caption(pending?"2 of 2 · Select a model":"Connected provider","api-step"),
+            content.replaceChildren(...(simple?[]:[caption(pending?"2 of 2 · Select a model":"Connected provider","api-step")]),
                 prefNode("div",name,"api-provider-name"),model.label);
             if(!typed)content.append(search.label); // Unsupported search is disclosed below, not a misleading disabled control.
             if (conn.provider === "openai") content.append(speech.label,caption("Provider dictation and AI voice may have additional charges."));
@@ -443,9 +479,10 @@
             const apply = prefButton(pending ? "Connect" : "Save changes", () => useModel(), "primary");
             if (strict) content.append(consent.field);
             if(agentrouter)content.append(freeCredit.field);
-            if(pending&&canAutoSpeech)content.append(details("Connection options",chatOnly.field));
+            if(pending&&canAutoSpeech)content.append(simple?chatOnly.field:details("Connection options",chatOnly.field));
             content.append(actions(apply));
             const secondary=actions(prefButton(pending?"Back":"Use another key",()=>connect()));
+            if(simple&&pending){secondary.classList.add("api-back-row");}
             if (!pending) secondary.append(prefButton("Disconnect", () => change({action:"disconnect"})));
             content.append(secondary);
             if(pending&&!canAutoSpeech)content.append(caption(conn.linkedSpeechSlots?.length&&window.account?.personalAudioBYOK
@@ -471,6 +508,8 @@
             info.textContent = agentrouter
                 ? pending?"Model catalog returned. Connect within five minutes. Key inference access, free credits and actual reply still need checking.":"Connected using your free-credit confirmation. Verify available credits before testing."
                 : pending ? "Key accepted; choose a model and connect within five minutes. A reply still needs testing." : "Connected for this login.";
+            if(simple&&pending&&!agentrouter)info.textContent="";
+            compactOptions();
         };
         try {
             const status = await request("/api/status");

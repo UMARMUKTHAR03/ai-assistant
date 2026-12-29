@@ -59,22 +59,30 @@ def run():
                 # hides sharing control; new chat enters ordinary draft.
                 if page.evaluate("activeThreadId")== "dot":
                     page.evaluate("document.querySelector('#new-chat-btn').click()")
-                consent=page.get_by_role("checkbox",name="Share recent chat and selected file excerpts with Gemini")
-                expect(consent).to_be_visible()
+                consent=page.locator(".gemini-context-consent input")
+                expect(consent).to_be_hidden()
+                expect(page.locator(".context-sharing-active")).to_be_hidden()
+                def share():
+                    page.locator("#attach").click()
+                    page.locator("#more-composer-tools").click()
+                    expect(consent).to_have_accessible_name("Share recent chat and selected file excerpts with Gemini")
+                    consent.check()
+                    page.locator("#message").click()
+                    expect(page.locator(".context-sharing-active")).to_be_visible()
                 assert not consent.is_checked()
                 page.locator("#attachments").set_input_files({"name":"fixture.txt","mimeType":"text/plain","buffer":b"Browser file BLUEBIRD"})
                 page.locator("#message").fill("Read document")
                 page.locator("#send").click()
                 expect(page.locator("#turn-status")).to_contain_text("only")
                 assert seen==[]
-                consent.check()
+                share()
                 page.locator("#send").click()
                 ready(page,"document.body.innerText.includes('Synthetic document reply') && !pendingTextTurns.size")
                 # Draft promotion creates a new saved thread; sharing must
                 # be explicitly re-enabled for that exact new thread.
                 assert not consent.is_checked()
                 assert "Browser file BLUEBIRD" in seen[-1]
-                consent.check()
+                share()
                 page.locator("#message").fill("Create a PPTX about fixture")
                 page.locator("#send").click()
                 ready(page,"document.body.innerText.includes('document.pptx') && !pendingTextTurns.size")
@@ -98,7 +106,7 @@ def run():
                 page.evaluate("id=>switchThread(id)",a_thread)
                 ready(page,"activeThreadId==="+json.dumps(a_thread))
                 expect(consent).not_to_be_checked()
-                consent.check()
+                share()
                 page.evaluate("id=>switchThread(id)",b_thread)
                 ready(page,"activeThreadId==="+json.dumps(b_thread))
                 expect(consent).not_to_be_checked()

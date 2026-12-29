@@ -9,7 +9,7 @@ BRIDGE=r"""export function createOxygenFirebaseBridge(cfg){
  return {googleLogin:async()=>{throw Error("fixture popup")},signup:async()=>{},
  cancelVerification:async()=>{},hasGoogleRedirect:()=>sessionStorage.getItem("qa:pending")!==null,
  startGoogleRedirect:async()=>{window.launches++;sessionStorage.setItem("qa:pending","1");location.assign("/fixture-provider-return");return new Promise(()=>{});},
- finishGoogleRedirect:async()=>{sessionStorage.removeItem("qa:pending");throw Object.assign(Error("fixture cancelled"),{code:"oxygen/redirect"});}
+ finishGoogleRedirect:async()=>{await new Promise(resolve=>{window.resolveReturn=resolve});sessionStorage.removeItem("qa:pending");throw Object.assign(Error("fixture cancelled"),{code:"oxygen/redirect"});}
  };
 }"""
 def run():
@@ -53,6 +53,18 @@ def run():
             initial=layout();d.locator('a[data-auth-method="google"]').click()
             expect(p).to_have_url(PROVIDER);expect(p.get_by_role("heading",name="Local provider navigation fixture")).to_be_visible()
             p.go_back(wait_until="domcontentloaded");expect(p).to_have_url(LOGIN+("#signup" if signup else ""))
+            # The tab marker is not authentication. While the simulated bridge
+            # is unresolved, display no credential form or intermediate card.
+            expect(p.locator("#status")).to_have_text("Checking sign-in…")
+            expect(p.locator("#status")).to_be_visible()
+            expect(p.locator("#auth-title")).to_be_hidden()
+            expect(p.locator("#auth-form")).to_be_hidden()
+            expect(p.locator(".auth-column")).to_have_css("box-shadow","none")
+            expect(p.locator(".auth-column")).to_have_css("border-top-width","0px")
+            expect(p.locator(".auth-brand")).to_contain_text("ChatTPG")
+            expect(p).to_have_url(LOGIN+("#signup" if signup else ""))
+            p.evaluate("window.resolveReturn()")
+            expect(p.locator("#auth-project")).to_be_visible()
             expect(p.locator("#google-login")).to_have_text("Continue with Google in a popup")
             expect(p.locator("#status")).to_contain_text("Same-tab Google sign-in did not finish")
             expect(p.locator("#auth-email")).to_be_hidden();expect(p.locator("#auth-password")).to_be_hidden()

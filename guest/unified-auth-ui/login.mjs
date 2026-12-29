@@ -437,20 +437,24 @@ try {
     form.querySelector(".auth-links").append(others);others.onclick=returnGuestMethods;
   }
   if(returningGoogle){
-    status.textContent="Finishing Google sign-in…";
+    status.textContent="Checking sign-in…";
     let result;
     try {result=await flow.finishGoogleRedirect();}
-    catch(error){form.hidden=false;offerPopup();showLoginFailure(status,error,"google");}
+    catch(error){document.body.removeAttribute("data-auth-settling");form.hidden=false;offerPopup();showLoginFailure(status,error,"google");}
+    if(result!=="signed_in")document.body.removeAttribute("data-auth-settling");
     if(result==="onboarding_required")showSetup();
     else if(result==="signed_in_for_qr")showPhoneReady();
     else if(result==="no_redirect"){form.hidden=false;offerPopup();status.textContent="Choose a sign-in method to continue.";}
   }else{
+    // This is an interactive auth step, not a pending callback.
+    document.body.removeAttribute("data-auth-settling");
     if(googleOnly){
       if(explicitGoogleHandoff&&useRedirect&&config.googleRedirectEnabled===true&&config.expectedOrigin===location.origin){
         // The guest click already selected Google. The secure auth route
         // remains in place to run Firebase's reviewed redirect implementation.
         document.title="Connecting to Google · ChatTPG";
-        await launchGoogle(true);
+        document.body.setAttribute("data-auth-settling","");
+        try{await launchGoogle(true);}finally{document.body.removeAttribute("data-auth-settling");}
         document.title=signupMode?"Create your ChatTPG account":"Log in to ChatTPG";
         form.hidden=false;
       }else{
@@ -532,4 +536,4 @@ try {
     if(target&&!target.hidden&&!target.disabled)target.focus({preventScroll:false});
     }
   }
-} catch { status.textContent="ChatTPG sign-in is unavailable right now."; }
+} catch { document.body.removeAttribute("data-auth-settling");status.textContent="ChatTPG sign-in is unavailable right now."; }

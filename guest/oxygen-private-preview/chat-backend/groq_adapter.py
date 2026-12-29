@@ -83,6 +83,7 @@ def events(response, check):
     while True:
         check()
         raw = response.readline(LINE_LIMIT + 1)
+        check()  # A deadline-triggered socket close can return EOF, not an exception.
         seen += len(raw)
         if not raw or seen > WIRE_LIMIT or len(raw) > LINE_LIMIT or not raw.endswith(b"\n"):
             raise ProviderError(502, "Groq's stream ended before a completed reply.")
@@ -122,7 +123,8 @@ class GroqAdapter:
             expired.set()
             turn.break_connection()
 
-        timer = threading.Timer(DEADLINE, expire)
+        deadline = min(DEADLINE, getattr(turn, "provider_deadline", DEADLINE))
+        timer = threading.Timer(deadline, expire)
         timer.daemon = True
 
         def check():
@@ -132,7 +134,7 @@ class GroqAdapter:
 
         try:
             check()
-            conn = self._conn_factory(host=HOST, port=443, timeout=DEADLINE + 1,
+            conn = self._conn_factory(host=HOST, port=443, timeout=deadline + 1,
                                       context=ssl.create_default_context())
             turn.conn = conn
             timer.start()
@@ -188,6 +190,9 @@ class GroqAdapter:
                     if finish not in ("stop", "length"):
                         raise ProviderError(502, GENERIC)
                     finished = finish
+        except TimeoutError:
+            turn.check()
+            raise ProviderError(504, "Groq took too long. No completed reply was recorded.") from None
         except (ValueError, TypeError, AttributeError, KeyError, IndexError, OSError, http.client.HTTPException):
             check()
             raise ProviderError(503, GENERIC) from None

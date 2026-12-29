@@ -135,7 +135,7 @@ def run_case(pw, hosted):
                 d = open_settings(p)
                 d.get_by_role("combobox").first.select_option(provider)
                 d.get_by_placeholder("Paste your API key").fill(key)
-                d.get_by_role("checkbox").check()
+                expect(d).to_contain_text("Get models sends this key")
                 d.get_by_role("button",name="Get models").click()
                 d.get_by_role("combobox").first.select_option(first)
                 d.get_by_role("checkbox").check()

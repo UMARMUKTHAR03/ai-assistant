@@ -87,7 +87,10 @@ def exercise(browser,origin):
     assert context.request.post(origin+"/auth/register",headers={"Origin":origin},data={
         "name":"Armed fixture","email":token_urlsafe(8)+"@example.test","password":token_urlsafe(20)}).ok
     page=context.new_page()
-    page.on("dialog",lambda d:d.accept() if allow[0] else d.dismiss())
+    def on_dialog(dialog):
+        assert "Allow Sky Dive" not in dialog.message, "Browser access must not use a native confirm"
+        dialog.accept() if allow[0] else dialog.dismiss()
+    page.on("dialog",on_dialog)
     errors=[];page.on("pageerror",lambda e:errors.append(str(e)))
     def open_sky(personal=False):
         if personal:
@@ -126,6 +129,9 @@ def exercise(browser,origin):
         # Approval grants scoped access but does not open an unwanted blank tab.
         pages_before=len(context.pages)
         sky.get_by_role("button",name="Allow browser actions",exact=True).click()
+        expect(result).to_contain_text("3 minutes or 5 commands")
+        assert sky.get_attribute("data-browser-armed") is None and len(context.pages)==pages_before
+        result.get_by_role("button",name="Enable dedicated tab",exact=True).click()
         expect(result).to_contain_text("Browser access enabled")
         assert len(context.pages)==pages_before
         if not prepare:return None
@@ -160,6 +166,14 @@ def exercise(browser,origin):
     page.bring_to_front()
     expect(result).to_contain_text("Navigation requested")
     expect(field).to_have_value("")
+    # A follow-up names no site: resolve the last reviewed target; never leak
+    # the typed keywords until the concrete destination is explicitly opened.
+    typed("search there for blue moon")
+    expect(result.get_by_role("link")).to_have_attribute("href","https://www.youtube.com/results?search_query=blue+moon")
+    expect(result.get_by_role("button",name="Search in dedicated tab")).to_be_visible()
+    typed("அதில் மேகம் தேடுங்க");expect(result).to_contain_text("Search YouTube for")
+    typed("switch tab");expect(result).to_contain_text("Focus your dedicated Sky Dive tab")
+    assert outside==[YOUTUBE]
     # Programmatic submission and non-positive/quoted commands do not navigate.
     field.fill("Open GitHub")
     page.evaluate("document.querySelector('#skydive form').requestSubmit()")
@@ -189,7 +203,17 @@ def exercise(browser,origin):
         typed("Open Google")
     popup=confirmed.value;popup.wait_for_url("https://www.google.com/")
     assert outside[-1]=="https://www.google.com/"
-    page.bring_to_front();stop.click();popup.close()
+    page.bring_to_front()
+    typed("search there for weather")
+    expect(result.get_by_role("link")).to_have_attribute("href","https://www.google.com/search?q=weather")
+    # Security isolation prohibits replacing this cross-origin window on Chromium.
+    # No silent fallback, extra tab, or query to any backend/provider on failure.
+    previous=list(outside)
+    result.get_by_role("button",name="Search in dedicated tab").click()
+    expect(result).to_contain_text("Could not use the dedicated tab")
+    assert outside==previous and len(context.pages)==2
+    expect(result.get_by_role("link")).to_have_attribute("href","https://www.google.com/search?q=weather")
+    stop.click();popup.close()
     outside.pop()  # independent lazy-arm fixture; prior assertions track modal-linked sequence
     page.locator("#sky-open").click();popup=arm()
     # Explicit consent denial cannot start a shared speech call.
@@ -209,7 +233,24 @@ def exercise(browser,origin):
     record();page.evaluate("fx.samples(new Float32Array(24000))")
     popup.wait_for_url(YOUTUBE)
     assert outside==[YOUTUBE,GITHUB,YOUTUBE] and events.count("speech")==3 and page.url.startswith(origin)
-    page.bring_to_front();stop.click();popup.close()
+    page.bring_to_front()
+    spoken[0]="search there for வானம்"
+    record();mic.click()
+    expect(result).to_contain_text("Search YouTube for")
+    assert "search_query=" in result.get_by_role("link").get_attribute("href") and outside==[YOUTUBE,GITHUB,YOUTUBE]
+    stop.click();popup.close()
+    page.locator("#sky-open").click()
+    typed("search there for something");expect(result).to_contain_text("Name the site to search first")
+    typed("write in it: hello");expect(result).to_contain_text("Choose the document first")
+    typed("open notepad");result.get_by_role("button",name="Do it").click()
+    expect(page.get_by_role("dialog")).to_contain_text("Windows document companion")
+    page.get_by_role("dialog").evaluate("d=>d.close()")
+    typed("write in it: hello");expect(result).to_contain_text("Type: hello")
+    assert not outside[-1].endswith("hello")
+    result.get_by_role("button",name="Do it").click()
+    page.get_by_role("button",name="Stop & disconnect").click()
+    typed("write in it: hello");expect(result).to_contain_text("Choose the document first")
+    stop.click()
     page.locator("#sky-open").click();popup=arm()
     stop.click();assert popup.is_closed()
     page.locator("#sky-open").click()
@@ -226,11 +267,12 @@ def exercise(browser,origin):
     expect(result).to_contain_text("Browser blocked the dedicated tab. Nothing opened")
     expect(result.get_by_role("link",name="Open in your browser (new tab)")).to_have_attribute("href",GITHUB)
     assert page.url.startswith(origin) and outside==[YOUTUBE,GITHUB,YOUTUBE]
+    page.clock.resume()
     open_sky(personal=True)
     record();mic.click()
     expect(field).to_have_value("Open YouTube")
     expect(result).to_contain_text("Review action")
-    assert events.count("personal-speech")==1 and events.count("speech")==3 and "wrong-local" not in events
+    assert events.count("personal-speech")==1 and events.count("speech")==4 and "wrong-local" not in events
     assert outside==[YOUTUBE,GITHUB,YOUTUBE] and not errors,errors
     # Actual managed-pane action is distinct from external window links. The
     # transport/viewport are synthetic but go through the real browser UI.

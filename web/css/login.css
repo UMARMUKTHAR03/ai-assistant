@@ -610,3 +610,29 @@ body.oxygen-auth:has(#auth-form[data-owned-password]:not([hidden])) .auth-column
   background:var(--bg);
   color:var(--ink);
 }
+
+/* The sign-in screen is an open column, not a card inside a page. The identity
+   and credential notices remain visible plain text on interactive steps. */
+body.oxygen-auth.signin-page .auth-column,
+body.oxygen-auth.signin-page:has(#auth-form[data-protected-choices]:not([hidden])) .auth-column,
+body.oxygen-auth.signin-page:has(#auth-form[data-owned-password]:not([hidden])) .auth-column {
+  width:min(100%,384px); padding:0; border:0; border-radius:0; background:transparent;
+  box-shadow:none; overflow:visible;
+}
+body.oxygen-auth.signin-page .auth-project,
+body.oxygen-auth.signin-page #auth-form[data-owned-password] #auth-password-help {
+  padding:0; border:0 solid transparent; border-radius:0; background:transparent;
+}
+body.oxygen-auth.signin-page .auth-project { text-align:center; margin:.5rem auto 1.4rem }
+body.oxygen-auth.signin-page #auth-form[data-owned-password] #auth-password-help {
+  margin:.25rem 0 .45rem; text-align:start; font-size:.875rem; line-height:1.45;
+}
+body.oxygen-auth.signin-page #auth-form :is(.provider,#apple-unavailable,#phone-unavailable,input[type=email],input[type=password],input[name=password],button[type=submit]) {
+  border-radius:999px;
+}
+/* Only the visual shell changes during the same-origin handshake. Don't show
+   an interactive workspace, duplicate login form, or false success state. */
+body.signin-page[data-auth-settling] :is(#auth-title,#auth-project,.auth-footer) {display:none}
+body.signin-page[data-auth-settling] #status {
+  margin:0; padding:0; border:0; background:transparent; text-align:center;
+}

@@ -131,7 +131,7 @@ function openResearchSettings() {
 }
 
 document.querySelector("#more-research-btn")?.addEventListener("click", openResearchSettings);
-document.querySelector("#research-indicator").addEventListener("click", openResearchSettings);
+document.querySelector("#research-indicator").addEventListener("click", () => { setAttachmentMenu(false); openResearchSettings(); });
 researchToggle.addEventListener("click", async () => {
     researchToggle.disabled = true;
     try {

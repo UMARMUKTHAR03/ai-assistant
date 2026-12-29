@@ -21,7 +21,7 @@ function closeBrowserPane() {
     let state = {}, timer, pending = false, sequence = Promise.resolve(), queued = 0;
     let lastError = "", observed = false, pollError = false, addressDirty = false, loading = false, ending = false, revision = 0, sessionEpoch = 0;
     let frameUrl = "", framePending = false, frameError = false, frameVersion = 0, paneEpoch = 0;
-    let searchView = null, searching = false, submitPending = false, activeSearch = null;
+    let searchView = null, searching = false, submitPending = false, activeSearch = null, focusOnOpen = false;
     const cancelledSearch = Symbol("cancelled search");
     const goButton = form.querySelector('button[type="submit"]');
     let searchRetryUntil = 0, searchRetryTimer;
@@ -38,7 +38,7 @@ function closeBrowserPane() {
     stopSearchButton.textContent = "Stop waiting";
     stopSearchButton.hidden = true;
     form.append(stopSearchButton);
-    address.placeholder = "Enter URL or search keywords";
+    address.placeholder = "Search or enter a URL";
     const searchHelp = document.createElement("p");
     searchHelp.id = "browser-search-help";
     searchHelp.textContent = "Search sends only the typed keywords to the configured web provider, shared free web search, or Wikipedia article search when no web provider is available.";
@@ -233,7 +233,7 @@ function closeBrowserPane() {
                 actions.append(open);
             } else {
                 const availability=document.createElement("p");
-                availability.textContent=(managedUnavailable() || view.managedAvailable === false)?"Hosted browser control is temporarily unavailable.":"Outside the managed browser’s approved public sites.";
+                availability.textContent=(managedUnavailable() || view.managedAvailable === false)?"Opens in a separate tab.":"Outside the managed browser’s approved public sites.";
                 row.append(availability);
             }
             if(externalURL) {
@@ -361,9 +361,13 @@ function closeBrowserPane() {
         button.disabled = queued > 0 || pollError || connecting || managedUnavailable();
         stopSession.disabled = ending;
         stopSession.hidden = managedUnavailable() && !searching && !queued;
-        help.textContent = loading || ending ? "" : pollError ? "The browser connection is unavailable. Retry to reconnect." : active && !frameUrl ? "Browser page opened; waiting for its image." : managedUnavailable() ? "Hosted browser control is temporarily unavailable. Public search and reviewed links in a separate browser tab are available above." : "This separate ChatTPG browser does not control your computer or personal tabs. " + (state.restricted
+        help.textContent = loading || ending ? "" : pollError ? "The browser connection is unavailable. Retry to reconnect." : active && !frameUrl ? "Browser page opened; waiting for its image." : managedUnavailable() ? "Search here to see results in this pane. Interactive browsing is unavailable on this host." : "This separate ChatTPG browser does not control your computer or personal tabs. " + (state.restricted
             ? "Hosted mode disables scripts and sign-in."
             : "Enter an address or search above.");
+        if(focusOnOpen && !connecting && !pollError && !ending && browserOpen){
+            focusOnOpen=false;
+            if(document.activeElement===el("close"))address.focus({preventScroll:true});
+        }
         pane.classList.toggle("browser-loading", connecting && !pollError);
         pane.classList.toggle("browser-manual", user);
         frame.title = user ? state.title : "Take over to interact";
@@ -493,6 +497,7 @@ function closeBrowserPane() {
     }
     function show(skipInitialPoll=false) {
         paneEpoch++;
+        focusOnOpen=true;
         stopSearch(false);
         clearDirectLink();
         transcriptOpen = false;
