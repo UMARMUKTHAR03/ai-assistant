@@ -31,6 +31,16 @@ def run():
         def upstream(req):
             seen.append(req)
             assert req.headers["authorization"]=="Bearer "+key and key not in str(req.url)
+            if req.url.host=="openrouter.ai":
+                if req.url.path=="/api/v1/key":
+                    return stream(json.dumps({"data":{"free_model_daily_requests":{"limit":10,"remaining":9,"used":1}}}).encode(),content_type="application/json")
+                if req.url.path=="/api/v1/models":
+                    return stream(json.dumps({"data":[{"id":"openrouter/free"},{"id":"vendor/notfree","pricing":{"prompt":"1","completion":"1"}}]}).encode(),content_type="application/json")
+                data=json.loads(req.content)
+                assert req.url.path=="/api/v1/chat/completions" and data["model"]=="openrouter/free"
+                assert data["provider"]=={"allow_fallbacks":False,"max_price":{"prompt":0,"completion":0,"request":0}}
+                assert data["messages"]==[{"role":"user","content":"One free key message"}]
+                return stream(json.dumps({"choices":[{"finish_reason":"stop","message":{"content":"Router free reply"}}],"usage":{"cost":0}}).encode(),content_type="application/json")
             if req.method=="GET":
                 assert str(req.url)==ds.BASE+"/models"
                 value={"object":"list","data":[{"object":"model","id":model,"input_modalities":["text"],
@@ -63,7 +73,7 @@ def run():
                 page.evaluate("window.openProvider()")
                 expect(d.get_by_placeholder("Paste your API key")).to_be_visible()
                 choose=d.get_by_role("combobox")
-                assert choose.locator("option").evaluate_all("xs=>xs.map(x=>x.value)")==["openai","gemini","deepseek","anthropic","groq"]
+                assert choose.locator("option").evaluate_all("xs=>xs.map(x=>x.value)")==["openai","gemini","deepseek","anthropic","groq","openrouter-free-key"]
                 choose.select_option("deepseek")
                 keyfield=d.get_by_placeholder("Paste your API key");keyfield.fill(key)
                 d.get_by_role("button",name="Get models").click();assert not seen
@@ -86,9 +96,25 @@ def run():
                 expect(d.get_by_role("button",name="Disconnect",exact=True)).to_be_visible()
                 d.get_by_role("button",name="Disconnect",exact=True).click()
                 ready(page,"!window.personalProvider")
+                page.evaluate("window.openProvider()")
+                expect(d.get_by_placeholder("Paste your API key")).to_be_visible()
+                d.get_by_role("combobox").select_option("openrouter-free-key")
+                d.get_by_placeholder("Paste your API key").fill(key)
+                d.get_by_role("checkbox").check();d.get_by_role("button",name="Get models").click()
+                expect(d.get_by_role("button",name="Connect",exact=True)).to_be_visible()
+                assert d.get_by_role("combobox").first.locator("option").evaluate_all("xs=>xs.map(x=>x.value)")==["openrouter/free"]
+                d.get_by_role("checkbox").check();d.get_by_role("button",name="Connect",exact=True).click()
+                expect(d).to_have_count(0)
+                ready(page,"window.personalProvider?.model==='openrouter/free' && !input.disabled")
+                page.locator("#message").fill("One free key message");page.locator("#send").click()
+                ready(page,"document.body.innerText.includes('Router free reply') && !pendingTextTurns.size")
+                page.evaluate("window.openProvider()");expect(d.get_by_role("button",name="Check free quota")).to_be_visible()
+                d.get_by_role("button",name="Check free quota").click()
+                expect(d.get_by_role("status")).to_contain_text("9 of 10 daily free requests remaining")
+                d.get_by_role("button",name="Disconnect",exact=True).click();ready(page,"!window.personalProvider")
                 assert not blocked and not errors,(blocked,errors)
             ctx.close();browser.close()
-            print("PASS: default-off two existing choices; explicit enabled five choices, no request on consent refusal, authentic dynamic compatible catalog, typed current message only, disconnect; synthetic provider.",flush=True)
+            print("PASS: default-off two existing choices; explicit enabled six choices, no request on consent refusal, authentic dynamic compatible catalog, typed current message only, disconnect, manual OpenRouter free key and explicit quota; synthetic provider.",flush=True)
         finally:server.shutdown();server.server_close()
 
 if __name__=="__main__":run()

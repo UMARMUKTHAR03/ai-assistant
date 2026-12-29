@@ -1,4 +1,4 @@
-// Skydive can run only the reviewed, first-party actions below. Model output is display-only.
+// Fixed public destinations require a bounded browser authorization. Other actions remain reviewed; model output is display-only.
 (() => {
     const { VisualSource, icon } = window.oxygenVisual;
     const $ = (s) => document.querySelector(s);
@@ -158,7 +158,33 @@
         history = [],
         readout,
         returnFocus,
-        escapeTime = 0, mediaEpoch = 0;
+        escapeTime = 0, mediaEpoch = 0,
+        browserArm = null, browserArmTimer = null, sharedSpeechConsent = null, personalSpeechConsent = null, submitGesture = null;
+    const DIRECT_BROWSER_MS = 180_000;
+    const sharedSpeechPath = "/api/shared-free-voice/";
+    const sharedSpeechLanguages = new Set(["auto","ar","en","es","fr","hi","ja","ta","te","zh"]);
+    const typedOnlyChat = () => ["deepseek","anthropic","groq","openai-typed","gemini-typed","openrouter-free-key"].includes(window.personalProvider?.provider);
+    const personalSkySTT = () => {
+        const stt = window.personalSpeech?.stt;
+        return stt && typeof stt.revision === "string" && stt.revision && typeof stt.provider === "string" &&
+            typeof stt.model === "string" ? stt : null;
+    };
+    const sharedSkyAvailable = () => Boolean(!personalSkySTT() && window.account && workspaceSessionContext &&
+        micConfig?.sharedSpeechPilotConfigured && !window.personalProvider && !workspaceSessionBlocked);
+    const scopedAccount = () => ({account:window.account, context:workspaceSessionContext});
+    const sameScope = scope => scope && !workspaceSessionBlocked && window.account &&
+        window.account === scope.account && workspaceSessionContext === scope.context &&
+        window.account.sessionContext === scope.context && Boolean(scope.context);
+    const browserArmed = () => Boolean(sameScope(browserArm) && browserArm.expires > performance.now() &&
+        !document.hidden && !host.hidden && !source.mode && !activeCall && !pendingCallSetup &&
+        !assistantPaused && !capture && !window.sharedVoiceBusy?.());
+    function disarmBrowser() {
+        clearTimeout(browserArmTimer);
+        browserArmTimer = null;
+        browserArm = null;
+        submitGesture = null;
+        readyBadge.textContent = "Ready";
+    }
     const source = new VisualSource((reason) => {
         if (source.mode) {
             mode(false);
@@ -204,6 +230,8 @@
         sendButton.disabled = false;
     }
     function reset(status) {
+        disarmBrowser();
+        sharedSpeechConsent = personalSpeechConsent = null;
         // The visual follow-up history is transient to this task. Clear it
         // even when there is no active media source to deliver an end event.
         history = [];
@@ -258,6 +286,8 @@
         // Never transfer a live capture or outstanding review between surfaces.
         const hadPauseMessage = wasMini && result.textContent.startsWith("Paused.");
         if (mini || wasMini) {
+            disarmBrowser();
+            sharedSpeechConsent = personalSpeechConsent = null;
             mediaEpoch++;
             lastAction = null;
             cancel();
@@ -281,10 +311,7 @@
     }
     function openComposer(tools) {
         if (window.sharedVoiceBusy?.()) { showTurnStatus("Close the reviewed voice turn first.", true); return; }
-        if (["deepseek","anthropic","groq","openai-typed","gemini-typed"].includes(window.personalProvider?.provider)) {
-            showTurnStatus("Personal API pilot supports typed text only. Disconnect for Sky Dive.",true);
-            return;
-        }
+        // Local fixed browser actions do not depend on a chat provider. Visual and speech gates remain separate.
         if (workspaceSessionBlocked) return;
         if (tools && activeCall) {
             const message="Your call is active. End the call before opening Sky Dive visual tools.";
@@ -338,7 +365,7 @@
             );
         const compact = host.classList.contains("mini");
         field.setAttribute("aria-label", compact ? "Control computer" : "Ask Skydive");
-        if (compact) field.setAttribute("aria-description", "Type a request and press Enter for review. Focus this field or hover over it for Stop and hide composer.");
+        if (compact) field.setAttribute("aria-description", "Type a request and press Enter. Fixed public sites can open directly after enabling limited browser actions. Focus this field or hover over it for Stop and hide composer.");
         else field.removeAttribute("aria-description");
         field.placeholder = compact ? "Control computer" : photo
             ? "Ask about this frame"
@@ -349,8 +376,8 @@
             ? "Select and review one frame. Send shares that frame with " +
               (provider ? "ChatTPG and " + provider.model : "ChatTPG for text recognition") +
               ". Other apps are guidance only. Avoid sensitive information."
-            :  "Review actions before opening ChatTPG tools, supported public links or the optional Windows document companion for reviewed Notepad tasks. Other apps are guidance only. " +
-              (perform ? "Tap Speak one action to record once. A pause stops and transcribes for review; nothing runs automatically. " : "") +
+            :  "Review actions before opening ChatTPG tools, supported public links or the optional Windows document companion, except fixed public destinations in explicitly armed browser mode. Other apps are guidance only. " +
+              (perform ? "Tap Speak one action. A pause transcribes for review; nothing runs automatically unless direct browser actions are explicitly armed. " : "") +
               (matchMedia("(pointer:coarse)").matches ? "Tap Stop to stop." : "Choose Stop or press Esc twice to stop.");
         syncMicButton();
     }
@@ -371,6 +398,10 @@
             state==="transcribing" ? "close" : "mic"));
     }
     function mode(value) {
+        if (perform !== value) {
+            disarmBrowser();
+            sharedSpeechConsent = personalSpeechConsent = null;
+        }
         if (perform !== value && (recording || speechWork || reviewedCommand || lastAction)) {
             cancel(); lastAction = null;
             result.textContent = "Mode changed. Recording or action canceled.";
@@ -414,6 +445,12 @@
         field.focus();
     }
     async function openMedia(kind, file) {
+        if (typedOnlyChat()) {
+            result.textContent = "Your selected chat provider supports typed text only. Visual uploads are unavailable; browser actions still work.";
+            return;
+        }
+        disarmBrowser();
+        sharedSpeechConsent = personalSpeechConsent = null;
         const epoch = ++mediaEpoch;
         lastAction = null;
         cancel();
@@ -556,6 +593,7 @@
             session.owner === window.account?.storageKey &&
             session.providerRevision === (window.personalProvider?.revision || null) &&
             session.providerName === (window.personalProvider?.provider || null) &&
+            session.sttRevision === (personalSkySTT()?.revision || null) &&
             perform === session.perform && source.mode === session.sourceMode &&
             (!session.oneAction || Boolean(window.account && session.ownerContext));
     }
@@ -648,7 +686,9 @@
         const current = () => active === controller && speechWork === controller && !controller.signal.aborted &&
             voiceContextCurrent(session) && field.value === session.baseDraft;
         try {
-            const data = await transcribeRecording(session, controller.signal, {localDiagnostic});
+            const data = session.personalSTT ? await transcribePersonalSky(session,controller.signal,current) :
+                session.sharedSpeech && !localDiagnostic ? await transcribeSharedSky(session, controller.signal, current) :
+                await transcribeRecording(session, controller.signal, {localDiagnostic});
             if (!current()) return;
             if (!await verifyVoiceSession(session,controller,current)) {
                 if (current()) result.textContent = "Workspace session could not be confirmed. No transcript shown.";
@@ -666,16 +706,25 @@
                 return;
             }
             field.value = draft;
-            // Only a fresh, explicit Actions-mode utterance can propose a
-            // fixed reviewed command. Never submit the form, parse free-form
-            // model output, or execute the action here.
+            // Only a fresh explicit one-action utterance can propose a fixed
+            // command; in armed mode exact public destinations can navigate.
+            // Never submit free-form model output or edited/stale drafts.
             const command = !localDiagnostic && session.oneAction && !session.baseDraft.trim() &&
                 (fixedCommand(text) || documentCommand(text));
-            if (command) reviewCommand(command, text, true);
+            if (command?.direct && session.navigationArm === browserArm && browserArmed()) {
+                await directBrowser(command, session.navigationArm, controller, () =>
+                    active === controller && speechWork === controller && !controller.signal.aborted &&
+                    voiceContextCurrent(session) && field.value === draft);
+            } else if (command) reviewCommand(command, text, true);
             else result.textContent = localDiagnostic ? "Local diagnostic draft only. Check the words and press send to request review." : "Check the words and press send.";
             field.focus({preventScroll:true});
         } catch (e) {
-            if (current()) result.textContent = "Transcription did not complete. No transcript shown.";
+            if (current()) result.textContent = e?.status === 429 ?
+                (session.personalSTT ? "Selected speech provider limit reached. No automatic retry or fallback." :
+                    "Shared speech limit reached. Try later or choose your own compatible speech provider. No automatic retry.") :
+                session.personalSTT ? "Selected speech provider unavailable. No automatic retry or fallback. Type an instruction instead." :
+                session.sharedSpeech ? "Shared speech unavailable. No automatic retry or fallback. Type an instruction instead." :
+                "Transcription did not complete. No transcript shown.";
         } finally {
             session.chunks = [];
             if (active === controller) active = null;
@@ -710,7 +759,7 @@
             if (session.ready && session.frames - (session.levelFeedbackFrames || 0) >= MIC_SAMPLE_RATE / 2) {
                 session.levelFeedbackFrames = session.frames;
                 result.textContent = session.compact ?
-                    (rms >= Math.max(0.008,session.noise*3) ? "Mic on. Input detected. Tap Stop to review." : "Mic on. Input quiet. Tap Stop when finished.") :
+                    (rms >= Math.max(0.008,session.noise*3) ? (session.navigationArm ? "Mic on. Input detected. Pause or tap Stop." : "Mic on. Input detected. Tap Stop to review.") : "Mic on. Input quiet. Tap Stop when finished.") :
                     "Mic on. " + voiceInputFeedback(rms, session.noise, session.heardSpeech);
             }
             if (rms >= Math.max(0.008, session.noise * 3)) {
@@ -721,7 +770,7 @@
                 session.voiced = Math.max(0, session.voiced - chunk.length / 2);
                 session.noise += 0.02 * (rms - session.noise);
             }
-            if (!session.compact && session.heardSpeech && session.frames - session.lastVoice >= ACTION_PAUSE_FRAMES) {
+            if ((!session.compact || session.navigationArm && browserArmed() && session.navigationArm === browserArm) && session.heardSpeech && session.frames - session.lastVoice >= ACTION_PAUSE_FRAMES) {
                 void finishVoice(session);
                 return;
             }
@@ -733,7 +782,48 @@
             else void finishVoice(session);
         }
     }
-    async function voice() {
+    async function transcribePersonalSky(session, signal, current) {
+        if (!current() || !sameScope(personalSpeechConsent) ||
+            personalSpeechConsent.revision !== session.sttRevision ||
+            personalSkySTT()?.revision !== session.sttRevision)
+            throw new DOMException("Speech stopped.", "AbortError");
+        const body = encodeWav(session);
+        session.chunks = [];
+        return boundedDictationRequest("/api/transcribe", {
+            method:"POST",
+            headers:{"Content-Type":"audio/wav","X-Speech-Language":session.language,
+                ...(session.providerRevision ? {"X-Oxygen-Provider":session.providerRevision} : {}),
+                "X-Oxygen-Audio-STT":session.sttRevision},
+            body,
+        }, 45000, signal, "Selected speech provider timed out.");
+    }
+    async function transcribeSharedSky(session, signal, current) {
+        if (!current() || !sameScope(sharedSpeechConsent) || !sharedSkyAvailable())
+            throw new DOMException("Speech stopped.", "AbortError");
+        const rid = Array.from(crypto.getRandomValues(new Uint8Array(16)), n => n.toString(16).padStart(2,"0")).join("");
+        const wav = encodeWav(session);
+        session.chunks = [];
+        try {
+            const data = await boundedDictationRequest(sharedSpeechPath+"transcribe", {
+                method:"POST", headers:{"Content-Type":"audio/wav","X-Shared-Voice-Request":rid,
+                    "X-Shared-Voice-Consent":"1","X-Speech-Language":sharedSpeechLanguages.has(session.language)?session.language:"auto"},
+                body:wav,
+            }, 24000, signal, "Shared speech timed out.");
+            if (!current() || !sameScope(sharedSpeechConsent) || !sharedSkyAvailable())
+                throw new DOMException("Speech stopped.", "AbortError");
+            if (!["transcript","no-speech","no-signal"].includes(data?.outcome) ||
+                (data.outcome === "transcript" && (data.model !== "whisper-large-v3" ||
+                typeof data.text !== "string" || !data.text.trim() || data.text.length > 2000 ||
+                /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f-\u009f]/.test(data.text) ||
+                /[\uD800-\uDFFF]/u.test(data.text)))) throw new Error("Invalid shared transcript.");
+            return data;
+        } catch(error) {
+            if (sameScope(session.scope) && !window.personalProvider)
+                workspaceFetch(sharedSpeechPath+"cancel",{method:"POST",headers:{"X-Shared-Voice-Request":rid}}).catch(()=>{});
+            throw error;
+        }
+    }
+    async function voice(event) {
         if (recording) {
             if (!recording.ready && !recording.held) {
                 cancel();
@@ -753,18 +843,36 @@
             result.textContent = "Sign in and open Skydive to record an action.";
             return;
         }
-        if (capture || activeCall || window.sharedVoiceBusy?.() || !micConfig?.ready || !micSupported) {
+        const personalSTT = personalSkySTT();
+        const sharedSpeech = sharedSkyAvailable() && oneAction;
+        if (typedOnlyChat() && !personalSTT) {
+            result.textContent = "Connect a compatible speech-to-text provider in Model & API to speak. You can type commands now.";
+            return;
+        }
+        if (!event?.isTrusted || capture || activeCall || window.sharedVoiceBusy?.() ||
+            (!micConfig?.ready && !sharedSpeech && !personalSTT) || !micSupported) {
             result.textContent = "Microphone unavailable or already in use. Type a question instead.";
             return;
         }
-        if (!allowTranscription()) return;
+        if (personalSTT && (!sameScope(personalSpeechConsent) || personalSpeechConsent.revision !== personalSTT.revision)) {
+            if (!window.confirm("Send Sky Dive voice recordings to your selected speech provider " + personalSTT.provider +
+                " (" + personalSTT.model + ")? This uses your own API quota. Recordings are sent on Stop or a speaking pause in direct browser mode. No automatic fallback.")) return;
+            personalSpeechConsent = {...scopedAccount(),revision:personalSTT.revision};
+        }
+        if (sharedSpeech && !sameScope(sharedSpeechConsent)) {
+            if (!window.confirm("Use shared free Groq Whisper for Sky Dive speech in this session? One bounded recording is sent on Stop, or after a speaking pause in direct browser mode. Shared quotas apply; no paid fallback. You can Stop or close Sky Dive at any time.")) return;
+            sharedSpeechConsent = scopedAccount();
+        }
+        if (!sharedSpeech && !personalSTT && !allowTranscription()) return;
         cancel(); lastAction = null;
         const session = (recording = {
             chunks: [], frames: 0, ready: false, voiced: 0, lastVoice: 0, heardSpeech: false, noise: 0.0025,
             compact, oneAction, perform, sourceMode: source.mode, account: window.account, baseDraft: field.value,
             ownerContext: workspaceSessionContext, owner: window.account?.storageKey,
             providerRevision: window.personalProvider?.revision || null, providerName: window.personalProvider?.provider || null,
-            localSpeech: micConfig?.cloud === false, quietRun: 0, quietEvidence: 0,
+            localSpeech: !sharedSpeech && !personalSTT && micConfig?.cloud === false, quietRun: 0, quietEvidence: 0,
+            personalSTT:Boolean(personalSTT),sttRevision:personalSTT?.revision || null,
+            sharedSpeech, scope:scopedAccount(), navigationArm:browserArmed()?browserArm:null,
             language: (window.prefs?.speechLanguage || "").split("-")[0],
             deadline: compact ? performance.now() + SKY_COMPACT_LIMIT_MS : null
         });
@@ -773,6 +881,18 @@
         result.textContent = "Waiting for microphone access. Tap again to cancel.";
         syncMicButton();
         try {
+            if (sharedSpeech) {
+                const probe = active = new AbortController();
+                try {
+                    const status = await boundedDictationRequest(sharedSpeechPath+"status",{method:"POST"},
+                        5000,probe.signal,"Shared speech eligibility could not be confirmed.");
+                    if (!recordingCurrent(session) || probe.signal.aborted) return;
+                    if (status?.available !== true || status.transcription !== true) {
+                        cancel(); result.textContent = "Shared speech is unavailable for this sign-in. No audio sent."; return;
+                    }
+                } finally { if (active === probe) active = null; }
+            }
+            if (!recordingCurrent(session)) return;
             await openMicrophone(
                 session,
                 () => recordingCurrent(session),
@@ -788,7 +908,8 @@
             if (recordingCurrent(session)) {
                 session.ready = true;
                 syncMicButton();
-                result.textContent = compact ? "Mic on. Speak one instruction. Tap Stop to review." :
+                result.textContent = compact && session.navigationArm ? "Mic on. Speak one instruction; a pause transcribes. Tap Stop when ready." :
+                    compact ? "Mic on. Speak one instruction. Tap Stop to review." :
                     oneAction ? "Mic on. Speak one action; a pause transcribes for review. Tap again to stop." :
                     "Mic on. Tap again to transcribe.";
             }
@@ -796,6 +917,8 @@
             if (recording === session && !session.held) {
                 cancel();
                 result.textContent = e.name === "NotAllowedError" ? "Allow microphone access to speak." :
+                    sharedSpeech && (e.status === 403 || e.status === 404 || e.status === 503 || e.status === 429) ?
+                        "Shared speech is unavailable or limited. No audio sent; type an instruction instead." :
                     ((e.name === "OverconstrainedError" || e.name === "NotFoundError") && window.prefs?.microphone ?
                         "Selected microphone unavailable. Choose it again in Settings > Voice > Microphone." :
                         "Microphone unavailable. Type a question or try again.");
@@ -853,8 +976,8 @@
         [/\b(?:dot|dod|tod)\b/i, "TOD", "#dot-mode-btn", () => $("#dot-mode-btn").click()],
         [/\b(attach|upload)\b/i, "Add photos & files", "#attach-files", () => attachmentPicker.click()],
     ];
-    // Fixed destinations only. In Actions mode a single opted-in utterance
-    // may create a review, never execute. The transcript stays editable.
+    // Fixed destinations only. A direct navigation needs separately armed
+    // scope; otherwise the transcript is an editable reviewed draft.
     const tamilYouTube = new Set([
         "யூடியூப் திற", "யூடியூப் திறக்கவும்", "யூடியூபைத் திற", "யூட்யூப் திற",
         "யூடியூப் ஓபன் பண்ணு", "யூடியூப் ஓபன் பண்ணுங்க", "youtube திற"
@@ -864,9 +987,16 @@
         "ஒரு எக்செல் ஷீட் உருவாக்கு", "excel sheet உருவாக்கு", "எக்செல் ஷீட் கிரியேட் பண்ணு"
     ]);
     function fixedCommand(question) {
-        const exact = question.normalize("NFC").toLowerCase().replace(/[.!?]$/u, "");
-        if (/^open youtube[.!]?$/i.test(question) || tamilYouTube.has(exact))
-            return {title:"Open YouTube in your browser", url:"https://www.youtube.com/"};
+        const exact = question.normalize("NFC").trim().toLowerCase().replace(/[.!?]$/u, "");
+        const directSites = new Map([
+            ["open youtube",["YouTube","https://www.youtube.com/"]],
+            ["open google",["Google","https://www.google.com/"]],
+            ["open wikipedia",["Wikipedia","https://www.wikipedia.org/"]],
+            ["open github",["GitHub","https://github.com/"]],
+        ]);
+        const site = tamilYouTube.has(exact) || ["ஓபன் யூடியூப்","ஓபன் யூட்யூப்"].includes(exact) ?
+            directSites.get("open youtube") : directSites.get(exact);
+        if (site) return {title:"Open "+site[0]+" in your browser",url:site[1],direct:true};
         const search=/^search youtube for (.{1,200})$/iu.exec(question);
         if (search && !/[\p{C}]/u.test(search[1]) && search[1].trim()) {
             const url=new URL("https://www.youtube.com/results");
@@ -889,6 +1019,22 @@
             done: "Request transferred as a draft. Pair, preview and request local review in the Windows companion."
         };
     }
+    async function directBrowser(command, authorization, controller, current) {
+        if (!command.direct || authorization !== browserArm || !browserArmed() || !current()) return;
+        let data;
+        try {
+            data = await boundedDictationRequest("/api/session",{method:"GET",cache:"no-store",
+                credentials:"same-origin",redirect:"error"},5000,controller.signal,"Browser session could not be confirmed.");
+        } catch { data = null; }
+        if (!current() || authorization !== browserArm || !browserArmed()) return;
+        if (data?.ok !== true) { result.textContent = "Browser session could not be confirmed. Nothing opened."; return; }
+        if (!["https://www.youtube.com/","https://www.google.com/","https://www.wikipedia.org/","https://github.com/"].includes(command.url)) return;
+        disarmBrowser();
+        cancel();
+        source.stop();
+        result.textContent = "Opening "+command.url+" in this tab. Use Back to return to ChatTPG.";
+        location.assign(command.url);
+    }
     function reviewCommand(command,question,spoken = false) {
         lastAction=null;
         const proposed=reviewedCommand={command,question,account:window.account,draft:field.value};
@@ -909,6 +1055,25 @@
                 },0);
             });
             result.append(open);
+            if (command.direct) {
+                result.append(prefButton("Enable direct browser actions",event=>{
+                    if (!current() || !event.isTrusted) return;
+                    if (!window.confirm("Enable Sky Dive to open fixed public sites (YouTube, Google, Wikipedia, GitHub) in this tab for up to 3 minutes, until the first navigation, or until Stop? Other actions still require review. Use your browser’s Back button to return. No control of other apps or tabs.")) return;
+                    if (!current()) return;
+                    disarmBrowser();
+                    const armed = browserArm = {...scopedAccount(),expires:performance.now()+DIRECT_BROWSER_MS};
+                    browserArmTimer = setTimeout(()=>{
+                        if (browserArm !== armed) return;
+                        disarmBrowser();
+                        if (!host.hidden && !recording && !speechWork && !active)
+                            result.textContent = "Direct browser authorization expired. Enable again to open a fixed site.";
+                    },DIRECT_BROWSER_MS);
+                    reviewedCommand = null;
+                    readyBadge.textContent = "Browser armed";
+                    result.textContent = "Direct browser actions enabled for up to 3 minutes. Repeat the instruction or speak it. Stop and hide to end.";
+                    field.focus({preventScroll:true});
+                }));
+            }
         } else {
             const apply=prefButton("Do it",event=>{
                 if(!current() || !event.isTrusted)return;
@@ -923,6 +1088,7 @@
         }
         result.append(prefButton("Cancel action",()=>{
             if(!current())return;
+            disarmBrowser();
             cancel();
             field.value=question;
             result.textContent="Action canceled. Nothing changed.";
@@ -930,12 +1096,20 @@
         }));
     }
     field.addEventListener("input",()=>{
-        if (!reviewedCommand && !lastAction && !recording && !speechWork) return;
+        if (!reviewedCommand && !lastAction && !recording && !speechWork && !active) return;
         cancel(); lastAction = null;
         result.textContent="Draft changed. Recording or action canceled. Send it to review the new action.";
     });
-    async function local(question) {
+    async function local(question, trusted = false) {
         const fixed=fixedCommand(question);
+        if (fixed?.direct && trusted && browserArmed()) {
+            const authorization = browserArm, draft = field.value, epoch = mediaEpoch;
+            const controller = active = new AbortController();
+            await directBrowser(fixed,authorization,controller,()=>active===controller &&
+                !controller.signal.aborted && field.value===draft && mediaEpoch===epoch);
+            if (active===controller) active=null;
+            return;
+        }
         if(fixed){reviewCommand(fixed,question);return;}
         // Explicitly unsupported external/application requests must not fall
         // through to the older generic Chat search or Settings matches.
@@ -1005,6 +1179,10 @@
         result.append(confirm, decline);
     }
     async function visual(question) {
+        if (typedOnlyChat()) {
+            result.textContent = "Your selected chat provider does not support visual uploads. No frame sent.";
+            return;
+        }
         if (!selectedFrame) selectFrame(); // image chooser already showed this still image
         const { frame, canvas } = selectedFrame;
         canvasWrap.replaceChildren(canvas);
@@ -1058,8 +1236,21 @@
         }
         if (markers.childElementCount) result.append(markers);
     }
+    // Programmatic submit/requestSubmit must not inherit authorization.
+    const noteSubmitGesture = event => {
+        if (event.isTrusted && !event.isComposing)
+            submitGesture = {draft:field.value,at:performance.now()};
+    };
+    field.addEventListener("keydown",event=>{
+        if (event.key==="Enter" && !event.repeat) noteSubmitGesture(event);
+    });
+    sendButton.addEventListener("click",noteSubmitGesture);
     prompt.onsubmit = async (event) => {
         event.preventDefault();
+        const gesture=submitGesture;
+        submitGesture=null;
+        const trusted = event.isTrusted && gesture && gesture.draft===field.value &&
+            performance.now()-gesture.at<1000;
         const question = field.value.trim();
         if (!question || host.hidden || workspaceSessionBlocked || document.hidden) return;
         if (activeCall) {
@@ -1077,7 +1268,7 @@
             }
             if (!host.classList.contains("mini")) field.value = "";
             if (source.mode) await visual(question);
-            else await local(question);
+            else await local(question, trusted);
         } catch (e) {
             if (epoch !== mediaEpoch || host.hidden) return;
             if (e.name !== "AbortError") {

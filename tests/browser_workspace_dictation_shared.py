@@ -42,14 +42,21 @@ def exercise(page, calls, mode, touch, width, height):
     page.once("dialog",lambda d:d.accept())
     field.fill("Typed")
     act(mic);page.wait_for_function("() => (capture?.phase==='recording' && capture.sharedFree)")
-    expect(loc("#dictation-preview-state")).to_have_text("Live draft off")
+    expect(loc("#dictation-preview-state")).to_be_hidden()
     expect(wave).to_have_attribute("aria-pressed","false")
-    act(wave);expect(wave).to_have_attribute("aria-pressed","true")
+    page.once("dialog",lambda d:d.accept());act(wave);expect(wave).to_have_attribute("aria-pressed","true")
     page.evaluate("capture.lastPreviewAt=performance.now()-3000;fx.samples(fx.rate*6,.12)")
     expect(field).to_have_value("Typed தமிழ் உரை")
     assert calls[-1][1:]==(True,"ta")
+    page.wait_for_function("!capture.previewPending")
     page.evaluate("capture.lastPreviewAt=performance.now()-3000;fx.samples(fx.rate*2,.2)")
-    expect(field).to_have_value("Typed தமிழ் உரை தமிழ் உரை")
+    try:
+        expect(field).to_have_value("Typed தமிழ் உரை தமிழ் உரை",timeout=20000)
+    except AssertionError:
+        print("Preview diagnostic:",calls,page.evaluate("""()=>capture?({phase:capture.phase,live:capture.liveEnabled,
+            frames:capture.frames,offset:capture.previewOffset,pending:capture.previewPending,
+            parts:capture.previewParts,issue:capture.previewIssue,edited:capture.edited}):null"""),flush=True)
+        raise
     assert calls[-1][1:]==(True,"ta")
     expect(loc("#send")).to_be_disabled()
     act(stop);expect(loc("#dictation-bar")).to_be_hidden();expect(field).to_have_value("Typed தமிழ் உரை")
@@ -59,10 +66,9 @@ def exercise(page, calls, mode, touch, width, height):
     assert not page.evaluate("visibleMessages.length")
     # An actual quota response is visible; no fallback or duplicate finals.
     field.fill("Keep")
-    mode[0]="quota";page.evaluate("window.prefs.speechLanguage='en-US';void 0")
-    page.once("dialog",lambda d:d.accept());act(mic)
-    page.wait_for_function("() => (capture?.phase==='recording')")
-    act(wave)
+    mode[0]="quota";page.evaluate("window.prefs.speechLanguage='en-US';window.prefs.liveTranscript=true;void 0")
+    act(mic)
+    page.wait_for_function("() => (capture?.phase==='recording' && capture.liveEnabled)")
     page.evaluate("capture.lastPreviewAt=performance.now()-3000;fx.samples(fx.rate,.12)")
     expect(loc("#mic-status")).to_contain_text("quota")
     expect(field).to_have_value("Keep")
@@ -77,9 +83,8 @@ def exercise(page, calls, mode, touch, width, height):
     assert len(calls)==before+1 and calls[-1][1:]==(False,"en")
     mode[0]="success"
     # No autosend; edits and hidden workspace cancel preserve typed text.
-    page.once("dialog",lambda d:d.accept());act(mic)
-    page.wait_for_function("() => (capture?.phase==='recording')")
-    act(wave)
+    act(mic)
+    page.wait_for_function("() => (capture?.phase==='recording' && capture.liveEnabled)")
     page.evaluate("capture.lastPreviewAt=performance.now()-3000;fx.samples(fx.rate,.12)")
     expect(field).to_have_value("Keep English transcript")
     field.fill("My edits")
@@ -96,7 +101,7 @@ def exercise(page, calls, mode, touch, width, height):
       fx.realGetUserMedia=navigator.mediaDevices.getUserMedia;
       Object.defineProperty(navigator.mediaDevices,'getUserMedia',{configurable:true,value:()=>new Promise(r=>fx.grant=r)});
       }""")
-    page.once("dialog",lambda d:d.accept());act(mic)
+    act(mic)
     page.wait_for_function("() => (capture?.phase==='starting' && typeof fx.grant==='function')")
     if touch:act(loc("#sidebar-toggle"))
     act(loc("#sidebar-plugins-btn"));expect(loc("#plugins-view")).to_be_visible()

@@ -1792,7 +1792,8 @@ button:disabled {
 
 .dictation-preview-state {flex:1;white-space:nowrap;font-size:.75rem;color:var(--muted);min-width:0;overflow:hidden;text-overflow:ellipsis}
 #dictation-wave {
-    flex: 1;
+    flex: 1 1 0;
+    width: 100%;
     min-width: 0;
     height: 1.75rem;
     display: block;

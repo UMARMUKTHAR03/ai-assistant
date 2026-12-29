@@ -8,6 +8,14 @@ Use the [hosted demo](https://bot-assistant-umarmukthar03.onrender.com/) with no
 | Local workspace + your API key | Your local backend sends the selected context to OpenAI or Google Gemini. **Not offline**; your provider's quota, rates and retention policies apply. | A local account and your own supported key. Never paste a key in chat. |
 | Images | Text posters are available offline. Generating a scene requires an explicit image backend; understanding an uploaded photo uses a separate vision model. | Optional native SD 1.5 setup below for scene generation. No weights ship in Git. |
 
+## Single-command native setup (Windows / Linux)
+
+Install official Python 3.12 and Ollama first. Run `python scripts/run_local.py` (Windows `py -3.12 scripts/run_local.py`). The optional `--plan` is read-only and reports measured available RAM, free disk space, and the largest conservative fit among fixed local Qwen3 tags (0.6B through 32B); no GPU/VRAM assumption. Declining setup makes no changes. `--yes` explicitly approves project dependencies, Chromium and model downloads only, never system software installation or OS permissions.
+
+The launcher prepares a project venv, checks the repository's Whisper Base checksum, creates a separate loopback-only Ollama process with cloud disabled, pulls the selected missing model, verifies its real size and chat metadata, and probes offline English/Tamil WAV synthesis without playback or mic access. Missing voice languages are reported, not replaced implicitly by remote voices. Required chat/dictation failures stop setup with an explanation. Existing Ollama processes are not stopped. Subsequent prepared launches need no repeated consent unless downloads are required. The actual first-time OS installation, inference, recognition and speech playback still require physical-device acceptance; synthetic tests do not certify quality.
+
+The app starts at `127.0.0.1:8000` (or explicit `--port`); never tunnel either local port. It does not inherit hosted flags, API credentials, arbitrary endpoints or proxies. Local text/audio BYOK controls are enabled; no provider traffic until an explicit external provider connection and request. Leave online research off, do not connect a provider and use installed local speech for offline communication. If dependencies become corrupt, repair the venv or remove only `.venv/chattpg-requirements.sha256` and rerun; retain local data/model cache. No automatic system installations or paid/cloud fallback.
+
 ## Start here
 
 1. `git clone https://github.com/UMARMUKTHAR03/bot-assistant.git`, then `cd bot-assistant`.

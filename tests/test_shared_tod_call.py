@@ -58,6 +58,33 @@ class TODCallTests(unittest.TestCase):
             self.assertEqual(db.execute('SELECT count(*) FROM oxygen_shared_voice_reservations_v1').fetchone()[0],2)
             self.assertEqual(db.execute('SELECT count(*) FROM oxygen_shared_text_reservations_v1').fetchone()[0],2)
         self.assertNotIn(first.encode(),self.accounts.db.read_bytes())
+    def test_authenticated_completed_text_history_is_bounded_idempotent_and_no_recap(self):
+        self.setup_call();sid,response=self.start()
+        self.assertEqual(response.status_code,200,response.text)
+        rid=uuid.uuid4().hex
+        self.transport.stt.return_value='Fixture private transcript'
+        with patch.object(self.api.state.provider,'complete',return_value={'reply':'Fixture private reply','model':MODEL}):
+            response=self.a.post(ROUTE+'turn',content=fixture.waveform(),headers=self.headers(sid,rid))
+            self.assertEqual(response.status_code,200,response.text)
+        body=response.json()
+        self.assertEqual(self.a.post(ROUTE+'end',headers=self.headers(sid)).status_code,200)
+        record={'session':str(uuid.UUID(hex=sid)),'generation':0,'duration':17,'voice':1,'typed':0,
+                'threadId':'dot','completedVoiceTurns':[],
+                'sharedTurns':[{'turn':rid,'transcript':body['transcript'],'reply':body['reply'],'receipt':body['receipt']}]}
+        bogus={**record,'sharedTurns':[{**record['sharedTurns'][0],'reply':'Forged'}]}
+        self.assertEqual(self.a.post('/api/call-end',json=bogus).status_code,400)
+        self.assertEqual(self.b.post('/api/call-end',json=record).status_code,400)
+        accepted=self.a.post('/api/call-end',json=record)
+        self.assertEqual(accepted.status_code,200,accepted.text)
+        card=next(c for c in accepted.json()['calls'] if c['session']==record['session'])
+        self.assertEqual(card['voice'],1);self.assertFalse(card['recapPending'])
+        self.assertEqual(self.a.post('/api/call-end',json=record).status_code,200)
+        result=self.a.get('/api/calls/'+record['session']).json()['messages']
+        self.assertEqual([(m['role'],m['content']) for m in result],[('user','Fixture private transcript'),('assistant','Fixture private reply')])
+        self.assertEqual(self.b.get('/api/calls/'+record['session']).json()['messages'],[])
+        self.assertFalse(self.pilot.sessions)
+        self.transport.tts.assert_not_called()
+
     def test_reflected_text_key_fails_closed_before_context_output_or_readout(self):
         self.setup_call();sid,response=self.start();self.assertEqual(response.status_code,200)
         session=next(iter(self.pilot.sessions.values()))

@@ -558,3 +558,13 @@ body.call-active .dot-call-secondary-menu #call-manual {font-size:.78rem;white-s
     width:.9rem;height:.9rem;flex:none;
   }
 }
+
+/* Dictation uses the complete composer row, not the normal attachment/text
+   columns. Responsive and expanded composers retain just waveform + controls. */
+body .composer-stack:has(#dictation-bar:not([hidden])) #dictation-bar {grid-column:1/-1;min-width:0;width:100%;box-sizing:border-box}
+body .composer-stack:has(#dictation-bar:not([hidden])) .composer-right {display:none!important}
+#dictation-bar .dictation-control {flex:none}
+#dictation-bar #dictation-preview-state[hidden] {display:none!important}
+#dictation-bar #dictation-wave:not([hidden]) {flex:1 1 0;width:100%;min-width:0}
+#dictation-bar #dictation-wave[aria-pressed=true] {background:transparent}
+body .composer-stack:has(#dictation-bar:not([hidden])) #message:placeholder-shown {display:none}

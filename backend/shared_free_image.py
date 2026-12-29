@@ -250,6 +250,7 @@ class SharedFreeImage:
         self.api,self.budget,self.transport=api,budget,transport
         # Exact allowlist used by the same verified workspace auth helper.
         self.owner_budgets={email:True for email in emails}
+        self.public_demo_enabled=False
         self.running={};self.lock=Lock()
         self.guest_enabled=guest_enabled
 
@@ -273,6 +274,9 @@ class SharedFreeImage:
             transport=ImageTransport(env.get('OXYGEN_CF_ACCOUNT_ID',''),env.get('OXYGEN_CF_AI_TOKEN',''))
             budget=ImageBudget(accounts.db)
             pilot=cls(origin,emails,api,budget,transport,guest_enabled)
+            pilot.public_demo_enabled=all(env.get(f)=="1" for f in (
+                "OXYGEN_HOSTED_SHARED_DEMO","OXYGEN_HOSTED_SHARED_DEMO_REVIEWED",
+                "OXYGEN_HOSTED_SHARED_IMAGE_DEMO","OXYGEN_HOSTED_SHARED_IMAGE_DEMO_REVIEWED"))
             api.state.images_quota=budget
             if guest_enabled:api.images=pilot
             return pilot

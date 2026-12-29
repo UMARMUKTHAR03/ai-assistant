@@ -2295,6 +2295,8 @@ async function renderFullSettings(cat = activeSettingsCat) {
             } else disclose("Available reasoning levels","The selected model does not report configurable reasoning levels. ChatTPG does not show unsupported model controls.","Depends on the selected model.");
             disclose("Persistent mode","There is no separate persistent-mode setting. Ordinary saved chats use your account history; Temporary chat and owner-only current-message preview have separate storage rules.","No separate control.");
             row("AI provider",link(window.account ? "Model & API" : "Configure",window.openProvider),modelStatus.model);
+            if(window.account?.personalAudioBYOK)row("Speech API keys",link("Configure",window.openAudioProviders),"Separate own keys and supported models for transcription and AI speech.");
+
             group("App shortcuts");
             row("ChatTPG app",link("Installation",window.openInstall),"Open ChatTPG in its own window.");
             row("Skydive",link("Customize",window.skydiveSettings),"Shortcut, spoken answers and custom instructions.");
@@ -2438,6 +2440,8 @@ async function renderFullSettings(cat = activeSettingsCat) {
                 row("Conversations",String(usage.chats));
                 row("Text messages",String(usage.messages));
                 row("Completed calls",String(usage.calls));
+                if(window.account?.referenceCatalog)row("Hosted demo limits",link("View current availability",window.openDemoUsage),"Shared app quota; provider allowance may differ.");
+
                 row("Files created",String(usage.files));
             }
             const stats = await request("/api/storage");

@@ -63,7 +63,7 @@ def exercise(page):
         if page.locator("#guest-mic-permission").is_visible():
             panel=page.locator("#guest-mic-permission")
             expect(panel).to_contain_text("Groq")
-            expect(panel).to_contain_text("Live draft shares short clips only when you turn it on")
+            expect(panel).to_contain_text("With live transcription, up to two short clips are sent automatically")
             assert panel.evaluate("e=>e.tagName")== "SECTION"
             assert page.locator("dialog[open]").count()==0
             expect(mic).to_have_attribute("aria-expanded","true")
@@ -90,7 +90,7 @@ def exercise(page):
             ev("sim.denyMic=false")
             mic.click()
         expect(box).to_have_attribute("data-phase","recording")
-        expect(page.locator("#public-mic-live-label")).to_have_text("Live draft off")
+        expect(page.locator("#public-mic-live-label")).to_be_hidden()
         expect(wave).to_have_attribute("aria-pressed","false")
         for ctl in (wave,stop,cancel):
             rect=ctl.bounding_box()
@@ -128,7 +128,7 @@ def exercise(page):
     # A full buffer is queued to the UI and the encoder owns a partial buffer.
     ev("sim.audio(5200*3,-.75)")
     wave.click()
-    expect(page.locator("#public-mic-live-label")).to_have_text("Live draft on")
+    expect(page.locator("#public-mic-live-label")).to_be_hidden()
     ev("sim.ack()")  # capture the first opt-in marker, but do not deliver it.
     wave.click()     # opt-out must invalidate that marker.
     ev("sim.audio(45000*3+1,-.75)")  # includes a fractional 48k -> 16k interval.
@@ -175,7 +175,7 @@ def exercise(page):
     assert n()==7
     ev("sim.reply(6,'part')")
     expect(wave).to_be_disabled()
-    expect(page.locator("#public-mic-live-label")).to_have_text("Limit reached")
+    expect(page.locator("#public-mic-live-label")).to_be_hidden()
     ev("sim.audio(960000*3,.25);sim.deliver();sim.flush()")
     expect(box).to_have_attribute("data-phase","capped")
     assert n()==7  # Recording limit alone cannot send the final clip.
@@ -442,7 +442,9 @@ def run():
             expect(starter).to_have_css("font-weight","600");expect(starter.locator("i")).to_be_hidden()
 
             exercise(page)
+            print(f"{width}: basic guest dictation passed",flush=True)
             continuous_preview(page)
+            print(f"{width}: continuous guest preview passed",flush=True)
             transport_preview(page,observed)
             voice_turns(page,observed)
             page.reload()

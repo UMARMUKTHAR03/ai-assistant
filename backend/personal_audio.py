@@ -1,0 +1,313 @@
+"""Explicit independent, memory-only speech connections. No ambient credentials/fallback."""
+from dataclasses import dataclass,field,replace
+import base64,json,re,secrets
+from threading import Lock,Timer,BoundedSemaphore
+from time import monotonic
+import httpx
+from backend import storage
+from backend.shared_free_speech import pcm_wav
+
+BASE={"openai":"https://api.openai.com/v1","groq":"https://api.groq.com/openai/v1","gemini":"https://generativelanguage.googleapis.com/v1beta"}
+DASH={"openai":"https://platform.openai.com/usage","groq":"https://console.groq.com/","gemini":"https://aistudio.google.com/usage"}
+STT={"openai":("gpt-transcribe",),"groq":("whisper-large-v3","whisper-large-v3-turbo"),"gemini":("gemini-transcribe-1",)}
+# OpenAI legacy speech models shut down Jan 6 2027; no new legacy TTS option.
+TTS={"groq":{"canopylabs/orpheus-v1-english":("austin","daniel","troy","autumn","diana","hannah"),
+             "canopylabs/orpheus-arabic-saudi":("abdullah","fahad","sultan","lulwa","noura","aisha")},
+     "gemini":{"gemini-3.8-flash-tts":("Puck","Charon","Kore","Zephyr"),"gemini-3.8-flash-lite-tts":("Puck","Charon","Kore","Zephyr")}}
+VERSION="audio-byok-v1"
+class AudioError(Exception):
+    def __init__(self,status=503):
+        self.status=status
+        super().__init__({400:"Invalid speech connection or request.",403:"Own-key speech unavailable for this sign-in.",
+            409:"Speech connection changed or expired; refresh before using the microphone.",429:"Speech limit reached. Check the provider usage dashboard.",
+            503:"Selected speech provider unavailable. No automatic fallback."}.get(status,"Speech unavailable."))
+
+def _fetch(method,provider,key,path,check,limit=3*1024*1024,**kw):
+    if not check():raise AudioError(409)
+    headers={"x-goog-api-key":key} if provider=="gemini" else {"Authorization":"Bearer "+key}
+    try:
+        with httpx.Client(trust_env=False,follow_redirects=False,timeout=httpx.Timeout(18,connect=6)) as client:
+            with client.stream(method,BASE[provider]+path,headers=headers,**kw) as r:
+                if r.status_code==429:raise AudioError(429)
+                if r.status_code!=200:raise AudioError()
+                kind=r.headers.get("content-type","").partition(";")[0].strip().lower()
+                out=bytearray();deadline=monotonic()+22
+                for part in r.iter_bytes(chunk_size=65536):
+                    if not check():raise AudioError(409)
+                    if monotonic()>deadline or len(out)+len(part)>limit:raise AudioError()
+                    out.extend(part)
+        if not check():raise AudioError(409)
+        raw=bytes(out)
+        if not raw or key.encode() in raw:raise AudioError()
+        return kind,raw
+    except AudioError:raise
+    except Exception:raise AudioError() from None
+
+def _json(kind,raw):
+    if kind!="application/json":raise AudioError()
+    try:
+        v=json.loads(raw)
+        if type(v) is not dict:raise ValueError
+        return v
+    except Exception:raise AudioError() from None
+
+def catalog(slot,provider,key,check):
+    allowed=STT if slot=="stt" else TTS if slot=="tts" else {}
+    if type(provider) is not str or provider not in allowed or type(key) is not str or not re.fullmatch(r"[!-~]{12,512}",key):raise AudioError(400)
+    ids=set();params={"pageSize":"100"} if provider=="gemini" else {};seen=set()
+    for _ in range(8):
+        data=_json(*_fetch("GET",provider,key,"/models",check,limit=1024*1024,params=params))
+        try:
+            rows=data["models"] if provider=="gemini" else data["data"]
+            if not isinstance(rows,list) or len(rows)>5000:raise ValueError
+            for row in rows:
+                m=row["name"].removeprefix("models/") if provider=="gemini" else row["id"]
+                if type(m) is str and key not in m and m in allowed[provider] and (provider!="groq" or row.get("active") is not False):ids.add(m)
+            token=data.get("nextPageToken") if provider=="gemini" else None
+            if not token:break
+            if type(token) is not str or len(token)>1024 or token in seen:raise ValueError
+            seen.add(token);params["pageToken"]=token
+        except Exception:raise AudioError() from None
+    else:raise AudioError()
+    if not ids:raise AudioError()
+    return tuple(sorted(ids))
+
+@dataclass(frozen=True)
+class SpeechConnection:
+    slot:str;provider:str;key:str=field(repr=False);models:tuple=();model:str="";voice:str=""
+    revision:str=field(default_factory=lambda:secrets.token_hex(16))
+    def public(self):
+        return {"provider":self.provider,"model":self.model,"models":list(self.models),"revision":self.revision,
+            "preview":self.slot=="stt","voice":self.voice,"voices":{m:list(TTS[self.provider][m]) for m in self.models} if self.slot=="tts" else {},
+            "usageDashboard":DASH[self.provider],"quotaKnown":False}
+
+@dataclass
+class CallContext:
+    call:str
+    revisions:tuple
+    deadline:float
+    recent:list=field(default_factory=list,repr=False)
+    seen:set=field(default_factory=set,repr=False)
+    active:str=""
+    timer:object=field(default=None,repr=False)
+
+class AudioConnections:
+    def __init__(self):self.lock=Lock();self.entries={};self.calls={};self.dispatch=BoundedSemaphore(2)
+    def _drop_call(self,index):
+        item=self.calls.pop(index,None)
+        if item:
+            if item.timer:item.timer.cancel()
+            item.recent.clear();item.seen.clear();item.active=""
+    def clear_call(self,session,owner,call=None):
+        with self.lock:
+            item=self.calls.get((session,owner))
+            if item and (call is None or item.call==call):self._drop_call((session,owner))
+    def clear_before_generation(self,owner,generation):
+        # Profile reset/reboot/pause invalidates all older calls for this
+        # workspace, across its authenticated browser sessions. A new call
+        # admitted at the new generation must not be erased by a late reset.
+        with self.lock:
+            for index,item in list(self.calls.items()):
+                if index[1]==owner and (len(item.revisions)!=4 or item.revisions[-1]<generation):
+                    self._drop_call(index)
+
+    def begin_turn(self,session,owner,call,turn,revisions):
+        index=(session,owner)
+        with self.lock:
+            item=self.calls.get(index)
+            if item and (item.call!=call or item.revisions!=revisions or item.deadline<=monotonic()):
+                if item.active:raise AudioError(409)
+                self._drop_call(index);item=None
+            if not item:
+                if len(self.calls)>=64:raise AudioError(429)
+                item=CallContext(call,revisions,monotonic()+600)
+                def expiry():
+                    with self.lock:
+                        if self.calls.get(index) is item:self._drop_call(index)
+                item.timer=Timer(600,expiry);item.timer.daemon=True;self.calls[index]=item;item.timer.start()
+            if item.active or turn in item.seen or len(item.seen)>=64:raise AudioError(409)
+            item.active=turn;item.seen.add(turn)
+            return item,tuple(item.recent)
+    def turn_current(self,session,owner,item,turn):
+        with self.lock:
+            return self.calls.get((session,owner)) is item and item.active==turn and item.deadline>monotonic()
+    def finish_turn(self,session,owner,item,turn,pair=None):
+        with self.lock:
+            if self.calls.get((session,owner)) is item and item.active==turn:
+                if pair and item.deadline>monotonic():
+                    # Only committed text from this call, at most two pairs.
+                    item.recent=(item.recent+[tuple(v.encode("utf-8")[:2048].decode("utf-8","ignore") for v in pair)])[-2:]
+                item.active=""
+
+    def _remove(self,index,rev=None):
+        row=self.entries.get(index)
+        if row and (rev is None or row[1].revision==rev):
+            self.entries.pop(index)[2].cancel()
+            if index[2] is False:self._drop_call((index[0],row[0]))
+    def _save(self,index,owner,conn,ttl):
+        if index not in self.entries and len(self.entries)>=256:raise AudioError(429)
+        self._remove(index)
+        def expire():
+            with self.lock:self._remove(index,conn.revision)
+        timer=Timer(ttl,expire);timer.daemon=True;self.entries[index]=(owner,conn,timer);timer.start()
+    def get(self,session,owner,slot):
+        with self.lock:
+            row=self.entries.get((session,slot,False))
+            return row[1] if row and row[0]==owner else None
+    def public(self,session,owner):
+        with self.lock:
+            return {s:self.entries[(session,s,False)][1].public() if (session,s,False) in self.entries and self.entries[(session,s,False)][0]==owner else None for s in ("stt","tts")}
+    def revoke(self,session,others_for=None):
+        with self.lock:
+            for index in list(self.calls):
+                if (index[0]==session if others_for is None else index[1]==others_for and index[0]!=session):self._drop_call(index)
+            for idx,row in list(self.entries.items()):
+                if (idx[0]==session if others_for is None else row[0]==others_for and idx[0]!=session):self._remove(idx)
+    def change(self,session,owner,data,current):
+        if not current():raise AudioError(403)
+        if type(data) is not dict:raise AudioError(400)
+        action,slot=data.get("action"),data.get("slot")
+        shape={"discover":{"action","slot","activeRevision","provider","key","consent","version"},
+            "connect":{"action","slot","activeRevision","revision","model","voice","consent","version"},
+            "disconnect":{"action","slot","activeRevision"},"discard":{"action","slot","revision"}}
+        if slot not in ("stt","tts") or type(action) is not str or action not in shape or set(data)!=shape[action]:raise AudioError(400)
+        a,p=(session,slot,False),(session,slot,True)
+        with self.lock:
+            row=self.entries.get(a)
+            if row and row[0]!=owner:raise AudioError(403)
+            if action!="discard" and data["activeRevision"]!=(row[1].revision if row else ""):raise AudioError(409)
+            if action=="disconnect":self._remove(a);self._remove(p);self._drop_call((session,owner))
+            elif action=="discard":
+                prior=self.entries.get(p)
+                if prior and prior[0]==owner:self._remove(p,data["revision"])
+            else:
+                if data.get("version")!=VERSION or data.get("consent") is not True:raise AudioError(400)
+                if action=="connect":
+                    pending=self.entries.get(p)
+                    if not pending or pending[0]!=owner or pending[1].revision!=data["revision"]:raise AudioError(409)
+                    conn=pending[1];model,voice=data["model"],data["voice"]
+                    if type(model) is not str or type(voice) is not str or model not in conn.models or (voice not in TTS[conn.provider][model] if slot=="tts" else voice!=""):raise AudioError(400)
+                    self._save(a,owner,replace(conn,model=model,voice=voice,revision=secrets.token_hex(16)),21600);self._remove(p);self._drop_call((session,owner))
+                else:
+                    provider,key=data["provider"],data["key"];allowed=STT if slot=="stt" else TTS
+                    if type(provider) is not str or provider not in allowed or type(key) is not str or not re.fullmatch(r"[!-~]{12,512}",key):raise AudioError(400)
+                    marker=SpeechConnection(slot,provider,key);self._save(p,owner,marker,300)
+        if action!="discover":
+            if not current():self.revoke(session);raise AudioError(409)
+            return {"personalSpeech":self.public(session,owner)}
+        def still_current():
+            with self.lock:
+                entry=self.entries.get(p);good=entry and entry[0]==owner and entry[1] is marker
+            return bool(good and current())
+        try:
+            models=catalog(slot,provider,key,still_current)
+            if not still_current():raise AudioError(409)
+            pending=replace(marker,models=models)
+            with self.lock:
+                row=self.entries.get(p);active=self.entries.get(a)
+                if not row or row[1] is not marker or data["activeRevision"]!=(active[1].revision if active else ""):raise AudioError(409)
+                self._save(p,owner,pending,300)
+            if not current():self.revoke(session);raise AudioError(409)
+            return {"pending":pending.public(),"slot":slot}
+        except Exception:
+            with self.lock:self._remove(p,marker.revision)
+            raise
+
+def current(h):
+    if not getattr(h,"audio_enabled",False):return False
+    if getattr(h.server,"oxygen_unified",None):
+        return bool(storage.production_ready() and (h.hosted_verified_text_byok or h.hosted_personal_keys)
+            and h.server.accounts.session_current(h.session_id,h.owner,h.server.oxygen_unified.signup_exchange.project,h.audio_verified_email))
+    return h.server.accounts.session_current(h.session_id,h.owner)
+
+def enabled(h,unified,verified_text,local_allowed):
+    import os
+    return bool((unified and verified_text and os.getenv("OXYGEN_HOSTED_AUDIO_BYOK")=="1" and os.getenv("OXYGEN_HOSTED_AUDIO_BYOK_REVIEWED")=="1")
+        or (not unified and local_allowed and os.getenv("OXYGEN_LOCAL_AUDIO_BYOK")=="1"))
+
+def authorize(h):
+    from backend.local_images import loopback_origin
+    if not getattr(h,"audio_enabled",False):return False
+    origin=h.headers.get_all("Origin");unified=getattr(h.server,"oxygen_unified",None)
+    return bool(origin and len(origin)==1 and (origin==[unified.origin] if unified else loopback_origin(origin[0]))
+        and h.headers.get_all("X-Oxygen-Workspace-Context") is not None and h.headers.get_all("Sec-Fetch-Site") in (None,["same-origin"]) and current(h))
+
+def _store(h):return getattr(getattr(getattr(h.server,"accounts",None),"providers",None),"audio",None)
+def get(h,slot):
+    if not getattr(h,"audio_enabled",False):return None
+    a=_store(h)
+    return a.get(h.session_id,h.owner,slot) if a and getattr(h,"audio_enabled",False) else None
+def public(h):
+    if not getattr(h,"audio_enabled",False):return {"stt":None,"tts":None}
+    a=_store(h)
+    return a.public(h.session_id,h.owner) if a and getattr(h,"audio_enabled",False) else {"stt":None,"tts":None}
+def check_slot(h,slot):
+    conn=get(h,slot);headers=h.headers.get_all("X-Oxygen-Audio-"+slot.upper())
+    if conn:
+        if headers!=[conn.revision] or not authorize(h):raise AudioError(409)
+    elif headers is not None:raise AudioError(409)
+    return conn
+def handle(h):
+    h.close_connection=True
+    if not authorize(h):return h._json(403,{"error":str(AudioError(403))})
+    try:
+        data=h._read_strict_provider_body()
+        if data.get("action") not in ("disconnect","discard") and not h.server.accounts.allow("audio-provider:"+h.owner,6):raise AudioError(429)
+        result=_store(h).change(h.session_id,h.owner,data,lambda:current(h))
+        if not current(h):raise AudioError(409)
+        return h._json(200,result)
+    except AudioError as exc:return h._json(exc.status,{"error":str(exc)})
+    except Exception:return h._json(400,{"error":str(AudioError(400))})
+
+def _interaction(conn,body,check,want):
+    value=_json(*_fetch("POST","gemini",conn.key,"/interactions",check,json={"model":conn.model,"store":False,**body}))
+    try:
+        if value.get("status")!="completed":raise ValueError
+        parts=[c for step in value["steps"] if step["type"]=="model_output" for c in step["content"] if c["type"]==want]
+        if not parts:raise ValueError
+        if want=="text":return "".join(p["text"] for p in parts)
+        if len(parts)!=1 or parts[0].get("mime_type")!="audio/wav":raise ValueError
+        return base64.b64decode(parts[0]["data"],validate=True)
+    except Exception:raise AudioError() from None
+
+def transcribe(h,conn,audio,language,preview=False):
+    check=lambda:current(h) and get(h,"stt") is conn and not h._client_disconnected()
+    gate=_store(h).dispatch
+    if not h.server.accounts.allow("audio-stt:"+h.owner,12) or not gate.acquire(False):raise AudioError(429)
+    try:
+        if conn.provider=="gemini":
+            text=_interaction(conn,{"input":[{"type":"audio","mime_type":"audio/wav","data":base64.b64encode(audio).decode()}]},check,"text")
+        else:
+            data={"model":conn.model,"response_format":"json"}
+            if type(language) is str and re.fullmatch("[a-z]{2}",language):data["languages[]" if conn.model=="gpt-transcribe" else "language"]=language
+            text=_json(*_fetch("POST",conn.provider,conn.key,"/audio/transcriptions",check,limit=65536,data=data,files={"file":("recording.wav",audio,"audio/wav")})).get("text")
+        if not isinstance(text,str) or len(text)>10000 or conn.key in text or any((ord(c)<32 and c not in "\r\n\t") or 0xd800<=ord(c)<=0xdfff for c in text):raise AudioError()
+        if not check():raise AudioError(409)
+        return text.strip()
+    finally:gate.release()
+def speak(h,conn,text):
+    check=lambda:current(h) and get(h,"tts") is conn and not h._client_disconnected()
+    if type(text) is not str or not text.strip() or len(text)>200 or conn.key in text or any(ord(c)<32 and c not in "\r\n\t" for c in text):raise AudioError(400)
+    gate=_store(h).dispatch
+    if not h.server.accounts.allow("audio-tts:"+h.owner,6) or not gate.acquire(False):raise AudioError(429)
+    try:
+        if conn.provider=="groq":
+            if conn.model.endswith("english") and re.search(r"[^\x00-\x7f]",text):raise AudioError(400)
+            if conn.model.endswith("saudi") and (not re.search("[\u0600-\u06ff]",text) or any(c.isalpha() and not '\u0600'<=c<='\u06ff' for c in text)):raise AudioError(400)
+            if "[" in text or "]" in text:raise AudioError(400)
+            kind,raw=_fetch("POST",conn.provider,conn.key,"/audio/speech",check,json={"model":conn.model,"voice":conn.voice,"input":text,"response_format":"wav"})
+            if kind not in ("audio/wav","audio/x-wav"):raise AudioError()
+        else:
+            if "<" in text or ">" in text:raise AudioError(400)
+            raw=_interaction(conn,{"input":[{"type":"user_input","content":[{"type":"text","text":text}]}],"response_format":{"type":"audio","mime_type":"audio/wav"},"generation_config":{"speech_config":[{"voice":conn.voice}]}},check,"audio")
+        if conn.key.encode() in raw:raise AudioError()
+        try:result=pcm_wav(raw)
+        except Exception:raise AudioError() from None
+        if not check():raise AudioError(409)
+        return "audio/wav",result,conn.provider
+    finally:gate.release()
+
+def end_call(h,call):
+    a=_store(h)
+    if a and getattr(h,"session_id",None) and getattr(h,"owner",None):
+        a.clear_call(h.session_id,h.owner,call)

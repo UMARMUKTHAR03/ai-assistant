@@ -69,3 +69,8 @@
 
 #guest-voice h2 {padding-inline-end:48px}
 #guest-voice #guest-voice-close {position:absolute;inset-block-start:14px;inset-inline-end:14px;font-size:26px;line-height:1;color:var(--fg)}
+
+/* A recording meter should fill its column, not compete with routine text. */
+#public-mic-live-label {display:none!important}
+#public-mic-wave[aria-pressed="true"] {background:transparent;border-color:transparent}
+#public-mic-wave > span {flex:1 1 0;min-width:0}

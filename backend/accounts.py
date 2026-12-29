@@ -283,10 +283,15 @@ class Accounts:
                 h.hosted_verified_text_byok=True
                 h.hosted_verified_text_email=email
         h.local_text_byok = local_text_byok_enabled(h.server)
+        from backend import personal_audio
+        h.audio_enabled = personal_audio.enabled(h,unified,h.hosted_verified_text_byok or h.hosted_personal_keys,
+                                                  getattr(h.server,"local_personal_keys",False) is True)
+        h.audio_verified_email = email if h.audio_enabled and unified else None
         allowed_text={"deepseek":h.hosted_deepseek or h.local_text_byok or h.hosted_verified_text_byok,
                       "anthropic":h.hosted_anthropic or h.local_text_byok or h.hosted_verified_text_byok,
                       "groq":h.hosted_groq or h.local_text_byok or h.hosted_verified_text_byok,
-                      "openai-typed":h.hosted_verified_text_byok,"gemini-typed":h.hosted_verified_text_byok}
+                      "openai-typed":h.hosted_verified_text_byok,"gemini-typed":h.hosted_verified_text_byok,
+                      "openrouter-free-key":h.local_text_byok or h.hosted_verified_text_byok}
         if path in ("/auth/password", "/auth/logout-others") and h.command == "POST":
             if not self.allow("security:" + uid, 6):
                 return h._json(429, {"error": "Try again in a minute."})
@@ -312,7 +317,7 @@ class Accounts:
             h._json(200, {"ok":True})
             return False
         if path == "/account.js":
-            body = "window.account=" + json.dumps(dict(name=name, email=email, passwordManagement="local" if legacy_password and not unified else "sign-in-provider", referenceCatalog=bool(unified), driveOAuth=bool(oauth and oauth.authorized("drive",h.oauth_email)), openRouterOAuth=bool(oauth and oauth.authorized("openrouter",h.oauth_email)), hostedPersonalAPI=h.hosted_personal_keys, hostedDeepSeekAPI=h.hosted_deepseek, hostedAnthropicAPI=h.hosted_anthropic, hostedGroqAPI=h.hosted_groq, localTextBYOK=h.local_text_byok, hostedVerifiedTextBYOK=h.hosted_verified_text_byok, sessionContext=workspace_context(token), **({"storageKey":"phone-"+uid,"signInMethod":"phone"} if email is None else {}))) + ";"
+            body = "window.account=" + json.dumps(dict(name=name, email=email, passwordManagement="local" if legacy_password and not unified else "sign-in-provider", referenceCatalog=bool(unified), driveOAuth=bool(oauth and oauth.authorized("drive",h.oauth_email)), openRouterOAuth=bool(oauth and oauth.authorized("openrouter",h.oauth_email)), hostedPersonalAPI=h.hosted_personal_keys, hostedDeepSeekAPI=h.hosted_deepseek, hostedAnthropicAPI=h.hosted_anthropic, hostedGroqAPI=h.hosted_groq, localTextBYOK=h.local_text_byok, hostedVerifiedTextBYOK=h.hosted_verified_text_byok, personalAudioBYOK=h.audio_enabled, sessionContext=workspace_context(token), **({"storageKey":"phone-"+uid,"signInMethod":"phone"} if email is None else {}))) + ";"
             h._send(200, body.encode(), "text/javascript; charset=utf-8")
             return False
         if path == "/api/session" and h.command == "GET":
@@ -344,7 +349,10 @@ class Accounts:
                 h.close_connection=True
                 h._json(409,{"error":"API connection changed or expired. Refresh before sending."})
                 return False
-            if path in ("/api/skydive","/api/tts","/api/transcribe","/api/transcribe/preview"):
+            # Independent explicit audio slot does not grant voice-chat access to a typed provider.
+            own_audio = (path=="/api/tts" and personal_audio.get(h,"tts") or
+                         path in ("/api/transcribe","/api/transcribe/preview") and personal_audio.get(h,"stt"))
+            if path in ("/api/skydive","/api/tts","/api/transcribe","/api/transcribe/preview") and not own_audio:
                 h.close_connection=True
                 h._json(400,{"error":text_pilot_name(h.personal.provider)+" pilot supports typed text only. Disconnect for voice or Sky Dive."})
                 return False

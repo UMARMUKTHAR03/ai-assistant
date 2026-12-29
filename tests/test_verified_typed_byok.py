@@ -298,7 +298,7 @@ class VerifiedTypedUI(unittest.TestCase):
                 page.evaluate("window.openProvider()")
                 d=page.locator(".api-panel");expect(d.locator("input[type=password]")).to_be_visible()
                 picker=d.get_by_role("combobox")
-                self.assertEqual(picker.locator("option").evaluate_all("xs=>xs.map(x=>x.value)"),["openai-typed","gemini-typed","deepseek","anthropic","groq"])
+                self.assertEqual(picker.locator("option").evaluate_all("xs=>xs.map(x=>x.value)"),["openai-typed","gemini-typed","deepseek","anthropic","groq","openrouter-free-key"])
                 picker.select_option(provider)
                 d.locator("input[type=password]").fill(KEY);d.get_by_text("Get models",exact=True).click();self.assertEqual(len(seen),before)
                 d.locator("input[type=checkbox]").check();d.get_by_text("Get models",exact=True).click()

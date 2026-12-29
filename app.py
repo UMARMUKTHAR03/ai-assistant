@@ -10,7 +10,7 @@ import re
 import shutil
 import socket
 import sqlite3
-from backend import storage
+from backend import storage, personal_audio
 import wave
 from contextlib import closing
 from datetime import datetime, timezone
@@ -573,12 +573,12 @@ class Chat:
 
     def turn(self, content, attachments=(), *, voice=(None, None), progress=None, disconnected=None,
              request_id=None, generation=None, timing=None, reuse_attachments_from=None,
-             edit_message_id=None, thread_id="dot", resolved_thread=None, temporary_context=None, personalized=False, personal=None, visual_frame=None, draft_project="General", draft_project_id=None, study_mode=None, plan_only=False, personal_current=None):
+             edit_message_id=None, thread_id="dot", resolved_thread=None, temporary_context=None, personalized=False, personal=None, visual_frame=None, draft_project="General", draft_project_id=None, study_mode=None, plan_only=False, personal_current=None, personal_voice=False, personal_voice_context=()):
         attachments = list(attachments)
         current_text_only=bool(personal and (personal.provider=="openrouter" or personal.provider in providers.TEXT_PILOTS))
         text_provider = providers.text_pilot_name(personal.provider)+" pilot" if personal and personal.provider in providers.TEXT_PILOTS else "OpenRouter free"
         if current_text_only and (attachments or reuse_attachments_from is not None or edit_message_id is not None or
-                voice[0] is not None or visual_frame or plan_only or study_mode is True or detect_file_action(content)):
+                (voice[0] is not None and not personal_voice) or visual_frame or plan_only or study_mode is True or detect_file_action(content)):
             raise AssistantUnavailable(text_provider+" is for a new typed text message only, without files, voice, Study or Plan.")
         is_draft = (thread_id == "__draft__")
         if is_draft:
@@ -635,7 +635,7 @@ class Chat:
             ).fetchone()):
                 raise VoiceTurnCancelled
 
-        reminder = voice_session and re.match(r"^(?:hey (?:dot|oxygen)[, ]+)?(?:please )?remind me\b", content, re.I)
+        reminder = not personal_voice and voice_session and re.match(r"^(?:hey (?:dot|oxygen)[, ]+)?(?:please )?remind me\b", content, re.I)
         topic = None if current_text_only or plan_only or reminder or visual_frame or (voice_session is None and detect_file_action(content)) else topic_for(content)
         # Personal web tools have their own, explicit per-session consent.
         personal_search = bool(not plan_only and personal and personal.search != "off" and
@@ -761,7 +761,7 @@ class Chat:
             if personal:
                 adapter = providers.PersonalAdapter(personal, self.database, sources,
                                                      personal_search and not browser_source, cfg.get("reasoning"),
-                                                     prefs.get("autoEffort", True))
+                                                     prefs.get("autoEffort", True), allow_typed_voice=personal_voice, typed_voice_context=personal_voice_context)
             generated_blobs = []
             if file_action is not None and thread_id == "__temp__":
                 raise AssistantUnavailable("Use a saved chat to generate files.")
@@ -915,7 +915,7 @@ class Chat:
                     if lookup_id is not None:
                         tod_lookup_activity.link_answer(connection, lookup_id)
                 self.state.touch_conversation(connection, thread_id, fallback_title=content)
-                if not plan_only and prefs.get("memory", True) and cfg.get("auto_memory", "1") == "1":
+                if not personal_voice and not plan_only and prefs.get("memory", True) and cfg.get("auto_memory", "1") == "1":
                     existing = self.state._memories(connection)
                     if candidate := detect_auto_memory(content, existing):
                         now = datetime.now(timezone.utc).isoformat()
@@ -1026,7 +1026,7 @@ class Handler(BaseHTTPRequestHandler):
         ):
             if path.startswith(prefix):
                 return label
-        if path == "/api/provider":
+        if path in ("/api/provider","/api/provider/audio","/api/provider/usage"):
             return "Provider authorization"
         if path == "/oxygen-app":
             return "Guest workspace"
@@ -1073,6 +1073,8 @@ class Handler(BaseHTTPRequestHandler):
             return self.personal.status(self.chat.state.get_config().get("reasoning", "fast"))
         status=self.chat.adapter.status()
         if getattr(self,"owner",None):
+            if any(getattr(self.server,name,None) for name in ("general_free_text","shared_free_text","shared_free_image")):
+                status={**status,"sharedDemoConfigured":True}
             if getattr(self.server,"general_free_text",None):
                 status={**status,"generalFreeTextConfigured":True}
             # A configured server is not proof of owner eligibility. The
@@ -1132,6 +1134,35 @@ class Handler(BaseHTTPRequestHandler):
             message = str(exc) if isinstance(exc, ModelError) or type(exc) is ValueError else "Invalid connection request."
             return self._json(400, {"error": message})
         return self._json(200, result)
+
+    def _personal_provider_usage(self):
+        # Explicit own-key quota check, current verified/local login only.
+        self.close_connection=True
+        from backend import openrouter_free_byok
+        conn=self.personal
+        accounts=getattr(self.server,"accounts",None)
+        verified=getattr(self,"hosted_verified_text_byok",False)
+        local=providers.local_text_byok_enabled(self.server)
+        unified=getattr(self.server,"oxygen_unified",None)
+        project=getattr(getattr(unified,"signup_exchange",None),"project",None) if verified else None
+        def current():
+            return bool(accounts and conn and conn.provider=="openrouter-free-key" and (verified and project and storage.production_ready() or local)
+                        and accounts.providers.get(self.session_id,self.owner) is conn
+                        and accounts.session_current(self.session_id,self.owner,project,getattr(self,"hosted_verified_text_email",None)))
+        if (not current() or self.headers.get_all("X-Oxygen-Provider")!=[conn.revision]
+                or self.headers.get_all("X-Oxygen-Workspace-Context") is None
+                or self.headers.get_all("Sec-Fetch-Site") not in (None,["same-origin"])
+                or (self.headers.get_all("Origin")!=[unified.origin] if verified else not loopback_origin(self.headers.get("Origin","")))):
+            return self._json(403,{"error":"Own-key usage unavailable for this sign-in."})
+        if (self.headers.get_all("Content-Length") not in (None,["0"]) or self.headers.get_all("Transfer-Encoding")
+                or self.headers.get_all("Content-Encoding") or not accounts.allow("provider-usage:"+self.owner,4)):
+            return self._json(429,{"error":"Usage check is unavailable or rate limited."})
+        try:
+            result=openrouter_free_byok.usage(conn,lambda:not current() or self._client_disconnected())
+            if not current():raise ReplyCancelled
+            return self._json(200,result)
+        except (ModelError,ReplyCancelled):
+            return self._json(503,{"error":"Could not verify usage. Open the official provider dashboard."})
 
     def _read_strict_provider_body(self):
         # Credential-bearing strict settings requests have exact singleton
@@ -1266,6 +1297,8 @@ class Handler(BaseHTTPRequestHandler):
             self._json(HTTPStatus.OK, {
                 **self.transcription.adapter.status(), "maxSeconds": MAX_SECONDS,
                 **({"cloud": True, "ready": True, "message": "OpenAI transcription"} if self.personal and self.personal.speech else {}),
+                **({"cloud":True,"ready":True,"message":"Personal speech-to-text connection"} if personal_audio.get(self,"stt") else {}),
+                "personalSpeech":personal_audio.public(self),
                 "previewSeconds": PREVIEW_SECONDS, "previewTimeout": PREVIEW_TIMEOUT,
                 "sharedTODCallConfigured": bool(getattr(self, "owner", None) and not self.personal and
                     getattr(self.server, "shared_tod_call", None)),
@@ -1466,6 +1499,13 @@ class Handler(BaseHTTPRequestHandler):
                 self.close_connection = True
                 return self._json(404,{"error":"Shared free text is unavailable."})
             return pilot.handle(self)
+        if self.path == "/api/demo/status":
+            from backend.demo_status import handle
+            return handle(self)
+        if self.path == "/api/provider/usage":
+            return self._personal_provider_usage()
+        if self.path == "/api/provider/audio":
+            return personal_audio.handle(self)
         if self.path == "/api/provider":
             return self._provider_change()
         if self.path == "/api/workspace":
@@ -1549,14 +1589,35 @@ class Handler(BaseHTTPRequestHandler):
         except (AttributeError, RecursionError, ValueError):
             self._json(HTTPStatus.BAD_REQUEST, {"error": "Enter a message to send."})
             return
-        pilot_markers={"deepseek":"deepSeekCurrentTurn","anthropic":"anthropicCurrentTurn","groq":"groqCurrentTurn","openai-typed":"openAITextCurrentTurn","gemini-typed":"geminiTextCurrentTurn"}
+        pilot_markers={"deepseek":"deepSeekCurrentTurn","anthropic":"anthropicCurrentTurn","groq":"groqCurrentTurn","openai-typed":"openAITextCurrentTurn","gemini-typed":"geminiTextCurrentTurn","openrouter-free-key":"openRouterFreeKeyCurrentTurn"}
         pilot_provider=self.personal.provider if self.personal and self.personal.provider in providers.TEXT_PILOTS else None
         supplied={name for name,marker in pilot_markers.items() if payload.get(marker) is True}
         if supplied and supplied!={pilot_provider}:
             return self._json(409,{"error":"Personal text pilot connection changed. Reconnect before sending."})
+        own_voice_current=None
+        if "personalVoice" in payload:
+            if (payload.get("personalVoice") is not True or not pilot_provider or "voice" not in payload
+                    or payload.get("threadId")!="dot" or payload.get("frame") is not None
+                    or payload.get("attachments") or payload.get("reuseAttachmentsFrom") is not None
+                    or payload.get("editMessageId") is not None or payload.get("studyMode") is True
+                    or payload.get("planOnly") is True or not message or len(message.encode("utf-8"))>deepseek_byok.MAX_INPUT_BYTES):
+                return self._json(400,{"error":"Invalid own-key voice turn."})
+            own_generation=self.chat.state.generation
+            try:
+                stt=personal_audio.check_slot(self,"stt");tts=personal_audio.check_slot(self,"tts")
+                if not stt or not tts or not personal_audio.authorize(self):raise personal_audio.AudioError(403)
+            except personal_audio.AudioError as exc:
+                return self._json(exc.status,{"error":str(exc)})
+            # Capture exact connections for the lifetime of the spoken turn:
+            # a key switch or sign-out must cancel, never fall back.
+            personal=self.personal
+            def own_voice_current():
+                return bool(self.chat.state.generation==own_generation and personal_audio.current(self)
+                    and self.server.accounts.providers.get(self.session_id,self.owner) is personal
+                    and personal_audio.get(self,"stt") is stt and personal_audio.get(self,"tts") is tts and not self._client_disconnected())
         if pilot_provider:
-            if (supplied!={pilot_provider} or not message
-                    or len(message.encode("utf-8"))>deepseek_byok.MAX_INPUT_BYTES or "voice" in payload
+            if ((supplied!={pilot_provider} and own_voice_current is None) or not message
+                    or len(message.encode("utf-8"))>deepseek_byok.MAX_INPUT_BYTES or ("voice" in payload and own_voice_current is None)
                     or payload.get("frame") is not None or payload.get("attachments")
                     or payload.get("reuseAttachmentsFrom") is not None or payload.get("editMessageId") is not None
                     or payload.get("studyMode") is True or payload.get("planOnly") is True):
@@ -1601,7 +1662,17 @@ class Handler(BaseHTTPRequestHandler):
             frame = payload.get("frame")
             if frame is not None and (not isinstance(frame,str) or not 64 <= len(frame) <= screen_guide.MAX_FRAME):
                 return self._json(400, {"error":"Invalid visual input."})
-            self._voice_reply(message, voice, thread_id=thread_id, frame=frame)
+            context_item=None;recent=()
+            if own_voice_current is not None:
+                try:
+                    if not own_voice_current():raise personal_audio.AudioError(409)
+                    audio_store=self.server.accounts.providers.audio
+                    context_item,recent=audio_store.begin_turn(self.session_id,self.owner,*voice,(personal.revision,stt.revision,tts.revision,own_generation))
+                    connection_current=own_voice_current
+                    own_voice_current=lambda:connection_current() and audio_store.turn_current(self.session_id,self.owner,context_item,voice[1])
+                except personal_audio.AudioError as exc:return self._json(exc.status,{"error":str(exc)})
+            self._voice_reply(message, voice, thread_id=thread_id, frame=frame, personal_voice_current=own_voice_current,
+                              personal_voice_item=context_item, personal_voice_context=recent)
             return
 
         request_id = None
@@ -1747,8 +1818,11 @@ class Handler(BaseHTTPRequestHandler):
             self.log_message("Text send %s finished in %.0f ms (queue %.0f ms, model %.0f ms)", label,
                              (perf_counter() - started) * 1000, timing.get("queue", 0), timing.get("model", 0))
 
-    def _voice_reply(self, message, voice, *, thread_id="dot", frame=None):
+    def _voice_reply(self, message, voice, *, thread_id="dot", frame=None, personal_voice_current=None, personal_voice_item=None, personal_voice_context=()):
+        pair=None
         def send(event):
+            if personal_voice_current is not None and not personal_voice_current():
+                raise VoiceTurnCancelled
             self.wfile.write((json.dumps(event) + "\n").encode("utf-8"))
 
         try:
@@ -1761,10 +1835,13 @@ class Handler(BaseHTTPRequestHandler):
             self.end_headers()
             try:
                 result = self.chat.turn(
-                    message, voice=voice, progress=send, disconnected=self._client_disconnected, thread_id=thread_id,
-                    personal=self.personal, visual_frame=frame
+                    message, voice=voice, progress=send,
+                    disconnected=(lambda:not personal_voice_current()) if personal_voice_current is not None else self._client_disconnected,
+                    thread_id=thread_id, personal=self.personal, visual_frame=frame,
+                    personal_current=personal_voice_current,personal_voice=personal_voice_current is not None,
+                    personal_voice_context=personal_voice_context
                 )
-            except VoiceTurnCancelled:
+            except (VoiceTurnCancelled,ReplyCancelled):
                 return
             except (AssistantUnavailable, ModelError) as exc:
                 send({"error": str(exc)})
@@ -1772,8 +1849,13 @@ class Handler(BaseHTTPRequestHandler):
                 send({"error": "Could not access the local chat history."})
             else:
                 send(result)
-        except ConnectionError:
+                if personal_voice_current is not None and personal_voice_current() and isinstance(result.get("reply"),str):
+                    pair=(message,result["reply"])
+        except (ConnectionError,VoiceTurnCancelled,ReplyCancelled):
             pass
+        finally:
+            if personal_voice_item is not None:
+                self.server.accounts.providers.audio.finish_turn(self.session_id,self.owner,personal_voice_item,voice[1],pair)
 
     def _update_profile(self):
         if self.headers.get_content_type() != "application/json":
@@ -1786,7 +1868,14 @@ class Handler(BaseHTTPRequestHandler):
             data = json.loads(self.rfile.read(length))
             if not isinstance(data, dict) or not isinstance(data.get("action"), str):
                 raise ValueError("Choose an assistant action.")
+            before_generation=self.chat.state.generation
             result = self.chat.state.change(data)
+            current_generation=self.chat.state.generation
+            if current_generation!=before_generation:
+                connections=getattr(getattr(getattr(self.server,"accounts",None),"providers",None),"audio",None)
+                owner=getattr(self,"owner",None)
+                if connections is not None and owner is not None:
+                    connections.clear_before_generation(owner,current_generation)
         except (ValueError, RecursionError) as exc:
             self._json(HTTPStatus.BAD_REQUEST, {"error": str(exc)})
         except sqlite3.Error as exc:
@@ -1834,7 +1923,20 @@ class Handler(BaseHTTPRequestHandler):
             data = json.loads(self.rfile.read(length))
             if not isinstance(data, dict):
                 raise ValueError("Invalid call record.")
-            calls = self.chat.state.record_call_end(data)
+            verified_shared_turns = None
+            if "sharedTurns" in data:
+                pilot = getattr(self.server, "shared_tod_call", None)
+                if pilot is None:
+                    raise PermissionError("Shared call unavailable.")
+                verified_shared_turns = pilot.verify_history(self, data)
+            calls = self.chat.state.record_call_end(data, verified_shared_turns=verified_shared_turns)
+            # Retire ephemeral own-call context for this exact authenticated
+            # session only after the validated text/duration record commits.
+            if verified_shared_turns is None and getattr(self, "audio_enabled", False):
+                from backend import personal_audio
+                personal_audio.end_call(self, data["session"])
+        except PermissionError:
+            self._json(HTTPStatus.FORBIDDEN, {"error": "Shared call history is unavailable for this sign-in."})
         except (ValueError, RecursionError):
             self._json(HTTPStatus.BAD_REQUEST, {"error": "Invalid call record."})
         except AssistantUnavailable as exc:
@@ -1921,6 +2023,12 @@ class Handler(BaseHTTPRequestHandler):
         markers = self.headers.get_all("X-Workspace-Dictation", [])
         guest = getattr(getattr(self.server, "oxygen_unified", None), "guest_api", None)
         shared = markers == ["groq-free-v1"]
+        try:
+            own_audio=personal_audio.check_slot(self,"stt")
+            if own_audio and markers:raise personal_audio.AudioError(409)
+        except personal_audio.AudioError as exc:
+            self.close_connection=True
+            return self._send_transcription(exc.status,{"error":str(exc)})
         if markers and (not shared or not getattr(self, "owner", None) or
                 not getattr(guest, "workspace_dictation", False) or
                 len(self.headers.get_all("X-Oxygen-Workspace-Context", [])) != 1 or
@@ -1938,7 +2046,7 @@ class Handler(BaseHTTPRequestHandler):
         except AssistantUnavailable as exc:
             self._send_transcription(HTTPStatus.CONFLICT, {"error": str(exc)})
             return
-        cloud = self.personal and self.personal.speech
+        cloud = own_audio or self.personal and self.personal.speech
         local_diagnostic = self.headers.get_all("X-Skydive-Local-Diagnostic", [])
         if local_diagnostic:
             local_status = self.transcription.adapter.status()
@@ -1951,7 +2059,7 @@ class Handler(BaseHTTPRequestHandler):
         if not shared and not cloud and not self.transcription.adapter.status()["ready"]:
             self._json(HTTPStatus.SERVICE_UNAVAILABLE, {"error": "Local microphone transcription is not configured."})
             return
-        if self.headers.get_content_type() != "audio/wav" or (shared and (
+        if self.headers.get_content_type() != "audio/wav" or ((shared or own_audio) and (
                 self.headers.get_all("Content-Type") != ["audio/wav"] or
                 self.headers.get_all("Transfer-Encoding") or self.headers.get_all("Content-Encoding") or
                 len(self.headers.get_all("Content-Length", [])) != 1)):
@@ -1995,7 +2103,9 @@ class Handler(BaseHTTPRequestHandler):
                     if generation != self.chat.state.generation:
                         return self._send_transcription(409, {"error":"Assistant session changed."})
                     return self._send_transcription(status,payload)
-                if cloud:
+                if own_audio:
+                    text = personal_audio.transcribe(self,own_audio,audio,language,preview=preview)
+                elif cloud:
                     if preview:
                         return self._send_transcription(200, {"outcome":"preview-unavailable"})
                     text = providers.transcribe(self.personal, audio, language)
@@ -2004,6 +2114,8 @@ class Handler(BaseHTTPRequestHandler):
                 payload = {
                     "outcome": "transcript" if text else "no-speech", "text": text, "audio": signal,
                 }
+        except personal_audio.AudioError as exc:
+            return self._send_transcription(exc.status,{"error":str(exc)})
         except PreviewUnavailable as exc:
             payload = {"outcome": str(exc)}
         except TranscriptionError as exc:
@@ -2252,12 +2364,19 @@ class Handler(BaseHTTPRequestHandler):
 
     def _speak_tts(self):
         try:
-            data = self._read_json_body(8192)
+            own_audio=personal_audio.check_slot(self,"tts")
+            data = self._read_strict_provider_body() if own_audio else self._read_json_body(8192)
             text = data.get("text", "")
             cfg = self.chat.state.get_config()
             if self.personal and self.personal.speech:
                 cfg = {"tts_mode":"openai", "openai_api_key":self.personal.key, "tts_voice":self.personal.speech}
-            mime, audio_bytes, engine = synthesize_speech(text, config=cfg)
+            if own_audio:
+                mime,audio_bytes,engine=personal_audio.speak(self,own_audio,text)
+            else:
+                mime, audio_bytes, engine = synthesize_speech(text, config=cfg)
+        except personal_audio.AudioError as exc:
+            self.close_connection=True
+            return self._json(exc.status,{"error":str(exc)})
         except (ValueError, FileGenerationError) as exc:
             status = HTTPStatus.UNPROCESSABLE_ENTITY if isinstance(exc, FileGenerationBlocked) else HTTPStatus.BAD_REQUEST
             self._json(status, {"error": str(exc)})

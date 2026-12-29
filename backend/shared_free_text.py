@@ -33,6 +33,8 @@ class SharedFreeText:
             raise ValueError("Unavailable shared text configuration.")
         self.origin, self.host, self.api = origin, url.netloc, guest_api
         self.owner_budgets = {email: BoundedSemaphore(1) for email in emails}
+        self.visitor_gate=BoundedSemaphore(1)
+        self.public_demo_enabled=False
         self.budget = budget
         self.running, self.lock = {}, Lock()
 
@@ -54,10 +56,21 @@ class SharedFreeText:
                 return None
             budget = DurableTextBudget(accounts.db, active)
             pilot = cls(env.get("BOT_ORIGIN",""),emails,api,budget)
+            # Separate reviewed public demo expansion. Owner pilots remain
+            # unchanged unless every flag is explicitly enabled. All visitors
+            # still pass exact current native/verified-email session checks.
+            pilot.public_demo_enabled=all(env.get(f)=="1" for f in (
+                "OXYGEN_HOSTED_SHARED_DEMO","OXYGEN_HOSTED_SHARED_DEMO_REVIEWED",
+                "OXYGEN_GENERAL_FREE_TEXT_PILOT","OXYGEN_GENERAL_FREE_TEXT_ABUSE_REVIEWED"))
             api.state.quota = budget
             return pilot
         except (AttributeError,ValueError,ImportError,sqlite3.Error):
             return None
+
+    def owner_gate(self,email):
+        if email in self.owner_budgets:return self.owner_budgets[email]
+        if self.public_demo_enabled:return self.visitor_gate
+        raise ValueError("Shared demo unavailable.")
 
     def _authorize(self, h):
         # Owner pilot authorization must remain exact even when the outer
@@ -100,7 +113,7 @@ class SharedFreeText:
                     or not re.fullmatch(r"[^\s@]+@[^\s@]+\.[^\s@]+",row[0])):
                 return None
             email=row[0].casefold()
-            return email if email in self.owner_budgets else None
+            return email if email in self.owner_budgets or getattr(self,"public_demo_enabled",False) is True else None
         except Exception:
             # Any unavailable/corrupt registry or ambiguous binding denies the
             # request. Never return provider/session internals or identifiers.
@@ -207,7 +220,7 @@ class SharedFreeText:
             denied=key in self.running or len(self.running)>=16
             if not denied:self.running[key]=turn
         if denied:return h._json(409,{"error":"Shared text request already used. Start a new request."})
-        owner_budget=self.owner_budgets[email]
+        owner_budget=self.owner_gate(email)
         shared=self.budget
         acquired=[]
         def limited(wait=30):

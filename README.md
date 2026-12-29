@@ -103,6 +103,17 @@ git clone --branch main https://github.com/UMARMUKTHAR03/bot-assistant.git
 cd bot-assistant
 ```
 
+### Recommended native first run (Windows / Linux)
+
+Install Python 3.12 and [Ollama](https://ollama.com/download) from official sources, then from the clone:
+
+```sh
+python scripts/run_local.py --plan
+python scripts/run_local.py
+```
+
+On Windows use `py -3.12` instead of `python`. The first command is optional/read-only; the second asks before project dependency and model downloads. The launcher selects a conservative local Qwen3 model for measured RAM/disk, sets up project dependencies, verifies multilingual Whisper Base and installed local chat metadata, and uses offline synthetic speech where available. It starts a dedicated loopback Ollama instance with cloud disabled. Open `http://127.0.0.1:8000/`, create a local account, Ctrl+C to stop, or use `--port 8001`. Fully local features have no cloud request quota. Hardware and language quality still need physical validation. Internet is needed for initial downloads, not local inference. macOS native setup remains unqualified; use Compose below. See [local runtime](docs/LOCAL_RUNTIME.md).
+
 ### Docker Compose
 
 On Windows, macOS or Linux, install Docker with Compose. Allow disk space for model downloads and at least 8 GB RAM for the basic CPU configuration; this is not a guarantee of model speed or sufficient memory for diffusion.

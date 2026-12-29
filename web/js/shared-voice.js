@@ -9,17 +9,10 @@
     let openTurn = null;
     const configured = () => Boolean(window.account && workspaceSessionContext && micConfig?.sharedSpeechPilotConfigured &&
         !window.personalProvider && !workspaceSessionBlocked);
-    const entry = prefButton("Review one voice message", () => {
-        document.querySelector("#assistant-menu").open = false;
-        open({scope:"tod", seconds:60});
-    });
-    entry.id = "shared-voice-entry";
-    entry.hidden = true;
-    entry.title = "Record one turn, then review the draft before sending.";
-    (document.querySelector("#shared-voice-options") || document.querySelector("#assistant-action-options")).append(entry);
+    // The TOD review pilot is no longer a separate More menu option.
+    // Sky Dive may still use this explicit reviewed speech helper.
     window.sharedVoiceConfigured = configured;
     window.syncSharedVoiceEntry = () => {
-        entry.hidden = !configured();
         window.syncSkySharedVoice?.();
         window.syncSharedTODEntry?.();
         if (openTurn && !valid(openTurn)) close();

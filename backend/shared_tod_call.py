@@ -6,6 +6,10 @@ cloud TTS, or automatic deployment/activation.
 """
 from dataclasses import dataclass, field
 import io
+import hashlib
+import hmac
+import secrets
+from uuid import UUID
 import json
 import re
 from threading import Lock, Timer
@@ -37,6 +41,7 @@ class Session:
     login:str
     email:str
     deadline:float
+    generation:int
     context:list=field(default_factory=list,repr=False)
     count:int=0
     active:object=None
@@ -55,7 +60,7 @@ class CallTurn(Turn):
 class SharedTODCall:
     def __init__(self,speech):
         self.speech=speech;self.text=speech.text_pilot;self.api=speech.api
-        self.lock=Lock();self.sessions={}
+        self.lock=Lock();self.sessions={};self._history_key=secrets.token_bytes(32)
 
     @classmethod
     def from_env(cls,env,speech):
@@ -64,7 +69,51 @@ class SharedTODCall:
 
     def _eligible(self,h):
         if not storage.production_ready() or self.api.state.quota is not self.text.budget:return None
+        # Explicit independent personal speech selections are not permission
+        # to fall back to the operator's shared voice providers.
+        if getattr(h,"audio_enabled",False):
+            from backend import personal_audio
+            if personal_audio.get(h,"stt") or personal_audio.get(h,"tts"):return None
         return self.text._authorize(h)
+
+    def _receipt(self,owner,login,email,sid,generation,rid,transcript,reply):
+        # Proof of a completed provider turn, not audio or credentials. A
+        # browser may save only text actually delivered for this exact login,
+        # call and assistant generation. No replay into another call/account.
+        payload=json.dumps([owner,login,email,sid,generation,rid,transcript,reply],
+                           ensure_ascii=True,separators=(',',':')).encode()
+        return hmac.new(self._history_key,payload,hashlib.sha256).hexdigest()
+
+    def verify_history(self,h,data):
+        email=self._eligible(h)
+        if not email:
+            raise PermissionError("Shared call sign-in no longer eligible.")
+        generation=data.get('generation')
+        turns=data.get('sharedTurns')
+        if (type(generation) is not int or generation!=h.chat.state.generation
+                or data.get('threadId')!='dot' or type(turns) is not list
+                or not 1<=len(turns)<=MAX_TURNS or type(data.get('voice')) is not int
+                or data['voice']!=len(turns) or data.get('typed')!=0
+                or data.get('completedVoiceTurns')!=[] or data.get('interrupted') is not None):
+            raise ValueError("Invalid shared call history.")
+        try:
+            sid=UUID(data['session']).hex
+        except (ValueError,TypeError,AttributeError,KeyError):
+            raise ValueError("Invalid shared call history.") from None
+        verified=[];seen=set()
+        for turn in turns:
+            if type(turn) is not dict or set(turn)!={'turn','transcript','reply','receipt'}:
+                raise ValueError("Invalid shared call history.")
+            rid=turn['turn'];transcript=turn['transcript'];reply=turn['reply'];receipt=turn['receipt']
+            if (not valid_id(rid) or rid in seen or not self._safe_text(transcript)
+                    or not self._safe_text(reply) or not 1<=len(reply)<=900
+                    or not isinstance(receipt,str) or not re.fullmatch('[0-9a-f]{64}',receipt)):
+                raise ValueError("Invalid shared call history.")
+            expected=self._receipt(h.owner,h.session_id,email,sid,generation,rid,transcript,reply)
+            if not hmac.compare_digest(expected,receipt):
+                raise ValueError("Invalid shared call history.")
+            seen.add(rid);verified.append((str(UUID(hex=rid)),transcript,reply))
+        return verified
 
     def _safe_text(self,text):
         if not self.text.safe_provider_text(text):return False
@@ -110,7 +159,7 @@ class SharedTODCall:
         # No storage/network calls while holding the session lock.
         with self.lock:
             return (self.sessions.get(h.owner) is s and not s.closed and
-                    s.login==h.session_id and s.email==email and monotonic()<s.deadline)
+                    s.login==h.session_id and s.email==email and monotonic()<s.deadline and h.chat.state.generation==s.generation)
 
     def handle(self,h):
         from groq_adapter import ProviderError, MODEL
@@ -139,7 +188,7 @@ class SharedTODCall:
                     if prior and prior.login!=h.session_id and monotonic()<prior.deadline:return error(409)
                     if prior:interrupted=self._detach(prior)
                     if len(self.sessions)>=10:return error(429)
-                    s=Session(value['session'],h.owner,h.session_id,email,monotonic()+MAX_SECONDS)
+                    s=Session(value['session'],h.owner,h.session_id,email,monotonic()+MAX_SECONDS,h.chat.state.generation)
                     self.sessions[h.owner]=s
                     s.timer=Timer(MAX_SECONDS,self.close,args=(s,));s.timer.daemon=True;s.timer.start()
                 if interrupted:interrupted.interrupt()
@@ -195,7 +244,9 @@ class SharedTODCall:
                 return h._json(200,{'outcome':outcome,'remaining':remaining})
             try:
                 gates=(self.api.workers,self.speech.budget.active) if op=='local-speech' else (
-                    self.api.workers,self.speech.budget.active,self.text.owner_budgets[email],self.text.budget.active)
+                    self.api.workers,self.speech.budget.active,
+                    self.text.owner_gate(email) if callable(getattr(self.text,"owner_gate",None)) else self.text.owner_budgets[email],
+                    self.text.budget.active)
                 for gate in gates:
                     if not gate.acquire(False):raise SpeechFailure(429)
                     acquired.append(gate)
@@ -240,7 +291,8 @@ class SharedTODCall:
                     if s.active is not turn or s.closed or turn.stopped.is_set() or monotonic()>=s.deadline:raise SpeechFailure(409)
                     s.context=(s.context+pair)[-4:];s.last_request=rid;s.active=None;s.request=''
                     remaining=MAX_TURNS-s.count
-                return h._json(200,{'outcome':'reply','transcript':msg,'reply':reply.strip(),'model':MODEL,'speechModel':STT_MODEL,'remaining':remaining})
+                receipt=self._receipt(s.owner,s.login,s.email,s.id,s.generation,rid,msg,reply.strip())
+                return h._json(200,{'outcome':'reply','transcript':msg,'reply':reply.strip(),'model':MODEL,'speechModel':STT_MODEL,'remaining':remaining,'receipt':receipt})
             except ProviderError as exc:
                 return terminal_error(429 if exc.status==429 else 409 if exc.status==409 else 503,exc.status!=409)
             except SpeechFailure as exc:

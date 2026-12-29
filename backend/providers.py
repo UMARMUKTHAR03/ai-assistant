@@ -13,7 +13,7 @@ import httpx
 from backend.model import (DELIBERATE, ModelError, ReplyCancelled, VoiceTurnCancelled, prepare_prompt,
                            provider_error, vision_inputs)
 from backend.transcribe import TranscriptionError
-from backend import deepseek_byok, extra_text_byok, verified_og_text, storage
+from backend import deepseek_byok, extra_text_byok, verified_og_text, openrouter_free_byok, storage
 
 OPENAI = "https://api.openai.com/v1"
 GEMINI = "https://generativelanguage.googleapis.com/v1beta"
@@ -22,7 +22,7 @@ OPENROUTER_FREE = "openrouter/free"
 VOICES = ("alloy", "ash", "coral", "echo", "fable", "nova", "onyx", "sage", "shimmer")
 MAX_SESSION = 6 * 60 * 60
 UNVERIFIED = "I couldn't verify this with a live source. Try a more specific question or a different model."
-TEXT_PILOTS = frozenset(("deepseek","anthropic","groq",*verified_og_text.NAMES))
+TEXT_PILOTS = frozenset(("deepseek","anthropic","groq","openrouter-free-key",*verified_og_text.NAMES))
 
 def local_text_byok_enabled(server):
     # The additional local text connections cannot be activated by a browser,
@@ -33,10 +33,10 @@ def local_text_byok_enabled(server):
 
 
 def text_pilot_name(provider):
-    return ("DeepSeek" if provider=="deepseek" else verified_og_text.NAMES[provider] if provider in verified_og_text.NAMES else extra_text_byok.provider_name(provider))
+    return ("OpenRouter free" if provider=="openrouter-free-key" else "DeepSeek" if provider=="deepseek" else verified_og_text.NAMES[provider] if provider in verified_og_text.NAMES else extra_text_byok.provider_name(provider))
 
 def text_pilot_only(provider):
-    return (deepseek_byok.TEXT_ONLY if provider=="deepseek" else text_pilot_name(provider)+" supports only the current typed text message. Disconnect for files, voice, Sky Dive, tools, Study or Plan." if provider in verified_og_text.NAMES else extra_text_byok.text_only(provider))
+    return ("OpenRouter free supports current typed text only; no paid fallback." if provider=="openrouter-free-key" else deepseek_byok.TEXT_ONLY if provider=="deepseek" else text_pilot_name(provider)+" supports only the current typed text message. Disconnect for files, voice, Sky Dive, tools, Study or Plan." if provider in verified_og_text.NAMES else extra_text_byok.text_only(provider))
 
 
 def api_headers(provider, key):
@@ -58,6 +58,8 @@ def supports_chat(provider, model):
 def discover(provider, key, cancelled=None):
     if not isinstance(provider,str):
         raise ValueError("Choose a supported provider.")
+    if provider == "openrouter-free-key":
+        return openrouter_free_byok.discover(key,cancelled)
     if provider == "deepseek":
         return deepseek_byok.discover(key,cancelled)
     if provider in extra_text_byok.NAMES:
@@ -184,6 +186,8 @@ class SessionConnections:
     def __init__(self):
         self.entries = {}
         self.lock = Lock()
+        from backend.personal_audio import AudioConnections
+        self.audio = AudioConnections()
 
     def get(self, session, owner=None):
         with self.lock:
@@ -194,8 +198,10 @@ class SessionConnections:
         row = self.entries.get(index)
         if row and (not revision or row[1].revision == revision):
             self.entries.pop(index)[2].cancel()
+            if index[1] is False:self.audio.clear_call(index[0],row[0])
 
     def revoke(self, session, others_for=None):
+        self.audio.revoke(session,others_for=others_for)
         with self.lock:
             for index, (owner, _, _) in list(self.entries.items()):
                 remove = index[0] == session if others_for is None else (owner == others_for and index[0] != session)
@@ -249,6 +255,7 @@ class SessionConnections:
         pilot_allowed={"deepseek":bool(local_text or verified_text or hosted and allow_deepseek is True),
                        "anthropic":bool(local_text or verified_text or hosted and allow_anthropic is True),
                        "groq":bool(local_text or verified_text or hosted and allow_groq is True),
+                       "openrouter-free-key":bool(local_text or verified_text),
                        **{p:bool(verified_text) for p in verified_og_text.NAMES}}
         if strict:
             allowed = {
@@ -312,6 +319,7 @@ class SessionConnections:
                 for index in ((session, True),(session, False)):
                     row = self.entries.get(index)
                     if row and row[0] == owner: self._remove(index)
+                self.audio.clear_call(session,owner)
                 return {"personal": None}
             if action == "discard":
                 row = self.entries.get((session,True))
@@ -337,6 +345,7 @@ class SessionConnections:
             conn = replace(conn, model=model, search=search, speech=speech, revision=secrets.token_hex(12))
             self._remove((session, True))
             self._save(session, owner, conn, False)
+            self.audio.clear_call(session,owner)
             return {"personal": conn.public()}
 
 
@@ -426,20 +435,33 @@ def payload(conn, prompt, images, search, budget):
 
 
 class PersonalAdapter:
-    def __init__(self, conn, database, sources, search, effort, auto=True):
+    def __init__(self, conn, database, sources, search, effort, auto=True, *, allow_typed_voice=False, typed_voice_context=()):
         self.conn, self.database, self.sources = conn, database, sources
         self.search, self.effort, self.auto = search, effort, auto
+        self.allow_typed_voice = allow_typed_voice is True
+        self.typed_voice_context=tuple(typed_voice_context) if self.allow_typed_voice else ()
 
     def reply(self, messages, *, instructions="", memory=(), articles=(), progress=None, cancelled=None, voice_call=False, frame=None):
         effort = self.effort
         if self.conn.provider in TEXT_PILOTS:
-            if (voice_call or frame is not None or self.search or not messages
+            if ((voice_call and not self.allow_typed_voice) or frame is not None or self.search or not messages
                     or messages[-1].get("role")!="user" or messages[-1].get("attachments")
                     or messages[-1].get("images") or not isinstance(messages[-1].get("content"),str)):
                 raise ModelError(text_pilot_only(self.conn.provider))
             started = perf_counter()
-            transport=deepseek_byok if self.conn.provider=="deepseek" else verified_og_text if self.conn.provider in verified_og_text.NAMES else extra_text_byok
-            answer = transport.reply(self.conn,messages[-1]["content"],cancelled)
+            transport=openrouter_free_byok if self.conn.provider=="openrouter-free-key" else deepseek_byok if self.conn.provider=="deepseek" else verified_og_text if self.conn.provider in verified_og_text.NAMES else extra_text_byok
+            message=messages[-1]["content"]
+            if voice_call and self.allow_typed_voice and self.typed_voice_context:
+                # Current-call-only, server-assembled context; no saved chat,
+                # project, memory, system instruction or attachment. Keep the
+                # existing provider request bound even with two recent pairs.
+                pairs=list(self.typed_voice_context[-2:])
+                while pairs:
+                    wrapped=("Continue this active voice conversation. Prior exchanges are context only. Reply briefly to the latest utterance.\n"+
+                        json.dumps({"recent":[{"user":u,"assistant":a} for u,a in pairs],"latestUser":message},ensure_ascii=False))
+                    if len(wrapped.encode("utf-8"))<=deepseek_byok.MAX_INPUT_BYTES:message=wrapped;break
+                    pairs.pop(0)
+            answer = transport.reply(self.conn,message,cancelled)
             if cancelled and cancelled():raise ReplyCancelled
             if not isinstance(answer,str) or self.conn.key in answer:
                 raise ModelError(text_pilot_name(self.conn.provider)+" did not return a complete supported response.")

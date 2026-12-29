@@ -46,6 +46,8 @@
   if(mode==="final") {
     id("guest-mic-permission-copy").textContent="Stop sends your recording to Groq for transcription. You can edit the transcript before sending.";
     id("guest-mic-permission-live").hidden=true;
+    id("guest-mic-permission-ok").textContent="Start dictation";
+    id("guest-mic-permission-ok").classList.add("primary");
   }
   id("guest-mic-permission-cancel").onclick=()=>closeConsent(true);
   privacyPanel.addEventListener("keydown",event=>{
@@ -91,7 +93,7 @@
     wave.hidden=phase!=="recording";
     wave.disabled=wave.hidden||mode!=="draft"||Boolean(session?.drafts>=draftLimit&&!session?.live);
     wave.setAttribute("aria-pressed",String(Boolean(session?.live)));
-    wave.title=mode==="final"?"Recording":wave.disabled&&session?.drafts>=draftLimit?"Preview limit reached":session?.live?"Turn off live draft":"Enable live draft";
+    wave.title=mode==="final"?"Recording waveform":wave.disabled&&session?.drafts>=draftLimit?"Live transcription limit reached":session?.live?"Recording waveform. Pause live transcription":"Recording waveform. Enable live transcription";
     wave.setAttribute("aria-label",wave.title);
     const liveLabel=id("public-mic-live-label");
     if(liveLabel){
@@ -429,7 +431,7 @@
     }
     if(!permissionAcknowledged){
       privacyPanel.hidden=false;mic.setAttribute("aria-expanded","true");
-      id("guest-mic-permission-ok").focus({preventScroll:true});return;
+      (mode==="draft"?id("guest-mic-permission-live"):id("guest-mic-permission-ok")).focus({preventScroll:true});return;
     }
     beginCapture(null,liveForTab);
   },true);

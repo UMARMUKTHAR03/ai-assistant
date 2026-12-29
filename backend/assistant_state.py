@@ -641,7 +641,7 @@ class AssistantState:
                 "messages": turns,
             }
 
-    def record_call_end(self, data):
+    def record_call_end(self, data, *, verified_shared_turns=None):
         session = call_uuid(data.get("session"))
         thread_id = str(data.get("threadId") or "dot")[:64]
         numbers = [data.get(key) for key in ("generation", "duration", "voice", "typed")]
@@ -661,6 +661,19 @@ class AssistantState:
                                       assistant=pending.get("assistant",""),started=datetime.now(timezone.utc).isoformat()))
         with self.lock, closing(storage.connect(self.database)) as connection, connection:
             self.check_generation(generation)
+            if verified_shared_turns is not None:
+                # Only the authenticated shared TOD receipt verifier supplies
+                # these bounded pairs. Never submit them to a recap model or
+                # persist raw audio. Repeated End requests are idempotent.
+                if connection.execute("SELECT 1 FROM call_ends WHERE session = ?", (session,)).fetchone():
+                    return self._call_cards(connection, thread_id=thread_id)
+                now=datetime.now(timezone.utc).isoformat()
+                connection.executemany(
+                    """INSERT INTO messages (role,content,voice_session,voice_turn,thread_id,created_at)
+                       VALUES (?,?,?,?,?,?)""",
+                    [(role,content,session,turn,thread_id,now)
+                     for turn,user,assistant in verified_shared_turns
+                     for role,content in (("user",user),("assistant",assistant))])
             connection.execute(
                 """INSERT OR IGNORE INTO call_ends
                    (session, after_messages, duration, voice_turns, typed_turns, recap_turns, thread_id, interrupted)

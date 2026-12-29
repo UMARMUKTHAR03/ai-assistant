@@ -185,6 +185,62 @@ class SpeechHTTPTests(unittest.TestCase):
         finally:worker.join(5)
         with sqlite3.connect(self.accounts.db) as db:self.assertEqual(db.execute('SELECT count(*) FROM oxygen_shared_voice_reservations_v1').fetchone()[0],2)
 
+    def test_own_key_selected_during_shared_request_revokes_before_dispatch_and_publication(self):
+        from backend import personal_audio, providers
+        self.prepare()
+        self.server.hosted_verified_text_api=providers.HostedVerifiedTextAPI(self.accounts.origin)
+        flags={"OXYGEN_HOSTED_AUDIO_BYOK":"1","OXYGEN_HOSTED_AUDIO_BYOK_REVIEWED":"1"}
+        with patch.dict("os.environ",flags):
+            def pending(slot,model):
+                with patch.object(personal_audio,"catalog",return_value=(model,)):
+                    r=self.a.post("/api/provider/audio",json={"action":"discover","slot":slot,"activeRevision":"","provider":"gemini",
+                        "key":"synthetic-own-speech-fixture-"+slot,"consent":True,"version":personal_audio.VERSION})
+                self.assertEqual(r.status_code,200,r.text)
+                return r.json()["pending"]["revision"]
+            def connect(slot,model,voice,revision):
+                r=self.a.post("/api/provider/audio",json={"action":"connect","slot":slot,"activeRevision":"","revision":revision,
+                    "model":model,"voice":voice,"consent":True,"version":personal_audio.VERSION})
+                self.assertEqual(r.status_code,200,r.text)
+                return r.json()["personalSpeech"][slot]["revision"]
+
+            # STT: the actual separately authenticated connection is installed
+            # after request admission but before durable charge / inference.
+            stt=pending("stt","gemini-transcribe-1")
+            entered=Event();release=Event();out=Queue();read=self.speech.read
+            def blocked_read(*args):
+                raw=read(*args);entered.set();self.assertTrue(release.wait(5));return raw
+            with patch.object(self.speech,"read",side_effect=blocked_read):
+                worker=Thread(target=lambda:out.put(self.a.post(ROUTE+"transcribe",headers=self.headers(),content=waveform())))
+                worker.start()
+                try:
+                    self.assertTrue(entered.wait(5))
+                    revision=connect("stt","gemini-transcribe-1","",stt)
+                finally:release.set();worker.join(8)
+                self.assertFalse(worker.is_alive());self.assertEqual(out.get_nowait().status_code,409)
+            self.transport.stt.assert_not_called()
+            with sqlite3.connect(self.accounts.db) as db:
+                self.assertEqual(db.execute("SELECT count(*) FROM oxygen_shared_voice_reservations_v1").fetchone()[0],0)
+            self.assertEqual(self.a.post("/api/provider/audio",json={"action":"disconnect","slot":"stt","activeRevision":revision}).status_code,200)
+
+            # TTS: an own key chosen during already dispatched transport must
+            # suppress publication; the earlier reservation is not refunded.
+            tts=pending("tts","gemini-3.8-flash-tts");entered=Event();release=Event();out=Queue()
+            def blocked_tts(text,language,turn):
+                entered.set();self.assertTrue(release.wait(5));return waveform()
+            self.transport.tts.side_effect=blocked_tts
+            worker=Thread(target=lambda:out.put(self.a.post(ROUTE+"tts",headers=self.headers(**{"Content-Type":"application/json"}),
+                json={"text":"Previously approved spoken text","language":"en"})))
+            worker.start()
+            try:
+                self.assertTrue(entered.wait(5))
+                connect("tts","gemini-3.8-flash-tts","Charon",tts)
+            finally:release.set();worker.join(8)
+            self.assertFalse(worker.is_alive());r=out.get_nowait()
+            self.assertEqual(r.status_code,409);self.assertNotEqual(r.content,waveform())
+            self.transport.tts.assert_called_once()
+            with sqlite3.connect(self.accounts.db) as db:
+                self.assertEqual(db.execute("SELECT count(*) FROM oxygen_shared_voice_reservations_v1").fetchone()[0],1)
+
     def test_silence_malformed_and_expired_session(self):
         self.prepare()
         silence=waveform()[:44]+bytes(32000)

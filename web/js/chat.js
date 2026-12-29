@@ -279,6 +279,12 @@ async function workspaceFetch(path, options={}) {
         opts.headers = new Headers(options.headers);
         opts.headers.set("X-Oxygen-Workspace-Context",workspaceSessionContext);
     }
+    const speechSlot = path === "/api/tts" ? "tts" : (path === "/api/transcribe" || path === "/api/transcribe/preview") ? "stt" : null;
+    if (method==="POST" && speechSlot && window.personalSpeech?.[speechSlot]?.revision) {
+        opts.headers=new Headers(opts.headers);
+        const marker="X-Oxygen-Audio-"+speechSlot.toUpperCase();
+        if (!opts.headers.has(marker)) opts.headers.set(marker,window.personalSpeech[speechSlot].revision);
+    }
     // A shared abort cancels any old response stream when one request proves
     // that the session has ended. Preserve caller cancellation too.
     if (!opts.signal) opts.signal = workspaceSessionAbort.signal;
@@ -450,7 +456,7 @@ async function sendChatMessage(turn) {
             const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(TEXT_REPLY_TIMEOUT)]);
             const openRouter=window.personalProvider?.provider==="openrouter";
             const pilotProvider=window.personalProvider?.provider;
-            const pilotName=({deepseek:"DeepSeek",anthropic:"Claude",groq:"Groq","openai-typed":"OpenAI","gemini-typed":"Google Gemini"})[pilotProvider];
+            const pilotName=({deepseek:"DeepSeek",anthropic:"Claude",groq:"Groq","openai-typed":"OpenAI","gemini-typed":"Google Gemini","openrouter-free-key":"OpenRouter free"})[pilotProvider];
             const textOnly=openRouter||Boolean(pilotName);
             if(textOnly && (turn.attachments?.length || turn.reuseAttachmentsFrom || turn.editMessageId || turn.studyMode || turn.planOnly))
                 throw new Error((pilotName?pilotName+" pilot":"OpenRouter free")+" sends only the current typed message. Disconnect for files, editing, Study or Plan.");
@@ -462,6 +468,7 @@ async function sendChatMessage(turn) {
                 groqCurrentTurn: pilotProvider==="groq" ? true : undefined,
                 openAITextCurrentTurn: pilotProvider==="openai-typed" ? true : undefined,
                 geminiTextCurrentTurn: pilotProvider==="gemini-typed" ? true : undefined,
+                openRouterFreeKeyCurrentTurn: pilotProvider==="openrouter-free-key" ? true : undefined,
                 attachments: turn.attachments,
                 requestId: turn.id,
                 generation,
@@ -1051,10 +1058,15 @@ function interruptTextSends(clear = false) {
 function sendVoiceReply(message, voice, signal, current, onProgress) {
     return queueReply(async (generation) => {
         if (!current() || activeCall?.id !== voice.session || signal.aborted) return;
+        const call=activeCall;
+        const personalVoice=call.personalVoice===true;
         const response = await workspaceFetch("/api/chat", {
             method: "POST",
-            headers: { ...window.providerHeaders(), "Content-Type": "application/json" },
-            body: JSON.stringify({ message, voice, frame:callViewVisible(activeCall) && !document.hidden ? window.callFrame?.() : undefined, threadId: activeCall.threadId }),
+            headers: { ...window.providerHeaders(), "Content-Type": "application/json",
+                ...(personalVoice?{"X-Oxygen-Audio-STT":call.sttRevision,"X-Oxygen-Audio-TTS":call.ttsRevision}:{}) },
+            body: JSON.stringify({ message, voice, ...(personalVoice?{personalVoice:true}:{
+                frame:callViewVisible(call) && !document.hidden ? window.callFrame?.() : undefined}),
+                threadId: call.threadId }),
             signal,
         });
         if (!response.ok) {
@@ -2442,7 +2454,7 @@ form.addEventListener("submit", async (event) => {
     const rawMessage = input.value.trim();
     const files = [...selectedFiles];
     const openRouter=window.personalProvider?.provider==="openrouter";
-    const pilotName=({deepseek:"DeepSeek",anthropic:"Claude",groq:"Groq","openai-typed":"OpenAI","gemini-typed":"Google Gemini"})[window.personalProvider?.provider];
+    const pilotName=({deepseek:"DeepSeek",anthropic:"Claude",groq:"Groq","openai-typed":"OpenAI","gemini-typed":"Google Gemini","openrouter-free-key":"OpenRouter free"})[window.personalProvider?.provider];
     const textOnly=openRouter||Boolean(pilotName);
     if(textOnly && (activeReplyQuote || files.length || window.planForThisTurn?.() === true)){
         showTurnStatus((pilotName?pilotName+" pilot":"OpenRouter free")+" sends only your current typed text. Remove the quote/files or turn off Plan, or disconnect this provider.",true);

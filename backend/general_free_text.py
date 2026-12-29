@@ -193,7 +193,8 @@ class GeneralFreeText:
         acquired=[]
         try:
             gates=[self.api.workers,self.budget.active]
-            if email in self.owner_pilot.owner_budgets:gates.append(self.owner_pilot.owner_budgets[email])
+            if email in self.owner_pilot.owner_budgets or getattr(self.owner_pilot,"public_demo_enabled",False):
+                gates.append(self.owner_pilot.owner_gate(email))
             for gate in gates:
                 if not gate.acquire(False):return error(429,30)
                 acquired.append(gate)

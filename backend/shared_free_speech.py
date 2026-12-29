@@ -261,6 +261,10 @@ class SharedFreeSpeech:
         def reply(status):return h._json(status,{'error':{400:'Invalid speech request or missing consent.',403:'Shared speech unavailable for this sign-in.',409:'Shared speech stopped, changed or already reserved.',429:'Shared speech limit reached. Try again later.',503:'Shared speech unavailable. No automatic fallback.'}[status],**({'retryAfter':60} if status==429 else {})})
         if not email:return reply(403)
         op=h.path.rsplit('/',1)[-1]
+        # A chosen personal speech route must not silently fall back to shared.
+        from backend import personal_audio
+        if ((op=="transcribe" and personal_audio.get(h,"stt")) or (op=="tts" and personal_audio.get(h,"tts"))):
+            return reply(409)
         if op=='status':
             # Availability is authorization-only, never inference or reservation.
             if (h.headers.get_all('Content-Length') not in (None,['0']) or
@@ -278,7 +282,12 @@ class SharedFreeSpeech:
             if entry:entry[1].interrupt()
             return h._json(200,{'stopped':bool(entry)})
         if op not in ('transcribe','tts') or h.headers.get_all('X-Shared-Voice-Consent')!=['1']:return reply(400)
-        turn=Turn(lambda: h._client_disconnected() or self.text_pilot._authorize(h)!=email)
+        # The same sign-in can choose an own-key speech provider from another
+        # tab while this request is reading, reserving or waiting on transport.
+        # Recheck before dispatch and on every transport/publication check.
+        slot="stt" if op=="transcribe" else "tts"
+        turn=Turn(lambda: h._client_disconnected() or self.text_pilot._authorize(h)!=email
+                  or personal_audio.get(h,slot) is not None)
         with self.lock:
             if key in self.running or any(row[0]==h.owner for row in self.running.values()):return reply(409)
             self.running[key]=(h.owner,turn)

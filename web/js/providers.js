@@ -1,5 +1,11 @@
 // A revision binds each send to the provider the user actually selected in this tab.
 (() => {
+    const usageLinks=Object.freeze({openai:"https://platform.openai.com/usage","openai-typed":"https://platform.openai.com/usage",
+        gemini:"https://aistudio.google.com/usage","gemini-typed":"https://aistudio.google.com/usage",groq:"https://console.groq.com/",
+        anthropic:"https://console.anthropic.com/settings/usage",deepseek:"https://platform.deepseek.com/",openrouter:"https://openrouter.ai/activity","openrouter-free-key":"https://openrouter.ai/activity"});
+    const usageLink=provider=>{
+        const a=prefNode("a","Official provider usage dashboard");a.href=usageLinks[provider];a.target="_blank";a.rel="noopener noreferrer";return a;
+    };
     window.providerHeaders = () => window.personalProvider
         ? {"X-Oxygen-Provider": window.personalProvider.revision} : {};
     window.syncSearch = () => {
@@ -103,7 +109,8 @@
                         }
                     } catch {if(dlg.open){info.textContent="Connection could not be changed. Refresh or try again.";action.disabled=false;}}
                 });
-                content.append(action);
+                content.append(action,usageLink("openrouter"));
+                if(window.account?.personalAudioBYOK)content.append(prefButton("Separate speech API keys",()=>{dlg.close();window.openAudioProviders();}));
                 if(active)content.append(prefNode("p","Disconnect removes the key from this login. Revoke the app key in your OpenRouter account if you want to cancel the provider credential."));
                 info.textContent=active?"OpenRouter is connected for this login.":"Not connected.";
             } catch (error) {
@@ -168,6 +175,7 @@
             if (localText || verifiedText || hosted && window.account?.hostedDeepSeekAPI === true) choices.push(["deepseek","DeepSeek · text only"]);
             if (localText || verifiedText || hosted && window.account?.hostedAnthropicAPI === true) choices.push(["anthropic","Claude · text only"]);
             if (localText || verifiedText || hosted && window.account?.hostedGroqAPI === true) choices.push(["groq","Groq · text only"]);
+            if(localText || verifiedText) choices.push(["openrouter-free-key","OpenRouter · own key, free models only"]);
             const provider = choose("Provider",choices);
             const label = prefNode("label","API key");
             const key = prefNode("input");
@@ -188,11 +196,12 @@
             key.onkeydown = e => { if (e.key === "Enter") getModels.click(); };
             content.replaceChildren(prefNode("p","Enter only the provider-specific API key, never an account password. Your key goes to this independent ChatTPG server and the selected provider to list models. The server holds it in memory for this login only, up to six hours after connecting. Sign out or disconnect to remove it."), provider.label, label);
             if (strict) content.append(consentLabel);
+            if(window.account?.personalAudioBYOK)content.append(prefButton("Separate speech API keys",()=>{dialog.close();window.openAudioProviders();}));
             content.append(getModels);
             if (verifiedText && window.account?.openRouterOAuth && !window.personalProvider) content.append(prefButton("OpenRouter free connection",()=>{dialog.close();window.openProvider(true);}));
         };
         const showModels = conn => {
-            const pilotName=({deepseek:"DeepSeek",anthropic:"Claude",groq:"Groq","openai-typed":"OpenAI","gemini-typed":"Google Gemini"})[conn.provider];
+            const pilotName=({deepseek:"DeepSeek",anthropic:"Claude",groq:"Groq","openai-typed":"OpenAI","gemini-typed":"Google Gemini","openrouter-free-key":"OpenRouter free"})[conn.provider];
             const model = choose(conn.provider === "openai" ? "OpenAI model" : pilotName ? pilotName+" model" : "Gemini model",
                 conn.models.map(id => [id,id]), conn.model);
             const search = choose("Web search",pilotName ? [["off","Off · text only"]] : [["auto","Auto · current questions"],["always","Always"],["off","Off"]], conn.search);
@@ -212,6 +221,17 @@
                     search:search.select.value, speech:speech.select.value, revision:conn.revision,
                     ...(strict ? {consent:true} : {})});
             }, "primary");
+            if(usageLinks[conn.provider])content.append(prefNode("small","Provider quota is not verified by catalog discovery."),usageLink(conn.provider));
+            if(!pending && conn.provider==="openrouter-free-key")content.append(prefButton("Check free quota",async()=>{
+                if(!dialog.open || workspaceSessionBlocked || busy)return;
+                info.textContent="Checking OpenRouter usage…";
+                try{
+                    const result=await request("/api/provider/usage",{method:"POST",body:"",headers:window.providerHeaders()});
+                    if(dialog.open)info.textContent=result.quotaKnown?result.remaining+" of "+result.limit+" daily free requests remaining (OpenRouter).":"Exact quota unavailable; open the official dashboard.";
+                }catch{if(dialog.open)info.textContent="Could not verify quota. Open the official dashboard.";}
+            }));
+
+            if(window.account?.personalAudioBYOK)content.append(prefButton("Separate speech API keys",()=>{dialog.close();window.openAudioProviders();}));
             content.append(apply, prefButton("Use another key",connect));
             if (!pending) content.append(prefButton("Disconnect", () => change({action:"disconnect"})));
             info.textContent = pending ? "Select a model within five minutes." : "Connected for this login.";
@@ -226,4 +246,93 @@
             else connect();
         } catch (e) {info.textContent = e.message;}
     };
+
+    window.openAudioProviders=async()=>{
+        if(!window.account?.personalAudioBYOK || workspaceSessionBlocked)return;
+        if(activeCall || capture || pendingTextTurns.size || window.sharedVoiceBusy?.()){prefDialog("Speech API keys").append(prefNode("p","Finish your active recording, call or reply first."));return;}
+        const dlg=prefDialog("Speech API keys");dlg.classList.add("api-panel");
+        const content=prefNode("div"),status=prefNode("p","Checking speech connections…");status.setAttribute("role","status");dlg.append(content,status);
+        const scope=window.account.sessionContext;let slot="stt",pending=null,busy=false,active={stt:null,tts:null};
+        const current=()=>dlg.open && !workspaceSessionBlocked && scope===window.account?.sessionContext;
+        const discard=()=>{if(!pending)return;const old=pending;pending=null;prefPost("/api/provider/audio",{action:"discard",slot:old.slot,revision:old.revision}).catch(()=>{});};
+        dlg.addEventListener("close",discard);dlg.addEventListener("cancel",e=>{if(busy)e.preventDefault();});
+        const mutate=async data=>{
+            if(busy || !current() || activeCall || capture || pendingTextTurns.size || window.sharedVoiceBusy?.())return;
+            busy=true;content.inert=true;const selected=slot;
+            try{
+                const result=await prefPost("/api/provider/audio",{...data,slot:selected,activeRevision:active[selected]?.revision||""});
+                if(result.pending){pending={...result.pending,slot:selected};if(!current()){discard();return;}showPending(pending);return;}
+                if(!current())return;
+                pending=null;active=result.personalSpeech;window.personalSpeech=active;
+                window.dispatchEvent(new Event("personal-speech-change"));window.closeSkydive?.();window.closeSharedVoice?.();
+                if(activeCall)endCall(false,false);show();
+            }catch(error){if(current())status.textContent=error.message;}
+            finally{busy=false;content.inert=false;}
+        };
+        const consentBox=label=>{const field=prefNode("label",label),input=document.createElement("input");input.type="checkbox";field.prepend(input);return {field,input};};
+        const showPending=conn=>{
+            const model=choose("Choose supported model",conn.models.map(m=>[m,m]));const voice=choose("Voice",[]);
+            const sync=()=>{voice.select.replaceChildren();for(const name of conn.voices?.[model.select.value]||[])voice.select.add(new Option(name,name));};
+            model.select.onchange=sync;sync();
+            const consent=consentBox(slot==="stt"?"Authorize recording clips and final recording to be sent to this provider on my own key. Usage may be billed.":"Authorize speech text to be sent to this provider on my own key. Voice is AI-generated. Usage may be billed.");
+            content.replaceChildren(model.label);if(slot==="tts")content.append(voice.label);
+            content.append(consent.field,usageLink(conn.provider),prefButton("Connect",()=>{
+                if(!consent.input.checked){consent.input.focus();return;}
+                mutate({action:"connect",revision:conn.revision,model:model.select.value,voice:slot==="tts"?voice.select.value:"",consent:true,version:"audio-byok-v1"});
+            },"primary"),prefButton("Back",()=>{discard();show();}));
+            status.textContent="Models listed by this provider and supported by this app; quota and inference access still need testing.";
+        };
+        const show=()=>{
+            const chooser=choose("Speech function",[["stt","Speech-to-text / dictation"],["tts","Text-to-speech / call audio"]],slot);
+            chooser.select.onchange=()=>{discard();slot=chooser.select.value;show();};
+            const options=slot==="stt"?[["gemini","Google Gemini"],["groq","Groq"],["openai","OpenAI"]]:[["gemini","Google Gemini"],["groq","Groq · English / Saudi Arabic only"]];
+            const provider=choose("Provider",options),key=prefNode("input");
+            Object.assign(key,{type:"password",autocomplete:"off",spellcheck:false,maxLength:512,placeholder:"Paste your own restricted key"});key.setAttribute("autocapitalize","none");
+            const label=prefNode("label","API key");label.append(key);dlg.addEventListener("close",()=>{key.value="";},{once:true});
+            const consent=consentBox("Validate my key with this provider and list models. I will use only a free-tier or intentionally budget-limited key.");
+            const activeConn=active[slot];
+            content.replaceChildren(prefNode("p","Separate Chat, STT and TTS selections. Keys are in memory for this login only, up to six hours. Disconnect or sign out to remove them. No automatic paid or alternate-provider fallback."),chooser.label);
+            if(activeConn)content.append(prefNode("p","Connected: "+activeConn.provider+" · "+activeConn.model+(activeConn.voice?" · "+activeConn.voice:"")),usageLink(activeConn.provider),prefButton("Disconnect "+slot.toUpperCase(),()=>mutate({action:"disconnect"})));
+            content.append(provider.label,label,consent.field,prefButton("Get models",()=>{
+                if(!consent.input.checked){consent.input.focus();return;}
+                const value=key.value.trim();if(!value){key.focus();return;}key.value="";
+                mutate({action:"discover",provider:provider.select.value,key:value,consent:true,version:"audio-byok-v1"});
+            },"primary"));status.textContent="Provider quota unknown. Check the official usage dashboard before recording.";
+        };
+        try{const data=await request("/api/mic",{cache:"no-store"});if(!current())return;active=data.personalSpeech||{stt:null,tts:null};show();}
+        catch(error){if(current())status.textContent=error.message;}
+    };
+    const demoStatus=()=>request("/api/demo/status",{method:"POST",cache:"no-store",body:""});
+    function showDemo(snapshot){
+        if(!snapshot||snapshot.version!=="hosted-demo-v1"||!snapshot.appLedgerOnly||workspaceSessionBlocked)return;
+        const dlg=prefDialog("Hosted free demo");
+        dlg.append(prefNode("p",snapshot.scope==="owner"?"This signed-in account is eligible for the limited shared demo. Public access is not granted by this notice.":"This verified account can try the shared free demo."));
+        dlg.append(prefNode("p","The demo quota is common to all users. Counts below are reservations enforced by this app; providers may have a lower allowance or outages. Your own API key does not grant unlimited cloud usage."));
+        const titles={chat:"Groq chat",stt:"Groq speech-to-text / microphone",tts:"Groq text-to-speech",call:"TOD call (uses chat and microphone quota)",images:"Cloudflare images"};
+        for(const [feature,value] of Object.entries(snapshot.features||{})){
+            if(!Object.hasOwn(titles,feature))continue;
+            let summary=value.unknown?"Unavailable / cannot verify":value.available?"App quota available":"App quota exhausted or unavailable";
+            if(Number.isInteger(value.sharedDailyRemaining))summary+=" · "+Math.max(0,value.sharedDailyRemaining)+" shared daily attempts left";
+            if(Number.isInteger(value.sharedDailyFeatureRemaining))summary+=" · "+value.sharedDailyFeatureRemaining+" for this feature";
+            if(Number.isInteger(value.resetAt))summary+=" · next app window "+new Date(value.resetAt*1000).toLocaleString();
+            dlg.append(prefNode("h3",titles[feature]),prefNode("p",summary));
+        }
+        dlg.append(prefNode("p","Hosted text goes to Groq. If you later opt into the hosted microphone route, audio clips and final recording go to Groq. This informational notice grants no audio access. No paid fallback."));
+        dlg.append(prefButton("Use my API key",()=>{dlg.close();window.openProvider();}),prefButton("Continue",()=>dlg.close(),"primary"));return dlg;
+    }
+    window.openDemoUsage=async()=>{
+        try{showDemo(await demoStatus());}catch{prefDialog("Hosted free demo").append(prefNode("p","Shared demo availability is not configured or verified for this login."));}
+    };
+    const welcome=async()=>{
+        if(!window.account?.referenceCatalog||!window.account.sessionContext||workspaceSessionBlocked)return;
+        const key="chattpg-demo-notice-v1:"+window.account.sessionContext;
+        try{
+            if(sessionStorage.getItem(key))return;
+            const model=await request("/api/status",{cache:"no-store"});if(!model.sharedDemoConfigured)return;
+            const snapshot=await demoStatus();
+            if(workspaceSessionBlocked||document.querySelector("dialog[open]")||activeCall||capture)return;
+            const dlg=showDemo(snapshot);if(dlg)sessionStorage.setItem(key,"seen");
+        }catch{}
+    };
+    window.addEventListener("load",()=>void welcome(),{once:true});
 })();

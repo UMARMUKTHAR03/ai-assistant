@@ -57,7 +57,9 @@ def exercise(page, width, height, touch):
     act(mic)
     page.wait_for_function("capture?.phase==='recording'")
     expect(wave).to_have_attribute("aria-pressed","true")
-    expect(loc("#dictation-preview-state")).to_have_text("Live draft on")
+    expect(loc("#dictation-preview-state")).to_be_hidden()
+    row=loc("#dictation-bar").bounding_box(); meter=wave.bounding_box()
+    assert meter["width"] > row["width"]-120, (row,meter)
     expect(field).to_be_visible()
     # The saved switch controls future recordings. Remaining cases exercise
     # the explicit toggle from OFF, not the old incorrect default.
@@ -75,6 +77,17 @@ def exercise(page, width, height, touch):
     expect(field).to_have_value("Keep this "+TEST_TRANSCRIPT)
     assert len(observed)==1, "Stop duplicated an already committed utterance"
     assert page.evaluate("fx.streams.at(-1).stopped && !visibleMessages.length")
+
+    # Empty composer is a clean full-width recording row; live text opens
+    # the editable draft automatically without an extra Start-live control.
+    field.fill("")
+    page.evaluate("window.prefs.liveTranscript=true")
+    act(mic);page.wait_for_function("capture?.phase==='recording'")
+    expect(field).to_be_hidden();expect(loc("#dictation-preview-state")).to_be_hidden()
+    page.evaluate("fx.phrase()")
+    expect(field).to_be_visible();expect(field).to_have_value(TEST_TRANSCRIPT)
+    act(cancel);expect(field).to_have_value("")
+    page.evaluate("window.prefs.liveTranscript=false")
 
     # A late preview response following opt-out/opt-in has no effect.
     field.fill("Original")

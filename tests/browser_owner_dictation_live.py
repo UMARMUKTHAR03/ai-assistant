@@ -46,7 +46,11 @@ def exercise(browser,server,origin,width,height):
         return r.continue_()
     ctx.route("**/*",route)
     assert ctx.request.post(origin+"/auth/register",headers={"Origin":origin},data={"name":"Owner dictation fixture","email":secrets.token_hex(7)+"@example.test","password":secrets.token_urlsafe(20)}).ok
-    p=ctx.new_page();p.on("pageerror",lambda e:errors.append(str(e)));p.on("dialog",lambda d:d.accept() if consent[0] else d.dismiss())
+    p=ctx.new_page();p.on("pageerror",lambda e:errors.append(str(e)));prompts=[]
+    def approve(d):
+        prompts.append(d.message)
+        d.accept() if consent[0] else d.dismiss()
+    p.on("dialog",approve)
     p.goto(origin,wait_until="domcontentloaded");ready(p,"window.account && !input.disabled && micConfig?.ready")
     p.evaluate("window.prefs.speechLanguage='ta-IN';micConfig={...micConfig,sharedSpeechPilotConfigured:true};syncDictationUI()")
     field=p.locator("#message");mic=p.locator("#mic");wave_node=p.locator("#dictation-wave");stop=p.locator("#dictation-confirm")
@@ -62,22 +66,33 @@ def exercise(browser,server,origin,width,height):
     allowed[0]=True;consent[0]=True
     start();assert p.evaluate("capture.ownerShared && capture.liveEnabled")
     expect(wave_node).to_have_attribute("aria-pressed","true")
+    expect(p.locator("#dictation-preview-state")).to_be_hidden()
+    row=p.locator("#dictation-bar").bounding_box(); meter=wave_node.bounding_box()
+    assert meter["width"]>row["width"]-120,(row,meter)
     expect(field).to_be_visible();speak();expect(field).to_have_value("Typed தமிழ் நேரடி வரைவு")
     p.evaluate("capture.lastPreviewAt=performance.now()-5000;fx.samples(fx.rate*5,.3)")
     assert [x for x in calls if x[0]=="transcribe"]==[("transcribe",48000)]
     stop.click();expect(field).to_have_value("Typed தமிழ் இறுதி உரை")
     assert [x for x in calls if x[0]=="transcribe"]==[("transcribe",48000),("transcribe",128000)]
     assert not p.evaluate("visibleMessages.length") and p.evaluate("fx.streams.at(-1).stopped")
+    # A short natural phrase + pause should trigger the one authorized
+    # preview automatically; no arbitrary timer adjustment or extra click.
+    field.fill("")
+    before=len([x for x in calls if x[0]=="transcribe"])
+    start();expect(field).to_be_hidden();p.evaluate("fx.phrase()")
+    expect(field).to_have_value("தமிழ் நேரடி வரைவு")
+    stop.click();expect(field).to_have_value("தமிழ் இறுதி உரை")
+    assert [x for x in calls if x[0]=="transcribe"][before:]==[("transcribe",27200),("transcribe",27200)]
     # The same owner-gated path works in TOD's composer without public scope
     # expansion or automatically invoking the TOD conversational call.
     if width<500:p.locator("#sidebar-toggle").click()
     p.locator("#dot-mode-btn").click();ready(p,"activeThreadId==='dot'")
-    field.fill("Keep draft");failure[0]=True;start();assert p.evaluate("capture.ownerShared")
+    field.fill("Keep draft");failure[0]=True;before_prompts=len(prompts);start();assert p.evaluate("capture.ownerShared")
+    assert len(prompts)==before_prompts, "same account/tab prompted again"
     speak();expect(field).to_have_value("Keep draft தமிழ் நேரடி வரைவு")
-    stop.click();dlg=p.get_by_role("dialog",name="Review dictation")
-    expect(dlg).to_be_visible();expect(dlg).to_contain_text("only the earlier recognized live draft")
-    expect(dlg.get_by_role("textbox",name="Transcribed text")).to_have_value("தமிழ் நேரடி வரைவு")
-    expect(field).to_have_value("Keep draft");dlg.get_by_role("button",name="Keep current draft").click()
+    stop.click();expect(field).to_have_value("Keep draft தமிழ் நேரடி வரைவு")
+    expect(p.locator("#mic-status")).to_contain_text("Only the earlier live transcript")
+    expect(p.get_by_role("dialog",name="Review dictation")).to_have_count(0)
     failure[0]=False
     if width>=500:
         # A 60s sample cap releases the microphone, not an auto-upload.
@@ -135,7 +150,51 @@ def exercise(browser,server,origin,width,height):
     assert stale and "first partial" not in field.input_value()
     assert not blocked and not errors,(blocked,errors)
     assert not any(x[0]=="local" for x in calls)
-    ctx.close();print(f"PASS {width}x{height}: owner status+consent, Tamil preview and authoritative final, TOD composer, quota partial review, Stop waits bounded preview and stale cookie denied; synthetic only",flush=True)
+    ctx.close();print(f"PASS {width}x{height}: owner status+consent, Tamil preview and authoritative final, TOD composer, quota partial draft preservation, Stop waits bounded preview and stale cookie denied; synthetic only",flush=True)
+
+def personal_stt(browser, origin):
+    """Own-key routing is a client contract fixture, never a real provider call."""
+    ctx=browser.new_context(viewport={"width":390,"height":844},service_workers="block")
+    ctx.add_init_script(MEDIA)
+    blocked=[];prompts=[]
+    def route(r):
+        if not r.request.url.startswith(origin+"/"):blocked.append(r.request.url);return r.abort()
+        return r.continue_()
+    ctx.route("**/*",route)
+    assert ctx.request.post(origin+"/auth/register",headers={"Origin":origin},data={"name":"Own-key speech fixture","email":secrets.token_hex(7)+"@example.test","password":secrets.token_urlsafe(20)}).ok
+    p=ctx.new_page()
+    p.on("dialog",lambda d:(prompts.append(d.message),d.accept()))
+    p.goto(origin,wait_until="domcontentloaded")
+    ready(p,"window.account && !input.disabled && micConfig?.ready")
+    p.evaluate("""()=>{
+      window.personalSpeech={stt:{provider:'groq',model:'whisper-large-v3',revision:'fixture-audio',preview:true},tts:null};
+      window.personalProvider={provider:'gemini-typed',revision:'fixture-text'};
+      micConfig={...micConfig,cloud:true,ready:true,sharedSpeechPilotConfigured:true};
+      const old=request;window.fxSpeechCalls=[];
+      request=(path,opts={})=>{
+        if(path.startsWith('/api/shared-free-voice/'))throw Error('Unexpected shared fallback');
+        if(path==='/api/transcribe/preview'||path==='/api/transcribe'){
+          fxSpeechCalls.push({path,revision:opts.headers['X-Oxygen-Audio-STT']});
+          return Promise.resolve({outcome:'transcript',text:path.endsWith('preview')?'own live words':'own final words'});
+        }
+        return old(path,opts);
+      };syncDictationUI();
+    }""")
+    field=p.locator("#message");field.fill("Typed")
+    p.locator("#mic").click()
+    ready(p,"capture?.phase==='recording' && capture.liveEnabled && !capture.ownerShared && !capture.sharedFree")
+    p.evaluate("capture.lastPreviewAt=performance.now()-3000;fx.samples(fx.rate,.2)")
+    expect(field).to_have_value("Typed own live words")
+    p.locator("#dictation-confirm").click()
+    expect(field).to_have_value("Typed own final words")
+    assert p.evaluate("fxSpeechCalls.length===2 && fxSpeechCalls.every(x=>x.revision==='fixture-audio')")
+    assert len(prompts)==1 and "own API key" in prompts[0]
+    p.locator("#mic").click();ready(p,"capture?.phase==='recording'")
+    assert len(prompts)==1
+    p.evaluate("window.personalSpeech={...window.personalSpeech,stt:{...window.personalSpeech.stt,revision:'new-audio'}};window.dispatchEvent(new Event('personal-speech-change'))")
+    ready(p,"capture===null && fx.streams.at(-1).stopped")
+    assert p.evaluate("fxSpeechCalls.length===2") and not blocked
+    ctx.close();print("PASS own-key STT browser routing: independent typed provider, dedicated revision header, informed live/final consent, no shared fallback, stale slot mic release (synthetic)",flush=True)
 
 def local_replacement(browser,origin):
     ctx=browser.new_context(viewport={"width":1363,"height":936},service_workers="block")
@@ -164,6 +223,54 @@ def local_replacement(browser,origin):
     assert checked and p.evaluate("!fxPublished") and "stale local words" not in field.input_value()
     ctx.close();print("PASS signed-in local live default: silent cookie replacement suppresses prior preview publication",flush=True)
 
+def local_final_cookie_replacement(browser, origin, review=False):
+    """A committed short phrase leaves no final frames. Replace the real cookie
+    silently before Stop (or before applying its existing review dialog)."""
+    ctx=browser.new_context(viewport={"width":1363,"height":936},service_workers="block")
+    ctx.add_init_script(MEDIA)
+    # Suppress only the idle 30s session poll to prove that the publication
+    # boundary itself performs the exact-cookie check rather than a timer.
+    ctx.add_init_script("""(()=>{const old=setInterval;
+      window.setInterval=(f,t,...args)=>old(f,t===30000?3600000:t,...args);})()""")
+    replacement=[False];checked=[];speech=[]
+    def route(r):
+        if not r.request.url.startswith(origin+"/"):return r.abort()
+        path=r.request.url.removeprefix(origin)
+        if path=="/api/transcribe":speech.append(True)
+        if path=="/api/session" and replacement[0]:checked.append(True)
+        return r.continue_()
+    ctx.route("**/*",route)
+    assert ctx.request.post(origin+"/auth/register",headers={"Origin":origin},data={"name":"Committed speech fixture","email":secrets.token_hex(7)+"@example.test","password":secrets.token_urlsafe(20)}).ok
+    p=ctx.new_page();p.goto(origin,wait_until="domcontentloaded");ready(p,"window.account && !input.disabled && micConfig?.ready")
+    field=p.locator("#message");field.fill("Original local")
+    p.locator("#mic").click();ready(p,"capture?.phase==='recording'&&capture.liveEnabled")
+    p.evaluate("fx.phrase()")
+    expect(field).to_have_value("Original local "+TEST_TRANSCRIPT)
+    ready(p,"capture?.segments.length===1&&!capture.frames&&!capture.pendingChunks")
+    assert len(speech)==1
+    if review:
+        # Explicit editing produces the pre-existing separate review dialog.
+        field.fill("User edit")
+        p.locator("#dictation-confirm").click()
+        dlg=p.get_by_role("dialog",name="Review dictation")
+        expect(dlg).to_be_visible()
+        expect(dlg.get_by_role("textbox",name="Transcribed text")).to_have_value(TEST_TRANSCRIPT)
+        ready(p,"capture===null")
+    p.evaluate("""(expected)=>{const f=document.querySelector('#message'),desc=Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype,'value');
+      window.fxPublishedFinal=false;Object.defineProperty(f,'value',{get(){return desc.get.call(this)},set(v){if(String(v).includes(expected))window.fxPublishedFinal=true;desc.set.call(this,v);}})}""",TEST_TRANSCRIPT)
+    replacement[0]=True
+    assert ctx.request.post(origin+"/auth/register",headers={"Origin":origin},data={"name":"Silent replacement account","email":secrets.token_hex(7)+"@example.test","password":secrets.token_urlsafe(20)}).ok
+    assert p.evaluate("!workspaceSessionBlocked && (capture?.phase==='recording'||document.querySelector('#dictation-review')?.open)")
+    if review:
+        dlg.get_by_role("button",name="Append transcript").click()
+    else:
+        p.locator("#dictation-confirm").click()
+    expect(p.locator("#workspace-session-recovery")).to_be_visible()
+    expect(p.get_by_role("dialog",name="Review dictation")).to_have_count(0)
+    assert checked and len(speech)==1 and p.evaluate("!fxPublishedFinal")
+    assert TEST_TRANSCRIPT not in field.input_value()
+    ctx.close();print("PASS actual replacement cookie before "+("review append" if review else "zero-frame Stop")+": committed transcript suppressed, no duplicate audio upload",flush=True)
+
 if __name__=="__main__":
     with TemporaryDirectory() as tmp,sync_playwright() as pw:
         server=ThreadingHTTPServer(("127.0.0.1",0),partial(Quiet,chat=None,transcriber=TranscriptionJobs(TestTranscriptionAdapter())))
@@ -173,5 +280,8 @@ if __name__=="__main__":
             browser=pw.chromium.launch(executable_path=os.getenv("OXYGEN_TEST_CHROMIUM"),args=["--disable-background-networking"])
             for w,h in ((1363,936),(390,844)):exercise(browser,server,origin,w,h)
             local_replacement(browser,origin)
+            local_final_cookie_replacement(browser,origin)
+            local_final_cookie_replacement(browser,origin,review=True)
+            personal_stt(browser,origin)
             browser.close()
         finally:server.shutdown();server.server_close()

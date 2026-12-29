@@ -111,6 +111,8 @@ jobs:
           python -m tests.browser_skydive_voice_review
           python -m tests.browser_shared_voice_review
           python -m tests.browser_shared_tod_call
+          python -m tests.browser_personal_voice_call
+          python -m tests.browser_skydive_armed_actions
           python -m tests.browser_skydive_real_ocr
           python -m tests.browser_skydive_companion_flow
 

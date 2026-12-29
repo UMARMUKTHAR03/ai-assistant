@@ -91,7 +91,7 @@ FIXTURE="""()=>{
 def exercise(browser,origin,viewport=(1363,936)):
     mobile=viewport[0]<500
     ctx=browser.new_context(viewport={'width':viewport[0],'height':viewport[1]},has_touch=mobile,service_workers='block');ctx.add_init_script(MEDIA)
-    events=[];errors=[];forbidden=[];consent=[False];limit=[False];owner_denied=[False]
+    events=[];errors=[];forbidden=[];history=[];consent=[False];limit=[False];owner_denied=[False]
     def route(r):
         url=r.request.url
         if not url.startswith(origin+'/'):
@@ -118,7 +118,7 @@ def exercise(browser,origin,viewport=(1363,936)):
                 with wave.open(io.BytesIO(req.post_data_buffer),'rb') as w:
                     assert (w.getnchannels(),w.getsampwidth(),w.getframerate())==(1,2,16000) and 4800<=w.getnframes()<=320000
                 if limit[0]:return r.fulfill(status=429,json={'error':'limit'})
-                return r.fulfill(json={'outcome':'reply','transcript':'Synthetic first speech','reply':'வணக்கம்','remaining':2})
+                return r.fulfill(json={'outcome':'reply','transcript':'Synthetic first speech','reply':'வணக்கம்','remaining':2,'receipt':'a'*64})
             if op=='local-speech':
                 assert not req.post_data_buffer and len(req.headers['x-shared-call-request'])==32
                 turn=next(h for op,h,_ in reversed(events[:-1]) if op=='turn')
@@ -126,6 +126,14 @@ def exercise(browser,origin,viewport=(1363,936)):
                 return r.fulfill(content_type='audio/wav',body=audio())
             if op in ('cancel','end'):return r.fulfill(json={'stopped':True,'ended':True})
             raise AssertionError(op)
+        if p=='/api/call-end':
+            value=req.post_data_json
+            if 'sharedTurns' in value:
+                assert req.headers.get('x-oxygen-workspace-context')
+                assert value['voice']==len(value['sharedTurns']) and value['typed']==0 and value['completedVoiceTurns']==[]
+                assert all(set(t)=={'turn','transcript','reply','receipt'} and t['receipt']=='a'*64 and t['transcript']=='Synthetic first speech' for t in value['sharedTurns'])
+                history.append(value)
+                return r.fulfill(json={'calls':[]})
         if p in ('/api/chat','/api/transcribe','/api/tts') and req.method=='POST':
             forbidden.append(p);return r.abort()
         return r.continue_()
@@ -142,21 +150,15 @@ def exercise(browser,origin,viewport=(1363,936)):
     sidebar('#dot-mode-btn');ready(p,'activeThreadId==="dot" && !chatSurface.hidden')
     menu=p.locator('#assistant-menu')
     act(menu.locator('summary'))
-    choices=p.locator('#shared-voice-options')
-    expect(choices).to_be_hidden()
-    p.evaluate('micConfig={...micConfig,sharedTODCallConfigured:true};window.syncSharedTODEntry()')
-    expect(choices).to_be_visible()
-    expect(choices.locator('#shared-tod-call-entry')).to_have_text('Call (up to 3 turns)')
-    expect(choices.locator('#shared-voice-entry')).to_be_hidden()
-    p.evaluate('micConfig={...micConfig,sharedSpeechPilotConfigured:true};window.syncSharedVoiceEntry()')
-    expect(choices.locator('#shared-voice-entry')).to_be_visible()
-    expect(choices.locator('#shared-voice-entry')).to_have_text('Review one voice message')
+    expect(p.locator('#shared-voice-options')).to_have_count(0)
+    expect(p.locator('#shared-tod-call-entry')).to_have_count(0)
+    expect(p.locator('#shared-voice-entry')).to_have_count(0)
+    p.evaluate('micConfig={...micConfig,sharedTODCallConfigured:true,sharedSpeechPilotConfigured:true};window.syncSharedVoiceEntry()')
     assert not events and p.evaluate('fx.micStarts')==0
+    act(menu.locator('summary'))
     def start():
-        menu=p.locator('#assistant-menu')
-        if not menu.evaluate('(el)=>el.open'):act(menu.locator('summary'))
-        act(menu.locator('#shared-tod-call-entry'))
-    start();assert not events and p.evaluate('fx.micStarts')==0
+        act(p.locator('#call-open'))
+    start();ready(p,'!pendingCallSetup');assert not events and p.evaluate('fx.micStarts')==0
     consent[0]=True
     p.evaluate('fx.deferStart=true');start();ready(p,'fx.finishStart')
     p.evaluate('fx.clockOffset=181000;fx.finishStart()')
@@ -171,7 +173,7 @@ def exercise(browser,origin,viewport=(1363,936)):
     assert p.evaluate('!activeCall && fx.micStarts===0')
     p.wait_for_timeout(200);events.clear()
     start();ready(p,'activeCall?.sharedTOD && activeCall.phase==="Listening"')
-    assert p.evaluate('document.querySelector("#shared-voice-options").hidden'), "Do not show new voice modes while connected"
+    assert p.locator("#shared-voice-options").count()==0
     assert p.evaluate('callBackground.disabled && !activeCall.background && document.querySelector("#call-video").disabled')
     p.evaluate('fx.speakTurn()');ready(p,'activeCall?.phase==="Listening" && activeCall.lines.length===2 && fx.micStarts>=2')
     assert [e[0] for e in events][:3]==['start','turn','local-speech']
@@ -185,6 +187,7 @@ def exercise(browser,origin,viewport=(1363,936)):
     act(p.locator('#call-mute'));ready(p,'!activeCall.muted && activeCall.phase==="Listening"')
     limit[0]=True;p.evaluate('fx.speakTurn()');ready(p,'!activeCall')
     expect(p.locator('#turn-status')).to_contain_text('Shared call limit reached')
+    p.wait_for_timeout(200);assert len(history)==1 and history[0]['voice']==1
     limit[0]=False;start();ready(p,'activeCall?.sharedTOD && activeCall.phase==="Listening"')
     sidebar('#sidebar-plugins-btn');ready(p,'!activeCall && chatSurface.hidden')
     p.wait_for_timeout(200);assert sum(op=='end' for op,_,_ in events)>=2
@@ -270,7 +273,7 @@ def exercise(browser,origin,viewport=(1363,936)):
     replace_account();p.evaluate('fx.finishLocal()');ready(p,'!activeCall && workspaceSessionBlocked')
     assert p.evaluate('fx.plays')==before['plays'] and count('local-speech')==1
     assert not forbidden and not errors,(forbidden,errors)
-    ctx.close();print(f'PASS {viewport[0]}x{viewport[1]}: consent denied no mic/network, late setup cap, account-change setup/capture cancellation, short hosted turns, local-only playback, mute/late cancel, quota end, foreground navigation stop, definitive pre-start local-only fallback, no duplicate/uncertain playback, mute/end and exact native-owner denial and actual replaced-cookie stale speech suppression. Synthetic source only.',flush=True)
+    ctx.close();print(f'PASS {viewport[0]}x{viewport[1]}: consent denied no mic/provider, late setup cap, account-change setup/capture cancellation, short hosted turns, local-only playback, mute/late cancel, quota end, foreground navigation stop, definitive pre-start local-only fallback, no duplicate/uncertain playback, mute/end and exact native-owner denial and actual replaced-cookie stale speech suppression. Synthetic source only.',flush=True)
 
 if __name__=='__main__':
     with TemporaryDirectory() as tmp,sync_playwright() as pw:
