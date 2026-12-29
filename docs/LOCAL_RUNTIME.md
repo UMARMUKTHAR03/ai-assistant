@@ -1,6 +1,6 @@
-# Run Oxygen on your computer
+# Run ChatTPG on your computer
 
-Use the [hosted demo](https://bot-assistant-umarmukthar03.onrender.com/) with no installation, **or** clone the repo and run your own Oxygen workspace. The local workspace has its own sign-in and storage. It does not require the hosted service, its Firebase/Turso settings, or the maintainer's API keys. It is not the public guest interface. Do not expose a development copy or the Ollama port to the Internet.
+Use the [hosted demo](https://bot-assistant-umarmukthar03.onrender.com/) with no installation, **or** clone the repo and run your own ChatTPG workspace. The local workspace has its own sign-in and storage. It does not require the hosted service, its Firebase/Turso settings, or the maintainer's API keys. It is not the public guest interface. Do not expose a development copy or the Ollama port to the Internet.
 
 | On your computer | Where the work happens | What you need |
 | --- | --- | --- |
@@ -32,10 +32,27 @@ The app starts at `127.0.0.1:8000` (or explicit `--port`); never tunnel either l
 
 1. `git clone https://github.com/UMARMUKTHAR03/bot-assistant.git`, then `cd bot-assistant`.
 2. **Windows/macOS/Linux via Docker Compose:** in a clean checkout with no env overrides run `docker compose config -q`, then `docker compose up -d --build`. Allow time for first-time image and model downloads. Open `http://127.0.0.1:3000` and create your own local account. `docker compose exec ollama ollama list` shows installed tags. `docker compose down` stops the stack and keeps the volumes. Do **not** add `-v` unless you mean to erase the local accounts and models. Use the no-download restart above after initial preparation; absent weights/images require a separate online setup.
-3. **Windows native:** install Git, Python 3.12 and [Ollama](https://ollama.com/download/windows); start Ollama. In PowerShell run `.\scripts\windows\setup.ps1`, then `.\scripts\windows\start.ps1 -Accounts`. Open `http://127.0.0.1:8000`. **Native Linux:** follow the [Python setup](../README.md#linux-with-python), and start with `python app.py --accounts --host 127.0.0.1`. On macOS we recommend the Compose instructions; native Mac qualification is pending.
+3. **Windows native:** install Git, Python 3.12 and [Ollama](https://ollama.com/download/windows); start Ollama. In PowerShell run `.\scripts\windows\setup.ps1`, then `.\scripts\windows\start.ps1 -Accounts`. Open `http://127.0.0.1:8000`. **Native Linux:** use the recommended launcher above or the [manual Linux installation](#manual-linux-installation) below. On macOS we recommend the Compose instructions; native Mac qualification is pending.
 4. **Native readiness:** from the repo root run `python scripts/local_readiness.py --probe-ollama` in the app's active venv (Windows: `.\.venv\Scripts\python.exe scripts\local_readiness.py --probe-ollama`). It checks for local Whisper assets, lists the configured Ollama model through loopback only, and reports `off` / `unavailable` / `configured` for local image generation. Omit `--probe-ollama` for a no-network inspection. Exit 1 means a required or explicitly enabled capability did not pass its preflight. This does not send prompts, record audio, read keys or prove real inference. For your first hands-on check, send a short chat, then dictate and review a non-sensitive phrase before sending.
 
 CPU chat targets `qwen3:1.7b` (about [1.4 GB](https://ollama.com/library/qwen3:1.7b)); Compose also includes `qwen3:0.6b`. The local [Whisper Base](https://github.com/ggml-org/whisper.cpp#memory-usage) model is 142 MiB. The repo suggests 8 GB or more system RAM for the basic CPU setup, not for diffusion; actual speed depends on hardware. Browser speech selection and previews accept only voices that the browser reports as local. A stale or remote browser voice is unavailable; choose a listed local voice or System default. Separately selected API speech is not offline. Web search requires the Internet.
+
+### Manual Linux installation
+
+The recommended launcher handles these project steps more conservatively. For a manual local Python setup, install Python 3.12, Git, Ollama, Chromium, FFmpeg, Tesseract, Pango and Noto fonts from trusted OS/official sources (see the [Dockerfile](../Dockerfile) for the Debian package list). From the repository root with Ollama running on loopback:
+
+```sh
+python -m venv .venv
+. .venv/bin/activate
+python -m pip install -r requirements.txt
+ollama pull qwen3:1.7b
+mkdir -p models
+curl -fL https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-base.bin -o models/ggml-base.bin
+echo "465707469ff3a37a2b9b8d8f89f2f99de7299dac  models/ggml-base.bin" | sha1sum -c -
+python app.py --accounts --host 127.0.0.1
+```
+
+Open http://127.0.0.1:8000/. The manual path does not automatically enable local BYOK or impose no-cloud settings; see the next section before offline use. The local signed-in file cap is 25 MiB per upload. Model and hardware availability vary. Use the launcher if unsure.
 
 ### Verify real offline communication
 
@@ -65,11 +82,11 @@ For the keyless hosted service and the current external-provider boundary, see [
 
 ### Connect your own key (optional)
 
-**The shared public hosted demo does not accept visitor model API keys or manual connector access tokens.** The separately allowlisted verified-owner pilot can use the same direct typed provider menu as the enabled local installation. Do not publish your localhost port through a reverse proxy or tunnel. A provider key is not your account password.
+**Shared demo text does not use visitor API keys.** The separately reviewed verified-account hosted BYOK route and enabled local installation provide their own direct typed provider menu. A hosted personal connection does not share operator quota or local account data. No manual connector access-token import is implied. Do not publish your localhost port through a reverse proxy or tunnel. A provider key is not your account password.
 
 Sign in to your **localhost** account. Open **Settings → General → Model & API** (or **Model & API settings** from the composer model picker). The native local launcher and loopback-published Docker Compose install enable the typed-provider menu and personal audio without connecting any key. Compose users can set either `OXYGEN_LOCAL_TEXT_BYOK=0` or `OXYGEN_LOCAL_AUDIO_BYOK=0` to opt out. For a manual local account installation outside these launchers, set `OXYGEN_LOCAL_TEXT_BYOK=1` and `OXYGEN_LOCAL_AUDIO_BYOK=1` before startup as needed; bare app defaults remain off. The typed menu offers OpenAI, Google Gemini, DeepSeek, Claude, Groq, OpenRouter (free models only), and the separately attested [AgentRouter promotional-credit pilot](AGENTROUTER_PRIVATE_PILOT.md). Choose a provider, paste your restricted API key, consent, and select **Get models**. Choose an actual returned model, then **Connect**. Catalog acceptance does not verify inference or free quota; check the provider dashboard before sending a test message.
 
-**Voice settings** can reuse the connected key for supported speech-to-text and text-to-speech models, or select a separate provider/key when necessary. Independent advanced settings preserve the legacy local extended OpenAI/Gemini modes where enabled; review their disclosure before use because broader context and paid tools can apply. The typed chat mode sends only the explicitly submitted current message, not saved history, files or search tools. There is no automatic alternate or paid fallback. Personal chat keys do not authorize local image generation: choose the local diffusion adapter or explicitly request an offline text poster. No provider account or card is needed for fully local inference.
+**Voice settings** can reuse the connected key for supported speech-to-text and text-to-speech models, or select a separate provider/key when necessary. Independent advanced settings preserve the legacy local extended OpenAI/Gemini modes where enabled; review their disclosure before use because broader context and paid tools can apply. The bounded typed mode sends the explicitly submitted current message; separately reviewed ordinary-chat context/file excerpt sharing requires a fresh explicit consent in the current thread/provider scope. It is not blanket history, raw file or search-tool access. There is no automatic alternate or paid fallback. Personal chat keys do not authorize local image generation: choose the local diffusion adapter or explicitly request an offline text poster. No provider account or card is needed for fully local inference.
 
 See [personal provider keys and capability boundaries](UNIFIED_PROVIDER_KEYS.md) for mode-specific capability, session expiry, quota and key-revocation details. The key lives in server memory only for the current login, with five-minute pending discovery and six-hour connection expiry; disconnect, logout and restart clear it. Native-local key features do not authorize exposing a local installation on a public tunnel. Legacy `python app.py` without `--accounts` is a different single-user mode with a different settings store.
 
@@ -89,7 +106,7 @@ This adapter uses an **open-source local pipeline with separately licensed open 
    | `feature_extractor` | `preprocessor_config.json` |
 
    Do not supply `.ckpt`, `.bin` or pickle files; don't stage somebody else's custom model code. The worker instantiates only built-in [Diffusers](https://huggingface.co/docs/diffusers/en/api/pipelines/stable_diffusion/text2img) and Transformers classes, requires all weights locally, and retains the bundled safety checker. Allow multiple GB for weights plus working memory. CPU mode can time out; CUDA or MPS needs a matching PyTorch build, hardware and enough memory. There is no silent switch to another device or provider.
-3. Before starting Oxygen, set the environment in the same terminal. Replace the sample directory with the absolute path to **your** materialized model. Native PowerShell:
+3. Before starting ChatTPG, set the environment in the same terminal. Replace the sample directory with the absolute path to **your** materialized model. Native PowerShell:
 
    ```powershell
    $env:BOT_ORIGIN='http://127.0.0.1:8000'

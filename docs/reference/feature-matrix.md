@@ -1,6 +1,6 @@
 # Reference and feature audit
 
-The reference images stay local. Rows identify representative moments, not exact transition boundaries. The comparisons normalize viewport dimensions and keep live content differences. A captured screen verifies rendering only. See [verification](../TEST_REPORT.md) for interaction tests.
+The reference images stay local. Rows identify representative moments, not exact transition boundaries. The comparisons normalize viewport dimensions and keep live content differences. A captured screen verifies rendering only. See [verification](../archive/releases/TEST_REPORT-2026-12-18.md) for interaction tests.
 
 | Time | Feature | Frontend | Endpoint | Storage | Evidence | Scope |
 | --- | --- | --- | --- | --- | --- | --- |

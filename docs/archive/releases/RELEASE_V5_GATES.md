@@ -1,5 +1,7 @@
 # V5 hosted rollout gates (nonsecret settings only)
 
+> Historical record, retained for provenance. For current behavior and verified release boundaries, see [the current verification guide](../../VERIFICATION.md).
+
 Do not enable any public provider capability until exact source review, CI and
 existing Free service health pass. Existing exact HTTPS origin, native
 verified-email registry, durable storage and owner allowlists stay unchanged.

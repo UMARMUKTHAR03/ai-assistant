@@ -1,6 +1,6 @@
 # Mobile web experience
 
-Oxygen is an independent responsive web application. Its design borrows familiar mobile interaction patterns without claiming to be the original ChatGPT native app or to provide its private services.
+ChatTPG (formerly Oxygen) is an independent responsive web application. Its design borrows familiar mobile interaction patterns without claiming to be the original ChatGPT native app or to provide its private services.
 
 | Surface | Supported web behavior |
 |---|---|
@@ -10,8 +10,8 @@ Oxygen is an independent responsive web application. Its design borrows familiar
 | Scheduled and Activity | Actual task creation, status/search filters, access to task history, activity ordering, persisted preferred startup workspace. |
 | Dictation and attachments | Explicit microphone start/stop/cancel, editable draft; Camera/Photos/Files pickers where supported, late picker results bound to the originating conversation. |
 | Chat Voice | Separate orb presentation with the real voice pipeline, listening/speaking/connection state, mute, exit and transcript. |
-| Dot call | Telephone-style mobile call, timer, audio, mute/end, minimized bar, and recap when available. |
-| Settings | Responsive settings groups, separate actual browser voice selection for Chat/Dot, account-scoped nickname and startup preferences. Provider fallback is clearly described. |
+| TOD call | Telephone-style mobile call, timer, audio, mute/end, explicit background-audio choice and active/unavailable status. Physical mobile OS suspensions still apply. |
+| Settings | Responsive settings groups, separate actual browser voice selection for Chat/Dot, account-scoped nickname and startup preferences. Provider availability and limits are explicit; no automatic paid fallback. |
 
 Browser permission and available devices determine microphone, camera, screen and speaker capabilities. Choosing a camera file does not automatically send or upload it. Browsers handle system audio output; website code cannot guarantee native speaker routing, haptics, raise-to-ear gestures or background microphone operation. Native OS-level automation requires a separate native desktop/mobile integration and is not claimed for the hosted page.
 

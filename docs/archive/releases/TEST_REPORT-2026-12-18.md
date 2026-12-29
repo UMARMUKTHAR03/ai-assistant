@@ -1,5 +1,7 @@
 # Verification · 18 December 2026
 
+> Historical record, retained for provenance. For current behavior and verified release boundaries, see [the current verification guide](../../VERIFICATION.md).
+
 Tests ran on Linux with Python 3.12.14 and Chromium. Browser checks used disposable local accounts and generated data. The screenshots in the README are from these runs. No user recording, private transcript, model weights or provider keys are included.
 
 | Check | Result |
@@ -26,7 +28,7 @@ Tests ran on Linux with Python 3.12.14 and Chromium. Browser checks used disposa
 
 ## Reproduce locally
 
-Install Python dependencies, Node.js, FFmpeg, Tesseract, Chromium and the system packages in the Dockerfile. If Chromium is unavailable on PATH, use `python -m playwright install chromium`. See [the README](../README.md) for model setup.
+Install Python dependencies, Node.js, FFmpeg, Tesseract, Chromium and the system packages in the Dockerfile. If Chromium is unavailable on PATH, use `python -m playwright install chromium`. See [the README](../../../README.md) for model setup.
 
 ```sh
 python -m unittest discover -s tests -v
@@ -61,4 +63,4 @@ Recognition remains sensitive to pronunciation. In a separate offline speech com
 
 ## Remaining validation
 
-The tests used browser emulation and a synthetic microphone. They cannot measure real phone acoustics, Safari audio permissions, Bluetooth routing or echo cancellation on physical devices. Recognition varied with the audio sample. A longer sample was once transcribed incorrectly. The final single-question check transcribed “What is the capital of France?” and the model replied “The capital of France is Paris.” Tests did not exercise commercial APIs, private connectors, Windows startup, production accounts or sustained load. See [known limitations](KNOWN_LIMITATIONS.md).
+The tests used browser emulation and a synthetic microphone. They cannot measure real phone acoustics, Safari audio permissions, Bluetooth routing or echo cancellation on physical devices. Recognition varied with the audio sample. A longer sample was once transcribed incorrectly. The final single-question check transcribed “What is the capital of France?” and the model replied “The capital of France is Paris.” Tests did not exercise commercial APIs, private connectors, Windows startup, production accounts or sustained load. See [known limitations](../../KNOWN_LIMITATIONS.md).

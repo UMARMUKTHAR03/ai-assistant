@@ -12,7 +12,7 @@
 
 | Deliverable | Use / acceptance |
 | --- | --- |
-| Existing example output | `docs/screens/weather.webp`: dated sourced answer from a disposable signed-in workspace. Reviewed visually; the README explicitly labels it as historical QA, not a guest UI or current weather claim. Existing workspace controls moved to `docs/WORKSPACE.md`; see the [original screenshot provenance](../TEST_REPORT.md). |
+| Existing example output | `docs/screens/weather.webp`: dated sourced answer from a disposable signed-in workspace. Reviewed visually; the README explicitly labels it as historical QA, not a guest UI or current weather claim. Existing workspace controls moved to `docs/WORKSPACE.md`; see the [original screenshot provenance](../archive/releases/TEST_REPORT-2026-12-18.md). |
 | New guest view and output | After frontend integration, capture the **actual** final guest composer on desktop and mobile plus a real source result or consented harmless text-file preview. Record commit, viewport/device and whether data/provider was simulated. Label an emulated viewport as such. |
 | Intermediate sign-in | Capture the actual blank Oxygen sign-in screen; no account addresses, passwords, QR tickets, codes, tokens, callback URLs, provider recipient lists or private browser tabs in any image. Do not publish raw reports or unreviewed Gemini media. |
 | Workspace handoff | Use an authorized disposable fixture account; show the empty landing page, no older personal conversations or user data. The existing workspace has **not** been redesigned in this phase. |

@@ -2,7 +2,7 @@
 
 ## Single persistent Linux server
 
-Use a server with enough disk for the image, model downloads, uploaded files and backups. Use at least 8 GB RAM for the tested CPU configuration. Install Docker Engine with the Compose plugin. Copy .env.example to .env and set BOT_ORIGIN to the exact HTTPS origin, without a trailing slash. Keep this file outside Git.
+Use a server with enough disk for the image, model downloads, uploaded files and backups. Use at least 8 GB RAM for the recommended CPU configuration. Install Docker Engine with the Compose plugin. Copy .env.example to .env and set BOT_ORIGIN to the exact HTTPS origin, without a trailing slash. Keep this file outside Git.
 
 ```sh
 docker compose config -q
@@ -30,7 +30,7 @@ Preserve Host and Origin. Do not expose Ollama, the Docker socket or database fi
 
 ## Provider hosting
 
-Run your own independent Oxygen deployment with your own model credentials. Only the operator sets them in the private server environment; visitors never enter API keys. Supported hosted account providers are Ollama, OpenAI-compatible and Gemini. The unified shared guest endpoints have their own separate provider configuration.
+Run your own independent ChatTPG deployment with your own model credentials. Operator credentials belong in the private server environment; visitors never enter an operator credential. Supported hosted account providers are Ollama, OpenAI-compatible and Gemini. The unified shared guest endpoints have their own separate provider configuration.
 
 For your own Compose deployment, copy `.env.example` to a private `.env` and choose **one** provider:
 
@@ -40,7 +40,7 @@ For your own Compose deployment, copy `.env.example` to a private `.env` and cho
 | OpenAI-compatible | `BOT_PROVIDER=openai`, `BOT_OPENAI_API_KEY`, `BOT_OPENAI_MODEL`; optional trusted `BOT_OPENAI_BASE_URL` (default official OpenAI) |
 | Gemini | `BOT_PROVIDER=gemini`, `BOT_GEMINI_API_KEY`, `BOT_GEMINI_MODEL` |
 
-Never paste real values into chat, examples, command history or Git. Run `docker compose config -q` (not the expanded-config command that prints values), then `docker compose up -d --build`. This default Compose stack still includes local Ollama downloads even when you select a cloud model. The selected cloud credential is operator-only and the provider's limits, charges and data terms apply. Public deployment requires its own trusted HTTPS origin, persistent isolated data storage, rate limits and security review. Shared Oxygen visitor BYOK is not supported; these settings are for a server you operate. See [local session-scoped personal keys](LOCAL_RUNTIME.md).
+Never paste real values into chat, examples, command history or Git. Run `docker compose config -q` (not the expanded-config command that prints values), then `docker compose up -d --build`. This default Compose stack still includes local Ollama downloads even when you select a cloud model. The selected cloud credential is operator-only and the provider's limits, charges and data terms apply. Public deployment requires its own trusted HTTPS origin, persistent isolated data storage, rate limits and security review. The separate reviewed hosted BYOK path is not implied by these operator variables; keep it gated unless independently authorized and eligible. See [local session-scoped personal keys](LOCAL_RUNTIME.md).
 
 A platform needs a persistent volume at /data and a private inference service or explicitly configured cloud provider. Render free web services have ephemeral local filesystems. Do not put enduring user accounts on an ephemeral volume. Set BOT_ORIGIN to the externally assigned HTTPS origin. Configure model variables from INFERENCE.md in the host secret manager. A paid plan or external model subscription needs the operator's approval.
 
@@ -61,6 +61,25 @@ Keep backups encrypted and off-host. For rollback stop the server, preserve the 
 
 The unified hosted build adds a separate guest UI/API and Firebase handoff. It can be configured for durable Turso/libSQL storage; its guest Groq, Tavily or Cloudflare paths are not served by the embedded workspace model. See the [two runtime paths](../README.md#architecture) before selecting a deployment profile.
 
-Use `Dockerfile.render` with the free plan, auto-deploy disabled and /api/health as the health check. The image downloads a SHA-256 checked llama.cpp CPU server and a quantized SmolLM2-135M-Instruct model. Both run on the same machine with inference restricted to loopback. This option needs no external AI billing key. It has a 2,048-token context and reply limits of 180, 320 or 512 tokens depending on effort. Voice replies use up to 96 tokens. It is less capable than the local Qwen build. The image includes multilingual Whisper Tiny Q5_1 and eSpeak NG for voice. Browser automation, vision and paid APIs are excluded from this constrained service. Use the local setup for those features.
+Use `Dockerfile.render` with the free plan, auto-deploy disabled and /api/health as the health check. The image downloads a SHA-256 checked llama.cpp CPU server and a quantized SmolLM2-135M-Instruct model. Both run on the same machine with inference restricted to loopback. This option needs no external AI billing key. It has a 2,048-token context and reply limits of 180, 320 or 512 tokens depending on effort. Voice replies use up to 96 tokens. It is less capable than the local Qwen build. The image includes multilingual Whisper Tiny Q5_1 and eSpeak NG for voice. Full hosted embedded browser control, hosted PDF extraction and public shared image generation are disabled in the current constrained deployment. Optional provider routes have separate review and entitlement gates; no paid fallback. Use the local setup for those features.
 
 The service URL survives idle periods, but the free instance can sleep. Without verified external storage, SQLite files, accounts, reminders, and workspaces on the ephemeral service disk can be lost. Export anything important before leaving. Do not use real sensitive data. Use a local installation or a persistent volume with backups for durable storage.
+
+
+## Unified Render configuration
+
+Use the existing approved free service, not a new paid resource. Deploy the exact CI-green revision manually with auto-deploy off; the service must build `Dockerfile.render`, use the existing external HTTPS origin, and check `/api/health`. Configure reviewed external durable storage before opening verified enrollment. Do not rely on an ephemeral disk for accounts, files or quotas.
+
+The following are **configuration names**, not credential values or a copy-paste activation recipe. Existing operator review and provider permission are prerequisites. Read [unified runtime](../backend/unified_runtime.py), [durable storage](../backend/storage.py), [shared text/speech](PUBLIC_GROQ_DEMO.md) and [hosted personal providers](PUBLIC_PERSONAL_BYOK.md) for exact conditional requirements.
+
+| Purpose | Configuration names |
+| --- | --- |
+| Host/profile | `BOT_ORIGIN`, `BOT_PROVIDER`, `BOT_HOSTED_BROWSER_ENABLED`, `BOT_ACCOUNT_LIMIT` |
+| Durable storage | `BOT_STORAGE_MODE`, `BOT_CONFIG_KEY`, `OXYGEN_DURABLE_DRIVER` (build arg), `OXYGEN_DURABLE_STORAGE_APPROVED`, `OXYGEN_LIBSQL_CONFIG_FILE` |
+| Unified identity | `OXYGEN_UNIFIED_ENTRY`, `OXYGEN_UNIFIED_IDENTITY_MODE`, `OXYGEN_FIREBASE_PROJECT_ID`, `OXYGEN_FIREBASE_WEB_API_KEY`, `OXYGEN_FIREBASE_WEB_APP_ID`, `OXYGEN_FIREBASE_CREDENTIAL_FILE`, `OXYGEN_UNIFIED_SIGNUP`, `OXYGEN_SIGNUP_DURABLE_STORAGE_REVIEWED` |
+| Sign-in options | `OXYGEN_UNIFIED_GOOGLE`, `OXYGEN_GOOGLE_SIGNIN_MODE`, `OXYGEN_GOOGLE_REDIRECT_REVIEWED_ORIGIN`, `OXYGEN_UNIFIED_QR` |
+| Reviewed shared demo | `OXYGEN_PUBLIC_GROQ_KEY`, `OXYGEN_GROQ_FREE_PLAN_REVIEWED`, `OXYGEN_GROQ_NO_SPEND_CONFIRMED`, `OXYGEN_HOSTED_SHARED_DEMO`, `OXYGEN_HOSTED_SHARED_DEMO_REVIEWED`, `OXYGEN_PUBLIC_GROQ_DEMO_KEY_DEDICATED` |
+| Hosted BYOK | `OXYGEN_HOSTED_VERIFIED_TEXT_BYOK`, `OXYGEN_HOSTED_VERIFIED_TEXT_BYOK_REVIEWED`, `OXYGEN_HOSTED_PUBLIC_PERSONAL_BYOK`, `OXYGEN_HOSTED_PUBLIC_PERSONAL_BYOK_REVIEWED`, `OXYGEN_HOSTED_AUDIO_BYOK`, `OXYGEN_HOSTED_AUDIO_BYOK_REVIEWED` |
+| Separately gated guest build/runtime | `OXYGEN_PUBLIC_GUEST_FILES`, `OXYGEN_GUEST_SEARCH`, `OXYGEN_GUEST_RESEARCH`, `OXYGEN_GUEST_RESEARCH_SYNTHESIS`, `OXYGEN_GUEST_IMAGES` |
+
+Set confidential values in the hosting secret manager or approved secret files only. Firebase's web client configuration is distinct from its server-side credential file. Feature-gate names are not evidence of enablement, and no example here requests a new credential or billable service. Keep matching guest build/runtime options and do not disable browser sandboxing, provider safety or auth checks. Follow the [verification workflow](VERIFICATION.md) and check exact deployed commit/health after release. Independently verify account durability and backups without reading private user data. Google Safe Browsing clearance requires official review; a healthy deployment or new repo name does not clear a warning.

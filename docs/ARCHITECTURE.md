@@ -1,53 +1,75 @@
-# Application architecture
+# ChatTPG architecture
 
-See the [hosted and local architecture diagram](../README.md#architecture) for both entry points. Python serves HTML, JavaScript and CSS and handles JSON, audio, files and streamed responses. Running the native local workspace does not require Node; the unified Render image **does** use Node at build time to assemble guest assets and bundle the Firebase client.
+[Main README](../README.md) · [Deployment](DEPLOYMENT.md) · [Local runtime](LOCAL_RUNTIME.md) · [Security and limits](KNOWN_LIMITATIONS.md)
 
-## Hosted guest and sign-in
+ChatTPG has two entry paths: a unified HTTPS hosted service and a separate loopback-local account app. It is independently branded and does not call a proprietary assistant backend. The hosted build uses Node 22 to assemble the public UI and bundle the Firebase client, then serves assets and API requests via Python. The native local account launcher does not require Node for normal app use.
 
-- [Guest runtime wiring](../backend/unified_runtime.py) enables only matching built/runtime feature flags. The public [guest handlers](../guest/public-text-backend/) route guest chat and dictation to Groq, optional image prompts to Cloudflare Workers AI, optional source queries to Tavily, and consented file bytes to an in-process or bounded subprocess parser. A research brief returns source excerpts even without AI synthesis; optional interpretation is scoped to the question and selected excerpts.
-- The Firebase client obtains an ID token; the server verifies it and establishes an Oxygen session for the linked account. Browser possessing a token alone is not authorization to open another workspace. Email returns and QR approval have separate checks. [Auth details](reference/next-auth-diagnosis.md).
-- The [storage router](../backend/storage.py) uses local SQLite by default. Its explicitly configured durable libSQL mode obtains a registry and per-owner database slots; startup checks the expected durable configuration. Do not infer which storage mode a running deployment uses from the homepage or the live URL.
+## Request and data flow
 
-## Account workspace and local runtime
+```mermaid
+sequenceDiagram
+  participant Browser as ChatTPG web UI
+  participant Server as Python app
+  participant Identity as Firebase/session registry
+  participant State as Owner workspace
+  participant Router as Selected model or tool
 
-* `backend/accounts.py` stores salted scrypt hashes and SHA-256 session digests. Random session cookies last seven days and carry HttpOnly and SameSite=Lax. HTTPS origins also receive Secure. Hosted POST requests require a matching Origin. Password rotation revokes other sessions. The registry maps account IDs to separate databases, project directories, schedulers and Chromium sessions.
-* `app.py` and `backend/assistant_state.py` migrate existing tables on startup. Per-user turn locks serialize generation. Saved request IDs support retry. Temporary context comes from the tab. Voice turns have a session and turn ID. A cancelled response can leave a transcript fragment without creating a completed exchange. Separate local Fernet keys protect configured provider secrets. Chat and file contents remain ordinary SQLite data.
-* `web/js/vision.js` owns browser media streams. `web/js/skydive.js` handles the floating panel, explicit in-app actions and frame annotations. `backend/screen_guide.py` validates one submitted image and routes it to text recognition or the selected provider. The frame stays outside message storage. The separately launched `desktop/skydive.py` shares the offline text locator in `backend/screen_text.py`. It has no server connection. The separate opt-in Windows document pilot uses an origin- and tab-scoped Chrome native-messaging extension and explicit local review, not an HTTP listener or global input. See [installation, supported controls and release gates](SKYDIVE-WINDOWS-COMPANION.md).
-* `web/js/dot.js` provides task review, a visible-tab delivery check and local calendar and email exports. `backend/attachments.py` extracts email text without fetching embedded resources.
-* `backend/scheduler.py` runs one worker per workspace. Times are UTC and displayed locally. Due work remains eligible until a transaction saves the outcome and advances the schedule. Failed jobs retry after one and two minutes. Pausing or deleting a task suppresses pending publication. Retries can repeat provider calls after a process crash. Run only one server per data directory.
-* `backend/providers.py` holds expiring personal keys by signed-in session. A revision header guards model, microphone and speech requests. Only the current request receives the chosen provider adapter. Search streams withhold the answer until source metadata arrives.
-* `web/js/platform.js` handles install prompts and platform hints. `web/js/sw.js` provides the offline notice for failed navigation and leaves authenticated responses uncached.
-* `backend/research.py` retrieves source material. `backend/model.py` routes inference. `backend/browser_agent.py` uses a dedicated Chromium thread with hosted restrictions. `backend/transcribe.py` runs isolated Whisper workers. `backend/tts_engine.py` chooses speech output.
-* `backend/workspace_api.py` manages Space metadata and coding operations. Only a limited set of Git commands can run. Browser JavaScript tests execute in a disposable worker in a sandboxed frame. This is a personal workspace, unsuitable for arbitrary untrusted repositories.
+  Browser->>Server: session and workspace route
+  Server->>Identity: verify current account/session
+  Identity-->>Server: authorized session
+  Server->>State: load owner-scoped history/settings
+  State-->>Browser: workspace data
+  Browser->>Server: reviewed send + current route/revision
+  Server->>Identity: revalidate authorization
+  Server->>Router: bounded selected request
+  Router-->>Server: stream/result or honest unavailable
+  Server->>State: commit allowed result
+  Server-->>Browser: response/state update
+```
 
-The unified hosted runtime exposes an authenticated, consent-marked normal-chat dictation option only when the existing free Groq plan review flag is enabled. It reuses the exact guest draft/final limiter instances and fixed speech transport; accepted audio is bounded and only audio/language reach that transport, not workspace history or credentials. It is independent of TOD/call transcription, never automatically falls back to a paid provider, and requires exact account context/origin. Local deployment and disabled configurations continue using their existing speech adapter.
+A normal shared demo turn uses a separate durable quota and current-text-only dispatch. BYOK sends only the selected provider's permitted request and context; it does not borrow shared quota or silently fall back. Guest operations have distinct feature gates. Research, image, file and voice capabilities have separate permission and resource checks.
 
-* `backend/conversations.py` searches unlocked history in the active account and computes seven-day UTC activity counts. Saving a temporary chat validates the order of all messages and commits the new conversation and its text together.
-* `web/js/shell.js` and `web/js/mobile.js` use the same composer, message stream and call state. The compact phone navigation starts at 42rem and below. The HTTP server maps public URLs to an explicit list of scripts and styles in `web/js/` and `web/css/`.
+### Hosted runtime
 
-## Embedded workspace runtime (not the guest provider path)
+- `backend/unified_runtime.py` checks build/runtime feature alignment and installs `UnifiedEntry` for the canonical configured origin. Public guest HTML is no-store, exact content-hashed CSS/JS may be immutable, private/API responses are no-store and account data never appears in the sitemap.
+- `guest/public-text-backend/` contains fixed external provider adapters. The guarded shared text and speech routes reserve quotas before provider dispatch. Shared demos do not distribute their operator key. A failed attempt can consume a reservation.
+- Firebase sign-in uses an official identity flow, followed by server-side verification, registry association, exact session checks and explicit identity boundaries. The QR route uses a short-lived ticket, separate approval and one-time exchange. Hosted legacy password login is blocked; local account login has its own independent path.
+- `backend/storage.py` routes the configured registry and recognized owner databases to reviewed durable libSQL slots. Local SQLite is the alternative; Render's service filesystem itself is ephemeral. Account text and files require secure storage/backups. Durable uploads are capped at 1 MiB per file (local signed-in uploads: 25 MiB).
+- `Dockerfile.render` packages an optional constrained embedded SmolLM2 CPU model, Whisper Tiny and local speech. The default image is not a promise of equivalent hosted language quality or enabled capabilities. The reviewed shared Groq and BYOK routes are independent of it.
+
+### Account and tool boundaries
+
+| Module | Responsibility |
+| --- | --- |
+| `app.py`, `backend/accounts.py` | HTTP framing, bounded hosted ingress, cookies, same-origin policy, authenticated workspace dispatch |
+| `backend/assistant_state.py`, `backend/conversations.py`, `backend/projects.py` | Account timelines, request IDs, saved projects, temporary chat and history |
+| `backend/providers.py`, `backend/personal_audio.py` | Session-held provider credentials and exact connection revision, catalog discovery, explicit modality routing |
+| `backend/model.py`, `backend/transcribe.py`, `backend/tts_engine.py` | Embedded/local/selected inference, isolated transcription, selected speech output |
+| `backend/shared_free_budget.py`, `backend/general_free_text.py`, `backend/shared_free_speech.py`, `backend/shared_tod_call.py` | Separate bounded shared-demo quotas, speech and call lifecycle |
+| `backend/workspace_api.py`, `backend/attachments.py`, `backend/files_gen.py` | Private Space and document processing, reviewed file output, limited coding/editor routes |
+| `backend/research.py`, `backend/scheduler.py` | Source retrieval, active-server scheduling, reminders, local excerpts and monitoring |
+| `backend/browser_agent.py`, `web/js/skydive.js`, `web/js/sky-companion.js` | Restricted browser and reviewed local-action scopes; no full embedded hosted control |
+
+No general shell, arbitrary code execution, email mailbox, or native mobile agent is provided. Hosted Coding Ask is disabled rather than silently sending code to a host-model adapter; the editor and isolated JavaScript worker remain available. Hosted scheduled research returns source results without automatic model synthesis; summary mode uses bounded private TOD excerpts. Repeating hosted network schedules require at least 15 minutes, including legacy paused tasks.
+
+## Voice and TOD lifecycle
+
+AudioWorklet/browser recording captures bounded mono audio. Dictation may show interim text; final Stop returns editable text, not an automatic command. Call input, text inference and spoken output are distinct stages.
+
+An ordinary or shared TOD call can keep the **same call** listening and replying across workspace views and browser-tab visibility when the person selects the disclosed continuation choice and the initial foreground microphone grant succeeds. With continuation off, leaving TOD pauses audio; returning can resume the same authorized session. Capture is not started solely by navigation. Camera/screen sharing stops on leaving the foreground. Mute, End and session expiry/replacement retire capture; normal hosted chat calls terminate on leaving their foreground view. Active, muted, paused and unavailable states are surfaced in the HUD. Background OS/browser permission and physical device behavior still matter; closing or reloading the call document is not a durable live connection.
+
+Shared call context is bounded and separate from normal chat history. At End, validated completed text is written to the private originating history. Raw recordings are not persisted as call artifacts. Shared call caps and speech routing are detailed in [TOD call pilot](SHARED_TOD_CALL_PILOT.md).
+
+## Local runtime
 
 ```mermaid
 flowchart LR
-  UI["Browser · HTML, CSS, JS"] -->|HTTPS| Edge["Render TLS"]
-  Edge --> Server["app.py · HTTP server"]
-  Server --> Login["accounts.py · sessions"]
-  Login --> Registry[("accounts.sqlite3")]
-  Server --> State["Account workspace"]
-  State --> DB[("Per-user SQLite and files")]
-  State --> Jobs["Scheduler"]
-  State --> Router["model.py"]
-  Server -->|Optional session key| Personal["OpenAI or Gemini"]
-  Router -->|loopback| CPU["llama.cpp · SmolLM2"]
-  UI -->|16 kHz WAV| Edge
-  Server --> STT["Whisper Tiny worker"]
-  Server --> TTS["eSpeak NG worker"]
-  TTS -->|WAV| Server
-  Server -->|Text stream and audio via TLS| UI
+    U["Browser on loopback"] --> S["Python app"]
+    S --> D[("SQLite owner workspaces")]
+    S --> O["Ollama installed Qwen3"]
+    S --> W["Whisper installed weights"]
+    S --> V["Installed local voice"]
+    S -->|"Optional deliberate network connection"| P["Personal API provider"]
 ```
 
-The Docker image verifies the model downloads against pinned SHA-256 digests. With the embedded provider selected, the launcher starts llama.cpp on loopback, waits for its health check and then starts the account server. With other provider modes it starts the Python server directly. Render checks `/api/health`. An authenticated `/api/mic` request checks transcription readiness separately.
-
-AudioWorklet captures mono samples in the browser. Voice activity detection ends a turn after a pause of 550, 900 or 1,600 ms. Final transcription has priority over live previews. The browser sends the transcript as a voice turn, receives streamed text, and requests speech playback. A saved call uses session and turn identifiers to associate transcript entries. Optional interruption detection listens locally during playback. Sustained sound stops playback and passes the last half second of samples into the next turn. Use headphones to limit acoustic feedback. Mute releases input. End Call aborts active work and releases playback. Dictation history is held in the current tab. Saved text lives in the account workspace.
-
-The constrained embedded workspace profile uses one inference slot and one transcription worker at a time; this does not describe the remote guest API quotas. On Render, SQLite on the service filesystem alone is temporary. A durable installation uses a verified external database or a persistent volume with backups. Preserve the registry, per-owner state and required key material together. [Local visitor modes](LOCAL_RUNTIME.md) also cover default-off, disk-model diffusion and per-session personal keys.
+The launcher prepares a virtual environment, local weights and a dedicated loopback Ollama process with cloud disabled. The prepared no-downloads mode cannot install absent models or dependencies. Offline mode requires local voices and no selected remote tools; it is not an OS firewall. Native Windows companion is a separate explicitly reviewed extension/helper, with narrowly scoped supported document actions, not a system-wide agent. See [local guide](LOCAL_RUNTIME.md) and [companion scope](SKYDIVE-WINDOWS-COMPANION.md).

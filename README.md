@@ -1,122 +1,150 @@
-# ChatTPG — Independent Multimodal AI Assistant
+# ChatTPG | Independent Multimodal AI Assistant
 
-[![CI · Verify assistant](https://github.com/UMARMUKTHAR03/bot-assistant/actions/workflows/verify.yml/badge.svg)](https://github.com/UMARMUKTHAR03/bot-assistant/actions/workflows/verify.yml)
-[![License · MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
+[![CI | Verify assistant](https://github.com/UMARMUKTHAR03/bot-assistant/actions/workflows/verify.yml/badge.svg)](https://github.com/UMARMUKTHAR03/bot-assistant/actions/workflows/verify.yml)
+[![License | MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 
-**[Open the hosted demo](https://bot-assistant-umarmukthar03.onrender.com/) · [Run locally](#run-locally) · [Architecture](#architecture) · [Test evidence](#verification) · [About the creator](#about-the-creator)**
+**[Live web app](https://bot-assistant-umarmukthar03.onrender.com/) · [Run locally](#run-locally) · [Architecture](#architecture) · [Verification](#verification) · [Creator](#creator)**
 
-ChatTPG (formerly Oxygen) is an independent, responsive AI workspace, not an OpenAI service, for chat, voice, research, files, projects and personal assistant workflows. The existing Oxygen technical identifiers and project URL are retained for compatibility. It offers a public hosted demo and a self-hosted workspace for visitors who want local inference and their own data.
+ChatTPG is an independent, responsive AI workspace for conversational assistance, voice, documents, research, projects and personal task tracking. It combines a bounded hosted demo with optional personal API connections and a local-first runtime. It is **not an OpenAI service** and does not copy or provide a ChatGPT subscription. The former Oxygen name remains in internal paths and configuration identifiers.
 
-- **Chat and voice:** streamed replies, contextual history, editable dictation, calls and transcripts.
-- **Research and documents:** source links, evidence briefs, image or file inputs, projects, and Space for uploaded and generated files.
-- **TOD and Skydive:** reminders, scheduled tasks, scoped browser assistance, and explicitly selected screen or camera frames.
-- **Local-first option:** Ollama and Whisper on your own machine, or a [personal provider API key](docs/UNIFIED_PROVIDER_KEYS.md) in the enabled local workspace.
-- **Responsive design:** desktop and compact mobile-web layouts with keyboard, touch and accessible navigation. ChatTPG is a website, not the native ChatGPT iOS/Android app. See the [mobile web behavior and platform boundaries](docs/MOBILE_WEB.md).
+## Explore the workspace
 
-| Choose this | What you need | Who processes the request? |
+- **Chat and projects:** streamed replies, saved conversations, separate project drafts, history, Temporary Chat, Study and text recovery after interrupted sends.
+- **Voice and TOD:** editable mic dictation, live draft transcription where supported, conversation history, reminders, and calls with an explicit background-audio choice. TOD can keep the same authorized call active while navigating within the workspace; Mute and End remain accessible.
+- **Space:** private documents, uploads, generated files, editing copies and version history, Trash and export.
+- **Research and Sky Dive:** source-linked search where configured, reviewed public browser actions, and optional local document assistance. No arbitrary remote computer control.
+- **Provider choice:** discover available models using the user's own restricted key; attach compatible speech models where supported. Provider catalog access does not establish inference quality, quota or free entitlement.
+- **Responsive web:** desktop and phone-sized interfaces, accessible controls and independent ChatTPG branding.
+
+## Screenshots
+
+The [gallery and capture provenance](docs/screens/README.md) distinguishes actual rendered fixture screens from physical-device or live-provider evidence. Example replies, identities and microphone input are synthetic; no private production account data is included.
+
+| Live hosted: guest home | Live hosted: sign-in chooser |
+| --- | --- |
+| ![ChatTPG guest home on the hosted service](docs/screens/hosted-guest.jpg) | ![ChatTPG sign-in chooser on the hosted service](docs/screens/hosted-login.jpg) |
+
+The hosted captures show the public interface only. The local gallery below uses the same verified Phase 2 source and synthetic accounts/configuration, not a live signed-in user or live provider.
+
+| Desktop auth fixture | Mobile auth fixture |
+| --- | --- |
+| ![Desktop sign-in chooser fixture](docs/screens/phase3-guest-desktop-login-chooser.webp) | ![Mobile sign-in chooser fixture](docs/screens/phase3-guest-mobile-login-chooser.webp) |
+
+| Desktop signed-in workspace (fixture) | Mobile signed-in workspace (fixture) |
+| --- | --- |
+| ![Desktop workspace home](docs/screens/phase3-workspace-home-desktop.png) | ![Mobile workspace home](docs/screens/phase3-workspace-home-mobile.png) |
+
+| Connected-model settings (synthetic catalog) | Shared free demo reply (synthetic response) |
+| --- | --- |
+| ![Desktop Model and API settings](docs/screens/phase3-workspace-models-api-desktop.png) | ![Mobile shared demo response fixture](docs/screens/phase3-workspace-hosted-demo-chat-mobile.png) |
+
+**More rendered output:** [TOD desktop](docs/screens/tod-desktop-phase3.webp) · [TOD mobile](docs/screens/tod-mobile-phase3.webp) · [Sky Dive action review](docs/screens/sky-dive-review-phase3.webp) · [Sky Dive mobile](docs/screens/sky-dive-mobile-phase3.webp) · [Space](docs/screens/phase3-workspace-space-desktop.png) · [Plugins](docs/screens/phase3-workspace-plugins-mobile.png) · [Local BYOK reply fixture](docs/screens/phase3-workspace-local-byok-chat-desktop.png) · [Local loopback browser interaction](docs/screens/browser-local-loopback-phase3.webp) · [Hosted-mode browser limitation](docs/screens/browser-hosted-unavailable-phase3.webp). The last two are distinct local fixtures, not evidence of live hosted browser control.
+
+## Choose an operating mode
+
+| Mode | Setup | Processing and data |
 | --- | --- | --- |
-| **[Hosted guest](https://bot-assistant-umarmukthar03.onrender.com/)** | A browser. Some actions require sign-in; enabled services and quotas vary. | ChatTPG's server and the provider for the selected tool. No operator key is distributed to visitors. |
-| **[Your own deployed server](docs/DEPLOYMENT.md#provider-hosting)** | Operate an independent HTTPS ChatTPG instance and configure your own model key privately as the operator. | Your server and configured provider; each service uses its own quota and billing. |
-| **[Local workspace](docs/LOCAL_RUNTIME.md)** | Docker Compose or the Python setup below; a first download of the models. | Ollama handles chat and Whisper handles dictation on your computer. There is no cloud per-message quota for local inference. |
-| **Local workspace + your API key** | A local account and your own supported provider key. | Your local server forwards selected data to **your** provider. That provider's usage limits and charges apply. |
+| **Hosted free demo** | Open the hosted link; sign in where required. No personal key. | Reviewed fixed Groq text route and shared quotas, not unlimited access. Current typed text only on the ordinary shared model; separately consented speech, search and other gates vary. |
+| **Hosted BYOK** | Verified sign-in → Choose model → Manage Providers. Use your own key, not your account password. | The selected compatible provider receives the disclosed request. Session-scoped keys; provider quotas, terms and charges remain separate. |
+| **Local BYOK** | Run ChatTPG on your computer, create a local account, connect your key. | Local storage and a deliberate network connection to your selected provider; not offline. |
+| **Local offline** | Prepare Ollama, Whisper and local speech using the launcher, then restart without downloads. | Chat, dictation and supported offline tools run on your machine. No cloud per-message quota; hardware and installed models determine quality and speed. No live Internet search offline. |
 
-The shared hosted demo does not accept pasted visitor API keys. The separately allowlisted verified-owner pilot and enabled local workspace support the same [personal provider key setup](docs/UNIFIED_PROVIDER_KEYS.md), scoped to a sign-in session. The source also provides an experimental, default-off [official OpenRouter authorization](docs/CONNECTORS.md#experimental-openrouter-free-text-chat-default-off) for explicitly allowlisted verified test accounts, constrained to free text chat and short-lived session credentials. A ChatGPT Plus subscription does not establish API entitlement.
+The free demo never distributes the operator's credential, promises unlimited calls, or silently falls back to a paid or different provider. A personal API key does not imply a free plan; a consumer ChatGPT subscription is not API access.
 
-### What to try
+### What is supported?
 
-- **Chat:** ask a short question, then a follow-up in the same thread. Start a new chat for a different topic.
-- **Dictate:** allow microphone access, speak a short phrase and press Stop. Review the draft before sending. Hosted guest transcription sends audio to a provider; local Whisper does not. Signed-in normal chat can explicitly choose the same reviewed shared free Groq speech service per recording (when enabled). Live drafts use the separate shared draft quota, up to a rolling six seconds; Stop produces one bounded final. Declining uses configured server-local Whisper only, and service failure does not silently switch providers. TOD calls retain their original speech route.
-- **TOD call:** start the call inside TOD. For this call only, choose whether microphone listening and spoken replies may continue in other chats or browser tabs. Open TOD from the sidebar for Mute or End. In the call’s tab, Alt+Shift+M mutes; Alt+Shift+E ends. Only TOD stores the conversation; changing views stops camera/screen sharing. A browser or mobile OS can suspend background media. Closing the call tab ends the call.
-- **Search:** run a web search and open a returned source. For Deep Research, ask a comparison question and inspect the numbered excerpts. They are evidence to check, not a guarantee of accuracy or recency.
-- **Files:** try a short, non-sensitive `.txt` file. In the guest parser, selecting the file is distinct from consenting to upload it. Don’t use confidential material to test a public demo.
-
-## Screenshots and example output
-
-These are actual rendered web screens from an earlier Oxygen / Chat TPG release, captured using disposable local fixtures; their labels may predate the current ChatTPG / TOD naming. the phone examples are responsive Chromium browser viewports, not a physical phone or the native app. Inference and call media in the examples are synthetic. No production credentials or personal conversations are included.
-
-| Guest home | Phone-sized sign-in |
+| Area | Supported behavior and important limit |
 | --- | --- |
-| ![ChatTPG guest home](docs/screens/release-desktop-home.webp) | ![ChatTPG independent sign-in](docs/screens/release-phone-login.webp) |
+| Chat and voice | Bounded shared text; own-key/local chat; separate dictation and speech paths. Stop produces an editable draft where compatible. Physical mic, network and provider availability affect results. |
+| TOD calls | User-approved continuation across workspace views/tab visibility while the original call document stays open; active, muted, paused and unavailable status; completed text stored privately. Shared calls are separately quota-limited (up to 3 minutes/3 final turns, often fewer); ordinary hosted chat calls stop when leaving the foreground. Raw call audio is not retained as a recording. |
+| Provider connections | Google Gemini, OpenAI, Groq, Claude, DeepSeek, OpenRouter free-key (subject to eligible metadata) and restricted AgentRouter pilot. Voice, images, search and file context depend on implemented adapter and review gates. No arbitrary endpoint or paid fallback. |
+| Files | Hosted durable signed-in uploads: **1 MiB per file**; local signed-in: **25 MiB per file**. Separate guest parser, if enabled: supported text and 2 MiB cap. Hosted PDF extraction and public shared image generation remain disabled in the constrained deployment. Storage and per-feature caps also apply. |
+| Browser / Sky Dive | Reviewed public links/search and bounded action previews. Local Chromium reader can work when configured/sandboxed; full embedded browser control is disabled on the hosted deployment. Windows companion is an optional, reviewed Notepad/WordPad pilot, not general OS input or full desktop automation. |
+| Authentication | Verified email and configured Google sign-in, with separate phone-to-laptop QR approval when enabled. QR is not SMS login. Apple/SMS options are unavailable in the current deployment. Use official sign-in surfaces; do not enter passwords or keys if a browser shows a safety warning. |
+| Coding and scheduled tasks | Local editor, limited Git operations and sandboxed JavaScript worker; hosted AI Coding Ask disabled. Hosted scheduled reminders, bounded private recent TOD excerpts, public source results and monitoring; no silent host-model synthesis. Network schedules repeat no more frequently than every 15 minutes. |
 
-| Desktop workspace | Phone workspace |
-| --- | --- |
-| ![Desktop ChatTPG workspace](docs/screens/native-desktop-home.webp) | ![Compact ChatTPG workspace](docs/screens/native-phone-home.webp) |
-
-[Composer tools](docs/screens/native-desktop-tools.webp) · [Sample response](docs/screens/native-desktop-output.webp) · [Dot call](docs/screens/native-phone-call.webp)
-
-See [screenshot provenance and recreation](docs/screens/README.md).
-
-## Features and limits
-
-| Feature in this source tree | Scope / current verification boundary |
-| --- | --- |
-| Hosted chat and dictation | Groq-backed guest chat and speech have separate limits. Explicit guest Voice can take successive bounded turns without sign-in after a visible consented Start: speech-pause completion, optional local device playback, mute, interrupt and End. It is not full-duplex calling. Fixture tests cover conversation isolation, editable transcripts, silence, cancellation and playback handoff. Physical microphones and live providers still require verification. |
-| Guest search and research | Optional Tavily Basic provides links and snippets; an evidence brief can make a second search and return partial results. Groq interpretation is separate and requires explicit selection. A working source link does not prove every result is fresh. |
-| Guest images | Optional Cloudflare Workers AI generates from a prompt. Unavailable, quota and retry states are separate from success. Fixture output does not verify today's live image generation or download. |
-| Guest files | Optional stateless parser handles UTF-8 TXT/MD/CSV/JSON and text-bearing PDF, up to **2 MiB**. The bounded PDF worker uses POSIX resource controls. It does not run files, store guest uploads, send them to a model, or extract text from a scanned PDF via OCR. |
-| Sign-in and workspace handoff | The hosted flow supports verified email and configured Google sign-in; phone-to-laptop QR approval is a separate flow. Provider, email-action return and mobile handoff require deployment-specific checks. Production Apple and SMS sign-in are not claimed. |
-| Local chat, files and personal keys | Local accounts are separate from hosted accounts. Personal chat keys are held in the local server's memory per login, not committed to Git or saved in a chat. Logout/restart clears the connection. Web research and cloud speech are distinct opt-ins. |
-| Local image output | Offline text posters are built in. An optional, default-off native SD 1.5 worker can load separately licensed, locally staged weights. Test fixtures cover routing, output validation and cancellation; **real image inference on physical hardware is not verified**. Image understanding is a separate capability. |
-| Plugin directory | Listings, artwork and sign-in prompts are not proof of an installed connector or authorization to use it. Unconnected entries are informational; availability is explicit; publisher artwork is reviewed and other illustrations are ChatTPG category artwork. Registered guest tool selection can return to its authenticated detail after sign-in without connecting anything. Experimental Google Drive Picker authorization remains default-off; see [connector scope](docs/CONNECTORS.md). |
-| Signed-in conversations | Separate threads, rename/pin/archive/restore/delete, private branches and message versions, Temporary Chat and Study, one-shot Plan first, code-reader search/copy/text download and actual source lists. Local fixture verification is not a claim of a specific model subscription. |
-| Workspace files and pages | Owner-scoped projects and files, search, private JSON/HTML text export, recoverable Trash, source-backed same-file editing, bounded version history, exact-revision passage notes and private child pages. Uploaded binaries use Edit copy; no public publishing or team coediting is implied. |
-| Assistant tools | Distinct Chat Voice and TOD call presentation over the configured speech pipeline, transcript/recap, scheduled tasks/activity, browser read-only policies, locally frozen and explicitly reviewed screen/camera frames, confirmed first-party ChatTPG actions, and device capability diagnostics. No native system-wide automation, paid Live Video or mailbox service claimed. |
-
-
-See [verification](#verification) for the test workflow. Local browser tests use disposable ChatTPG accounts and responsive viewports; they do not establish physical-device or live-provider availability. ChatTPG is an independent project. Do not enter credentials if your browser reports a safety warning.
+See [runtime limits](docs/KNOWN_LIMITATIONS.md), [provider keys](docs/UNIFIED_PROVIDER_KEYS.md), [shared demo limits](docs/PUBLIC_GROQ_DEMO.md), [TOD calls](docs/SHARED_TOD_CALL_PILOT.md), [connector scope](docs/CONNECTORS.md) and [mobile web](docs/MOBILE_WEB.md). Listings in the connector catalog do not imply installed or authorized services.
 
 ## Architecture
 
 ```mermaid
 flowchart TB
-  subgraph hosted[Hosted ChatTPG]
-    B[Browser] --> R[Render: Python HTTP server]
-    R --> G[Guest API: feature gates and quotas]
-    G --> P[Groq: chat and speech]
-    G --> I[Cloudflare: optional images]
-    G --> T[Tavily: optional search and research]
-    G --> F[Bounded file parser]
-    B --> A[Firebase Authentication]
-    A -->|ID token via browser| R
-    R --> W[Session and account workspace]
-    W --> S[Turso / libSQL when durable storage is configured]
-  end
-  subgraph local["Visitor's computer"]
-    LB[Browser on loopback] --> L[Local Python account workspace]
-    L --> DB[Local SQLite and files]
-    L --> O[Ollama chat and Whisper dictation]
-    L --> D[Optional local diffusion worker]
-  end
-  L -->|Explicit personal connection| K[OpenAI or Google Gemini]
+    subgraph H["Hosted · Render HTTPS"]
+        U["Browser · guest and private workspace"] --> E["Unified entry · app.py"]
+        U --> A["Firebase sign-in"]
+        A -->|"Verified identity / session"| E
+        E --> G["Bounded guest + shared API"]
+        G --> Q["Reviewed Groq text / speech"]
+        G --> R["Optional public sources"]
+        E --> W["Account workspace"]
+        W --> D[("Durable registry + per-owner libSQL")]
+        W --> P["Session-scoped provider router"]
+        P --> K["Explicit personal provider"]
+        W --> L["Local tools / scoped tasks"]
+    end
+    subgraph N["Local · loopback"]
+        B["Browser"] --> S["Python account server"]
+        S --> DB[("SQLite + files")]
+        S --> O["Ollama + Whisper + local speech"]
+        S -->|"Optional BYOK"| K
+    end
 ```
 
-The hosted guest service and the signed-in workspace share a site, not necessarily a model or storage path. In durable hosted mode the registry assigns a separate database to an account; the ephemeral Render filesystem is **not** durable storage. A local clone needs neither Firebase nor Turso. See [architecture details](docs/ARCHITECTURE.md), [deployment and backup](docs/DEPLOYMENT.md), and [local data boundaries](docs/LOCAL_RUNTIME.md).
+The hosted guest experience, reviewed shared demo and account-specific model routes have separate authorization and quota paths. A local installation requires no Firebase or durable cloud registry. See the [architecture guide](docs/ARCHITECTURE.md) for request flow, data boundaries and module responsibilities.
 
-**Quotas and privacy:** shared demo limits protect operator-owned capacity; provider limits can still apply, and a failed attempt can count toward a local limit. There is no promise of unlimited online use or an automatic paid fallback. A guest file is processed on the server after consent; local parsing means it is not forwarded to a third-party model, not that it stayed in the browser. With a personal API connection, relevant prompts, context and attachments may leave the visitor's computer. Keep keys, private files and recordings out of Git and demo screenshots.
+### Technology stack
+
+| Layer | Technologies |
+| --- | --- |
+| Web UI | HTML, CSS, JavaScript, AudioWorklet, responsive browser media APIs |
+| Backend | Python 3.12 HTTP server, bounded request/media/file processing, streamed responses |
+| Identity and storage | Firebase Authentication (hosted), SQLite (local), libSQL/Turso (configured hosted durable mode) |
+| Inference and speech | Ollama, llama.cpp embedded profile, whisper.cpp, installed local speech, selected provider adapters incl. Groq |
+| Documents and tools | Python document builders, file parsing, source retrieval, private workspace and optional scoped Windows companion |
+| Delivery and testing | Docker / Compose, Node 22 guest build, GitHub Actions, Playwright, Render |
 
 ## Run locally
 
-For repository visitors who want their own installation. No local installation is needed to try the hosted link. The [visitor guide](docs/LOCAL_RUNTIME.md) covers readiness checks, BYOK and optional native images.
+No install is required for the hosted app. For a separate self-hosted account, clone the repository:
 
 ```sh
 git clone --branch main https://github.com/UMARMUKTHAR03/bot-assistant.git
 cd bot-assistant
 ```
 
-### Recommended native first run (Windows / Linux)
+The repository URL above is the current verified address. The public web address is independent of the repository name.
 
-Install Python 3.12 and [Ollama](https://ollama.com/download) from official sources, then from the clone:
+### Native Windows / Linux (recommended)
+
+Install Git, Python 3.12 and [Ollama](https://ollama.com/download) from their official sources. Start from a clean checkout. Linux:
 
 ```sh
 python scripts/run_local.py --plan
 python scripts/run_local.py
 ```
 
-On Windows use `py -3.12` instead of `python`. The first command is optional/read-only; the second asks before project dependency and model downloads. The launcher selects a conservative local Qwen3 model for measured RAM/disk, sets up project dependencies, verifies multilingual Whisper Base and installed local chat metadata, and uses offline synthetic speech where available. It starts a dedicated loopback Ollama instance with cloud disabled. Open `http://127.0.0.1:8000/`, create a local account, Ctrl+C to stop, or use `--port 8001`. Fully local features have no cloud request quota. Hardware and language quality still need physical validation. Internet is needed for initial downloads, not local inference. macOS native setup remains unqualified; use Compose below. See [local runtime](docs/LOCAL_RUNTIME.md).
+Windows PowerShell:
+
+```powershell
+py -3.12 scripts/run_local.py --plan
+py -3.12 scripts/run_local.py
+```
+
+The optional plan is read-only. Setup asks before first-time dependency and model downloads, chooses a conservative supported local Qwen3 tag, verifies multilingual Whisper Base, and starts a separate loopback Ollama instance with cloud disabled. Open **http://127.0.0.1:8000/**, create your local account and use Ctrl+C to stop. A prepared installation can start without downloads:
+
+```sh
+python scripts/run_local.py --no-downloads
+```
+
+On Windows use `py -3.12`. For offline use, disconnect Internet after preparation and keep online research, remote voice and personal keys off. This startup option is not an OS firewall. The launcher detects unavailable local models or voices rather than silently substituting a cloud service.
+
+### Linux with Python
+
+If you prefer individual commands instead of the launcher, follow the [manual Linux setup](docs/LOCAL_RUNTIME.md#manual-linux-installation).
 
 ### Docker Compose
 
-On Windows, macOS or Linux, install Docker with Compose. Allow disk space for model downloads and at least 8 GB RAM for the basic CPU configuration; this is not a guarantee of model speed or sufficient memory for diffusion.
+Install Docker with the Compose plugin. The basic CPU profile recommends 8 GB RAM or more; allow space for images and models. Windows/macOS/Linux:
 
 ```sh
 docker compose config -q
@@ -124,100 +152,51 @@ docker compose up -d --build
 docker compose ps
 ```
 
-After model downloads finish, open [the local workspace](http://127.0.0.1:3000/) and register a **local** account. `docker compose down` stops it and retains the named volumes. An `.env` file is optional for overrides; never copy secrets from a hosted deployment.
+Open **http://127.0.0.1:3000/** after model setup. Register a local account. `docker compose down` stops the services and retains named account/model volumes. Do not use `-v` unless intentionally erasing local data. See the [full local setup and offline readiness guide](docs/LOCAL_RUNTIME.md) for manual Windows/Linux setup and troubleshooting.
 
-### Windows
+## Deploy and configure
 
-Install Python 3.12, Git and [Ollama](https://ollama.com/download/windows). Start Ollama, then run these commands from the repository in PowerShell.
+The hosted service uses the existing [Render URL](https://bot-assistant-umarmukthar03.onrender.com/) and a separate Docker build, [Dockerfile.render](Dockerfile.render). Health check: `/api/health`. Render Free may sleep; local service files are ephemeral, so durable account data and quota ledgers require reviewed external storage. Hosted embedding, costly image/PDF workloads and paid fallback are not enabled merely by installing the image. Any feature activation or billing change requires separate review.
 
-```powershell
-.\scripts\windows\setup.ps1
-.\scripts\windows\start.ps1 -Accounts
-```
-
-Visit [localhost on port 8000](http://127.0.0.1:8000/). Use `.\scripts\windows\stop.ps1` to stop the app. The optional [download helper](scripts/windows/Save-Bot-Assistant.cmd) checks out or fast-forwards a clean copy under Downloads.
-
-### Linux with Python
-
-Use Python 3.12, Ollama, Chromium, Git, FFmpeg, Tesseract, Pango and Noto fonts. See the [Dockerfile](Dockerfile) for Debian packages.
-
-```sh
-python -m venv .venv
-. .venv/bin/activate
-python -m pip install -r requirements.txt
-ollama pull qwen3:1.7b
-mkdir -p models
-curl -fL https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-base.bin -o models/ggml-base.bin
-echo "465707469ff3a37a2b9b8d8f89f2f99de7299dac  models/ggml-base.bin" | sha1sum -c -
-python app.py --accounts --host 127.0.0.1
-```
-
-Visit [localhost on port 8000](http://127.0.0.1:8000/). Account mode isolates user data under `data/`. Running `python app.py` on loopback opens the separate legacy single-user database.
+The [deployment guide](docs/DEPLOYMENT.md) documents environment **names**, deployment, durable storage and backup. Configure secrets privately in the hosting provider, never in Git, chat, screenshots, shell output or a public form. A model API key is not an account password.
 
 ## Verification
 
-[CI configuration](.github/workflows/verify.yml) · [Workspace verification report](docs/TEST_REPORT.md) · [Guest provider checks](docs/reference/next-provider-diagnosis.md) · [Auth acceptance notes](docs/reference/next-auth-diagnosis.md) · [Integrated local QA report](docs/reference/next-integrated-qa.md)
+[Verification report](docs/VERIFICATION.md) · [CI workflow](.github/workflows/verify.yml) · [Security and capability boundaries](docs/KNOWN_LIMITATIONS.md)
+
+The verified Phase 2 release is `f6876dba1ab015875b6b75e8d9498f51f1222e77` (CI 103, **7/7 jobs passed**). CI uses disposable fixture accounts, mocked provider/audio responses and actual browser rendering across responsive viewports. It establishes tested behavior, not physical-device, production-provider quality, public load, unlimited availability or external safety certification.
+
+From an isolated Python 3.12 test environment (install test prerequisites from [CI setup](.github/actions/setup-verification/action.yml)):
 
 ```sh
 python -m unittest discover -s tests -v
-node --test tests/test_email_action_return.mjs
+node --test tests/test_email_action_return.mjs tests/test_google_redirect_guard.mjs tests/test_drive_picker.mjs tests/test_skydive_bridge_extension.mjs
 docker compose config -q
 ```
 
-Run integration/browser fixtures against **disposable local data**, not production accounts. Source and fixture checks establish behavior at the tested revision; real provider calls after cooldown, physical mobile sign-in/QR, microphone behavior and release-specific UI still need separate acceptance. A green test does not deploy anything. The [known limitations](docs/KNOWN_LIMITATIONS.md) describe workspace boundaries.
+Build current guest assets with `node scripts/build_unified_guest.mjs .` before guest browser tests. The full ordered browser suites are listed in CI. A green test alone does not deploy a release. Never run test fixtures against production accounts or credentials.
 
-## Technology stack
-
-| Layer | Technologies |
-| --- | --- |
-| Frontend | HTML, CSS, JavaScript, browser media APIs, responsive web UI |
-| Backend | Python HTTP server, bounded parser and model/speech adapters |
-| Model and speech | Ollama, whisper.cpp, configured Groq integration; optional personal OpenAI and Gemini connections in local mode |
-| Storage and identity | SQLite locally; configured Turso/libSQL durable hosted workspace; Firebase Authentication for hosted sign-in |
-| Research and images | Optional Tavily, Cloudflare Workers AI, local image generation worker |
-| Delivery and quality | Docker / Compose, GitHub Actions, Playwright browser tests, Render |
-
-## Source map
-
-The repository keeps application entry points and Docker configuration at the root, with related sources grouped by responsibility.
+## Repository layout
 
 ```text
 bot-assistant/
-├── app.py              # Python server entry point
-├── backend/            # Accounts, inference, storage, assistant and tools
-├── web/                # Signed-in workspace UI
-├── guest/              # Guest, sign-in and public-preview source families
-│   ├── before-login/           # Guest UI and catalog source
-│   ├── public-preview/         # Static build and public browser adapters
-│   ├── public-text-backend/    # Public API adapters
-│   ├── oxygen-private-preview/ # Reviewed overlay and pilot transports
-│   └── unified-auth-ui/        # Firebase sign-in, QR and provider artwork
-├── desktop/            # Local desktop helper
-├── deploy/             # Hosting launcher
-├── docs/               # Guides, screenshots and QA references
-├── scripts/            # Build, setup and maintenance tools
-└── tests/              # Automated and browser acceptance tests
+├── app.py                      # HTTP server and request routing
+├── backend/                    # Identity, storage, models, speech, tasks and files
+├── web/                        # Signed-in responsive workspace
+├── guest/                      # Public UI/API, provider adapters, Firebase UI
+├── desktop/                    # Optional local desktop helper
+├── deploy/                     # Render startup
+├── scripts/                    # Setup, build and maintenance
+├── tests/                      # Unit, browser and security regressions
+└── docs/                       # Guides, gallery, verification and archive
 ```
 
-The generated `public-preview-dist/` directory stays at the root for packaging; it is ignored by Git. The internal source relocation does not alter public links or API routes.
+Generated guest assets in `public-preview-dist/` are build output, not tracked application source.
 
+## Creator
 
-| Code | Responsibility |
-| --- | --- |
-| [Guest UI](guest/before-login/), [guest build](scripts/build_unified_guest.mjs), [browser adapters](guest/public-preview/) | Public navigation, composer, asset assembly and guest actions |
-| [Guest API](guest/public-text-backend/), [unified entry](backend/unified_entry.py) | Feature gates, bounded requests, files, providers and sign-in handoff |
-| [Auth UI](guest/unified-auth-ui/), [runtime wiring](backend/unified_runtime.py), [storage routing](backend/storage.py) | Firebase session exchange, configured providers, account storage |
-| [Python server](app.py), [backend](backend/), [workspace UI](web/) | Workspace chats, files, local models, voice and optional personal API connections |
-| [Checks](tests/), [scripts](scripts/), [Render packaging](Dockerfile.render) | Automated verification, readiness tools, build and deployment inputs |
-
-## About the creator
-
-**Umar Mukthar** is an AI/ML and software developer interested in building practical multimodal assistants, document intelligence and full-stack web applications.
+**Umar Mukthar** · AI/ML and software developer building practical multimodal assistants and full-stack applications.
 
 [GitHub](https://github.com/UMARMUKTHAR03) · [Portfolio](https://umar-mukthar.is-a.dev/)
 
-This project explores an independent assistant across hosted and self-hosted environments, with a focus on responsive interaction, transparent provider limits and account privacy. It is not affiliated with OpenAI or other listed providers.
-
-**License:** [MIT](LICENSE) for the application code. Model weights, provider terms and third-party artwork have separate licenses or restrictions.
-
-**Optional Windows Sky Dive document pilot:** [scope, setup, Stop and removal](docs/SKYDIVE-WINDOWS-COMPANION.md). Browser sharing never grants operating-system control.
+ChatTPG is an independent project, not affiliated with OpenAI or the listed providers. Application code: [MIT License](LICENSE). Models, third-party artwork and external services have their own terms and licenses.

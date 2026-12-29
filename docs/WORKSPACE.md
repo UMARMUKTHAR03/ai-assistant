@@ -1,67 +1,37 @@
-# Using the signed-in Oxygen workspace
+# Using the ChatTPG workspace
 
-These instructions describe the account workspace, **not** the public guest screen. Capability depends on the chosen local or hosted runtime. The existing images are from [fixture-account QA](TEST_REPORT.md), not proof of the current hosted interface.
+ChatTPG is an independent web assistant. The signed-in workspace supports private chat history, projects, files and reviewed assistant actions. Available models and tools depend on the local or hosted configuration; this guide does not promise every optional capability is enabled.
 
-## Skydive and Dot
+## Chat and your model
 
-Open **Skydive** beside your profile, in the composer **+** menu or in **More** on a phone. Press **Ctrl + Space** to open it from the keyboard. Try “Find voice settings”, then choose **Do it**. Share a screenshot, camera, screen or paused video frame to locate a visible label. Connect a vision model for scene analysis.
+1. **New chat** starts a separate thread. A first successful reply becomes a saved conversation. Refresh retains the saved conversation or the selected project, and the history list retains account scope.
+2. Open the composer model menu to choose the Free Demo or a connected provider model. Use **Manage Providers** to enter your own supported API key privately, retrieve its actual available models and connect. Do not paste a key into a message. The Free Demo is limited, with no automatic paid fallback.
+3. Review any explicit data-sharing notice before sending. Attachments and earlier context are not silently forwarded to shared demo text. Personal API usage and capability depend on the selected provider.
+4. A failed or interrupted eligible text-only turn can offer explicit **Recover text** or **Discard**. A recovered draft is not automatically resent; review the conversation before sending again. Temporary Chat and attachment material are excluded.
 
+See [personal key setup](UNIFIED_PROVIDER_KEYS.md) and [local installation](LOCAL_RUNTIME.md).
 
-- **Dot tasks** turn “Remind me to stretch in 15 minutes every day” into a schedule you can review. Schedule summaries and public research, check activity or export a calendar event.
-- **Email** accepts an uploaded `.eml` message for analysis. Choose **Draft email** under a reply to edit it and download a draft. You choose when to send from your email client.
-- **Desktop helper** can find a visible label locally and click it once after confirmation. It runs separately from the website.
+## Projects, files and current information
 
-Read the [guide to setup, screen capture and data sharing](SKYDIVE.md).
+- Open **Space** to find projects, private files, supported creation/editing, and the appropriate export tools. Select the intended project before sending. Project-specific drafts and URLs preserve the selected project; an unavailable project does not silently file a message in General.
+- File upload limits depend on storage: the existing durable hosted path accepts up to 1 MiB per durable upload, while local workspace storage accepts up to 25 MiB. Separate guest and conversion paths have their own limits. Hosted PDF extraction remains disabled; supported local processing and file download are distinct.
+- Public-source research is a separate explicitly selected capability. Check the dated source links. Unsupported or unavailable current data produces an honest notice, not a guessed answer or a paid fallback.
+- **Plugins** lists genuine workspace tools and a broader informational catalog. An informational listing is not an installed connector. A connector must be configured and authorized before account data can be accessed.
 
-## Connect your model (local installation only)
+## Microphone and TOD call
 
-The hosted public site does **not** accept personal model API keys or manual connector access tokens. It uses the operator-configured service. The steps below apply to a trusted loopback self-hosted installation, including Compose. See [local visitor modes](LOCAL_RUNTIME.md).
+Use the microphone to dictate, press Stop, and review the editable draft. A browser permission does not authorize a provider automatically. Normal Chat Voice and TOD calls use the configured, consented speech path. TOD conversation history is bound to its original thread.
 
-1. Sign in to your local Oxygen workspace with an Oxygen account. Open **Settings → General → Model & API**. You can also use **More → Model & API** on a phone or the model menu in the composer.
-2. Select **OpenAI** or **Google Gemini**. Paste a restricted API key in the password field and choose **Get models**. Choose a model returned for the key. Availability depends on the provider and project.
-3. Choose **Auto** for detected current questions, **Always** for web research on each model reply, or **Off**. OpenAI users can opt into paid transcription and an AI-generated voice. Select **Connect**. Check the model name in the composer before sending.
-4. **Disconnect** restores the host model. The server holds a connected key in memory for this login for up to six hours after connecting or updating it. Logout and server restarts remove it. Use a trusted host, set provider limits and keep keys out of messages and Git.
+Start the TOD call in its own workspace. If you explicitly enable audio continuity for that call, a small active indicator remains in the sidebar while you open other workspace pages or browser tabs. Mute or End remains available. If the microphone is unavailable, the status reports that condition rather than falsely staying active. Return to TOD and explicitly retry. Website code cannot guarantee physical mobile OS background audio or real provider availability.
 
-Model calls can send conversation context, selected memory, instructions and attachments to the provider. Charges for API models, web tools and speech are separate from consumer subscriptions. See [provider data handling](INFERENCE.md).
+## Sky Dive and browser
 
-### Check current information
+Open the scoped **Control computer** entry. Type or dictate a supported action; reviewed external destinations and consequential local companion actions require the appropriate authorization. Stop/End cancels pending actions and unused reserved tabs. The website does not provide arbitrary system-wide automation, and full hosted interactive Chromium remains unavailable on the current Free service. The optional Windows companion requires local setup and physical review.
 
-Ask “What’s the weather in Chennai?” or “Convert 100 USD to INR”. Without a personal key, enable **Online research** first. The built-in tools can retrieve weather estimates, dated exchange rates, BBC headlines, Wikipedia summaries and scholarly results. For broader coverage, choose a search-capable API model or configure a search service. Check source links, timestamps and location before relying on an answer.
+Read [Sky Dive scope](SKYDIVE.md), [Windows companion](SKYDIVE-WINDOWS-COMPANION.md) and [mobile web boundaries](MOBILE_WEB.md).
 
-See the [current fixture screenshot gallery](screens/README.md).
+## Settings and privacy
 
-## Get around
+The account menu provides Settings, logged-in account actions and available preferences. Sign out when finished. Provider keys and protected user data must not be committed, published in screenshots, or shared in chat. Review [known limitations](KNOWN_LIMITATIONS.md) and [verification evidence](VERIFICATION.md) before assuming a capability is live.
 
-| Desktop | Phone |
-| --- | --- |
-| Use the sidebar to open a new chat, Dot, Space or Plugins. Choose **More → Customize sidebar** to add shortcuts. | Open the two-line menu for history. Use **Home**, **Dot** and **More** at the bottom of the screen. |
-| Press **Ctrl / ⌘ + K** to search actions, chat titles and message text. Use **Ctrl / ⌘ + Shift + S** to collapse the sidebar. | Hold a tool in **More** to pin it. Keep up to two extra tabs. Hold a pinned tab to replace or unpin it. |
-| Select **Instant** beside the microphone to adjust response effort. The **Oxygen** menu can restore the separate **Chat** and **Work** tabs. | Tap **Ask anything** to expand the composer and reveal effort, voice and temporary chat controls. |
-
-| Phone home | Dot call |
-| --- | --- |
-| ![Home](screens/native-phone-home.webp) | ![Dot call UI with synthetic microphone](screens/native-phone-call.webp) |
-
-## Talk to Dot
-
-1. Open Oxygen on HTTPS or localhost. Choose the **waveform** to start a voice chat, or select **Dot → Call**. Give your browser microphone access.
-2. Speak when **Mic on** (Dot) or **Listening** (Voice) appears. After a pause, Oxygen transcribes your speech, streams a reply and plays it aloud. **Settings → Voice** controls language, input and output devices, pause duration and optional interruption by speaking. Headphones help prevent feedback.
-3. Use **Mute** to release microphone input or **Interrupt** to stop a reply. Drag the desktop call card by its header, or minimize and restore it on a phone.
-4. In a Dot call, open Options to choose explicit camera or screen sharing when supported. Each spoken question sends one frame to Oxygen and any connected vision provider. Avoid sensitive screens. **Stop sharing** returns to ordinary conversation and web research.
-5. Open Options and toggle captions for live text. Open **Call transcript** for live text and source links. **End Call** saves a call card in the conversation. Reopen it to read or download the transcript. Switching to another chat ends the call.
-
-If Dot mishears a name or place, check the transcript and repeat the question with a clear city name. For English with the embedded workspace speech decoder, select **Settings → Voice → Speech language → English** to enable an English vocabulary hint. Verify locations against the linked source.
-
-The **microphone** beside the composer is for dictation. Confirm a recording to insert text, check the words, then send it. Calls require a saved chat because they keep a transcript.
-
-[Call screenshot](screens/native-phone-call.webp) (synthetic media fixture).
-
-## Work with messages and files
-
-- **Chat** streams answers and supports stop, retry, editing, prompt versions, read-aloud, feedback, sharing and archiving. Votes stay in your own account.
-- **Temporary chat** ignores saved memories and instructions by default. Choose **Personalized** to use them for the current chat. **Save chat** copies completed text exchanges into history. Attachments and source cards stay out of that copy. External providers apply their own data policies.
-- **Projects** group conversations. The plus menu opens file upload, Space, sketching, research, project selection and scheduled work. **Work history** tracks recent tasks on this device.
-- **Space** organizes uploaded and generated files, including PDFs, Office documents, slides and spreadsheets. **Coding workspace** supports local project files, Git diffs and sandboxed JavaScript checks.
-- **Settings** includes appearance, instructions, memory, voice, usage, storage, privacy and account security. The usage chart counts user messages over seven UTC days.
-
-[Desktop workspace](screens/native-desktop-home.webp) · [Composer tools](screens/native-desktop-tools.webp) · [Example output](screens/native-desktop-output.webp)
+See the [current fixture gallery](screens/README.md). These rendered desktop and phone-sized examples use disposable accounts and simulated provider/media data, not a personal or production conversation.
