@@ -70,7 +70,7 @@ def exercise(browser,origin,seed=None):
             if path=='/api/chat':
                 assert h.get('x-oxygen-audio-stt')==STT and h.get('x-oxygen-audio-tts')==TTS
                 d=req.post_data_json
-                assert set(d)=={'message','voice','threadId','personalVoice'} and d['personalVoice'] is True
+                assert set(d)=={'message','voice','threadId','personalVoice','ownKeyCurrentTurn'} and d['personalVoice'] is True and d['ownKeyCurrentTurn'] is True
                 assert d['threadId']==expected_thread[0] and d['message']==spoken[0]
                 assert set(d['voice'])=={'session','turn'}
                 if chat_denied[0]:

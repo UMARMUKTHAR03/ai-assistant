@@ -646,6 +646,35 @@ document.querySelector("#slack-send-form")?.addEventListener("submit", async (ev
 
 const settingsDialog = document.querySelector("#settings-dialog");
 const settingsSaveStatus = document.querySelector("#settings-save-status");
+// The single-user local form is not the signed-in BYOK connection picker.
+// Never permit edits or saves against a previous opening's model snapshot.
+let localSettingsEpoch=0,localSettingsLoaded=false,localSettingsSaving=false;
+const localSettingsForm=()=>document.querySelector('#settings-form[data-local-personal-keys="true"]');
+function localSettingsControls(blocked,busy=false){
+    const form=localSettingsForm();if(!form)return;
+    for(const field of form.querySelectorAll('fieldset'))field.disabled=blocked;
+    form.querySelector('button[type="submit"]').disabled=blocked;
+    const close=form.querySelector('#settings-close-btn');if(close)close.disabled=localSettingsSaving;
+    form.setAttribute('aria-busy',String(busy));
+}
+function localSettingsCurrent(epoch,scope,account){
+    return epoch===localSettingsEpoch && settingsDialog.open && !workspaceSessionBlocked && account===window.account && scope===(window.account?.sessionContext||null);
+}
+function applyLocalModelStatus(data){
+    modelStatus.textContent=data.modelStatus?.message||"";
+    chatReady=Boolean(data.modelStatus?.ready);
+    window.refreshModel?.(data);
+    syncLockState();
+}
+settingsDialog?.addEventListener('close',()=>{
+    // A native close event may arrive after a new open; never invalidate it.
+    if(!localSettingsForm()||settingsDialog.open)return;
+    ++localSettingsEpoch;localSettingsLoaded=false;
+    localSettingsControls(true,localSettingsSaving);
+});
+settingsDialog?.addEventListener('cancel',event=>{
+    if(localSettingsForm()&&localSettingsSaving)event.preventDefault();
+});
 
 function populateLocalProviderSettings(data) {
     const cfg = data.config || {};
@@ -699,8 +728,8 @@ function populateLocalProviderSettings(data) {
         `OpenAI TTS: ${tts.openaiTtsReady ? "key saved" : "no key"}`;
 
 }
-function populateSettingsUI(data) {
-    if (document.querySelector("#settings-form")) populateLocalProviderSettings(data);
+function populateSettingsUI(data,includeLocal=false) {
+    if (includeLocal&&localSettingsForm()) populateLocalProviderSettings(data);
     const pluginsUl = document.querySelector("#plugins-status-list");
     pluginsUl.replaceChildren(...(data.plugins || []).map((pl) => {
         const li = document.createElement("li");
@@ -724,14 +753,29 @@ async function openSettingsDialog() {
     if (typeof closeMobileSidebar === "function") {
         closeMobileSidebar();
     }
+    if(settingsDialog.open)return;
+    if(!localSettingsForm()){settingsDialog.showModal();return;}
+    if(localSettingsSaving){showTurnStatus("Wait for the current settings save to finish.",true);return;}
+    const epoch=++localSettingsEpoch,account=window.account,scope=account?.sessionContext||null;
+    localSettingsLoaded=false;localSettingsSaving=false;
+    localSettingsControls(true,true);
+    settingsSaveStatus.className="turn-status";
+    settingsSaveStatus.textContent="Loading current settings…";
     settingsDialog.showModal();
-    if (!document.querySelector('#settings-form[data-local-personal-keys="true"]')) return;
-    settingsSaveStatus.textContent = "";
     try {
-        populateSettingsUI(await request("/api/settings"));
+        const data=await request("/api/settings",{cache:"no-store",signal:AbortSignal.timeout(45000)});
+        if(!localSettingsCurrent(epoch,scope,account))return;
+        populateSettingsUI(data,true);
+        localSettingsLoaded=true;
+        localSettingsControls(false);
+        settingsSaveStatus.textContent="";
+        applyLocalModelStatus(data);
     } catch (error) {
-        settingsSaveStatus.className = "turn-status error";
-        settingsSaveStatus.textContent = error.message;
+        if(!localSettingsCurrent(epoch,scope,account))return;
+        localSettingsControls(true);
+        chatReady=false;syncLockState();
+        settingsSaveStatus.className="turn-status error";
+        settingsSaveStatus.textContent="Could not load current settings. Close and reopen to retry.";
     }
 }
 
@@ -1085,10 +1129,12 @@ document.querySelectorAll("[data-space-cat]").forEach((btn) => {
         renderSpaceFiles();
     });
 });
-document.querySelector("#settings-close-btn")?.addEventListener("click", () => settingsDialog?.close());
+document.querySelector("#settings-close-btn")?.addEventListener("click", () => {if(!localSettingsSaving)settingsDialog?.close();});
 
 document.querySelector("#settings-form")?.addEventListener("submit", async (event) => {
     event.preventDefault();
+    if(!localSettingsForm()||!localSettingsLoaded||localSettingsSaving||!settingsDialog.open||workspaceSessionBlocked)return;
+    const epoch=localSettingsEpoch,account=window.account,scope=account?.sessionContext||null;
     const payload = {
         provider: document.querySelector("#cfg-provider").value,
         ollama_model: document.querySelector("#cfg-ollama-model").value.trim() || "qwen3:1.7b",
@@ -1118,22 +1164,34 @@ document.querySelector("#settings-form")?.addEventListener("submit", async (even
     if (ok) payload.openai_api_key = ok;
     if (sk) payload.search_api_key = sk;
     if (wu) payload.slack_webhook_url = wu;
+    localSettingsSaving=true;
+    localSettingsControls(true,true);
+    settingsSaveStatus.className="turn-status";
+    settingsSaveStatus.textContent="Saving settings…";
+    // A failing/ambiguous settings change must not dispatch to the previous provider.
+    chatReady=false;syncLockState();
     try {
         const res = await request("/api/settings", {
-            method: "POST",
+            method: "POST",signal:AbortSignal.timeout(45000),
             headers: {"Content-Type": "application/json"},
             body: JSON.stringify(payload),
         });
-        populateSettingsUI(res);
+        if(!localSettingsCurrent(epoch,scope,account))return;
+        populateSettingsUI(res,true);
+        applyLocalModelStatus(res);
         settingsSaveStatus.className = "turn-status";
         settingsSaveStatus.textContent = `Saved. ${res.modelStatus?.message || ""}`;
-        modelStatus.textContent = res.modelStatus?.message || "";
-        chatReady = Boolean(res.modelStatus?.ready);
-        input.disabled = !chatReady;
-        syncSendButton();
     } catch (error) {
+        if(!localSettingsCurrent(epoch,scope,account))return;
         settingsSaveStatus.className = "turn-status error";
         settingsSaveStatus.textContent = error.message;
+    } finally {
+        localSettingsSaving=false;
+        if(localSettingsCurrent(epoch,scope,account))localSettingsControls(!localSettingsLoaded);
+        else if(account===window.account&&scope===(window.account?.sessionContext||null)){
+            // A forced close or changing session cannot publish a stale save.
+            chatReady=false;syncLockState();
+        }
     }
 });
 

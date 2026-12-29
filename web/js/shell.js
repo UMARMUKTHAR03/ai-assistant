@@ -1543,6 +1543,9 @@
     };
     pill.addEventListener("click", openModels);
     $("#settings-dialog").addEventListener("close", async () => {
+        // Local settings publish readiness from their validated GET/POST; a
+        // late close-time GET cannot replace a newer opening's model label.
+        if(document.querySelector('#settings-form[data-local-personal-keys="true"]'))return;
         try {
             const data = await request("/api/settings");
             showModel(data);
