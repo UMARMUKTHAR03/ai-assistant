@@ -216,7 +216,8 @@ class AudioConnections:
 def current(h):
     if not getattr(h,"audio_enabled",False):return False
     if getattr(h.server,"oxygen_unified",None):
-        return bool(storage.production_ready() and (h.hosted_verified_text_byok or h.hosted_personal_keys)
+        return bool(storage.production_ready() and (h.hosted_verified_text_byok or h.hosted_personal_keys or (getattr(h,"hosted_owner_router_key",False)
+            and getattr(h.server.accounts.providers.get(h.session_id,h.owner),"provider",None)!="openrouter"))
             and h.server.accounts.session_current(h.session_id,h.owner,h.server.oxygen_unified.signup_exchange.project,h.audio_verified_email))
     return h.server.accounts.session_current(h.session_id,h.owner)
 

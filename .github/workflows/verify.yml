@@ -178,6 +178,7 @@ jobs:
           python -m tests.browser_keyword_search_surface
           python -m tests.browser_openrouter_status
           python -m tests.browser_local_provider_boundary
+          python -m tests.browser_hosted_owner_provider
           python -m tests.browser_local_extra_byok
           python -m tests.browser_local_ollama_profile
       - name: Verify workspace and guest plugin directory mapping

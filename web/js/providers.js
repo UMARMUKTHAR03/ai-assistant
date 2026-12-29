@@ -36,10 +36,11 @@
     window.openProvider = async (forceOAuth = false) => {
         const hosted = window.account?.hostedPersonalAPI === true;
         const verifiedText = window.account?.hostedVerifiedTextBYOK === true;
-        const localText = !hosted && !verifiedText && window.account?.localTextBYOK === true;
-        const strict = hosted || localText || verifiedText;
+        const ownerRouter = window.account?.hostedOwnerRouterKey === true;
+        const localText = !hosted && !verifiedText && !ownerRouter && window.account?.localTextBYOK === true;
+        const strict = hosted || localText || verifiedText || ownerRouter;
         const activeRouter = window.personalProvider?.provider === "openrouter" && window.account?.openRouterOAuth;
-        if (activeRouter || forceOAuth === true && window.account?.openRouterOAuth || !hosted && !verifiedText && (!document.querySelector('#settings-form[data-local-personal-keys="true"]') || !window.account)) {
+        if (activeRouter || forceOAuth === true && window.account?.openRouterOAuth || !hosted && !verifiedText && !ownerRouter && (!document.querySelector('#settings-form[data-local-personal-keys="true"]') || !window.account)) {
             if (!window.account?.openRouterOAuth) return openSettingsDialog();
             if (activeCall || capture || pendingTextTurns.size) {
                 prefDialog("Model & API").append(prefNode("p","Finish your call, recording or reply before switching models."));
@@ -171,11 +172,12 @@
         const connect = () => {
             discard();
             info.textContent = "Use a restricted API key with a spending limit. Only connect on a host you trust.";
-            const choices=verifiedText && !hosted ? [["openai-typed","OpenAI · text only"],["gemini-typed","Google Gemini · text only"]] : [["openai","OpenAI"], ["gemini","Google Gemini"]];
+            const choices=ownerRouter && !hosted && !verifiedText ? [["gemini-typed","Google Gemini · text only"]] : verifiedText && !hosted ? [["openai-typed","OpenAI · text only"],["gemini-typed","Google Gemini · text only"]] : [["openai","OpenAI"], ["gemini","Google Gemini"]];
             if (localText || verifiedText || hosted && window.account?.hostedDeepSeekAPI === true) choices.push(["deepseek","DeepSeek · text only"]);
             if (localText || verifiedText || hosted && window.account?.hostedAnthropicAPI === true) choices.push(["anthropic","Claude · text only"]);
             if (localText || verifiedText || hosted && window.account?.hostedGroqAPI === true) choices.push(["groq","Groq · text only"]);
-            if(localText || verifiedText) choices.push(["openrouter-free-key","OpenRouter · own key, free models only"]);
+            if(ownerRouter && hosted && !verifiedText) choices.push(["gemini-typed","Google Gemini · current text only"]);
+            if(localText || verifiedText || ownerRouter) choices.push(["openrouter-free-key","OpenRouter · own key, free models only"]);
             const provider = choose("Provider",choices);
             const label = prefNode("label","API key");
             const key = prefNode("input");
@@ -198,7 +200,7 @@
             if (strict) content.append(consentLabel);
             if(window.account?.personalAudioBYOK)content.append(prefButton("Separate speech API keys",()=>{dialog.close();window.openAudioProviders();}));
             content.append(getModels);
-            if (verifiedText && window.account?.openRouterOAuth && !window.personalProvider) content.append(prefButton("OpenRouter free connection",()=>{dialog.close();window.openProvider(true);}));
+            if ((verifiedText || ownerRouter) && window.account?.openRouterOAuth && !window.personalProvider) content.append(prefButton("OpenRouter free connection",()=>{dialog.close();window.openProvider(true);}));
         };
         const showModels = conn => {
             const pilotName=({deepseek:"DeepSeek",anthropic:"Claude",groq:"Groq","openai-typed":"OpenAI","gemini-typed":"Google Gemini","openrouter-free-key":"OpenRouter free"})[conn.provider];

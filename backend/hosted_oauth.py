@@ -316,14 +316,19 @@ def handle(h, root):
                 if h._read_json_body(128) != {}:
                     raise ValueError("Invalid request.")
                 with manager.store.lock:
-                    h.server.accounts.providers.disconnect_authorized_openrouter(session,owner)
-                    url=manager.start("openrouter",session,owner,verified_email)
+                    url=h.server.accounts.providers.prepare_authorized_openrouter(session,owner,
+                        lambda:manager.start("openrouter",session,owner,verified_email))
                 return h._json(200,{"url":url})
             if action == "callback" and h.command == "GET":
                 q = parse_qs(urlsplit(h.path).query, keep_blank_values=True, max_num_fields=8)
                 if "error" in q or len(q.get("state", [])) != 1 or len(q.get("code", [])) != 1:
                     if len(q.get("state",[]))==1: manager.cancel_attempt("openrouter",session,owner,q["state"][0])
                     raise ValueError("Authorization did not complete.")
+                try:
+                    h.server.accounts.providers.check_openrouter_choice(session,owner)
+                except ValueError:
+                    manager.cancel_attempt("openrouter",session,owner,q["state"][0])
+                    raise
                 manager.finish("openrouter", session, owner, q["state"][0], q["code"][0], verified_email,
                     install=lambda key:h.server.accounts.providers.connect_authorized_openrouter(session, owner, key))
                 return clean_redirect(h, "/provider-auth/openrouter/connected")
@@ -331,7 +336,7 @@ def handle(h, root):
                 conn = h.server.accounts.providers.get(session)
                 connected = action == "connected" and conn and conn.provider == "openrouter"
                 message = ("Connected to OpenRouter free text chat." if connected else
-                           "Authorization did not complete. Return to ChatTPG to retry.")
+                           "Authorization did not complete. Your selected API connection was not changed. Return to ChatTPG to retry.")
                 html = ("<!doctype html><meta charset=utf-8><meta name=viewport content='width=device-width,initial-scale=1'>"
                         "<title>ChatTPG model connection</title><h1>ChatTPG model connection</h1><p>"
                         +message+"</p><p>Independent ChatTPG workspace. Manage or revoke your own key in OpenRouter account settings.</p>"

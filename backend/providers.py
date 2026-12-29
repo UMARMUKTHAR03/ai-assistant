@@ -222,9 +222,27 @@ class SessionConnections:
         self.entries[index] = owner, conn, timer
         timer.start()
 
+    def _check_openrouter_choice(self, session, owner):
+        row=self.entries.get((session,False))
+        if row and (row[0]!=owner or row[1].provider!="openrouter"):
+            raise ValueError("Disconnect the selected manual API connection before OpenRouter authorization.")
+
+    def check_openrouter_choice(self,session,owner):
+        with self.lock:self._check_openrouter_choice(session,owner)
+
+    def prepare_authorized_openrouter(self,session,owner,start):
+        # OAuth state issuance and manual install are mutually serialized.
+        # Caller holds the OAuth generation lock, as for callback install.
+        with self.lock:
+            self._check_openrouter_choice(session,owner)
+            self._remove((session,False))
+            return start()
+
     def connect_authorized_openrouter(self, session, owner, key):
         conn = Connection("openrouter", key, (OPENROUTER_FREE,), model=OPENROUTER_FREE, search="off")
         with self.lock:
+            # A delayed callback may not replace an independently selected key.
+            self._check_openrouter_choice(session,owner)
             self._remove((session, True))
             self._save(session, owner, conn, False, ttl=3600)
         return conn
@@ -242,7 +260,7 @@ class SessionConnections:
         if data.get("activeRevision") != (active[1].revision if active else ""):
             raise ValueError("The connection expired or changed. Refresh API settings.")
 
-    def change(self, session, owner, data, *, hosted=False, local_text=False, verified_text=False, allow_deepseek=False, allow_anthropic=False, allow_groq=False, current=None):
+    def change(self, session, owner, data, *, hosted=False, local_text=False, verified_text=False, owner_router=False, allow_deepseek=False, allow_anthropic=False, allow_groq=False, current=None):
         if not isinstance(data, dict):
             raise ValueError("Invalid connection request.")
         action = data.get("action")
@@ -251,12 +269,12 @@ class SessionConnections:
                 self.revoke(session)
                 raise ValueError("The sign-in expired. Reopen API settings.")
         check_current()
-        strict = bool(hosted or local_text or verified_text)
+        strict = bool(hosted or local_text or verified_text or owner_router)
         pilot_allowed={"deepseek":bool(local_text or verified_text or hosted and allow_deepseek is True),
                        "anthropic":bool(local_text or verified_text or hosted and allow_anthropic is True),
                        "groq":bool(local_text or verified_text or hosted and allow_groq is True),
-                       "openrouter-free-key":bool(local_text or verified_text),
-                       **{p:bool(verified_text) for p in verified_og_text.NAMES}}
+                       "openrouter-free-key":bool(local_text or verified_text or owner_router),
+                       **{p:bool(verified_text or owner_router and p=="gemini-typed") for p in verified_og_text.NAMES}}
         if strict:
             allowed = {
                 "discover": {"action","activeRevision","provider","key","consent"},
@@ -271,6 +289,8 @@ class SessionConnections:
                 raise ValueError("Explicit provider and billing consent is required.")
         if action == "discover":
             provider, key = data.get("provider"), data.get("key")
+            if owner_router and not (hosted or verified_text or local_text) and provider not in ("openrouter-free-key","gemini-typed"):
+                raise ValueError("This owner login supports the manual OpenRouter free-key or typed Gemini connection only.")
             if verified_text and not hosted and (not isinstance(provider,str) or provider not in TEXT_PILOTS):
                 raise ValueError("This verified-account connection supports typed text only.")
             if isinstance(provider,str) and provider in TEXT_PILOTS and not pilot_allowed[provider]:
@@ -298,7 +318,7 @@ class SessionConnections:
                 # reading and never start another page after marker/session
                 # revoke. Keep the existing advanced owner interface unchanged.
                 models=(discover(provider,key,cancelled) if isinstance(provider,str) and provider in TEXT_PILOTS
-                        and (local_text or verified_text) else discover(provider,key))
+                        and (local_text or verified_text or owner_router and provider in ("openrouter-free-key","gemini-typed")) else discover(provider,key))
                 conn = Connection(provider, key, models, search="off" if strict else "auto")
                 check_current()
                 with self.lock:
@@ -333,6 +353,8 @@ class SessionConnections:
             if not row or row[0] != owner or not isinstance(row[1], Connection) or row[1].revision != data.get("revision"):
                 raise ValueError("The connection expired or changed. Reopen API settings.")
             conn = row[1]
+            if owner_router and not (hosted or verified_text or local_text) and conn.provider not in ("openrouter-free-key","gemini-typed"):
+                raise ValueError("This owner login supports the manual OpenRouter free-key or typed Gemini connection only.")
             if verified_text and not hosted and conn.provider not in TEXT_PILOTS:
                 raise ValueError("This verified-account connection supports typed text only.")
             model, search, speech = data.get("model"), data.get("search"), data.get("speech", "")

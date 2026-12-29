@@ -282,16 +282,29 @@ class Accounts:
             if project and self.session_current(digest(token),uid,project,email):
                 h.hosted_verified_text_byok=True
                 h.hosted_verified_text_email=email
+        # A narrower manual-key option for the exact native owner pilot,
+        # including OAuth-eligible accounts. An active OAuth connection must
+        # be explicitly disconnected; never replace it implicitly.
+        h.hosted_owner_router_key=False
+        h.hosted_owner_router_email=None
+        if (pilot and unified and not legacy_password and token.startswith(VERIFIED_SESSION_PREFIX)
+                and len(h.headers.get_all("Cookie",[]))==1 and getattr(validator,"extended_sessions",False) is True
+                and storage.production_ready() and pilot.authorized(h,unified,email)):
+            project=getattr(validator,"project",None)
+            if project and self.session_current(digest(token),uid,project,email):
+                h.hosted_owner_router_key=True
+                h.hosted_owner_router_email=email
         h.local_text_byok = local_text_byok_enabled(h.server)
         from backend import personal_audio
-        h.audio_enabled = personal_audio.enabled(h,unified,h.hosted_verified_text_byok or h.hosted_personal_keys,
+        h.audio_enabled = personal_audio.enabled(h,unified,h.hosted_verified_text_byok or h.hosted_personal_keys or (h.hosted_owner_router_key and
+                                                  getattr(self.providers.get(digest(token),uid),"provider",None)!="openrouter"),
                                                   getattr(h.server,"local_personal_keys",False) is True)
         h.audio_verified_email = email if h.audio_enabled and unified else None
         allowed_text={"deepseek":h.hosted_deepseek or h.local_text_byok or h.hosted_verified_text_byok,
                       "anthropic":h.hosted_anthropic or h.local_text_byok or h.hosted_verified_text_byok,
                       "groq":h.hosted_groq or h.local_text_byok or h.hosted_verified_text_byok,
-                      "openai-typed":h.hosted_verified_text_byok,"gemini-typed":h.hosted_verified_text_byok,
-                      "openrouter-free-key":h.local_text_byok or h.hosted_verified_text_byok}
+                      "openai-typed":h.hosted_verified_text_byok,"gemini-typed":h.hosted_verified_text_byok or h.hosted_owner_router_key,
+                      "openrouter-free-key":h.local_text_byok or h.hosted_verified_text_byok or h.hosted_owner_router_key}
         if path in ("/auth/password", "/auth/logout-others") and h.command == "POST":
             if not self.allow("security:" + uid, 6):
                 return h._json(429, {"error": "Try again in a minute."})
@@ -317,7 +330,7 @@ class Accounts:
             h._json(200, {"ok":True})
             return False
         if path == "/account.js":
-            body = "window.account=" + json.dumps(dict(name=name, email=email, passwordManagement="local" if legacy_password and not unified else "sign-in-provider", referenceCatalog=bool(unified), driveOAuth=bool(oauth and oauth.authorized("drive",h.oauth_email)), openRouterOAuth=bool(oauth and oauth.authorized("openrouter",h.oauth_email)), hostedPersonalAPI=h.hosted_personal_keys, hostedDeepSeekAPI=h.hosted_deepseek, hostedAnthropicAPI=h.hosted_anthropic, hostedGroqAPI=h.hosted_groq, localTextBYOK=h.local_text_byok, hostedVerifiedTextBYOK=h.hosted_verified_text_byok, personalAudioBYOK=h.audio_enabled, sessionContext=workspace_context(token), **({"storageKey":"phone-"+uid,"signInMethod":"phone"} if email is None else {}))) + ";"
+            body = "window.account=" + json.dumps(dict(name=name, email=email, passwordManagement="local" if legacy_password and not unified else "sign-in-provider", referenceCatalog=bool(unified), driveOAuth=bool(oauth and oauth.authorized("drive",h.oauth_email)), openRouterOAuth=bool(oauth and oauth.authorized("openrouter",h.oauth_email)), hostedPersonalAPI=h.hosted_personal_keys, hostedDeepSeekAPI=h.hosted_deepseek, hostedAnthropicAPI=h.hosted_anthropic, hostedGroqAPI=h.hosted_groq, localTextBYOK=h.local_text_byok, hostedVerifiedTextBYOK=h.hosted_verified_text_byok, hostedOwnerRouterKey=h.hosted_owner_router_key, personalAudioBYOK=h.audio_enabled, sessionContext=workspace_context(token), **({"storageKey":"phone-"+uid,"signInMethod":"phone"} if email is None else {}))) + ";"
             h._send(200, body.encode(), "text/javascript; charset=utf-8")
             return False
         if path == "/api/session" and h.command == "GET":
@@ -336,6 +349,8 @@ class Accounts:
             if h.personal and ((h.hosted_personal_keys and (context is None or h.headers.get_all("Origin") != [pilot.origin]
                         or h.headers.get_all("Sec-Fetch-Site") not in (None,["same-origin"]))) or
                     (h.local_text_byok and (context is None or not loopback_origin(origins[0]) or fetch_sites not in ([],["same-origin"]))) or
+                    (h.hosted_owner_router_key and h.personal.provider in ("openrouter-free-key","gemini-typed") and
+                        (context is None or origins!=[pilot.origin] or fetch_sites not in ([],["same-origin"]))) or
                     (h.hosted_verified_text_byok and h.personal.provider in TEXT_PILOTS and
                         (context is None or origins!=[verified_text.origin] or fetch_sites not in ([],["same-origin"])))):
                 h.close_connection = True

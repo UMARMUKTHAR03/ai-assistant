@@ -1090,7 +1090,8 @@ class Handler(BaseHTTPRequestHandler):
     def _provider_change(self):
         hosted_owner = getattr(self,"hosted_personal_keys",False) is True
         verified_text = getattr(self,"hosted_verified_text_byok",False) is True
-        hosted = hosted_owner or verified_text
+        owner_router = getattr(self,"hosted_owner_router_key",False) is True
+        hosted = hosted_owner or verified_text or owner_router
         local_text = providers.local_text_byok_enabled(self.server) and not hosted
         if not self._allows_personal_keys() and not hosted:
             self.close_connection = True  # no need to read any credential-bearing body
@@ -1102,7 +1103,7 @@ class Handler(BaseHTTPRequestHandler):
         if origin.scheme != "https" and origin.hostname not in ("localhost", "127.0.0.1", "::1"):
             return self._json(403, {"error": "API connections require HTTPS or localhost."})
         if hosted:
-            pilot = self.server.hosted_personal_api if hosted_owner else self.server.hosted_verified_text_api
+            pilot = self.server.hosted_personal_api if hosted_owner or owner_router else self.server.hosted_verified_text_api
             # The authenticated account gate already validated the supplied context.
             if (self.headers.get_all("Origin") != [pilot.origin] or self.headers.get_all("Sec-Fetch-Site") not in (None,["same-origin"])
                     or self.headers.get_all("X-Oxygen-Workspace-Context") is None):
@@ -1114,16 +1115,17 @@ class Handler(BaseHTTPRequestHandler):
             self.close_connection=True
             return self._json(403,{"error":"Open API settings from the current local account workspace."})
         try:
-            data = self._read_strict_provider_body() if local_text or verified_text else self._read_json_body(4096)
+            data = self._read_strict_provider_body() if local_text or verified_text or owner_router else self._read_json_body(4096)
             # Closing or discarding a credential remains available even after
             # the discovery/connection rate limit is reached.
             cleanup = isinstance(data,dict) and data.get("action") in ("disconnect","discard")
             if not cleanup and not accounts.allow("provider:" + self.owner, 6 if hosted or local_text else 15):
                 return self._json(429, {"error": "Wait a minute before changing connections again."})
-            verified_project=getattr(getattr(getattr(self.server,"oxygen_unified",None),"signup_exchange",None),"project",None) if verified_text else None
-            current=(lambda:(not verified_text or bool(verified_project and storage.production_ready())) and
-                         accounts.session_current(self.session_id,self.owner,verified_project,getattr(self,"hosted_verified_text_email",None))) if local_text or verified_text else None
-            result = accounts.providers.change(self.session_id, self.owner, data, hosted=hosted_owner,local_text=local_text,verified_text=verified_text,current=current,
+            verified_project=getattr(getattr(getattr(self.server,"oxygen_unified",None),"signup_exchange",None),"project",None) if verified_text or owner_router else None
+            verified_email=(getattr(self,"hosted_verified_text_email",None) if verified_text else getattr(self,"hosted_owner_router_email",None))
+            current=(lambda:(not (verified_text or owner_router) or bool(verified_project and storage.production_ready())) and
+                         accounts.session_current(self.session_id,self.owner,verified_project,verified_email)) if local_text or verified_text or owner_router else None
+            result = accounts.providers.change(self.session_id, self.owner, data, hosted=hosted_owner,local_text=local_text,verified_text=verified_text,owner_router=owner_router,current=current,
                                                    allow_deepseek=getattr(self,"hosted_deepseek",False),
                                                    allow_anthropic=getattr(self,"hosted_anthropic",False),
                                                    allow_groq=getattr(self,"hosted_groq",False))
@@ -1141,14 +1143,14 @@ class Handler(BaseHTTPRequestHandler):
         from backend import openrouter_free_byok
         conn=self.personal
         accounts=getattr(self.server,"accounts",None)
-        verified=getattr(self,"hosted_verified_text_byok",False)
+        verified=getattr(self,"hosted_verified_text_byok",False) or getattr(self,"hosted_owner_router_key",False)
         local=providers.local_text_byok_enabled(self.server)
         unified=getattr(self.server,"oxygen_unified",None)
         project=getattr(getattr(unified,"signup_exchange",None),"project",None) if verified else None
         def current():
             return bool(accounts and conn and conn.provider=="openrouter-free-key" and (verified and project and storage.production_ready() or local)
                         and accounts.providers.get(self.session_id,self.owner) is conn
-                        and accounts.session_current(self.session_id,self.owner,project,getattr(self,"hosted_verified_text_email",None)))
+                        and accounts.session_current(self.session_id,self.owner,project,getattr(self,"hosted_verified_text_email",None) or getattr(self,"hosted_owner_router_email",None)))
         if (not current() or self.headers.get_all("X-Oxygen-Provider")!=[conn.revision]
                 or self.headers.get_all("X-Oxygen-Workspace-Context") is None
                 or self.headers.get_all("Sec-Fetch-Site") not in (None,["same-origin"])
@@ -1719,7 +1721,7 @@ class Handler(BaseHTTPRequestHandler):
         resolved_thread = {"id": thread_id}
         label = "stream" if stream else "reply"
         typed_personal=bool(self.personal and self.personal.provider in providers.TEXT_PILOTS)
-        verified_text=bool(getattr(self,"hosted_verified_text_byok",False))
+        verified_text=bool(getattr(self,"hosted_verified_text_byok",False) or typed_personal and self.personal.provider in ("openrouter-free-key","gemini-typed") and getattr(self,"hosted_owner_router_key",False))
         verified_project=getattr(getattr(getattr(self.server,"oxygen_unified",None),"signup_exchange",None),"project",None) if verified_text else None
         checked_at=-1.0
         session_alive=False
@@ -1735,7 +1737,7 @@ class Handler(BaseHTTPRequestHandler):
                 # repeated registry reads bounded; dispatch/commit/publication
                 # always bypass this cache.
                 if force or now-checked_at>=.25:
-                    session_alive=accounts.session_current(self.session_id,self.owner,verified_project,getattr(self,"hosted_verified_text_email",None))
+                    session_alive=accounts.session_current(self.session_id,self.owner,verified_project,getattr(self,"hosted_verified_text_email",None) or getattr(self,"hosted_owner_router_email",None))
                     checked_at=now
                 if not session_alive:return True
             return self._client_disconnected()
