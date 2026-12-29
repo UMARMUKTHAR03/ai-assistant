@@ -93,6 +93,7 @@ def run():
                 typed=d.get_by_label("Type one request",exact=True)
                 expect(typed).to_be_hidden()
                 d.get_by_role("button",name="Connect Windows companion").click()
+                expect(d.get_by_role("status").first).to_contain_text("Waiting for local permission")
                 assert page.evaluate("companionFixture.connections.at(-1)") == [QA_ID,"skydive-v1"]
                 expect(typed).to_be_hidden()
                 page.evaluate("p=>companionFixture.receive({paired:'a'.repeat(43),product:p})",product)
@@ -102,6 +103,7 @@ def run():
             sky.get_by_role("button",name="Windows companion",exact=True).click()
             retry_dialog=page.get_by_role("dialog",name="Windows document companion")
             retry_dialog.get_by_role("button",name="Connect Windows companion").click()
+            expect(retry_dialog.get_by_role("status").first).to_contain_text("Waiting for local permission")
             page.evaluate("companionFixture.disconnect()")
             expect(retry_dialog.get_by_role("status").first).to_contain_text("Disconnected before pairing")
             expect(retry_dialog.get_by_role("button",name="Connect Windows companion")).to_be_enabled()
@@ -132,7 +134,13 @@ def run():
                 typed.fill(command);preview.click()
                 expect(send).to_be_enabled()
                 assert page.evaluate("companionFixture.posts.length")==seq-1
-                send.click()
+                if seq==1:
+                    d.get_by_role("form",name="Review document request").evaluate("form=>form.requestSubmit()")
+                    page.wait_for_timeout(100)
+                    assert page.evaluate("companionFixture.posts.length")==0
+                    send.press("Enter")
+                else:send.click()
+                expect(d.get_by_role("status").first).to_contain_text("Awaiting your local review")
                 packet=page.evaluate("companionFixture.posts.at(-1)")
                 assert packet=={"key":"a"*43,"seq":seq,"kind":kind,"value":value},packet
                 expect(typed).to_be_disabled()
@@ -155,6 +163,7 @@ def run():
             expect(send).to_be_disabled()
             assert page.evaluate("companionFixture.posts.length")==5
             typed.fill("Scroll up");d.get_by_role("button",name="Preview typed request").click();send.click()
+            expect(d.get_by_role("status").first).to_contain_text("Awaiting your local review")
             assert page.evaluate("companionFixture.posts.at(-1)")["kind"]=="scroll"
             page.evaluate("companionFixture.disconnect()")
             expect(typed).to_be_hidden()
@@ -238,6 +247,7 @@ def run():
             expect(typed).to_be_hidden()
             assert page.evaluate("companionFixture.connections.length")==prior_connections
             d.get_by_role("button",name="Connect Windows companion").click()
+            expect(d.get_by_role("status").first).to_contain_text("Waiting for local permission")
             page.evaluate("companionFixture.receive({paired:'a'.repeat(43),product:'Notepad'})")
             expect(typed).to_have_value("Find BLUEBIRD")
             expect(d.get_by_role("button",name="Request local review")).to_be_disabled()
@@ -247,6 +257,7 @@ def run():
             expect(d.get_by_role("status",name="Request preview")).to_contain_text('Click the visible document label "BLUEBIRD"')
             assert page.evaluate("companionFixture.posts.length")==before
             d.get_by_role("button",name="Request local review").click()
+            expect(d.get_by_role("status").first).to_contain_text("Awaiting your local review")
             assert page.evaluate("companionFixture.posts.at(-1)")=={"key":"a"*43,"seq":1,"kind":"click","value":"BLUEBIRD"}
             expect(d.get_by_role("status").first).to_contain_text("Awaiting your local review")
             d.get_by_role("button",name="Stop & disconnect").click()
@@ -264,12 +275,14 @@ def run():
             expect(typed).to_be_hidden()
             assert page.evaluate("companionFixture.posts.length")==before
             d.get_by_role("button",name="Connect Windows companion").click()
+            expect(d.get_by_role("status").first).to_contain_text("Waiting for local permission")
             page.evaluate("companionFixture.receive({paired:'a'.repeat(43),product:'Notepad'})")
             expect(typed).to_have_value("Type: Hello world")
             expect(d.get_by_role("button",name="Request local review")).to_be_disabled()
             d.get_by_role("button",name="Preview typed request").click()
             assert page.evaluate("companionFixture.posts.length")==before
             d.get_by_role("button",name="Request local review").click()
+            expect(d.get_by_role("status").first).to_contain_text("Awaiting your local review")
             assert page.evaluate("companionFixture.posts.at(-1)")=={"key":"a"*43,"seq":1,"kind":"insert","value":"Hello world"}
             expect(d.get_by_role("status").first).to_contain_text("Awaiting your local review")
             d.get_by_role("button",name="Stop & disconnect").click()
@@ -297,9 +310,45 @@ def run():
                 values=archive.read("xl/worksheets/sheet1.xml")
                 assert b"Bluebird" in values or b"Bluebird" in archive.read("xl/sharedStrings.xml")
             print("PASS reviewed STT/typed → public HTTPS link, native draft transfer with physical review still required, actual XLSX editor → explicitly saved workbook",flush=True)
+            # Stale workspace cookies cannot authorize a native review or a new connection.
+            if sky.locator(".sky-body").is_hidden():open_sky_tools(page)
+            d,typed=enter("Notepad")
+            old_context=page.evaluate("window.account.sessionContext")
+            typed.fill("Type: stale fixture");d.get_by_role("button",name="Preview typed request").click()
+            commands=page.evaluate("companionFixture.posts.filter(x=>x.kind).length")
+            assert ctx.request.post(LOCAL+"/auth/register",headers={"Origin":LOCAL},data={
+                "name":"Replacement fixture","email":token_urlsafe(8)+"@example.test","password":token_urlsafe(20)}).ok
+            assert page.evaluate("window.account.sessionContext")==old_context
+            d.get_by_role("button",name="Request local review").click()
+            expect(d).to_have_count(0)
+            assert page.evaluate("companionFixture.posts.filter(x=>x.kind).length")==commands
+            assert page.evaluate("companionFixture.posts.at(-1)")=={"stop":True}
+            print("PASS programmatic native submission denied; trusted keyboard review succeeds; stale actual account cookie revokes paired port before proposal",flush=True)
             # The narrow mobile surface exposes the honest availability path,
             # not a phone-native Windows control. No extension mock in this context.
             ctx.close()
+            # A programmatic Connect never pairs, and a real click from a
+            # silently replaced workspace must fail before opening a port.
+            stale=b.new_context(viewport={"width":1300,"height":850},service_workers="block")
+            stale.route("**/*",route);stale.add_init_script(PORT_FIXTURE)
+            def stale_register():
+                assert stale.request.post(LOCAL+"/auth/register",headers={"Origin":LOCAL},data={
+                    "name":"Connect scope fixture","email":token_urlsafe(8)+"@example.test","password":token_urlsafe(20)}).ok
+            stale_register()
+            old_page=stale.new_page();old_page.goto(LOCAL,wait_until="domcontentloaded")
+            old_page.wait_for_function("()=>window.account && typeof window.openSkydive==='function'")
+            old_page.locator("#sky-open").click();open_sky_tools(old_page)
+            old_page.locator("#skydive").get_by_role("button",name="Windows companion",exact=True).click()
+            sd=old_page.get_by_role("dialog",name="Windows document companion")
+            connect=sd.get_by_role("button",name="Connect Windows companion")
+            connect.evaluate("button=>button.click()")
+            assert old_page.evaluate("companionFixture.connections.length")==0
+            old_context=old_page.evaluate("window.account.sessionContext")
+            stale_register();assert old_page.evaluate("window.account.sessionContext")==old_context
+            connect.click();expect(sd).to_have_count(0)
+            assert old_page.evaluate("companionFixture.connections.length")==0
+            stale.close()
+            print("PASS programmatic Connect denied; stale actual account cookie blocks new native pairing",flush=True)
             mobile=b.new_context(viewport={"width":320,"height":568},is_mobile=True,has_touch=True,
                                  service_workers="block",reduced_motion="reduce")
             mobile.route("**/*",route)

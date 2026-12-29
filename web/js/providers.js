@@ -176,7 +176,7 @@
         const voice=prefNode("section",null,"api-section");
         const advanced=details("Advanced voice settings",voice);
         const summary=advanced.querySelector("summary");
-        let lock=false, voiceReady=false, initVoice, voiceCleanup;
+        let lock=false, focusBeforeLock=null, voiceReady=false, initVoice, voiceCleanup;
         function unloadVoice(){
             voiceCleanup?.();voiceCleanup=null;voiceReady=false;voice.replaceChildren();
         }
@@ -186,7 +186,18 @@
             if(advanced.open&&!voiceReady&&initVoice){voiceReady=true;void initVoice();}
             if(!advanced.open)unloadVoice();
         }
-        summary.addEventListener("click",event=>{if(lock)event.preventDefault();});
+        // Move the interaction lock with the panel, not a single subform.
+        // Keep the two live status regions readable while both sides are busy.
+        dlg.addEventListener("click",event=>{
+            if(lock && event.target.closest("button,select,input,summary,a[href]")){
+                event.preventDefault();event.stopImmediatePropagation();
+            }
+        },true);
+        dlg.addEventListener("keydown",event=>{
+            if(lock && ["Enter"," "].includes(event.key)&&event.target.closest("button,select,input,summary,a[href]")){
+                event.preventDefault();event.stopImmediatePropagation();
+            }
+        },true);
         advanced.addEventListener("toggle",()=>{
             if(!current()||lock)return;
             if(advanced.open&&!voiceReady&&initVoice){voiceReady=true;void initVoice();}
@@ -195,7 +206,27 @@
         dlg.append(chat);
         if(hasVoice)dlg.append(advanced);
         return {dlg,chat,voice,content,info,current,select,embedded,close:closePanel,
-            setLocked(value){lock=value;summary.setAttribute("aria-disabled",String(value));},
+            setLocked(value){
+                if(value)focusBeforeLock=dlg.contains(document.activeElement)?document.activeElement:null;
+                lock=value;
+                summary.setAttribute("aria-disabled",String(value));
+                content.inert=value;
+                voice.querySelector(":scope > .api-fields")?.toggleAttribute("inert",value);
+                const secondary=dlg.querySelector(":scope > .api-secondary-options");
+                if(secondary){
+                    for(const item of secondary.children){
+                        if(item===advanced||item.tagName==="SUMMARY"){
+                            if(item.tagName==="SUMMARY")item.setAttribute("aria-disabled",String(value));
+                            continue;
+                        }
+                        item.inert=value;
+                    }
+                }
+                if(!value){
+                    const previous=focusBeforeLock;focusBeforeLock=null;
+                    if(current()&&previous?.isConnected&&!previous.disabled&&!previous.closest("[inert]"))previous.focus();
+                }
+            },
             setupVoice(init){initVoice=init;if(initial==="voice")select("voice");},
             setVoiceCleanup(fn){voiceCleanup=fn;},
             refreshVoice(){unloadVoice();if(advanced.open)select("voice");},
@@ -344,14 +375,15 @@
         }
 
         panel.setupVoice(()=>initVoice(panel));
-        let pending, busy = false;
+        let pending, busy = false, setupGeneration=0;
         const change = async data => {
             if (busy || !current() || modelWorkBusy()) return;
             if (strict) data.activeRevision = window.personalProvider?.revision || "";
             busy = true;++panelMutations;syncSendButton();
             const willMutate=["connect","update","disconnect"].includes(data.action);
             const mutationEpoch=willMutate?beginWorkspaceModelMutation():workspaceModelEpoch;
-            const currentModel=()=>current()&&currentWorkspaceModelEpoch(mutationEpoch);
+            const requestGeneration=setupGeneration;
+            const currentModel=()=>current()&&currentWorkspaceModelEpoch(mutationEpoch)&&setupGeneration===requestGeneration;
             panel.setLocked(true);content.inert = true;
             dialog.querySelector("h2 button").disabled=true;
             info.textContent = data.action === "discover" ? "Getting your models…" : "Updating connection…";
@@ -399,7 +431,10 @@
                 --panelMutations;syncSendButton();
                 panel.setLocked(false);
                 dialog.querySelector("h2 button").disabled=false;
-                if(simple&&current()&&data.action==="discover"&&pending)content.querySelector("select")?.focus();
+                if(current()&&data.action==="discover"){
+                    if(pending&&currentModel())content.querySelector("select")?.focus();
+                    else if(currentModel())content.querySelector('input[type="password"]')?.focus();
+                }
             }
         };
         const discard = () => {
@@ -409,6 +444,8 @@
         dialog.addEventListener("close", discard);
         dialog.addEventListener("cancel", event => {if (busy) event.preventDefault();});
         const connect = (extended=false,selected="") => {
+            if(!current()||busy||modelWorkBusy())return;
+            ++setupGeneration;
             discard();
             info.textContent = "";
             const typedEnabled=localText || verifiedText || ownerRouter;
@@ -444,6 +481,7 @@
             };
             provider.select.onchange=()=>{key.value="";consent.input.checked=freeCredit.input.checked=false;syncProviderNotice();};
             const getModels = prefButton("Get models", () => {
+                if(!current()||busy||modelWorkBusy())return;
                 if (strict && (!simple||provider.select.value==="agentrouter") && !consent.input.checked) {consent.input.focus(); return;}
                 const agentrouter=provider.select.value==="agentrouter";
                 if(agentrouter && !freeCredit.input.checked){freeCredit.input.focus();return;}
@@ -458,7 +496,7 @@
             }
             key.onkeydown = e => { if (e.key === "Enter") getModels.click(); };
             content.replaceChildren(...(simple?[]:[caption(extended?"Advanced · Connect extended model tools":"1 of 2 · Connect a provider","api-step")]),provider.label,label,
-                catalogPrompt,providerNotice);
+                caption("API key, not your account password."),catalogPrompt,providerNotice);
             if (strict) content.append(consent.field);
             syncProviderNotice();
             const getActions=actions(getModels);if(simple)getActions.classList.add("api-form-footer");
@@ -534,7 +572,7 @@
                 // Selecting a different model is a draft. Reuse the approved
                 // connection, disclose its scope, and wait for explicit Save.
                 // No second catalog request and no credential re-entry.
-                model.select.onchange=()=>{if(model.select.value!==conn.model){
+                model.select.onchange=()=>{if(!busy&&!modelWorkBusy()&&model.select.value!==conn.model){
                     showModels(conn,true,model.select.value);content.querySelector("select")?.focus();
                 }};
                 const manage=details("Manage connection",prefButton("Use another key",()=>connect(false,conn.provider)),
@@ -579,6 +617,7 @@
                 consent.input.checked=false;freeCredit.input.checked=false;
             });
             const useModel=()=>{
+                if(!current()||busy||modelWorkBusy())return;
                 if (strict && !consent.input.checked) {consent.input.focus(); return;}
                 if(agentrouter && !freeCredit.input.checked){freeCredit.input.focus();return;}
                 change({action: pending ? "connect" : "update", model:model.select.value,
@@ -741,7 +780,8 @@
             dlg.addEventListener("close",()=>{key.value="";},{once:true});
             const consent=consentBox("Validate my own restricted key and list compatible voice models. Usage may be billed.");
             provider.select.onchange=()=>{key.value="";consent.input.checked=false;};
-            const advanced=details("Use a different provider or key",provider.label,label,consent.field,actions(prefButton("Get models",()=>{
+            const advanced=details("Use a different provider or key",provider.label,label,caption("API key, not your account password."),consent.field,actions(prefButton("Get models",()=>{
+                if(!current()||busy||modelWorkBusy())return;
                 if(!consent.input.checked){consent.input.focus();return;}
                 const value=key.value.trim();if(!value){key.focus();return;}key.value="";
                 continueWithTTS=false;

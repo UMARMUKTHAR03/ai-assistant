@@ -208,12 +208,17 @@ awayControls.setAttribute("role","group");
 awayControls.setAttribute("aria-label","Ongoing TOD call");
 awayControls.hidden=true;
 const awayStatus=document.createElement("span"), awayMute=document.createElement("button"), awayEnd=document.createElement("button");
+const awayReturn=document.createElement("button");
+awayStatus.setAttribute("role","status");
+awayReturn.type="button";awayReturn.textContent="Open TOD";awayReturn.hidden=true;
+awayReturn.setAttribute("aria-label","Open TOD to retry microphone");
+awayReturn.onclick=()=>{if(!awayControls.hidden && !awayReturn.hidden)document.querySelector("#dot-mode-btn").click();};
 awayMute.type=awayEnd.type="button";
 awayMute.textContent="Mute";awayEnd.textContent="End";
 awayMute.setAttribute("aria-label","Mute TOD call");awayEnd.setAttribute("aria-label","End TOD call");
 awayMute.onclick=()=>{if(!awayControls.hidden && activeCall && !activeCall.muted && !activeCall.suspended)toggleCallMute();};
 awayEnd.onclick=()=>{if(!awayControls.hidden && activeCall?.mode==="dot")endCall(false);};
-awayControls.append(awayStatus,awayMute,awayEnd);document.body.append(awayControls);
+awayControls.append(awayStatus,awayReturn,awayMute,awayEnd);document.body.append(awayControls);
 const callBackgroundState = callBackground.querySelector("#call-background-state");
 function syncBackgroundControl(call) {
     const enabled = Boolean(backgroundTOD(call));
@@ -443,28 +448,44 @@ function syncCallTitle() {
     // The shared title renderer keeps the background-call indicator intact.
     window.syncWorkspaceTitle?.();
 }
+// Public call indicators expose only a fixed lifecycle state, not captions,
+// provider error payloads or recognized text from the originating thread.
+function todCallStatus(call) {
+    if (call?.suspended) return {id:"paused", label:"audio paused"};
+    if (call?.muted) return {id:"muted", label:"muted"};
+    if (call?.phase==="Microphone unavailable") return {id:"unavailable", label:"microphone unavailable"};
+    if (["Connecting","Reconnecting"].includes(call?.phase)) return {id:"connecting", label:"connecting microphone"};
+    return {id:"active", label:"active"};
+}
 function syncCallBadge() {
     const indicator = document.querySelector("#sidebar-call-dot");
     const inCall = Boolean(activeCall?.mode === "dot" && activeCall.connected && callOwnerCurrent(activeCall));
+    const state = inCall ? todCallStatus(activeCall) : null;
     indicator.hidden = !inCall;
     callStartScope.hidden=!todViewVisible() || Boolean(activeCall);
     awayControls.hidden=!inCall || callViewVisible(activeCall);
+    awayReturn.hidden=state?.id!=="unavailable";
     if(!awayControls.hidden){
-        awayStatus.textContent=activeCall.suspended ? "TOD call · audio paused" : activeCall.muted ? "TOD call · muted" : "TOD call · active";
+        const text="TOD call · "+state.label;
+        if(awayStatus.textContent!==text)awayStatus.textContent=text;
         awayMute.disabled=Boolean(activeCall.suspended || activeCall.muted);
     }
-    indicator.title = "Open TOD to mute or end the call";
-    syncCallTitle();
     const launcher = document.querySelector("#dot-mode-btn");
     launcher.toggleAttribute("data-active-call", inCall);
     if (inCall) {
-        launcher.setAttribute("aria-label", assistantName + (activeCall.muted ? ", call muted" : ", call in progress"));
-        launcher.title = activeCall.muted ? "Call muted. Open TOD to change or end." : "Call in progress. Open TOD to mute or end.";
+        launcher.dataset.callState=state.id;
+        const guidance=state.id==="unavailable"?"Microphone unavailable. Open TOD to retry or end.":state.id==="paused"?"Call audio paused. Open TOD to resume or end.":state.id==="connecting"?"Connecting microphone. Open TOD to mute or end.":state.id==="muted"?"Call muted. Open TOD to change or end.":"Call in progress. Open TOD to mute or end.";
+        launcher.setAttribute("aria-label", assistantName + (state.id==="active" ? ", call in progress" : ", call "+state.label));
+        launcher.title = guidance;
+        indicator.title = guidance;
     } else {
+        delete launcher.dataset.callState;
         launcher.removeAttribute("aria-label");
         launcher.removeAttribute("title");
+        indicator.title = "Open TOD to mute or end the call";
     }
     window.syncTodTabCallIndicator?.();
+    syncCallTitle();
 }
 function floatingPlacement() {
     return {left:callPanel.style.left, top:callPanel.style.top};
@@ -725,6 +746,7 @@ function showCall(call, phase, detail = "") {
     }
     syncBackgroundControl(call);
     syncVoiceMonitor(call);
+    if (call.mode === "dot") syncCallBadge();
     if (!callViewVisible(call)) return; // A background callback never paints another view.
     callPanel.style.setProperty("--level", "0");
     renderLiveTranscript(call);
@@ -737,7 +759,6 @@ function showCall(call, phase, detail = "") {
     interruptButton.hidden = !call.work?.abort;
     if (call.mode === "dot") {
         callOpen.setAttribute("aria-pressed", String(Boolean(call.connected)));
-        syncCallBadge();
     }
     const ring = document.querySelector("#profile-avatar");
     if (ring) {
@@ -1877,8 +1898,7 @@ callOpen.addEventListener("click", async () => {
                 // the original unsent text in New chat, exactly as entered.
                 input.dispatchEvent(new Event("input",{bubbles:true}));
                 try{
-                    const key="assistant:"+(window.account?.storageKey||window.account?.email||"local")+":draft:__draft__";
-                    if(JSON.parse(localStorage.getItem(key))!==input.value)throw Error();
+                    if(!window.activeDraftStored?.())throw Error();
                 }catch{
                     showTurnStatus("Could not preserve your typed draft. Send or copy it before starting a voice chat.",true);return;
                 }
@@ -2267,7 +2287,9 @@ function syncCallContext() {
         handleCallText = call.sharedTOD?()=>{showTurnStatus("End the shared voice call before sending typed chat.",true);return false;}:turn=>submitCallText(call,turn);
         syncDictationUI();
         if (call.phase && call.phase !== "Suspended") showCall(call,call.phase,call.phaseDetail);
-        nextCallStep(call);
+        // A failed connected microphone remains actionable in the owning
+        // view; navigation must not automatically re-open it behind the HUD.
+        if(call.phase !== "Microphone unavailable") nextCallStep(call);
     }
     syncThinking();
     syncCallSurface();

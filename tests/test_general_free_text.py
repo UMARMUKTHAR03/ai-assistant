@@ -41,6 +41,23 @@ class GeneralTextTests(unittest.TestCase):
         return sid,client.post(ROUTE+'start',json={'sessionId':sid,'recent':recent,'consent':consent})
     def payload(self,sid,message='Hello',rid=None,**kw):
         return {'sessionId':sid,'requestId':rid or uuid.uuid4().hex,'message':message,'consent':True,**kw}
+    def wait_visitor_cleanup(self):
+        # An HTTP reply can reach the fixture before the server's finally
+        # returns its single visitor permit. Sequential test turns intend an
+        # idle previous handler, not simultaneous requests. Check the actual
+        # permit, never change the durable quota or sleep/retry a request.
+        gate=self.owner.visitor_gate
+        self.assertTrue(gate.acquire(timeout=5), "Previous shared visitor request did not release its permit")
+        gate.release()
+        # Replay/cancel responses clear the active turn after returning the
+        # permit. Observe that real state too before the next fixture request.
+        deadline=time.monotonic()+5
+        while True:
+            with self.general.lock:
+                idle=all(panel.active is None and not panel.request for panel in self.general.panels.values())
+            if idle:break
+            self.assertLess(time.monotonic(),deadline,"Previous visitor handler retained its active turn")
+            Event().wait(.005)
     def test_default_off_and_verified_non_owner_eligibility(self):
         self.setup_general();self.assertIsNone(GeneralFreeText.from_env({},self.server.oxygen_unified,self.owner))
         self.assertIsNone(GeneralFreeText.from_env({**self.env,'OXYGEN_GENERAL_FREE_TEXT_ABUSE_REVIEWED':'0'},self.server.oxygen_unified,self.owner))
@@ -85,6 +102,7 @@ class GeneralTextTests(unittest.TestCase):
         with patch.object(self.api.state.provider,'complete',return_value={'reply':'Short reply','model':MODEL}) as model:
             for msg in (first,second):
                 r=self.b.post(ROUTE+'send',json=self.payload(sid,msg));self.assertEqual(r.status_code,200,r.text);self.assertEqual(r.json()['recentPairsUsed'],0)
+                self.wait_visitor_cleanup()
             self.assertEqual(model.call_args_list[0].args[0][1:],[{'role':'user','content':first}]);self.assertEqual(model.call_args_list[1].args[0][1:],[{'role':'user','content':second}])
             self.assertEqual(self.b.post(ROUTE+'end',json={'sessionId':sid}).status_code,200)
         self.assertNotIn(first.encode(),self.accounts.db.read_bytes())
@@ -94,8 +112,10 @@ class GeneralTextTests(unittest.TestCase):
                 db.execute(f"UPDATE {table} SET at=CAST(strftime('%s','now') AS INTEGER)-3601")
         sid,r=self.start(recent=True);self.assertEqual(r.status_code,200,r.text);self.assertTrue(r.json()['recent'])
         with patch.object(self.api.state.provider,'complete',return_value={'reply':'Context reply','model':MODEL}) as model:
-            self.assertEqual(self.b.post(ROUTE+'send',json=self.payload(sid,first)).json()['recentPairsUsed'],0)
+            r=self.b.post(ROUTE+'send',json=self.payload(sid,first));self.assertEqual(r.status_code,200,r.text);self.assertEqual(r.json()['recentPairsUsed'],0)
+            self.wait_visitor_cleanup()
             r=self.b.post(ROUTE+'send',json=self.payload(sid,second));self.assertEqual(r.status_code,200,r.text);self.assertEqual(r.json()['recentPairsUsed'],1)
+            self.wait_visitor_cleanup()
             self.assertEqual(model.call_args.args[0][1:],[{'role':'user','content':first},{'role':'assistant','content':'Context reply'},{'role':'user','content':second}])
             self.assertEqual(self.b.post(ROUTE+'send',json=self.payload(sid,'x',context=[{'hidden':'private'}])).status_code,400)
             self.assertEqual(model.call_count,2)
@@ -108,8 +128,11 @@ class GeneralTextTests(unittest.TestCase):
         rid=uuid.uuid4().hex;payload=self.payload(sid,'hello',rid)
         with patch.object(self.api.state.provider,'complete',return_value={'reply':'ok','model':MODEL}) as model:
             self.assertEqual(self.a.post(OWNER,json={'requestId':uuid.uuid4().hex,'message':'owner','consent':True}).status_code,200)
+            fixture.SharedFreeTests.wait_owner_cleanup(self)
             self.assertEqual(self.b.post(ROUTE+'send',json=payload).status_code,200)
+            self.wait_visitor_cleanup()
             self.assertEqual(self.b.post(ROUTE+'send',json=payload).status_code,409)
+            self.wait_visitor_cleanup()
             self.assertEqual(self.b.post(ROUTE+'send',json=self.payload(sid)).status_code,429)
             self.assertEqual(model.call_count,2)
         with sqlite3.connect(self.accounts.db) as db:self.assertEqual(db.execute('SELECT count(*) FROM oxygen_shared_text_reservations_v1').fetchone()[0],3)
@@ -139,6 +162,7 @@ class GeneralTextTests(unittest.TestCase):
                 self.assertTrue(self.b.post(ROUTE+'cancel',json={'sessionId':sid,'requestId':rid}).json()['stopped'])
                 worker.join(5);self.assertFalse(worker.is_alive());self.assertEqual(results.get_nowait().status_code,409)
             finally:worker.join(5)
+            self.wait_visitor_cleanup()
             entered.clear();worker=Thread(target=lambda:results.put(self.b.post(ROUTE+'send',json=self.payload(sid))))
             worker.start()
             try:
@@ -161,6 +185,7 @@ class GeneralTextTests(unittest.TestCase):
         rid=uuid.uuid4().hex
         with patch.object(self.api.state.provider,'complete',return_value={'reply':'first reply','model':MODEL}) as model:
             self.assertEqual(self.b.post(ROUTE+'send',json=self.payload(sid,rid=rid)).status_code,200)
+            self.wait_visitor_cleanup()
             self.assertTrue(panel.context);panel.deadline=time.monotonic()-1
             self.assertEqual(self.b.post(ROUTE+'send',json=self.payload(sid)).status_code,409);self.assertFalse(panel.context)
             self.general=self.server.general_free_text=GeneralFreeText.from_env(self.env,self.server.oxygen_unified,self.owner)

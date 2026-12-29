@@ -81,6 +81,7 @@ def run():
                 # Draft promotion creates a new saved thread; sharing must
                 # be explicitly re-enabled for that exact new thread.
                 assert not consent.is_checked()
+                assert page.evaluate("new URL(location.href).searchParams.get('thread')===activeThreadId")
                 assert "Browser file BLUEBIRD" in seen[-1]
                 share()
                 page.locator("#message").fill("Create a PPTX about fixture")

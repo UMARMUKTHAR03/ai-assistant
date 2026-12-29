@@ -32,7 +32,14 @@ def run():
                 submenu=page.locator("#account-submenu-panel")
                 expect(menu).to_be_visible()
                 assert [b.inner_text().strip() for b in menu.locator(":scope > button").all()]==["Upgrade plan","Personalization","Profile","Settings","Help","Log out"]
-                assert menu.locator(":scope > button").first.evaluate("e=>e.getBoundingClientRect().height") >= (44 if touch else 36)
+                for row in menu.locator(":scope > button").all():
+                    box=row.bounding_box()
+                    assert box["height"] >= (44 if touch else 36), (w,row.inner_text(),box)
+                assert menu.evaluate("e=>e.scrollWidth<=e.clientWidth+1"),w
+                if touch:
+                    menu.get_by_role("button",name="Log out",exact=True).scroll_into_view_if_needed()
+                    expect(menu.get_by_role("button",name="Log out",exact=True)).to_be_in_viewport()
+                    menu.evaluate("e=>e.scrollTop=0")
                 expand=menu.get_by_role("button",name="Fixture account options",exact=True)
                 if touch:expand.click()
                 else:expand.hover()

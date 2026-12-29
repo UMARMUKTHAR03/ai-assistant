@@ -779,7 +779,8 @@ body.sidebar-collapsed .sidebar-lower-scroll {scrollbar-gutter:auto;width:100%}
     margin-inline:0;margin-block-start:0;width:calc(var(--expanded-rail-width) - 23px);
   }
   body:not(.sidebar-collapsed) #sidebar .sidebar-lower-scroll :is(.projects-section,.recents-section) {margin-inline:3px 6px}
-  body:not(.sidebar-collapsed) .app-shell #sidebar .sidebar-nav .sidebar-item {gap:7px}
+  body:not(.sidebar-collapsed) .app-shell #sidebar .sidebar-nav .sidebar-item {gap:8px}
+  body.is-empty-home:not(.work-home,.temp-home) #home-hero-title {font-weight:400;line-height:28.8px}
 }
 @media(max-width:42rem) and (max-height:650px){
   .sidebar-lower-scroll {gap:.15rem;margin-block-start:calc(-.15rem + 1px)}

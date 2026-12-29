@@ -376,8 +376,22 @@ def _coding(chat,d,repo,path,known_repos=None):
 def handle(handler):
     try:
         data = handler._read_json_body(36*1024*1024)
-        result = coding(handler.chat, data) if data.get("mode") == "code" else space(handler.chat, data)
-        handler._json(200, result)
+        is_code = data.get("mode") == "code"
+        if is_code and data.get("action") == "ask" and getattr(handler.server, "oxygen_unified", None):
+            return handler._json(403, {"error": "Hosted Coding Ask is unavailable. No source code or prompt was sent to an AI provider. Use the editor, local checks, or a reviewed connected chat."})
+        # Bounded expensive file work even for small but highly compressed
+        # documents. Ordinary lists, navigation and metadata remain responsive.
+        heavy = is_code or data.get("action") in {"create","upload","project-file-upload","project-file-save-response",
+                                                 "preview","project-file-preview","draft-save","page-create-child"}
+        slot = getattr(handler.server,"expensive_work_slot",None) if heavy else None
+        if slot is not None and not slot.acquire(blocking=False):
+            return handler._json(429, {"error":"Hosted file processing is busy. Try again shortly."})
+        try:
+            result = coding(handler.chat, data) if is_code else space(handler.chat, data)
+            handler._json(200, result)
+        finally:
+            if slot is not None:
+                slot.release()
     except (ValueError, FileGenerationError) as exc:
         handler._json(400, {"error": str(exc)[:250]})
     except sqlite3.IntegrityError:

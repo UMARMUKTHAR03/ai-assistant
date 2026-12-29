@@ -22,6 +22,12 @@ TTL = 7 * 86400
 MAX_RATE_LIMIT_KEYS = 4096
 
 
+def workspace_upload_limit_bytes():
+    """Expose the actual durable/local signed-in attachment and Space cap."""
+    from backend.attachments import MAX_UPLOAD_BYTES
+    return storage.REMOTE_BLOB_MAX if storage.remote_enabled() else MAX_UPLOAD_BYTES
+
+
 def digest(token):
     return sha256(token.encode()).hexdigest()
 
@@ -201,8 +207,9 @@ class Accounts:
         if context is not None and (not token or len(context) != 1 or
                 context[0] != workspace_context(token)):
             return sign_in_required()
-        if unified and path == "/auth/register" and h.command == "POST":
-            h._json(410, {"error": "Use ChatTPG sign up from the start page."})
+        if unified and path in ("/auth/register", "/auth/login") and h.command == "POST":
+            h.close_connection = True
+            h._json(410, {"error": "Use ChatTPG sign-in or sign-up from the start page."})
             return False
         with closing(storage.connect(self.db)) as db, db:
             if path in ("/auth/register","/auth/login","/auth/logout") and h.command == "POST":
@@ -229,6 +236,14 @@ class Accounts:
                 return sign_in_required()
             return False
         uid, name, email, legacy_password = account
+        # Private account JavaScript and APIs are not cross-origin resources.
+        # Keep top-level workspace and provider-return navigations usable, and
+        # keep the missing Fetch Metadata case for supported native clients.
+        if h.command in ("GET", "HEAD") and fetch_sites and fetch_sites not in (["same-origin"], ["none"]) and (
+                path == "/account.js" or path.startswith("/api/")):
+            h._json(403, {"error": "Open the assistant from its own site."})
+            return False
+        h.private_workspace_response = True
         # Extended verified Firebase sessions have a distinct token format.
         # Always check their current provider status, in addition to the
         # unexpired server session and matching workspace-context gate above.
@@ -349,7 +364,7 @@ class Accounts:
             h._json(200, {"ok":True})
             return False
         if path == "/account.js":
-            body = "window.account=" + json.dumps(dict(name=name, email=email, passwordManagement="local" if legacy_password and not unified else "sign-in-provider", referenceCatalog=bool(unified), driveOAuth=bool(oauth and oauth.authorized("drive",h.oauth_email)), openRouterOAuth=bool(oauth and oauth.authorized("openrouter",h.oauth_email)), hostedPersonalAPI=h.hosted_personal_keys, hostedDeepSeekAPI=h.hosted_deepseek, hostedAnthropicAPI=h.hosted_anthropic, hostedGroqAPI=h.hosted_groq, localTextBYOK=h.local_text_byok, hostedVerifiedTextBYOK=h.hosted_verified_text_byok, hostedPublicPersonalBYOK=h.hosted_public_personal_byok, publicGeminiContext=bool(h.hosted_public_personal_byok and os.getenv("CHATTPG_PUBLIC_GEMINI_CONTEXT_REVIEWED")=="1"), publicTypedContext=bool(h.hosted_public_personal_byok and os.getenv("CHATTPG_PUBLIC_TYPED_CONTEXT_REVIEWED")=="1"), publicLocalImageTools=bool(h.hosted_public_personal_byok and os.getenv("CHATTPG_PUBLIC_LOCAL_IMAGE_TOOLS_REVIEWED")=="1"), publicLocalTableTools=bool(h.hosted_public_personal_byok and os.getenv("CHATTPG_PUBLIC_LOCAL_TABLE_TOOLS_REVIEWED")=="1"), hostedOwnerRouterKey=h.hosted_owner_router_key, personalAudioBYOK=h.audio_enabled, sessionContext=workspace_context(token), **({"storageKey":"phone-"+uid,"signInMethod":"phone"} if email is None else {}))) + ";"
+            body = "window.account=" + json.dumps(dict(name=name, email=email, passwordManagement="local" if legacy_password and not unified else "sign-in-provider", referenceCatalog=bool(unified), driveOAuth=bool(oauth and oauth.authorized("drive",h.oauth_email)), openRouterOAuth=bool(oauth and oauth.authorized("openrouter",h.oauth_email)), hostedPersonalAPI=h.hosted_personal_keys, hostedDeepSeekAPI=h.hosted_deepseek, hostedAnthropicAPI=h.hosted_anthropic, hostedGroqAPI=h.hosted_groq, localTextBYOK=h.local_text_byok, hostedVerifiedTextBYOK=h.hosted_verified_text_byok, hostedPublicPersonalBYOK=h.hosted_public_personal_byok, publicGeminiContext=bool(h.hosted_public_personal_byok and os.getenv("CHATTPG_PUBLIC_GEMINI_CONTEXT_REVIEWED")=="1"), publicTypedContext=bool(h.hosted_public_personal_byok and os.getenv("CHATTPG_PUBLIC_TYPED_CONTEXT_REVIEWED")=="1"), publicLocalImageTools=bool(h.hosted_public_personal_byok and os.getenv("CHATTPG_PUBLIC_LOCAL_IMAGE_TOOLS_REVIEWED")=="1"), publicLocalTableTools=bool(h.hosted_public_personal_byok and os.getenv("CHATTPG_PUBLIC_LOCAL_TABLE_TOOLS_REVIEWED")=="1"), hostedOwnerRouterKey=h.hosted_owner_router_key, personalAudioBYOK=h.audio_enabled, sessionContext=workspace_context(token), workspaceUploadMaxBytes=workspace_upload_limit_bytes(), **({"storageKey":"phone-"+uid,"signInMethod":"phone"} if email is None else {}))) + ";"
             h._send(200, body.encode(), "text/javascript; charset=utf-8")
             return False
         if path == "/api/session" and h.command == "GET":

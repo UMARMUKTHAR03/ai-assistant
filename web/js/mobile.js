@@ -204,6 +204,8 @@
         const badge = tab.querySelector(".phone-tod-call");
         const active = dotModeBtn.hasAttribute("data-active-call");
         badge.hidden = !active;
+        if(active && dotModeBtn.dataset.callState)tab.dataset.callState=dotModeBtn.dataset.callState;
+        else delete tab.dataset.callState;
         tab.setAttribute("aria-label",active ? dotModeBtn.getAttribute("aria-label") : assistantName);
         tab.title = active ? dotModeBtn.title : assistantName;
     };

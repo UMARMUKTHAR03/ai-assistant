@@ -17,7 +17,8 @@ def _revision(values):
 
 
 class DotScheduler:
-    def __init__(self, database, state, on_due=None):
+    def __init__(self, database, state, on_due=None, *, public_hosted=False):
+        self.public_hosted = public_hosted
         self.database = database
         self.state = state
         self.on_due = on_due
@@ -94,6 +95,12 @@ class DotScheduler:
         next_run = (now + timedelta(minutes=delay)).isoformat()
         with self.state.lock, closing(storage.connect(self.database)) as conn, conn:
             self._check_generation(generation)
+            if self.public_hosted:
+                conn.execute("BEGIN IMMEDIATE")
+                if conn.execute("SELECT COUNT(*) FROM scheduled_tasks").fetchone()[0] >= 24:
+                    raise ValueError("Hosted workspace task limit reached. Delete an old task first.")
+                if kind in ("research", "monitor") and 0 < interval < 15:
+                    raise ValueError("Hosted public research repeats must be at least 15 minutes apart.")
             conn.execute(
                 """INSERT INTO scheduled_tasks (title, prompt, kind, interval_minutes, next_run_at, enabled, created_at)
                    VALUES (?, ?, ?, ?, ?, 1, ?)""",
@@ -114,6 +121,8 @@ class DotScheduler:
             raise ValueError("Use a repeat interval of 0 to 525600 whole minutes.")
         if kind not in ("reminder","summary","research","monitor"):
             raise ValueError("Choose a supported scheduled task.")
+        if self.public_hosted and kind in ("research","monitor") and 0 < interval_minutes < 15:
+            raise ValueError("Hosted public research repeats must be at least 15 minutes apart.")
         if kind == "reminder" and interval_minutes:
             kind = "recurring"
         if not isinstance(next_run_at,str) or len(next_run_at)>64:
@@ -143,10 +152,12 @@ class DotScheduler:
     def toggle_task(self, task_id, enabled=None,*,generation=None):
         with self.state.lock, closing(storage.connect(self.database)) as conn, conn:
             self._check_generation(generation)
-            row = conn.execute("SELECT enabled FROM scheduled_tasks WHERE id = ?", (int(task_id),)).fetchone()
+            row = conn.execute("SELECT enabled,kind,interval_minutes FROM scheduled_tasks WHERE id = ?", (int(task_id),)).fetchone()
             if row is None:
                 raise ValueError("Scheduled task not found.")
             next_val = (0 if row[0] else 1) if enabled is None else int(bool(enabled))
+            if next_val and self.public_hosted and row[1] in ("research","monitor") and 0 < row[2] < 15:
+                raise ValueError("Edit this task to repeat at least every 15 minutes before resuming hosted public research.")
             conn.execute("UPDATE scheduled_tasks SET enabled = ? WHERE id = ?", (next_val, int(task_id)))
         return self.list_tasks()
 
@@ -178,6 +189,21 @@ class DotScheduler:
                 WHERE scheduled_tasks.id=? AND next_run_at=? AND enabled=1 AND paused=0
                 AND scheduled_tasks.title=? AND scheduled_tasks.prompt=? AND scheduled_tasks.kind=? AND interval_minutes=?""",
                 (tid,due,title,prompt,kind,interval)).fetchone()
+        if self.public_hosted and kind in ("research","monitor") and 0 < interval < 15:
+            # A legacy saved rule is not an authorization to bypass the new
+            # hosted network budget. Pause atomically before any lookup; retain
+            # its prompt, interval, history and route for explicit edit/resume.
+            with self.state.lock, closing(storage.connect(self.database)) as db, db:
+                db.execute("BEGIN IMMEDIATE")
+                if not valid(db):
+                    return 0
+                now=datetime.now(timezone.utc).isoformat()
+                detail="Paused by hosted research limit. Edit repeat interval to at least 15 minutes and resume."
+                db.execute("UPDATE scheduled_tasks SET enabled=0 WHERE id=?",(tid,))
+                db.execute("INSERT INTO task_runs(task,occurred,status,detail) VALUES(?,?,?,?)",(tid,now,"Paused",detail))
+                db.execute("DELETE FROM task_runs WHERE task=? AND id NOT IN (SELECT id FROM task_runs WHERE task=? ORDER BY id DESC LIMIT 100)",(tid,tid))
+                record_activity(db,f"{title}: Paused",now)
+                return 1
         with closing(storage.connect(self.database)) as db:
             if not valid(db):
                 return 0
@@ -206,6 +232,8 @@ class DotScheduler:
             db.execute("INSERT INTO task_runs(task,occurred,status,detail) VALUES(?,?,?,?)",(tid,timestamp,status,detail))
             db.execute("DELETE FROM task_runs WHERE task=? AND id NOT IN (SELECT id FROM task_runs WHERE task=? ORDER BY id DESC LIMIT 100)",(tid,tid))
             delay = (2**retry) if retrying else interval
+            if retrying and self.public_hosted and kind in ("research","monitor"):
+                delay=max(15,delay)  # No fast retry can bypass the hosted lookup interval.
             db.execute("UPDATE scheduled_tasks SET next_run_at=?, last_run_at=?, enabled=? WHERE id=?",
                        ((now+timedelta(minutes=delay)).isoformat(),timestamp,int(delay>0),tid))
             if status in ("Completed","Failed"):

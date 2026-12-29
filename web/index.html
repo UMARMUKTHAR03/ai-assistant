@@ -450,6 +450,10 @@
                         <svg class="ui-icon" aria-hidden="true"><use href="#icon-arrow-down"/></svg>
                     </button>
                     <form id="composer" class="composer">
+                    <div id="send-recovery" role="status" hidden>
+                        <span>Recover recent message text? The earlier send may have completed. Check your chat history first.</span>
+                        <div><button type="button" data-recover-send>Recover text</button><button type="button" data-discard-send>Discard</button></div>
+                    </div>
                         <div id="paused-composer" hidden><p role="status">Assistant paused. Your draft is kept.</p><button id="resume-composer" type="button" aria-label="Resume assistant"><span aria-hidden="true">▶</span> Resume assistant</button></div>
                         <div class="attachment-area" id="attachment-area" hidden>
                             <ul id="selected-files" aria-label="Selected attachments"></ul>

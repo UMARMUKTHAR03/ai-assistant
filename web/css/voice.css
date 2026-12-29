@@ -595,3 +595,10 @@ body.call-active #call-panel.shared-normal-call .call-options #call-cc {min-widt
 #tod-call-scope label {pointer-events:auto;cursor:pointer}
 #tod-away-controls:not([hidden]) {display:flex;align-items:center;gap:.5rem;position:fixed;z-index:32;right:.75rem;bottom:calc(4.2rem + env(safe-area-inset-bottom));max-width:calc(100vw - 1.5rem);padding:.25rem .6rem;border:1px solid var(--border);border-radius:1rem;background:Canvas;color:CanvasText;box-shadow:0 2px 8px #0002}
 #tod-away-controls button {min-height:2.75rem;padding:0 .55rem;font:inherit;color:inherit;background:transparent;border:0;border-radius:.5rem;cursor:pointer}
+
+/* A connected session with a failed microphone is still endable, but not
+   depicted as working audio. Scope visible badges and never expose turn text. */
+#dot-mode-btn:is([data-call-state="unavailable"],[data-call-state="connecting"]) #sidebar-call-dot .ui-icon {color:light-dark(#9b5600,#ffc069)!important}
+#dot-mode-btn:is([data-call-state="muted"],[data-call-state="paused"]) #sidebar-call-dot .ui-icon {color:var(--muted)!important}
+#tod-away-controls:not([hidden]) {flex-wrap:wrap}
+#tod-away-controls [role="status"] {min-width:0;overflow-wrap:anywhere}

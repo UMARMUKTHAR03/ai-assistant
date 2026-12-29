@@ -58,8 +58,8 @@
         d.classList.add("dot-form","scheduled-task-editor");
         const kind = choice(d, "Task", [
             ["reminder", "Reminder"],
-            ["summary", "Summarize recent TOD messages"],
-            ["research", "Research a topic"],
+            ["summary", window.account?.referenceCatalog ? "Recent TOD excerpts (no AI)" : "Summarize recent TOD messages"],
+            ["research", window.account?.referenceCatalog ? "Public source results (no AI synthesis)" : "Research a topic"],
             ["monitor", "Monitor for changes"],
         ]);
         const title = existing ? field(d,"Title",node("input")) : null;
@@ -101,7 +101,7 @@
             custom.parentElement.hidden = repeats.value !== "-1";
             enable.hidden = !research || !!profile?.onlineResearch;
             note.textContent =
-                (research ? "Scheduled queries use the server’s public sources. " : "") +
+                (research ? "Scheduled queries may be sent to the configured public search or data-source provider. Do not include private information. " : "") +
                 "Results appear in TOD. Sleeping servers can deliver late. Repeats use elapsed time." +
                 (existing && !existing.enabled ? " This task stays paused until you resume it." : "");
         }

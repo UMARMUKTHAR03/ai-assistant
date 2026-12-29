@@ -265,7 +265,9 @@ function createMenu(opener=createBtn){
     for(const [label,fmt] of formats)row(d,label,()=>editor(fmt));
     el('hr',null,d);
     row(d,'Folder',newFolder);
-    row(d,'Upload files',upload);
+    const uploadRow=row(d,'Upload files',upload);
+    uploadRow.title="Upload up to "+workspaceUploadLimitText();
+    uploadRow.setAttribute("aria-description",uploadRow.title);
     const extra=el('details',null,d,'ws-extra-formats');
     el('summary','More file formats',extra);
     for(const [label,fmt] of [['PDF','pdf'],['Markdown','md'],['Text','txt'],['CSV','csv'],['JSON','json']])
@@ -333,8 +335,9 @@ window.openSkydiveSheetEditor = () => {
 function upload(){
     const i=el('input');i.type='file';i.multiple=true;
     i.onchange=guard(async()=>{
-        for(const f of i.files){
-            if(f.size>25*1024*1024)throw new Error('Maximum file size is 25 MiB.');
+        const files=[...i.files];
+        if(files.some(f=>f.size>ATTACHMENT_UPLOAD_BYTES))throw new Error('Maximum upload size is '+workspaceUploadLimitText()+'.');
+        for(const f of files){
             const data=await new Promise((resolve,reject)=>{
                 const reader=new FileReader();
                 reader.onload=()=>resolve(reader.result.split(',')[1]);
@@ -453,13 +456,13 @@ window.openProjectFiles=guard(async (project, callback=null)=>{
         }
     }
     searchBox.oninput=renderProject;
-    btn(d,'Upload a project file',()=>{
+    const uploadProject=btn(d,'Upload a project file',()=>{
         if(busy || !d.open)return;
         const picker=el('input');picker.type='file';
         picker.onchange=run(async()=>{
             const file=picker.files[0];
             if(!file)return;
-            if(file.size>25*1024*1024)throw Error('Maximum file size is 25 MiB.');
+            if(file.size>ATTACHMENT_UPLOAD_BYTES)throw Error('Maximum upload size is '+workspaceUploadLimitText()+'.');
             const data=await new Promise((resolve,reject)=>{
                 const reader=new FileReader();
                 reader.onload=()=>resolve(reader.result.split(',')[1]);
@@ -472,6 +475,8 @@ window.openProjectFiles=guard(async (project, callback=null)=>{
         });
         picker.click();
     });
+    uploadProject.title="Upload up to "+workspaceUploadLimitText();
+    uploadProject.setAttribute("aria-description",uploadProject.title);
     btn(d,'Link saved file from Space',run(async()=>{
         const library=(await api('list')).files;
         if(!d.open)return;
@@ -817,7 +822,7 @@ const modelButton=btn(toolbar,'Model',async()=>{
     });
     if(!window.account)btn(d,'Model settings',()=>{d.close();openSettingsDialog()});
 },'Coding model');
-btn(toolbar,'🎙',()=>{
+const codingDictate=btn(toolbar,'🎙',()=>{
     const Recognition=window.SpeechRecognition||window.webkitSpeechRecognition;
     if(!Recognition)throw new Error('Voice input is unavailable in this browser.');
     const speech=new Recognition();
@@ -826,6 +831,7 @@ btn(toolbar,'🎙',()=>{
     speech.start();
 },'Dictate');
 const send=btn(toolbar,'↑',async()=>{
+    if(window.account?.referenceCatalog){write("Hosted Coding Ask is unavailable. No source code or prompt was sent to an AI provider.");return;}
     const prompt=task.value.trim();
     if(!prompt)return;
     showEditor(true);
@@ -883,7 +889,11 @@ window.openCoding=guard(async({boot=false}={})=>{
     const result=boot?await window.bootStatusReady:{status:"fulfilled",value:await routeRead('/api/status')};
     if(coding.hidden||viewEpoch!==workspaceViewEpoch||workspaceSessionBlocked)return;
     modelButton.textContent=currentWorkspaceModelEpoch(modelEpoch)?result.value?.model||'Model':window.personalProvider?.model||'Model';
-    if(!boot)task.focus();
+    if(window.account?.referenceCatalog){
+        task.placeholder="Hosted AI coding unavailable; editor and local checks are available";
+        task.disabled=true;send.disabled=true;modelButton.disabled=true;codingDictate.disabled=true;
+    }
+    if(!boot&&!task.disabled)task.focus();
 });
 $('#more-coding-btn')?.addEventListener('click',e=>{e.stopImmediatePropagation();window.openCoding()},{capture:true});
 })();

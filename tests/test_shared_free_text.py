@@ -52,6 +52,21 @@ class SharedFreeTests(unittest.TestCase):
 
     def payload(self, **options):
         return {"requestId":uuid.uuid4().hex,"message":"வணக்கம்!","consent":True,**options}
+    def wait_owner_cleanup(self,email="first@example.org"):
+        # The socket can deliver the verified response just before finally
+        # releases this account's single permit. Sequential assertions test
+        # quota/replay, not intentional concurrent busy refusal.
+        gate=self.server.shared_free_text.owner_gate(email)
+        self.assertTrue(gate.acquire(timeout=5), "Previous owner request did not release its permit")
+        gate.release()
+        pilot=self.server.shared_free_text
+        deadline=time.monotonic()+5
+        while True:
+            with pilot.lock:
+                idle=not pilot.running
+            if idle:break
+            self.assertLess(time.monotonic(),deadline,"Previous owner request retained its running turn")
+            time.sleep(.005)
 
     def test_disabled_and_exact_operator_gate(self):
         self.configure()
@@ -117,9 +132,11 @@ class SharedFreeTests(unittest.TestCase):
             model.assert_not_called()
             msg="x"*500
             self.assertEqual(self.a.post(ROUTE,json=self.payload(message=msg)).status_code,200)
+            self.wait_owner_cleanup()
             self.assertEqual(model.call_args.args[0][-1],{"role":"user","content":msg})
             self.assertEqual(len(model.call_args.args[0]),2)
             self.assertEqual(self.a.post(ROUTE,json=self.payload(message="second")).status_code,200)
+            self.wait_owner_cleanup()
             self.assertEqual(model.call_args.args[0][-1],{"role":"user","content":"second"})
             self.assertEqual(len(model.call_args.args[0]),2)
             self.assertEqual(self.a.post(ROUTE,json=self.payload(message="third")).status_code,429)
@@ -143,6 +160,7 @@ class SharedFreeTests(unittest.TestCase):
             self.assertEqual(len(rows),2)
             self.assertEqual(rows[-1],{"role":"user","content":"வணக்கம்!"})
             self.assertNotIn("fixture-only-key",response.text)
+            self.wait_owner_cleanup()
             self.assertEqual(self.a.post(ROUTE,json=data).status_code,409)
             model.assert_called_once()
 
@@ -153,7 +171,9 @@ class SharedFreeTests(unittest.TestCase):
         self.api.state.quota.charge(bucket("127.0.0.1"))
         with patch.object(self.api.state.provider,"complete",return_value={"reply":"ok","model":MODEL}) as model:
             self.assertEqual(self.a.post(ROUTE,json=self.payload()).status_code,200)
+            self.wait_owner_cleanup()
             self.assertEqual(self.b.post(ROUTE,json=self.payload()).status_code,200)
+            self.wait_owner_cleanup("other@example.org")
             self.assertEqual(self.b.post(ROUTE,json=self.payload()).status_code,429)
             self.assertEqual(model.call_count,2)
         with sqlite3.connect(self.accounts.db) as db:
@@ -186,7 +206,9 @@ class SharedFreeTests(unittest.TestCase):
     def test_owner_quota_and_cross_account_cancel(self):
         self.configure()
         with patch.object(self.api.state.provider,"complete",return_value={"reply":"ok","model":MODEL}):
-            for _ in range(2): self.assertEqual(self.a.post(ROUTE,json=self.payload()).status_code,200)
+            for _ in range(2):
+                self.assertEqual(self.a.post(ROUTE,json=self.payload()).status_code,200)
+                self.wait_owner_cleanup()
             self.assertEqual(self.a.post(ROUTE,json=self.payload()).status_code,429)
             self.assertEqual(self.b.post(ROUTE,json=self.payload()).status_code,200)
         # A completed or foreign request cannot be falsely claimed stopped.
@@ -237,9 +259,12 @@ class SharedFreeTests(unittest.TestCase):
         with patch.object(self.api.state.provider,"complete",return_value={"reply":"ok","model":MODEL}) as model:
             data=self.payload()
             self.assertEqual(self.a.post(ROUTE,json=data).status_code,200)
+            self.wait_owner_cleanup()
             self.server.shared_free_text=SharedFreeText.from_env(self.env,self.server.oxygen_unified,self.accounts)
             self.assertEqual(self.a.post(ROUTE,json=data).status_code,409)
+            self.wait_owner_cleanup()
             self.assertEqual(self.a.post(ROUTE,json=self.payload()).status_code,200)
+            self.wait_owner_cleanup()
             self.assertEqual(self.a.post(ROUTE,json=self.payload()).status_code,429)
             self.assertEqual(model.call_count,2)
 
@@ -259,6 +284,7 @@ class SharedFreeTests(unittest.TestCase):
         with patch.object(self.api.state.provider,"complete",return_value={"reply":"ok","model":MODEL}) as model:
             self.assertEqual(self.a.post("/v1/text",json={"message":"guest fixture","context":[]}).status_code,200)
             self.assertEqual(self.a.post(ROUTE,json=self.payload()).status_code,200)
+            self.wait_owner_cleanup()
             self.assertEqual(self.b.post(ROUTE,json=self.payload()).status_code,200)
             self.assertEqual(self.b.post("/v1/text",json={"message":"another guest","context":[]}).status_code,429)
             self.assertEqual(model.call_count,3)

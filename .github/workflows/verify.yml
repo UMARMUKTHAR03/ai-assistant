@@ -40,6 +40,7 @@ jobs:
           python -m tests.browser_workspace_boot_navigation
           python -m tests.browser_workspace_refresh_routes
           python -m tests.browser_model_boot_order
+          python -m tests.browser_workspace_draft_recovery
       - name: Verify signed-in dynamic titles and TOD history loading
         run: |
           python -m tests.browser_workspace_title_and_tod_history
@@ -58,6 +59,9 @@ jobs:
           python -m tests.browser_sidebar_interactions
           python -m tests.browser_sidebar_sticky_history
           python -m tests.browser_project_appearance
+          python -m tests.browser_project_catalog
+          python -m tests.browser_workspace_upload_limits
+          python -m tests.browser_chat_text_export
           python -m tests.browser_space_scheduled_refine
           python -m tests.browser_space_create_reference
           python -m tests.browser_space_recent
@@ -74,6 +78,7 @@ jobs:
           python -m tests.browser_signed_in_icon_consistency
           python -m tests.browser_workspace_status_lifecycle
           python -m tests.browser_rail_account_focus
+          python -m tests.browser_account_menu_detail
           python -m tests.browser_settings_search
           python -m tests.browser_dot_profile_hierarchy
           python -m tests.browser_character_and_theme
@@ -137,6 +142,7 @@ jobs:
       - name: Check compact sign-in, signup, QR, identity and connected account boundaries
         run: |
           python -m tests.browser_auth_layout
+          python -m tests.browser_guest_auth_density
           python -m tests.browser_google_mode
           python -m tests.browser_google_handoff
           python -m tests.browser_google_ready_status
@@ -172,6 +178,7 @@ jobs:
           provenance-name: backend-dependency-provenance-guest-provider
       - name: Check guest chat, research, mic, provider boundaries and local model profile
         run: |
+          python -m tests.browser_guest_public_cache
           python -m tests.browser_guest_settings_layout
           python -m tests.browser_guest_locale_placeholder
           python -m tests.browser_guest_visual_destinations
@@ -187,6 +194,7 @@ jobs:
           python -m tests.browser_openrouter_status
           python -m tests.browser_local_provider_boundary
           python -m tests.browser_hosted_owner_provider
+          python -m tests.browser_provider_panel_lock
           python -m tests.browser_failed_provider_switch
           python -m tests.browser_local_extra_byok
           python -m tests.browser_gemini_context_files

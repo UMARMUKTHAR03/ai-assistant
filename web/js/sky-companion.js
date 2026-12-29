@@ -53,12 +53,32 @@
         const old=session; session=null;
         if (!old) return;
         clearTimeout(old.pairTimer);
+        old.check?.abort();
         try { old.port?.postMessage({stop:true}); } catch {}
         try { old.port?.disconnect(); } catch {}
         if (old.dialog.open) old.dialog.close();
     }
     function open(initialDraft = "") {
         stop();
+        const account=window.account, context=workspaceSessionContext;
+        const sameWorkspace=()=>Boolean(account && context && account===window.account &&
+            account.sessionContext===context && workspaceSessionContext===context && !workspaceSessionBlocked);
+        if(!sameWorkspace())return;
+        async function verify(s) {
+            if(session!==s || !sameWorkspace() || document.hidden)return false;
+            const controller=s.check=new AbortController();
+            try{
+                const data=await boundedDictationRequest("/api/session",{method:"GET",cache:"no-store",
+                    credentials:"same-origin",redirect:"error"},5000,controller.signal,"Windows companion session could not be confirmed.");
+                return data?.ok===true && session===s && sameWorkspace() && !document.hidden && !controller.signal.aborted;
+            }catch{return false;}
+            finally{if(s.check===controller)s.check=null;}
+        }
+        function revoke(s) {
+            if(session!==s)return;
+            stop();
+            if(typeof showTurnStatus==="function")showTurnStatus("Windows companion disconnected. Could not confirm this workspace session.",true);
+        }
         // An explicit, reviewed transfer from the web prompt is still only a
         // draft. No pairing or local request occurs until the normal buttons.
         const launch=launchProposal(initialDraft);
@@ -130,11 +150,14 @@
             typed.disabled=interpret.disabled=kind.disabled=value.disabled=on;
             updateDraft();
         }
-        const connect=prefButton("Connect Windows companion",()=>{
+        const connect=prefButton("Connect Windows companion",async event=>{
+            if(!event.isTrusted || session!==s || s.check)return;
+            if(!sameWorkspace()){revoke(s);return;}
             if (location.origin!==origin || !window.chrome?.runtime?.connect) {
                 status.textContent="Cannot reach companion from this browser or site. On Windows, open the official ChatTPG site in Chrome with the approved pilot installed and armed via its toolbar icon. No desktop control is active.";return;
             }
             connect.disabled=true;
+            if(!await verify(s)){revoke(s);return;}
             try {
                 const port=window.chrome.runtime.connect(id,{name:"skydive-v1"});
                 s.port=port;
@@ -147,6 +170,7 @@
                 },35000);
                 port.onMessage.addListener(m=>{
                     if(session!==s || port!==s.port) return;
+                    if(!sameWorkspace()){revoke(s);return;}
                     if(!s.key && typeof m?.paired==="string" && /^[\w-]{43}$/.test(m.paired) &&
                        ["Notepad","WordPad (read only)"].includes(m.product)){
                         clearTimeout(s.pairTimer);s.key=m.paired;s.product=m.product;
@@ -185,17 +209,35 @@
                 });
             } catch { clearTimeout(s.pairTimer);connect.disabled=false; status.textContent="No companion connection. Check the Windows Chrome extension and registered helper. No action taken."; }
         });
-        const s=session={dialog:d,port:null,key:"",product:"",seq:0,busy:false,pairTimer:null};
+        const s=session={dialog:d,port:null,key:"",product:"",seq:0,busy:false,pairTimer:null,check:null};
         tools.hidden=true;
         form.append(kind,value,draft,send);
         tools.append(typedLabel,typed,typedHelp,interpret,form);
-        form.onsubmit=e=>{
+        // requestSubmit() may produce a trusted submit event. Require the
+        // actual user's click or Enter on this reviewed, unchanged proposal.
+        let submitGesture=null;
+        function noteGesture(e) {
+            if(e.isTrusted && !e.isComposing && !s.busy)
+                submitGesture={at:performance.now(),kind:kind.value,value:value.value};
+        }
+        send.addEventListener("click",noteGesture);
+        form.addEventListener("keydown",e=>{if(e.key==="Enter"&&!e.repeat)noteGesture(e);});
+        form.onsubmit=async e=>{
             e.preventDefault();
-            if(session!==s || !s.key || !s.port || s.busy) return;
+            const gesture=submitGesture;submitGesture=null;
+            if(!e.isTrusted || !gesture || performance.now()-gesture.at>=1000 ||
+                gesture.kind!==kind.value || gesture.value!==value.value ||
+                session!==s || !s.key || !s.port || s.busy || s.check)return;
+            if(!sameWorkspace()){revoke(s);return;}
             const item=proposal(kind.value,value.value,s.product);
             if(!item){updateDraft();return;}
+            const port=s.port,key=s.key,seq=s.seq,product=s.product;
             busy(true);
-            try {s.port.postMessage({key:s.key,seq:++s.seq,...item});}
+            if(!await verify(s)){revoke(s);return;}
+            // A stale response cannot post to a newly paired/edited document.
+            if(session!==s || s.port!==port || s.key!==key || s.seq!==seq ||
+                s.product!==product || gesture.kind!==kind.value || gesture.value!==value.value){revoke(s);return;}
+            try {port.postMessage({key,seq:++s.seq,...item});}
             catch {stop();return;}
             status.textContent="Awaiting your local review. Use the Windows helper to review or decline, or Stop & disconnect here. Nothing executes automatically.";
         };

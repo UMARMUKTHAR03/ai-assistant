@@ -59,7 +59,19 @@ def verify_header(page,w,touch):
         for key,target in (("x",10),("y",10),("width",112),("height",32)):
             assert abs(box[key]-target)<=.75,(box,key)
         assert abs(arrow["x"]-102.57)<=1,arrow
-        assert abs(l("#dot-mode-btn span").first.bounding_box()["x"]-40)<=.75
+        # Phase 2 measured the original reference label at x=41.98 with
+        # an 8px icon gap. Keep our independent rail geometry (label x=41,
+        # previously x=40 and gap 7), and prove the measured spacing across
+        # every primary row, not just a stale absolute TOD coordinate.
+        for selector in ("#new-chat-btn","#dot-mode-btn","#sidebar-space-btn",
+                         "#sidebar-plugins-btn","#sidebar-more-btn"):
+            row=l(selector)
+            label=row.locator("span").first.bounding_box()
+            icon=row.locator("svg.ui-icon").first.bounding_box()
+            assert abs(label["x"]-41)<=.75,(selector,label)
+            assert abs(label["x"]-41.98)<=1.25,(selector,label)
+            assert abs(label["x"]-icon["x"]-icon["width"]-8)<=.25,(selector,icon,label)
+            expect(row).to_have_css("gap","8px")
     if touch:assert box["height"]>=44,box
     for selector,symbol in (
         ("#dot-mode-btn","sidebar-tod"),("#sidebar-space-btn","sidebar-space-stack"),

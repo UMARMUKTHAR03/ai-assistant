@@ -197,6 +197,23 @@
         return sameScope(lastTarget) && lastTarget.expires>performance.now() ? lastTarget.name : "";
     }
     window.addEventListener("skydive-document-stop",()=>{ lastTarget=null; });
+    // A reservation is the exact blank document created by our trusted click.
+    // A user can navigate that tab while the session check is pending. Never
+    // close it, read its contents, or overwrite its new page in that case.
+    function ownedBlank(reservation) {
+        try {
+            return Boolean(reservation && !reservation.tab.closed &&
+                reservation.tab.location.href === "about:blank" &&
+                reservation.tab.document === reservation.document);
+        } catch { return false; }
+    }
+    function closeUnusedReservation(grant, reservation = grant?.reservation) {
+        if(!grant || !reservation || grant.reservation!==reservation)return;
+        grant.reservation=null;
+        grant.initial=false;
+        if(grant.tab===reservation.tab && !grant.navigated)grant.tab=null;
+        if(ownedBlank(reservation)){try{reservation.tab.close();}catch{}}
+    }
     function disarmBrowser() {
         lastTarget=null;
         handoff=null;
@@ -204,8 +221,7 @@
         browserArmTimer = null;
         const old = browserArm;
         browserArm = null;
-        // Close only our unused blank preparation tab; never close an external page already opened for the user.
-        if(old && !old.navigated && liveDedicatedTab(old)) { try { old.tab.close(); } catch {} }
+        closeUnusedReservation(old);
         submitGesture = null;
         readyBadge.textContent = "Ready";
     }
@@ -222,8 +238,8 @@
             const meta = doc.createElement("meta"); meta.name="referrer"; meta.content="no-referrer"; doc.head.append(meta);
             doc.title="Sky Dive · dedicated browser tab";
             doc.body.textContent="Opening…";
-            return tab;
-        } catch { try { tab?.close(); } catch {} return null; }
+            return {tab,document:doc};
+        } catch { try { if(tab?.location.href==="about:blank")tab.close(); } catch {} return null; }
     }
     // Only a trusted Send of an exact public-site instruction, or the user's
     // click on its concrete reviewed command, can establish this short scope.
@@ -234,7 +250,7 @@
         let armed=browserArmed()?browserArm:null;
         if(!armed){
             disarmBrowser();
-            armed=browserArm={...scopedAccount(),tab:null,expires:performance.now()+DIRECT_BROWSER_MS,remaining:DIRECT_BROWSER_MAX,initial:false,navigated:false};
+            armed=browserArm={...scopedAccount(),tab:null,reservation:null,expires:performance.now()+DIRECT_BROWSER_MS,remaining:DIRECT_BROWSER_MAX,initial:false,navigated:false};
             browserArmTimer=setTimeout(()=>{
                 if(browserArm!==armed)return;
                 const pending=reviewedCommand?.command;
@@ -245,15 +261,13 @@
                 }
             },DIRECT_BROWSER_MS);
         }
-        let accessible=false;
-        // Read only origin access, never the previous page's content.
-        try{accessible=liveDedicatedTab(armed)&&armed.tab.location.origin===location.origin;}catch{}
-        if(!accessible){
-            // A prior user-visible page is not closed or modified.
-            armed.initial=true;
-            armed.navigated=false;
-            armed.tab=reserveBrowserTab();
-        }
+        closeUnusedReservation(armed);
+        // Every gesture owns a new blank reservation before its asynchronous
+        // sign-in check. Previously navigated pages belong to the user.
+        armed.initial=true;
+        armed.navigated=false;
+        const reservation=armed.reservation=reserveBrowserTab();
+        armed.tab=reservation?.tab || null;
         if(!liveDedicatedTab(armed)){
             disarmBrowser();
             reviewCommand(command,field.value,false,"Browser blocked the tab.",true);
@@ -263,7 +277,8 @@
         const draft=field.value,epoch=mediaEpoch,controller=active=new AbortController();
         result.textContent="Opening "+command.target+"…";
         void directBrowser(command,armed,controller,()=>active===controller && !controller.signal.aborted && field.value===draft && epoch===mediaEpoch,true).finally(()=>{
-            armed.initial=false;if(active===controller)active=null;
+            closeUnusedReservation(armed,reservation);
+            if(active===controller){armed.initial=false;active=null;}
         });
     }
     const source = new VisualSource((reason) => {
@@ -299,6 +314,7 @@
         zoom?.close();
         zoom = null;
         active?.abort();
+        closeUnusedReservation(browserArm);
         readout?.abort();
         active = readout = speechWork = null;
         sendButton.removeAttribute("aria-busy");
@@ -1156,9 +1172,15 @@
             disarmBrowser();
             result.textContent="Could not confirm sign-in. Nothing opened.";return;
         }
+        if(!ownedBlank(authorization.reservation)){
+            disarmBrowser();
+            result.textContent="The browser tab changed. Nothing else opened.";
+            return;
+        }
         try {
             authorization.tab.location.replace(command.url);
             authorization.navigated=true;
+            authorization.reservation=null;
             rememberTarget(command.target);
             authorization.remaining--;
         } catch {

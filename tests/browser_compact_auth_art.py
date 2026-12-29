@@ -140,7 +140,8 @@ def run():
                     print(f"MEASURED chooser {width}x{height} {theme}: {rect['width']}x{rect['height']}",flush=True)
                     assert abs(rect["x"]+rect["width"]/2-width/2)<2
                     assert dialog.locator(".dialog-close button").bounding_box()["height"]>=44
-                    assert all(x.bounding_box()["height"]>=48 for x in dialog.locator("[data-auth-method]").all())
+                    minimum=44 if width<=360 and height<=620 else 48
+                    assert all(x.bounding_box()["height"]>=minimum for x in dialog.locator("[data-auth-method]").all())
                     expect(dialog.locator("#dialog-icon")).to_be_hidden()
                     expect(dialog.locator("input[type=email]")).to_have_attribute("placeholder","Email address")
                     expect(dialog.get_by_role("heading",name="Log in to ChatTPG")).to_be_visible()

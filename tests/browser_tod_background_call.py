@@ -169,6 +169,45 @@ def run():
                 assert "TOD call active" not in p.title()
                 detail=ctx.request.get(origin+"/api/calls/"+session).json()
                 assert any(m["content"]==TEST_TRANSCRIPT for m in detail["messages"]),detail
+                # A connected call's next microphone acquisition can fail
+                # after a completed voice turn while the caller works elsewhere.
+                # The green handset and title must not claim working audio.
+                tod();act(l("#call-open"));ready(p,"activeCall?.connected")
+                failed_session=p.evaluate("activeCall.id")
+                failed_start=p.evaluate("activeCall.startedAt")
+                green=l("#sidebar-call-dot svg").evaluate("(e)=>getComputedStyle(e).color")
+                sidebar();act(l("#new-chat-btn"));ready(p,"activeThreadId==='__draft__' && !input.disabled")
+                p.evaluate("""()=>{fx.holdPlayback=false;fx.restoreOpen=openMicrophone;fx.reopenAttempts=0;
+                    openMicrophone=async()=>{fx.reopenAttempts++;throw new DOMException("fixture private hardware error","NotReadableError")};fx.turn()}""")
+                ready(p,"activeCall?.phase==='Microphone unavailable' && !activeCall.device")
+                expect(l("#tod-away-controls")).to_contain_text("microphone unavailable")
+                expect(l("#dot-mode-btn")).to_have_attribute("data-call-state","unavailable")
+                expect(l("#dot-mode-btn")).to_have_attribute("aria-label","TOD, call microphone unavailable")
+                assert "TOD call microphone unavailable" in p.title()
+                assert "fixture private hardware error" not in l("#tod-away-controls").inner_text()
+                assert l("#sidebar-call-dot svg").evaluate("(e)=>getComputedStyle(e).color") != green
+                if l(".phone-tod-tab").count():
+                    expect(l(".phone-tod-tab")).to_have_attribute("data-call-state","unavailable")
+                bounds=l("#tod-away-controls").bounding_box()
+                assert bounds and bounds["x"]>=0 and bounds["x"]+bounds["width"]<=width+1,bounds
+                expect(l("#tod-away-controls button",has_text="End")).to_be_enabled()
+                count=p.evaluate("fx.reopenAttempts")
+                act(l("#tod-away-controls button",has_text="Open TOD"))
+                ready(p,"activeThreadId==='dot' && !chatSurface.hidden && activeCall?.phase==='Microphone unavailable'")
+                assert p.evaluate("fx.reopenAttempts")==count
+                expect(l("#tod-away-controls")).to_be_hidden()
+                expect(l("#call-detail")).to_contain_text("Check your input device")
+                assert p.evaluate("activeCall.id")==failed_session and p.evaluate("activeCall.startedAt")==failed_start
+                p.evaluate("void(openMicrophone=fx.restoreOpen)")
+                act(l("#call-retry"))
+                ready(p,"activeCall.phase==='Listening' && !!activeCall.device")
+                expect(l("#dot-mode-btn")).to_have_attribute("data-call-state","active")
+                assert l("#sidebar-call-dot svg").evaluate("(e)=>getComputedStyle(e).color")==green
+                assert p.evaluate("activeCall.id")==failed_session
+                act(l("#call-end"));ready(p,"!activeCall")
+                expect(l("#sidebar-call-dot")).to_have_attribute("hidden","")
+                expect(l("#tod-away-controls")).to_be_hidden()
+                print(f"PASS {width}x{height}: background mic unavailable truthful amber badge/title/status, private error hidden, return without implicit retry, explicit retry restores same audio session and green badge",flush=True)
                 if not mobile:
                     # Background cannot be enabled before the first microphone
                     # permission grant completes in the initiating visible view.

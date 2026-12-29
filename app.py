@@ -19,7 +19,7 @@ from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from select import select
-from threading import Event, Lock, Thread
+from threading import BoundedSemaphore, Event, Lock, Thread
 from time import perf_counter
 from urllib.parse import parse_qs, quote, unquote, urlsplit
 from uuid import uuid4
@@ -151,8 +151,9 @@ def read_attachments(value):
 
 
 class Chat:
-    def __init__(self, database, adapter, *, local_visitor=False):
+    def __init__(self, database, adapter, *, local_visitor=False, public_hosted=False):
         self.local_visitor = local_visitor
+        self.public_hosted = public_hosted
         self.database = database
         self.adapter = adapter
         if isinstance(adapter, HybridRouterAdapter):
@@ -235,7 +236,7 @@ class Chat:
             )
         self.state = AssistantState(database)
         self.browser = DotBrowserManager()
-        self.scheduler = DotScheduler(database, self.state, on_due=self._on_scheduled_due)
+        self.scheduler = DotScheduler(database, self.state, on_due=self._on_scheduled_due, public_hosted=public_hosted)
 
     def _on_scheduled_due(self, task_id, title, prompt, kind):
         if kind in ("reminder", "recurring"):
@@ -253,6 +254,20 @@ class Chat:
         sources = [{k:v for k,v in a.items() if k!="detail"} for a in articles]
         if kind=="monitor":
             answer = "\n".join("- " + a["title"] for a in articles)
+        elif self.public_hosted:
+            # A scheduled job has no originating active BYOK session or
+            # reviewed shared-model reservation. Never substitute a host API.
+            if kind == "summary":
+                with closing(storage.connect(self.database)) as db:
+                    context = db.execute("""SELECT role,substr(content,1,500) FROM messages
+                        WHERE thread_id='dot' AND voice_session IS NULL AND role IN ('user','assistant')
+                        ORDER BY id DESC LIMIT 6""").fetchall()
+                excerpts = [f"- {role.capitalize()}: {' '.join(content.split())[:250]}"
+                            for role,content in reversed(context) if isinstance(content,str)]
+                answer = "Recent TOD excerpts (private, no AI provider):\n" + ("\n".join(excerpts) or "No recent messages.")
+            else:
+                answer = "Public source results (no AI synthesis):\n" + "\n".join(
+                    f"- {a['title']} — {a['detail'][:500]}" for a in articles[:4])
         else:
             context = self.history("dot")[-6:] if kind=="summary" else []
             answer = self.adapter.reply([*context, {"role":"user","content":prompt}],
@@ -1119,6 +1134,44 @@ class Chat:
         }
 
 
+class PublicWorkspaceHTTPServer(ThreadingHTTPServer):
+    """Bound public ingress separately from the local development server."""
+    worker_limit = 24
+    public_host_guarded = True
+
+    def __init__(self, *args, **kwargs):
+        self._workers = BoundedSemaphore(self.worker_limit)
+        self.large_body_slots = BoundedSemaphore(2)
+        self.expensive_work_slot = BoundedSemaphore(1)
+        super().__init__(*args, **kwargs)
+
+    def get_request(self):
+        connection, address = super().get_request()
+        connection.settimeout(15)
+        return connection, address
+
+    def process_request(self, request, client_address):
+        if not self._workers.acquire(blocking=False):
+            try:
+                request.settimeout(1)
+                request.sendall(b"HTTP/1.0 503 Service Unavailable\r\nConnection: close\r\nRetry-After: 2\r\nCache-Control: no-store\r\nContent-Length: 0\r\n\r\n")
+            except OSError:
+                pass
+            self.shutdown_request(request)
+            return
+        try:
+            super().process_request(request, client_address)
+        except BaseException:
+            self._workers.release()
+            raise
+
+    def process_request_thread(self, request, client_address):
+        try:
+            super().process_request_thread(request, client_address)
+        finally:
+            self._workers.release()
+
+
 class Handler(BaseHTTPRequestHandler):
     # Log only curated route names; never echo the request line or a user-
     # supplied dynamic segment. This includes unknown paths and static queries.
@@ -1614,6 +1667,8 @@ class Handler(BaseHTTPRequestHandler):
                     disposition = "inline" if "inline=1" in raw_query.split("&") else "attachment"
                     self.send_response(HTTPStatus.OK)
                     self.send_header("Content-Security-Policy", "default-src 'none'; sandbox")
+                    self.send_header("Cross-Origin-Resource-Policy", "same-origin")
+                    self.send_header("Referrer-Policy", "no-referrer")
                     self.send_header("Content-Type", mime_type)
                     self.send_header("Content-Length", str(len(data)))
                     self.send_header(
@@ -1628,6 +1683,41 @@ class Handler(BaseHTTPRequestHandler):
             self._json(HTTPStatus.NOT_FOUND, {"error": "Page not found."})
 
     def do_POST(self):
+        if not getattr(self.server, "public_host_guarded", False):
+            return self._post()
+        # Strict singleton request framing before reading the body or touching
+        # the registry. Preserve route-specific limits and private conversion.
+        self.close_connection = True
+        lengths = self.headers.get_all("Content-Length") or []
+        if (len(lengths) > 1 or lengths and not re.fullmatch(r"[0-9]{1,8}", lengths[0]) or
+                self.headers.get_all("Transfer-Encoding") or self.headers.get_all("Content-Encoding")):
+            return self._json(400, {"error": "Invalid request framing."})
+        size = int(lengths[0]) if lengths else 0
+        path = self.path.partition("?")[0]
+        limit = 2 * 1024 * 1024  # 60s raw mono PCM or >1 MiB base64 file + JSON.
+        if path == "/api/image/convert":
+            from backend.local_image_tools import MAX_INPUT_BYTES
+            limit = MAX_INPUT_BYTES
+        elif path == "/api/attachments":
+            limit = storage.REMOTE_BLOB_MAX if storage.remote_enabled() else MAX_UPLOAD_BYTES
+        elif path == "/api/workspace" and not storage.remote_enabled():
+            limit = 36 * 1024 * 1024
+        if size > limit:
+            return self._json(413, {"error": "Request exceeds the hosted limit for this operation."})
+        large = size > 256 * 1024
+        expensive = path == "/api/attachments"
+        acquired = []
+        try:
+            for gate in ([self.server.large_body_slots] if large else []) + ([self.server.expensive_work_slot] if expensive else []):
+                if not gate.acquire(blocking=False):
+                    return self._json(429, {"error": "Hosted file or upload capacity is busy. Try again shortly."})
+                acquired.append(gate)
+            return self._post()
+        finally:
+            for gate in reversed(acquired):
+                gate.release()
+
+    def _post(self):
         unified = getattr(self.server, "oxygen_unified", None)
         if unified and unified.handle(self):
             return
@@ -1754,7 +1844,7 @@ class Handler(BaseHTTPRequestHandler):
         try:
             if size <= 0:
                 raise ValueError
-            payload = json.loads(self.rfile.read(size))
+            payload = json.loads(self._read_bounded_body(size))
             if not isinstance(payload, dict) or not isinstance(payload.get("message"), str):
                 raise ValueError
             if size > MAX_REQUEST_BYTES and not (
@@ -2152,7 +2242,7 @@ class Handler(BaseHTTPRequestHandler):
             length = int(self.headers.get("Content-Length", "0"))
             if not 0 < length <= MAX_AVATAR_REQUEST:
                 raise ValueError("Invalid assistant settings request size.")
-            data = json.loads(self.rfile.read(length))
+            data = json.loads(self._read_bounded_body(length))
             if not isinstance(data, dict) or not isinstance(data.get("action"), str):
                 raise ValueError("Choose an assistant action.")
             before_generation=self.chat.state.generation
@@ -2188,7 +2278,7 @@ class Handler(BaseHTTPRequestHandler):
             length = int(self.headers.get("Content-Length", "0"))
             if not 0 < length <= 8192:
                 raise ValueError("Invalid memory request size.")
-            data = json.loads(self.rfile.read(length))
+            data = json.loads(self._read_bounded_body(length))
             if not isinstance(data, dict):
                 raise ValueError("Invalid memory request.")
             memories = self.chat.state.change_memory(data)
@@ -2207,7 +2297,7 @@ class Handler(BaseHTTPRequestHandler):
             length = int(self.headers.get("Content-Length", "0"))
             if not 0 < length <= MAX_REQUEST_BYTES:
                 raise ValueError("Invalid call record.")
-            data = json.loads(self.rfile.read(length))
+            data = json.loads(self._read_bounded_body(length))
             if not isinstance(data, dict):
                 raise ValueError("Invalid call record.")
             verified_shared_turns = None
@@ -2244,7 +2334,7 @@ class Handler(BaseHTTPRequestHandler):
             length = int(self.headers.get("Content-Length", "0"))
             if not 0 < length <= 1024:
                 raise ValueError("Invalid reaction request.")
-            data = json.loads(self.rfile.read(length))
+            data = json.loads(self._read_bounded_body(length))
             if not isinstance(data, dict):
                 raise ValueError("Invalid reaction request.")
             reactions = self.chat.toggle_reaction(data.get("messageId"), data.get("emoji"))
@@ -2290,7 +2380,7 @@ class Handler(BaseHTTPRequestHandler):
             })
             return
         try:
-            raw = self.rfile.read(size)
+            raw = self._read_bounded_body(size)
             if len(raw) != size:
                 return
             extracted = extract_attachment(filename, raw, transcriber_adapter=self.transcription.adapter)
@@ -2367,7 +2457,7 @@ class Handler(BaseHTTPRequestHandler):
         try:
             if size <= 44:
                 raise ValueError
-            audio = self.rfile.read(size)
+            audio = self._read_bounded_body(size)
             if len(audio) != size:
                 return
             signal = validate_audio(audio)
@@ -2432,13 +2522,34 @@ class Handler(BaseHTTPRequestHandler):
         except OSError:
             return True
 
+    def _read_bounded_body(self, length):
+        if not getattr(self.server, "public_host_guarded", False):
+            return self.rfile.read(length)
+        # Total deadline plus bounded chunks for ordinary hosted JSON and
+        # uploaded bytes. Do not accept a truncated body.
+        deadline = perf_counter() + 15
+        raw = bytearray()
+        while len(raw) < length:
+            remaining = deadline - perf_counter()
+            if remaining <= 0:
+                raise ValueError("Request body timed out.")
+            self.connection.settimeout(remaining)
+            try:
+                block = self.rfile.read1(min(length - len(raw), 65536))
+            except TimeoutError:
+                raise ValueError("Request body timed out.") from None
+            if not block:
+                raise ValueError("Incomplete request body.")
+            raw.extend(block)
+        return bytes(raw)
+
     def _read_json_body(self, max_bytes=8192):
         if self.headers.get_content_type() != "application/json":
             raise ValueError("Expected a JSON request.")
         length = int(self.headers.get("Content-Length", "0"))
         if not 0 < length <= max_bytes:
             raise ValueError("Invalid request size.")
-        data = json.loads(self.rfile.read(length))
+        data = json.loads(self._read_bounded_body(length))
         if not isinstance(data, dict):
             raise ValueError("Expected a JSON object.")
         return data
@@ -2721,6 +2832,8 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header("Content-Length", str(len(body)))
         self.send_header("Cache-Control", "no-store")
         self.send_header("X-Content-Type-Options", "nosniff")
+        if getattr(self, "private_workspace_response", False):
+            self.send_header("Cross-Origin-Resource-Policy", "same-origin")
         self.send_header("Permissions-Policy", "microphone=(self)")
         # Manual connector tokens only exist on a locally launched workspace.
         workspace_connect = "'self'" + (" https://api.github.com https://www.googleapis.com https://graph.microsoft.com"
@@ -2769,7 +2882,8 @@ def main():
 
     def factory(path):
         adapter = MockAdapter() if args.mock else HybridRouterAdapter(args.model or DEFAULT_MODEL, AssistantState(path).get_config, auto_local_model=args.model is None)
-        workspace = Chat(path, adapter, local_visitor=hosted and visitor_workspace(args.host, os.getenv("BOT_ORIGIN", "")))
+        workspace = Chat(path, adapter, local_visitor=hosted and visitor_workspace(args.host, os.getenv("BOT_ORIGIN", "")),
+                         public_hosted=hosted and os.getenv("OXYGEN_UNIFIED_ENTRY") == "pilot")
         workspace.start_recaps()
         workspace.scheduler.start()
         return workspace
@@ -2791,7 +2905,8 @@ def main():
         else WhisperAdapter(whisper_exe.resolve(), whisper_model.resolve())
     )
     handler = partial(Handler, chat=chat, transcriber=TranscriptionJobs(transcriber))
-    with ThreadingHTTPServer((args.host, args.port), handler) as server:
+    server_type = PublicWorkspaceHTTPServer if hosted and os.getenv("OXYGEN_UNIFIED_ENTRY") == "pilot" else ThreadingHTTPServer
+    with server_type((args.host, args.port), handler) as server:
         server.accounts = accounts
         server.local_personal_keys = local_personal_keys_allowed(args.host, os.environ)
         server.local_text_byok = bool(server.local_personal_keys and os.getenv("OXYGEN_LOCAL_TEXT_BYOK")=="1")

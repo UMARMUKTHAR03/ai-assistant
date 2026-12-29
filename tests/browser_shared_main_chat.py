@@ -79,6 +79,7 @@ def run_case(browser,width,height):
                 ready(page,"document.body.innerText.includes('Qwen fixture: Main first') && !pendingTextTurns.size")
 
                 thread=page.evaluate('activeThreadId');assert thread!='__draft__'
+                assert page.evaluate("new URL(location.href).searchParams.get('thread')")==thread
                 # Explicit source consent is separately toggleable even on
                 # Qwen. A factual response uses no Qwen turn or paid fallback.
                 indicator=page.locator('#research-indicator');expect(indicator).to_be_hidden()
@@ -121,7 +122,7 @@ def run_case(browser,width,height):
                 server.general_free_text=general;page.goto(origin+'?thread='+thread);ready(page,'window.sharedDemoReady()&&window.sharedDemoRetained()')
                 page.evaluate("window.setPersonalProvider({...window.personalProvider,revision:'stale-fixture'})");assert page.evaluate('window.sharedDemoSelected()&&!window.sharedDemoReady()')
                 page.goto(origin+'?thread='+thread);ready(page,'window.sharedDemoReady()&&window.sharedDemoRetained()')
-                mixed='Explain solar energy in three bullet points, find one current reliable online source with its link, and generate a simple illustration of a solar panel if supported. Clearly identify any unavailable feature.'
+                mixed='Explain solar energy in three bullet points, find one current reliable online source with its link, and could you also generate a simple illustration of a solar panel if supported? Clearly identify any unavailable feature.'
                 page.locator('#message').fill(mixed);page.locator('#send').click();expect(review).to_have_count(0)
                 ready(page,"document.body.innerText.includes('Qwen fixture: Explain solar energy in three bullet points') && document.body.innerText.includes('no link was retrieved') && document.body.innerText.includes('no image was generated') && !pendingTextTurns.size")
                 assert page.evaluate('activeThreadId')==thread and payloads[-1][1:]==[{'role':'user','content':'Explain solar energy in three bullet points'}] and not personal

@@ -152,7 +152,7 @@ class QRSignIn:
             lens=h.headers.get_all("Content-Length") or []
             if h.headers.get_all("Transfer-Encoding") or len(lens)!=1 or not re.fullmatch(r"[1-9][0-9]{0,3}",lens[0]) or int(lens[0])>1024 or h.headers.get_content_type()!="application/json":
                 h.close_connection=True;raise Denied()
-            raw=h.rfile.read(int(lens[0]))
+            raw=getattr(h,"_read_bounded_body",h.rfile.read)(int(lens[0]))
             if len(raw)!=int(lens[0]):raise Denied()
             data=json.loads(raw)
             required={"create":set(),"status":{"ticket"},"grant":{"ticket","code","confirmed","approval"},"decline":{"ticket","approval"},"redeem":{"ticket","secret"},"cancel":{"ticket","secret"}}[operation]
@@ -180,6 +180,7 @@ class QRSignIn:
         except Ended:
             return h._json(410,{"state":"ended"})
         except (Denied,ValueError,TypeError,CookieError,RecursionError):
+            h.close_connection=True
             return h._json(403,{"error":"QR sign-in was not completed."})
         except Exception:
             return h._json(503,{"error":"QR sign-in is unavailable."})

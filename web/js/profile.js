@@ -1223,6 +1223,10 @@ function setScheduledBusy(busy,error=false){
     document.querySelector('#tasks-run-now').disabled=busy||error;
 }
 function showTaskComposer(open, reset=false){
+    if(window.account?.referenceCatalog){
+        taskForm.querySelector('option[value="summary"]').textContent="Recent TOD excerpts (no AI)";
+        taskForm.querySelector('option[value="research"]').textContent="Public source results (no AI synthesis)";
+    }
     if(reset)taskForm?.reset();
     taskForm.hidden=!open;
     taskAdd.setAttribute("aria-expanded",String(open));

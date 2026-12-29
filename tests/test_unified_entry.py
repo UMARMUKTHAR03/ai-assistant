@@ -5,6 +5,7 @@ import tempfile
 import threading
 import time
 import unittest
+import xml.etree.ElementTree as ET
 from functools import partial
 from pathlib import Path
 
@@ -69,12 +70,24 @@ class UnifiedEntryTest(unittest.TestCase):
             status, headers, body = req("GET", "/robots.txt", csrf=False, source=None)
             self.assertEqual(status, 200)
             self.assertEqual(headers["Content-Type"], "text/plain; charset=utf-8")
-            self.assertEqual(body, b"User-agent: *\nAllow: /$\nAllow: /oxygen-app$\nAllow: /oxygen-app/\nDisallow: /\n")
+            self.assertEqual(body, b"User-agent: *\nAllow: /$\nAllow: /oxygen-app$\nAllow: /oxygen-app/\nAllow: /sitemap.xml$\nDisallow: /\nSitemap: https://oxygen.test/sitemap.xml\n")
             self.assertIsNone(headers.get("Set-Cookie"))
             status, headers, head_body = req("HEAD", "/robots.txt", csrf=False, source=None)
             self.assertEqual((status, int(headers["Content-Length"]), head_body), (200, len(body), b""))
             self.assertEqual(req("GET", "/robots.txt", headers={"Host": "other.test"}, csrf=False)[0], 403)
             self.assertEqual(req("POST", "/robots.txt", {}, csrf=False)[0], 401)
+            status, headers, sitemap = req("GET", "/sitemap.xml", csrf=False, source=None)
+            self.assertEqual((status, headers["Content-Type"], headers["Cache-Control"]),
+                             (200, "application/xml; charset=utf-8", "no-store"))
+            self.assertIsNone(headers.get("Set-Cookie"))
+            xml = ET.fromstring(sitemap)
+            self.assertEqual([el.text for el in xml.findall(".//{http://www.sitemaps.org/schemas/sitemap/0.9}loc")],
+                             [origin+"/oxygen-app/"])
+            status, headers, content = req("HEAD", "/sitemap.xml", csrf=False, source=None)
+            self.assertEqual((status, int(headers["Content-Length"]), content), (200,len(sitemap),b""))
+            self.assertEqual(req("GET", "/sitemap.xml", headers={"Host":"other.test"}, csrf=False)[0],403)
+            self.assertEqual(req("POST", "/sitemap.xml", {}, csrf=False)[0],401)
+            self.assertEqual(req("GET", "/sitemap.xml?private=1", csrf=False)[0],401)
             for path in ("/auth/firebase/login", "/auth/qr/approve"):
                 status, headers, _ = req("GET", path, csrf=False)
                 self.assertEqual((status, headers["X-Robots-Tag"]), (200, "noindex, nofollow"))
@@ -85,6 +98,19 @@ class UnifiedEntryTest(unittest.TestCase):
             self.assertEqual(status, 200)
             self.assertIsNone(headers.get("X-Robots-Tag"))
             self.assertIn(b"ChatTPG is an independent AI assistant project, not an OpenAI service.", body)
+            self.assertEqual(body.count(b'<link rel="canonical" href="https://oxygen.test/oxygen-app/">'),1)
+            self.assertEqual(headers["Cache-Control"], "no-store")
+            self.assertEqual(req("GET","/oxygen-app/index.html",csrf=False)[2].count(b'rel="canonical"'),1)
+            asset = "scripts/core.js"
+            version = guest.versions[asset]
+            self.assertIn(("./"+asset+"?v="+version).encode(),body)
+            for method in ("GET","HEAD"):
+                status, headers, content = req(method, "/oxygen-app/"+asset+"?v="+version, csrf=False)
+                self.assertEqual((status,headers["Cache-Control"]), (200,"public, max-age=31536000, immutable"))
+                self.assertEqual(content,guest.assets[asset][1] if method=="GET" else b"")
+            for query,expected in (("",200),("?anything=1",200),("?v=wrong",404),("?v="+version+"&unexpected=1",404)):
+                status, headers, _ = req("GET","/oxygen-app/"+asset+query,csrf=False)
+                self.assertEqual((status,headers["Cache-Control"]),(expected,"no-store"))
             self.assertEqual(req("GET", "/api/session")[0], 401)
             self.assertEqual(req("GET", "/account.js")[0], 401)
             self.assertEqual(req("GET", "/api/history")[0], 401)

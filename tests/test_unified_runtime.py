@@ -24,7 +24,7 @@ class UnifiedRuntimeTest(unittest.TestCase):
                 (test_root / name).symlink_to(root / name, target_is_directory=True)
             dist = test_root / "public-preview-dist"
             (dist / "oxygen-app").mkdir(parents=True)
-            (dist / "oxygen-app" / "index.html").write_text("<title>Fixture</title>")
+            (dist / "oxygen-app" / "index.html").write_text("<html><head><title>Fixture</title></head><body></body></html>")
             (dist / "single-host-manifest.json").write_text(json.dumps(["index.html"]))
             (dist / "native-firebase.bundle.mjs").write_text("/* fixture */")
             certificate = test_root / "dummy.json"

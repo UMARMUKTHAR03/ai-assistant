@@ -26,7 +26,15 @@ const shareDownload = document.querySelector("#share-download");
 const shareNative = document.querySelector("#share-native");
 const shareStatus = document.querySelector("#share-status");
 const ATTACHMENT_LIMIT = 5;
-const ATTACHMENT_UPLOAD_BYTES = 25 * 1024 * 1024;
+// The authenticated account bootstrap publishes the actual durable storage
+// cap. Legacy local mode retains its existing limit; server checks remain authoritative.
+const ATTACHMENT_UPLOAD_BYTES = Number.isSafeInteger(window.account?.workspaceUploadMaxBytes)&&
+    window.account.workspaceUploadMaxBytes>0?Math.min(25*1024*1024,window.account.workspaceUploadMaxBytes):25*1024*1024;
+const workspaceUploadLimitText=()=>`${ATTACHMENT_UPLOAD_BYTES/(1024*1024)} MiB per file`;
+if(attachFiles){
+    attachFiles.title="Upload up to "+workspaceUploadLimitText();
+    attachFiles.setAttribute("aria-description",attachFiles.title);
+}
 const SUPPORTED_ATTACHMENT_EXT = /\.(txt|md|markdown|csv|tsv|json|log|ya?ml|xml|html?|pdf|docx|xlsx|pptx|png|jpe?g|webp|bmp|gif|wav|mp3|m4a|ogg|flac|aac|wma|mp4|mov|avi|mkv|webm)$/i;
 const TEXT_REPLY_TIMEOUT = 600_000;
 let selectedFiles = [];
@@ -59,6 +67,74 @@ let assistantGeneration = 0;
 let workspaceSessionBlocked = false;
 const workspaceSessionAbort = new AbortController();
 const workspaceSessionContext = window.account?.sessionContext;
+// Only explicitly submitted plain text in a normal saved/draft thread can
+// have a short-lived, same-tab recovery offer. Never store provider tokens,
+// file bytes, quotes, call context, or Temporary Chat in it.
+const SEND_RECOVERY_KEY="chattpg.send-recovery.v1", SEND_RECOVERY_TTL=30*60*1000;
+function recoveryOwner(){return window.account?.storageKey||window.account?.email||null;}
+function writeSendRecoveries(records){
+    try{
+        if(records.length)sessionStorage.setItem(SEND_RECOVERY_KEY,JSON.stringify(records.slice(-5)));
+        else sessionStorage.removeItem(SEND_RECOVERY_KEY);
+        return true;
+    }catch{return false;}
+}
+function readSendRecoveries(){
+    try{
+        const raw=sessionStorage.getItem(SEND_RECOVERY_KEY);
+        if(!raw)return [];
+        const list=JSON.parse(raw),now=Date.now(),owner=recoveryOwner();
+        // Validate every field and supported saved-thread/project combination.
+        const records=Array.isArray(list)&&owner&&workspaceSessionContext?list.filter(r=>r&&r.owner===owner&&r.context===workspaceSessionContext&&
+            savedRouteId(r.id)&&(r.thread==="__draft__"||r.thread==="dot"||savedRouteId(r.thread))&&
+            (r.project===null||r.thread==="__draft__"&&savedRouteId(r.project))&&
+            typeof r.text==="string"&&r.text.trim()&&r.text.length<=20000&&
+            Number.isFinite(r.at)&&now-r.at>=0&&now-r.at<=SEND_RECOVERY_TTL).slice(-5):[];
+        if(!Array.isArray(list)||records.length!==list.length)writeSendRecoveries(records);
+        return records;
+    }catch{writeSendRecoveries([]);return [];}
+}
+function rememberSendRecovery(turn,text){
+    if(!recoveryOwner()||!workspaceSessionContext||workspaceSessionBlocked||turn.threadId==="__temp__"||
+        typeof text!=="string"||!text.trim()||text.length>20000||!savedRouteId(turn.id))return;
+    const records=readSendRecoveries().filter(r=>r.id!==turn.id);
+    writeSendRecoveries([...records,{owner:recoveryOwner(),context:workspaceSessionContext,id:turn.id,
+        thread:turn.threadId,project:turn.threadId==="__draft__"?turn.projectId||null:null,text,at:Date.now()}]);
+}
+function clearSendRecovery(id){writeSendRecoveries(readSendRecoveries().filter(r=>r.id!==id));}
+function clearProjectSendRecoveries(projectId){writeSendRecoveries(readSendRecoveries().filter(r=>r.project!==projectId));}
+function clearSendRecoveries(){writeSendRecoveries([]);}
+function currentSendRecovery(){
+    if(workspaceSessionBlocked||activeThreadId==="__temp__"||savedRouteBlocked()||
+        activeThreadId==="dot"&&dotHistoryState!=="confirmed"||activeSendingTurn()||activeCall)return null;
+    const project=activeThreadId==="__draft__"?window.draftProjectId||null:null;
+    const records=readSendRecoveries();
+    const committed=new Set(visibleMessages.filter(m=>m.role==="user"&&m.requestId).map(m=>m.requestId));
+    if(committed.size&&records.some(r=>r.thread===activeThreadId&&committed.has(r.id)))
+        writeSendRecoveries(records.filter(r=>r.thread!==activeThreadId||!committed.has(r.id)));
+    return records.filter(r=>r.thread===activeThreadId&&r.project===project&&!pendingTextTurns.has(r.id)&&!committed.has(r.id)).at(-1)||null;
+}
+function syncSendRecovery(){
+    const panel=document.querySelector("#send-recovery");
+    if(!panel)return;
+    const record=currentSendRecovery();
+    panel.hidden=!record;
+    if(record)panel.querySelector("[data-recover-send]").disabled=Boolean(input.value.trim())||input.disabled;
+}
+const sendRecoveryPanel=document.querySelector("#send-recovery");
+sendRecoveryPanel?.querySelector("[data-recover-send]").addEventListener("click",()=>{
+    const record=currentSendRecovery();
+    if(!record||input.value.trim()||input.disabled)return;
+    // Reviewing recovered text is not a Send or a retry; all model and
+    // recipient checks run again only on an explicit later Send.
+    input.value=record.text;
+    input.dispatchEvent(new Event("input",{bubbles:true}));
+    clearSendRecovery(record.id);syncSendRecovery();input.focus();
+});
+sendRecoveryPanel?.querySelector("[data-discard-send]").addEventListener("click",()=>{
+    const record=currentSendRecovery();if(!record)return;
+    clearSendRecovery(record.id);syncSendRecovery();
+});
 let pendingReply = null;
 let savedCallCards = [];
 let visibleMessages = [];
@@ -73,21 +149,24 @@ let threadEpoch = 0;
 let dotHistoryState = "unconfirmed";
 let savedHistoryState = "confirmed";
 let routeConversationMeta = null;
+let projectDraftRouteId = null, projectDraftState = "confirmed";
 const savedRouteId = id => typeof id === "string" && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(id);
 function readWorkspaceRoute(){
     const params=new URLSearchParams(location.search);
     const view=params.get("view");
     const section=params.get("section");
-    const thread=params.get("thread");
+    const thread=params.get("thread"), project=params.get("project");
     const allowed=["chat","new","work","space","plugins","settings","coding"];
+    const saved=thread==="dot"||savedRouteId(thread)?thread:null;
     return {view:allowed.includes(view)?view:null,section:section&&/^[A-Za-z][A-Za-z0-9-]{0,36}$/.test(section)?section:null,
-        thread:thread==="dot"||savedRouteId(thread)?thread:null};
+        thread:saved,project:!saved&&savedRouteId(project)?project:null};
 }
 window.writeWorkspaceRoute=(view="chat",section=null)=>{
     if(workspaceSessionBlocked)return;
     const url=new URL(location.href);
-    url.searchParams.delete("view");url.searchParams.delete("section");url.searchParams.delete("thread");
+    url.searchParams.delete("view");url.searchParams.delete("section");url.searchParams.delete("thread");url.searchParams.delete("project");
     if(activeThreadId==="dot"||savedRouteId(activeThreadId))url.searchParams.set("thread",activeThreadId);
+    else if(activeThreadId==="__draft__"&&savedRouteId(projectDraftRouteId))url.searchParams.set("project",projectDraftRouteId);
     if(["work","space","plugins","settings","coding"].includes(view))url.searchParams.set("view",view);
     else if(view==="chat"&&activeThreadId==="__draft__"&&window.prefs?.workspace!=="Chat")url.searchParams.set("view","chat");
     if(["space","plugins","settings"].includes(view)&&section&&/^[A-Za-z][A-Za-z0-9-]{0,36}$/.test(section))url.searchParams.set("section",section);
@@ -101,7 +180,8 @@ function currentWorkspaceRoute(){
     return [activeThreadId==="__draft__"&&typeof workMode!=="undefined"&&workMode==="work"?"work":"chat"];
 }
 window.syncWorkspaceRoute=()=>window.writeWorkspaceRoute(...currentWorkspaceRoute());
-function savedRouteBlocked(){return savedRouteId(activeThreadId)&&savedHistoryState!=="confirmed";}
+function projectDraftBlocked(){return activeThreadId==="__draft__"&&Boolean(projectDraftRouteId)&&projectDraftState!=="confirmed";}
+function savedRouteBlocked(){return projectDraftBlocked()||savedRouteId(activeThreadId)&&savedHistoryState!=="confirmed";}
 const routeRead=(path)=>request(path,{signal:AbortSignal.timeout(15000)});
 // Full-page navigation is independent of the selected conversation. A view
 // chosen while the initial requests load must win over startup preferences.
@@ -294,7 +374,8 @@ function syncGeminiContextControl(){
         geminiContextCopy.textContent="Share recent chat + selected file excerpts with "+name;
     }
     const accountScope=window.account?.sessionContext || "";
-    const scope=eligible && accountScope?JSON.stringify([accountScope,textProviderRevision(),activeThreadId]):"";
+    const scope=eligible && accountScope&&!projectDraftBlocked()?JSON.stringify([accountScope,textProviderRevision(),activeThreadId,
+        activeThreadId==="__draft__"?window.draftProjectId||null:null]):"";
     if(scope!==geminiContextScope){geminiContextCheck.checked=false;geminiContextScope=scope;}
     geminiContextLabel.hidden=!scope || ["dot","__temp__"].includes(activeThreadId);
     contextSharingActive.hidden=geminiContextLabel.hidden || !geminiContextCheck.checked;
@@ -444,6 +525,7 @@ function noteReplyActivity(event) {
 function requireWorkspaceSignIn(signIn) {
     if (workspaceSessionBlocked) return;
     workspaceSessionBlocked = true;
+    clearSendRecoveries();
     // Retire this document rather than changing its account identity. Delayed
     // work must not update the new account if another tab signs in meanwhile.
     document.documentElement.classList.add("workspace-session-required");
@@ -513,6 +595,7 @@ async function workspaceFetch(path, options={}) {
         referrerPolicy:"same-origin",referrer:location.origin+"/"});
     const response = await fetch(path,opts);
     if (path === "/auth/logout" && method === "POST" && response.ok) {
+        clearSendRecoveries();
         // Retire media before navigation and notify other same-origin tabs;
         // send no credentials, account IDs or call contents over storage.
         try { window.closeSharedVoice?.(false,false); window.closeOwnerSharedText?.(false); endCall(false,false); } catch {}
@@ -819,10 +902,14 @@ async function sendChatMessage(turn) {
         }
         if (data.threadId && activeThreadId === "__draft__") {
             activeThreadId = data.threadId;
-            window.migrateDraft?.(turn.threadId);
+            window.migrateDraft?.(turn.threadId,turn.projectId);
             window.draftProject = "";
             window.draftProjectId = null;
+            projectDraftRouteId=null;projectDraftState="confirmed";
             window.dispatchEvent(new Event("threadchange"));
+            // A promoted draft is now a saved conversation, even when a full
+            // workspace view is open. Publish its durable route.
+            window.syncWorkspaceRoute();
             if (Array.isArray(data.conversations)) {
                 threadListData = data.conversations;
                 renderFilteredConversations();
@@ -835,6 +922,7 @@ async function sendChatMessage(turn) {
         }
         if (turn.work) window.recordWork(turn, "Completed", data.threadId);
         pendingTextTurns.delete(turn.id);
+        clearSendRecovery(turn.id);
         showHistory(activeThreadId === "__temp__" ? [...visibleMessages, ...data.messages] : data.messages);
         void loadConversations();
         void refreshProfile();
@@ -2107,7 +2195,7 @@ function showHistory(messages) {
         delivered.textContent = "Delivered";
         messageList.append(delivered);
     }
-    const isEmptyOxygenHome = items.length === 0 && (activeThreadId === "__draft__" || activeThreadId === "__temp__");
+    const isEmptyOxygenHome = items.length === 0 && !projectDraftBlocked() && (activeThreadId === "__draft__" || activeThreadId === "__temp__");
     document.body.classList.toggle("is-empty-home", isEmptyOxygenHome);
     const homeHero = document.querySelector("#home-hero");
     const homeHeroTitle = document.querySelector("#home-hero-title");
@@ -2146,12 +2234,16 @@ function showHistory(messages) {
     empty.hidden = items.length > 0 || isEmptyOxygenHome || isDot || savedRouteBlocked();
     const savedStatus=document.querySelector("#saved-history-status");
     savedStatus.hidden=!savedRouteBlocked();
-    savedStatus.querySelector("span").textContent=savedHistoryState==="unavailable"?"Could not load this conversation.":"Loading chat…";
-    savedStatus.querySelector("button").hidden=savedHistoryState!=="unavailable";
+    const awaitingProject=projectDraftBlocked();
+    savedStatus.querySelector("span").textContent=awaitingProject?(projectDraftState==="unavailable"?
+        "Could not open this project. Retry or start a new chat.":"Loading project…"):
+        savedHistoryState==="unavailable"?"Could not load this conversation.":"Loading chat…";
+    savedStatus.querySelector("button").hidden=awaitingProject?projectDraftState!=="unavailable":savedHistoryState!=="unavailable";
     window.syncShell?.();
     conversation.scrollTop = conversation.scrollHeight;
     syncScrollBottom();
     syncSendButton();
+    syncSendRecovery();
 }
 
 function syncScrollBottom() {
@@ -2489,7 +2581,7 @@ function validateFiles(files) {
             throw new Error(`${file.name} is empty.`);
         }
         if (file.size > ATTACHMENT_UPLOAD_BYTES) {
-            throw new Error(`${file.name} exceeds the 25 MiB limit.`);
+            throw new Error(`${file.name} exceeds the ${workspaceUploadLimitText()} limit.`);
         }
     }
 }
@@ -2726,6 +2818,7 @@ form.addEventListener("focusin", fitComposerToViewport);
 form.addEventListener("focusout", () => requestAnimationFrame(fitComposerToViewport));
 
 input.addEventListener("input", resizeComposer);
+input.addEventListener("input",syncSendRecovery);
 input.addEventListener("compositionstart", () => {
     composing = true;
 });
@@ -2816,7 +2909,9 @@ form.addEventListener("submit", async (event) => {
         if(providerAtUpload!==textProviderRevision() || geminiContext!==geminiContextForThread(activeThreadId)){
             showTurnStatus("Model connection or sharing consent changed. Review and send again.",true);return;
         }
-        if (submitTextTurn({id: crypto.randomUUID(), message, attachments, files, planOnly})) {
+        const turn={id:crypto.randomUUID(),message,attachments,files,planOnly};
+        if (submitTextTurn(turn)) {
+            if(!files.length&&!activeReplyQuote&&!handleCallText&&!activeCall)rememberSendRecovery(turn,rawMessage);
             window.clearPlanSelection?.();
             window.clearSentDraft?.();
             input.value = "";
@@ -3084,6 +3179,7 @@ function syncLockState() {
     window.syncShell?.();
     if(typeof syncDictationUI==="function")syncDictationUI();
     syncSendButton();
+    syncSendRecovery();
 }
 
 function renderFilteredConversations() {
@@ -3139,12 +3235,31 @@ async function loadConversations() {
         window.projectCatalog = data.projects || [];
         renderFilteredConversations();
         syncLockState();
+        return true;
     } catch {
-        // Keep chat operational if sidebar fails to refresh.
+        // Keep ordinary chat operational if sidebar fails to refresh.
+        return false;
     }
 }
 
-async function switchThread(threadId, {preserveView = false, boot=false, retry=false} = {}) {
+// A project URL is validated against the owner's existing conversation list.
+// An absent/failed result must never silently select General.
+async function restoreProjectDraft(id,epoch,listRequest){
+    if(epoch!==threadEpoch||workspaceSessionBlocked||activeThreadId!=="__draft__"||projectDraftRouteId!==id)return;
+    projectDraftState="loading";showHistory(visibleMessages);syncLockState();
+    const loaded=await listRequest;
+    if(epoch!==threadEpoch||workspaceSessionBlocked||activeThreadId!=="__draft__"||projectDraftRouteId!==id)return;
+    const project=loaded&&(window.projectCatalog||[]).find(p=>p.id===id);
+    if(project){
+        window.draftProject=project.name;window.draftProjectId=project.id;
+        projectDraftState="confirmed";
+        window.changeDraft?.("__draft__",project.id);
+        syncGeminiContextControl();
+    }else projectDraftState="unavailable";
+    showHistory(visibleMessages);syncLockState();window.syncWorkspaceRoute();
+}
+
+async function switchThread(threadId, {preserveView = false, boot=false, retry=false, draftProject=null, pendingProjectId=null} = {}) {
     if (workspaceSessionBlocked) return;
     const epoch = ++threadEpoch;
     document.body.classList.add("workspace-route-loading");
@@ -3155,9 +3270,12 @@ async function switchThread(threadId, {preserveView = false, boot=false, retry=f
     showTurnStatus("");
     // Do not save provisional dictation into another chat or draft.
     if (typeof capture !== "undefined" && capture) cancelMic("", false);
-    window.changeDraft?.(threadId);
-    window.draftProject = "";
-    window.draftProjectId = null;
+    const project=threadId==="__draft__"&&draftProject&&savedRouteId(draftProject.id)?draftProject:null;
+    projectDraftRouteId=project?.id||(threadId==="__draft__"&&savedRouteId(pendingProjectId)?pendingProjectId:null);
+    projectDraftState=projectDraftRouteId&&!project?"loading":"confirmed";
+    window.draftProject=project?.name||"";
+    window.draftProjectId=project?.id||null;
+    window.changeDraft?.(threadId,window.draftProjectId,projectDraftState==="confirmed");
     if (activeThreadId !== threadId) {
         window.tempPersonalized = threadId === "__temp__" && window.prefs?.temporaryPersonalized === true;
     }
@@ -3250,7 +3368,8 @@ async function switchThread(threadId, {preserveView = false, boot=false, retry=f
 }
 
 document.querySelector("#saved-history-status button")?.addEventListener("click",()=>{
-    if(savedRouteBlocked())void switchThread(activeThreadId);
+    if(projectDraftBlocked())void restoreProjectDraft(projectDraftRouteId,threadEpoch,loadConversations());
+    else if(savedRouteBlocked())void switchThread(activeThreadId);
 });
 function closeMobileSidebar() {
     document.body.classList.remove("mobile-sidebar-open");
@@ -3518,6 +3637,7 @@ document.querySelector("#menu-create-image")?.addEventListener("click", () => {
 });
 
 async function start() {
+    readSendRecoveries();
     const route=readWorkspaceRoute(), bootModelEpoch=workspaceModelEpoch;
     const statusRequest=routeRead("/api/status").then(value=>({status:"fulfilled",value}),()=>({status:"rejected"}));
     window.bootStatusReady=statusRequest;
@@ -3531,11 +3651,16 @@ async function start() {
         else if(view==="work")document.querySelector('[data-work-mode="work"]').click();
     }
     let routePromise;
-    if(!threadEpoch&&(route.thread||route.view)){
+    if(!threadEpoch&&(route.thread||route.view||route.project)){
         const view=route.view;
         const full=["plugins","space","settings","coding"].includes(view);
         const target=view==="new"||view==="work"?"__draft__":route.thread||"__draft__";
-        routePromise=switchThread(target,{preserveView:full,boot:true});
+        const projectId=target==="__draft__"&&view!=="new"?route.project:null;
+        routePromise=switchThread(target,{preserveView:full,boot:true,pendingProjectId:projectId});
+        if(projectId){
+            const epoch=threadEpoch;
+            routePromise=Promise.all([routePromise,restoreProjectDraft(projectId,epoch,conversationsRequest)]);
+        }
         if(view)openView(view,route.section);
     } else {
         // The default preference is only needed without an explicit route.
@@ -3583,7 +3708,7 @@ async function start() {
     try{
         const key="chattpg.guest-draft.v1",raw=sessionStorage.getItem(key);
         sessionStorage.removeItem(key);
-        if(raw && window.account?.referenceCatalog===true && activeThreadId==="__draft__" && !input.value && !workspaceSessionBlocked){
+        if(raw && window.account?.referenceCatalog===true && activeThreadId==="__draft__" && !projectDraftRouteId && !input.value && !workspaceSessionBlocked){
             const value=JSON.parse(raw),age=Date.now()-value.issuedAt;
             if(typeof value.text==="string" && value.text.length<=500 && age>=0 && age<=300000 &&
                 window.confirm("Restore your unsent draft from this tab? It will not be sent until you press Send.")){

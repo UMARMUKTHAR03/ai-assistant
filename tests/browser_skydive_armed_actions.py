@@ -294,6 +294,80 @@ def mobile(browser,origin):
     ctx.close()
     print("PASS touch 390: one End control, actual typed destination and one reviewed contextual query, browser isolation, End",flush=True)
 
+def cancelled_reservations(browser,origin,touch=False):
+    """An interrupted sign-in owns only its exact blank document, not any page a person navigates."""
+    ctx=browser.new_context(viewport={"width":390 if touch else 1363,"height":844 if touch else 936},
+        has_touch=touch,is_mobile=touch,service_workers="block")
+    held=[];hold=[False];outside=[]
+    def route(r):
+        if r.request.url==origin+"/api/session" and hold[0]:held.append(r);return
+        if r.request.url.startswith(origin+"/"):return r.continue_()
+        if r.request.is_navigation_request() and r.request.url in (GITHUB,"https://www.google.com/"):
+            outside.append(r.request.url)
+            return r.fulfill(content_type="text/html",body="<title>Public fixture page</title>")
+        return r.abort()
+    ctx.route("**/*",route)
+    def register():
+        assert ctx.request.post(origin+"/auth/register",headers={"Origin":origin},
+            data={"name":"Reservation fixture","email":token_urlsafe(8)+"@example.test","password":token_urlsafe(20)}).ok
+    register()
+    page=ctx.new_page();page.goto(origin,wait_until="domcontentloaded")
+    ready(page,"window.account&&chatReady&&micConfig?.ready&&typeof window.openSkydive==='function'")
+    if touch:
+        page.locator(".phone-tabs").get_by_role("button",name="More",exact=True).tap()
+        page.locator(".phone-grid").get_by_role("button",name="Skydive",exact=True).tap()
+    else:page.locator("#sky-open").click()
+    sky=page.locator("#skydive");field=sky.get_by_role("textbox",name="Control computer")
+    end=sky.get_by_role("button",name="Stop and hide composer")
+    def submit(command):
+        field.fill(command)
+        if touch:sky.get_by_role("button",name="Send to Skydive").tap()
+        else:field.press("Enter")
+    def pending(command):
+        hold[0]=True;count=len(held)
+        with ctx.expect_page() as created:submit(command)
+        tab=created.value;page.bring_to_front()
+        for _ in range(100):
+            if len(held)>count:break
+            page.wait_for_timeout(20)
+        assert len(held)>count and tab.url=="about:blank"
+        return tab
+    orphan=pending("Open YouTube")
+    field.fill("changed draft")
+    for _ in range(50):
+        if orphan.is_closed():break
+        page.wait_for_timeout(20)
+    assert orphan.is_closed() and not outside
+    hold[0]=False
+    with ctx.expect_page() as approved:submit("Open GitHub")
+    tab=approved.value;tab.wait_for_url(GITHUB);page.bring_to_front();expect(field).to_have_value("")
+    assert len(ctx.pages)==2 and outside==[GITHUB]
+    tab2=pending("Open YouTube")
+    # The user moves the blank to a different public page before cancellation.
+    tab2.goto("https://www.google.com/");page.bring_to_front()
+    field.fill("different draft")
+    assert not tab2.is_closed() and tab2.url=="https://www.google.com/"
+    hold[0]=False
+    if touch:end.tap()
+    else:end.click()
+    expect(sky).to_be_hidden()
+    assert not tab.is_closed() and not tab2.is_closed() and len(ctx.pages)==3
+    # End also closes an outstanding untouched blank; no stale response can navigate.
+    if touch:
+        page.locator(".phone-tabs").get_by_role("button",name="More",exact=True).tap()
+        page.locator(".phone-grid").get_by_role("button",name="Skydive",exact=True).tap()
+    else:page.locator("#sky-open").click()
+    blank=pending("Open YouTube")
+    if touch:end.tap()
+    else:end.click()
+    expect(sky).to_be_hidden()
+    for _ in range(50):
+        if blank.is_closed():break
+        page.wait_for_timeout(20)
+    assert blank.is_closed() and outside==[GITHUB,"https://www.google.com/"]
+    ctx.close()
+    print("PASS "+("touch" if touch else "keyboard")+": delayed session check, edit/new/End close only exact unused blank; user's navigated pages untouched",flush=True)
+
 def run():
     with TemporaryDirectory() as tmp,sync_playwright() as pw:
         server=ThreadingHTTPServer(("127.0.0.1",0),partial(Quiet,chat=None,transcriber=TranscriptionJobs(TestTranscriptionAdapter())))
@@ -302,7 +376,7 @@ def run():
         Thread(target=server.serve_forever,daemon=True).start()
         try:
             b=pw.chromium.launch(executable_path=os.getenv("OXYGEN_TEST_CHROMIUM"),args=["--disable-background-networking"])
-            exercise(b,origin);mobile(b,origin);b.close()
+            exercise(b,origin);mobile(b,origin);cancelled_reservations(b,origin);cancelled_reservations(b,origin,True);b.close()
             print("PASS compact End only; actual trusted typed and reviewed spoken navigation, contextual Tamil/query/target switching, browser isolation, End/expiry/blocked popup, untrusted/negative/quoted commands, native draft, shared quota and personal STT; no real provider")
         finally:server.shutdown();server.server_close()
 if __name__=="__main__":run()

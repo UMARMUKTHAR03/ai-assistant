@@ -15,7 +15,7 @@ def exercise(p,w,h,touch):
     expect(p.locator("#messages .message.assistant")).to_contain_text("Mock reply")
     p.wait_for_function("() => (!activeSendingTurn())")
     if touch:p.locator("#sidebar-toggle").click()
-    p.locator(".sidebar-account-row").press("Enter")
+    p.get_by_role("button",name="Account menu",exact=True).press("Enter")
     p.locator("#account-menu-panel").get_by_role("button",name="Settings",exact=True).click()
     if p.locator("#settings-category-picker").is_visible(): p.locator("#settings-category-picker").click()
     p.locator("[data-settings-cat=privacy]").click()

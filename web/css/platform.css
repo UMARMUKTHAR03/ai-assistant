@@ -240,3 +240,10 @@ body.workspace-route-loading #conversation > :not(#workspace-route-message) {vis
 #full-settings-content .api-simple > h2 button {background:transparent;color:var(--ink);border:0}
 #full-settings-content .api-simple .api-status-check {font-weight:500}
 #full-settings-content .api-simple > h2 button {font-size:1.4rem;line-height:1}
+
+/* Short-lived text recovery is an explicit review, never an automatic send. */
+#send-recovery {width:min(100%,42rem);box-sizing:border-box;margin:8px auto;padding:10px 12px;border:1px solid var(--border);border-radius:12px;font-size:.85rem;line-height:1.4;background:var(--surface)}
+body.is-empty-home:has(#send-recovery:not([hidden])) :is(#home-suggestions,.phone-intro) {display:none!important}
+#send-recovery > div {display:flex;flex-wrap:wrap;gap:6px;margin-top:6px}
+#send-recovery button {min-height:36px;padding:6px 10px;border-radius:8px}
+@media (max-width:42rem){#send-recovery button {min-height:44px}}

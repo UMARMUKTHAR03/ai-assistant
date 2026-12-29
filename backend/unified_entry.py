@@ -1,5 +1,6 @@
 """Opt-in, same-host entry point. Native account routes stay default-off."""
 from contextlib import closing
+from html import escape
 from http.cookies import CookieError, SimpleCookie
 import json
 import re
@@ -8,6 +9,7 @@ import time
 from urllib.parse import urlsplit
 
 from backend import storage
+from backend.guest_static import GuestStatic
 from backend.accounts import digest
 from backend.verification_mail import MailRateLimited
 from backend.signup_provisioning import NeedsOnboarding,InvalidOnboarding
@@ -27,6 +29,8 @@ class UnifiedEntry:
                 or parsed.password or parsed.path or parsed.query or parsed.fragment):
             raise ValueError("Set the exact HTTPS ChatTPG origin.")
         self.host, self.origin, self.guest, self.exchange = parsed.netloc, origin, guest, exchange
+        if isinstance(guest, GuestStatic):
+            guest.set_public_origin(origin)
         self.guest_api, self.pages = guest_api, pages
         if guest_api is not None:
             guest_api.preview_only = True
@@ -44,13 +48,23 @@ class UnifiedEntry:
     def handle(self, h):
         # Serve this exact public document before account/session gates. The
         # policy is advisory only: authentication remains enforced separately.
-        if h.path == "/robots.txt" and h.command in ("GET", "HEAD"):
+        if h.path in ("/robots.txt", "/sitemap.xml") and h.command in ("GET", "HEAD"):
             if h.headers.get_all("Host") != [self.host]:
                 h._json(403, {"error": "Open ChatTPG at its own address."})
                 return True
-            body = (b"User-agent: *\nAllow: /$\nAllow: /oxygen-app$\n"
-                    b"Allow: /oxygen-app/\nDisallow: /\n")
-            h._send(200, body, "text/plain; charset=utf-8")
+            if h.path == "/robots.txt":
+                body = ("User-agent: *\nAllow: /$\nAllow: /oxygen-app$\n"
+                        "Allow: /oxygen-app/\nAllow: /sitemap.xml$\nDisallow: /\n"
+                        "Sitemap: " + self.origin + "/sitemap.xml\n").encode("utf-8")
+                h._send(200, body, "text/plain; charset=utf-8")
+            else:
+                # Only the public canonical document is listed, never account,
+                # auth, QR, API routes, user-generated items or external links.
+                location = escape(self.origin + "/oxygen-app/", quote=True)
+                body = ('<?xml version="1.0" encoding="UTF-8"?>\n'
+                        '<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">'
+                        '<url><loc>' + location + '</loc></url></urlset>\n').encode("utf-8")
+                h._send(200, body, "application/xml; charset=utf-8")
             return True
         if h.path.partition("?")[0].startswith("/__/auth/"):
             if self.google_helpers is None:
@@ -105,7 +119,7 @@ class UnifiedEntry:
             h._json(400, {"error": "Invalid request."})
             return True
         try:
-            raw = h.rfile.read(int(lengths[0]))
+            raw = getattr(h, "_read_bounded_body", h.rfile.read)(int(lengths[0]))
             if len(raw) != int(lengths[0]):
                 raise ValueError()
             data = json.loads(raw)
@@ -130,6 +144,7 @@ class UnifiedEntry:
         except InvalidOnboarding:
             h._json(422,{"error":"Check your name, date of birth and confirmation."})
         except (ValueError, RecursionError):
+            h.close_connection = True
             h._json(400, {"error": "Invalid request."})
         except MailRateLimited:
             h._json(429, {"error":"Try verification again later."})

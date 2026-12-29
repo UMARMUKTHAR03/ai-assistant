@@ -36,16 +36,44 @@
             else localStorage.setItem(key(suffix), JSON.stringify(value));
         } catch {showTurnStatus("Browser storage unavailable. Drafts will not survive a reload.", true);}
     };
+    // Project drafts use a separate stable owner-scoped project UUID,
+    // bounded in size and age. Ordinary draft format remains compatible.
+    const projectDraftKey=id=>"draft:project:"+id;
+    const draftKey=(thread,id)=>thread==="__draft__"&&savedRouteId(id)?projectDraftKey(id):"draft:"+thread;
+    const PROJECT_DRAFT_TTL=7*24*60*60*1000;
+    const draftValue=(thread,id)=>{
+        if(thread==="__temp__")return "";
+        const k=draftKey(thread,id),value=read(k);
+        if(thread!=="__draft__"||!savedRouteId(id))return typeof value==="string"?value:"";
+        const age=Date.now()-value?.at;
+        if(typeof value?.text==="string"&&value.text.length<=20000&&Number.isFinite(age)&&age>=0&&age<=PROJECT_DRAFT_TTL)return value.text;
+        save(k,"");return "";
+    };
+    // Remove expired/malformed project drafts for this owner on startup
+    // as well as on access, without reading other account storage keys.
+    try{
+        const prefix=key("draft:project:");
+        for(const k of Object.keys(localStorage)){
+            if(!k.startsWith(prefix))continue;
+            const id=k.slice(prefix.length);
+            if(savedRouteId(id))draftValue("__draft__",id);
+            else localStorage.removeItem(k);
+        }
+    }catch{}
     const saveDraft = () => {
-        if (activeThreadId !== "__temp__") save("draft:" + activeThreadId, input.value);
+        if(activeThreadId==="__temp__"||workspaceSessionBlocked||projectDraftBlocked())return;
+        const id=window.draftProjectId,k=draftKey(activeThreadId,id);
+        const value=input.value.slice(0,20000);
+        save(k,activeThreadId==="__draft__"&&savedRouteId(id)&&value?{text:value,at:Date.now()}:value);
     };
     input.addEventListener("input", saveDraft);
-    window.changeDraft = thread => {
-        input.value = thread === "__temp__" ? "" : read("draft:" + thread);
+    window.changeDraft = (thread,id=null,allowed=true) => {
+        input.value = allowed?draftValue(thread,id):"";
         resizeComposer();
     };
+    window.activeDraftStored=()=>activeThreadId!=="__temp__"&&!projectDraftBlocked()&&draftValue(activeThreadId,window.draftProjectId)===input.value;
     window.clearSentDraft = () => {
-        if (activeThreadId !== "__temp__") save("draft:" + activeThreadId, "");
+        if (activeThreadId !== "__temp__") save(draftKey(activeThreadId,window.draftProjectId), "");
     };
     function labelRail() {
         const collapsed = document.body.classList.contains("sidebar-collapsed") && !mobileCall.matches;
@@ -69,8 +97,8 @@
         save("draft:" + id, "");
         save("work", read("work", []).filter(task => task.thread !== id));
     };
-    window.migrateDraft = previous => {
-        save("draft:" + previous, "");
+    window.migrateDraft = (previous,projectId) => {
+        save(draftKey(previous,projectId), "");
         saveDraft();
     };
     const setInput = value => {
@@ -129,9 +157,11 @@
         const meta = threadListData.find(item => item.id === activeThreadId);
         return catalog.find(p => p.name === meta?.space) || null;
     }
-    function setDraftProject(name) {
-        window.draftProject = name === "General" ? "" : name;
-        window.draftProjectId = (window.projectCatalog || []).find(item => item.name === name)?.id || null;
+    async function selectDraftProject(name){
+        const project=name&&name!=="General"?(window.projectCatalog||[]).find(item=>item.name===name):null;
+        if(name&&name!=="General"&&!project)throw Error("Project no longer exists. Reopen the project list.");
+        if(activeThreadId==="__draft__"&&!projectDraftBlocked()&&!document.querySelector(".chat").hidden&&(window.draftProjectId||null)===(project?.id||null))return;
+        await switchThread("__draft__",{draftProject:project});
     }
     function ask(title, initial, label, project, destructive) {
         return new Promise(resolve => {
@@ -171,12 +201,11 @@
     async function chooseProject() {
         const name = await ask("Choose project", window.draftProject || "", "Choose", true);
         if (name == null) return;
-        if (activeThreadId !== "__draft__") await switchThread("__draft__");
         if (name && name !== "General" && !projects().includes(name)) {
             await post("conversations", {action:"project-create", name});
             await loadConversations();
         }
-        setDraftProject(name);
+        await selectDraftProject(name);
         syncShell();
     }
     const projectIcons = [
@@ -295,8 +324,7 @@
             const created = await projectEditor(null);
             if (!created) return;
             await loadConversations();
-            await switchThread("__draft__");
-            setDraftProject(created.name);
+            await selectDraftProject(created.name);
             $("#project-list").hidden = false;
             $("#projects-toggle-btn").setAttribute("aria-expanded","true");
             syncShell();
@@ -315,9 +343,12 @@
                 if (!edited) return;
                 next = edited.name;
             }
-            if (window.draftProject === name) {
-                window.draftProject = next === "General" ? "" : next;
-                if (remove) window.draftProjectId = null;
+            if(remove){
+                save(projectDraftKey(project.id),"");
+                clearProjectSendRecoveries(project.id);
+                if(projectDraftRouteId===project.id)await switchThread("__draft__");
+            }else if(window.draftProjectId===project.id){
+                window.draftProject=next;syncShell();
             }
             if (sidebarSearchInput.value === name) sidebarSearchInput.value = "";
         } catch (error) {showTurnStatus(error.message, true);}
@@ -372,8 +403,7 @@
             const open = button(name, async () => {
                 sidebarSearchWrap.hidden = false;
                 sidebarSearchInput.value = name;
-                await switchThread("__draft__");
-                setDraftProject(name);
+                await selectDraftProject(name);
                 syncShell();
             }, "sidebar-item");
             const project = (window.projectCatalog || []).find(item => item.name === name);
@@ -944,9 +974,7 @@
         project.append(chats,button("Start chat",async()=>{
             const fresh=await post("conversations",{action:"search-result",kind:"project",id:entry.id});
             project.close();
-            await switchThread("__draft__");
-            window.draftProject=fresh.name;
-            window.draftProjectId=fresh.id;
+            await selectDraftProject(fresh.name);
             syncShell();
         },"confirm"),button("Close",()=>project.close()));
         project.showModal();
@@ -1884,7 +1912,8 @@
             if(selected) button?.setAttribute("aria-current","page");
             else button?.removeAttribute("aria-current");
         }
-        const callPrefix = backgroundTOD(activeCall) ? (activeCall.muted ? "TOD call muted | " : "TOD call active | ") : "";
+        const state=backgroundTOD(activeCall) ? todCallStatus(activeCall) : null;
+        const callPrefix = state ? "TOD call "+state.label+" | " : "";
         const title = callPrefix + "ChatTPG" + (page ? " · " + page : "");
         if (document.title !== title) document.title = title;
     }

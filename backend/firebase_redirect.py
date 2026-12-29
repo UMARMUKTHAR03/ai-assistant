@@ -55,7 +55,10 @@ class FirebaseRedirectHelpers:
             if (len(lengths)!=1 or not re.fullmatch(r"[0-9]{1,5}",lengths[0]) or int(lengths[0])>16384
                     or h.headers.get_content_type()!="application/x-www-form-urlencoded"):
                 return done(400)
-            body=h.rfile.read(int(lengths[0]))
+            try:
+                body=getattr(h,"_read_bounded_body",h.rfile.read)(int(lengths[0]))
+            except (OSError,ValueError):
+                return done(400)
             if len(body)!=int(lengths[0]):
                 return done(400)
             headers["Content-Type"]="application/x-www-form-urlencoded"

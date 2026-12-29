@@ -677,3 +677,30 @@ body.signin-page[data-auth-settling] .auth-column::after {
 @media(prefers-reduced-motion:reduce) {
   body.signin-page[data-auth-settling] .auth-column::after {animation:none}
 }
+
+/* Auth input placeholder is the visible label when the field is empty. */
+body.oxygen-auth.signin-page #auth-email::placeholder {
+  color:var(--muted);opacity:1;
+}
+/* Only short, narrow screens need tighter vertical rhythm. Actual error,
+   account choices, disclosure, password guidance, links and verification stay
+   intact. Scroll remains available instead of clipping any control. */
+@media(max-width:360px) and (max-height:620px) {
+  body.oxygen-auth.signin-page:not([data-auth-settling]) {
+    padding-block-start:max(8px,env(safe-area-inset-top));
+    padding-block-end:max(8px,env(safe-area-inset-bottom));
+  }
+  body.oxygen-auth.signin-page:has(#auth-form:not([hidden])) .auth-column {margin-block:5px auto}
+  body.oxygen-auth.signin-page #auth-title {font-size:22px;line-height:1.16}
+  body.oxygen-auth.signin-page .auth-project {margin-block:.25rem .55rem}
+  body.oxygen-auth.signin-page #auth-form:is([data-protected-choices],[data-owned-password]) {gap:.35rem}
+  body.oxygen-auth.signin-page #auth-form[data-protected-choices] .provider-list {gap:.35rem}
+  body.oxygen-auth.signin-page #auth-form[data-protected-choices] :is(.provider,#apple-unavailable,#phone-unavailable) {
+    min-height:48px;padding-block:.35rem;
+  }
+  body.oxygen-auth.signin-page #auth-form:is([data-protected-choices],[data-owned-password]) :is(#auth-email,#auth-password,button[type=submit]) {
+    min-height:48px;padding-block:.5rem;
+  }
+  body.oxygen-auth.signin-page #auth-form[data-owned-password] #auth-password-help {margin-block:.2rem .3rem}
+  body.oxygen-auth.signin-page:has(#auth-form:not([hidden])) .auth-footer {margin-block-start:.4rem}
+}

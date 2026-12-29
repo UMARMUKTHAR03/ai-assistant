@@ -736,7 +736,12 @@
     #full-settings-view .settings-category-list .sidebar-item,
     #full-settings-view .settings-category-list button.is-active {
         min-height:35px;font-size:14px;line-height:20px;font-weight:400;
+        padding:6px 8px 6px 10px;gap:8px;border-radius:8px;
     }
+    #full-settings-view .settings-category-list small {font-size:14px;font-weight:500;line-height:18px;margin-inline:10px}
+    #full-settings-content .settings-row input[role=switch] {width:32px;height:20px;padding:2px}
+    #full-settings-content .settings-row input[role=switch]::before {width:16px;height:16px}
+    #full-settings-content .settings-row input[role=switch]:checked::before {transform:translateX(12px)}
     #full-settings-content {padding:20px clamp(16px,2vw,24px)}
     #full-settings-content > section {max-width:48rem}
     #full-settings-content h2 {
@@ -970,4 +975,11 @@
     #full-settings-content .settings-row:has(>.appearance-preset-actions) {display:grid;grid-template-columns:minmax(0,1fr);gap:.55rem}
     #full-settings-content .appearance-preset-actions {justify-content:flex-start}
     #full-settings-content .appearance-preset-actions button {min-height:44px}
+}
+
+/* Touch account popovers retain their full target throughout opening,
+   including fractional mobile layout pixels. Overflow stays scrollable. */
+@media(max-width:42rem),(pointer:coarse) {
+    #account-menu-panel button,#account-submenu-panel button {min-height:45px}
+    :root:not([data-motion=off]) :is(#account-menu-panel,#account-submenu-panel):not([hidden]) {animation:none}
 }

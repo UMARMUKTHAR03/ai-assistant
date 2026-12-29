@@ -18,6 +18,9 @@ from tests.browser_workspace_boot_navigation import TLSFixtureServer,seed_sessio
 
 ROOT=Path(__file__).resolve().parents[1]
 HOLD="""(() => {
+ // This timing fixture belongs to the top-level workspace. The intentionally
+ // opaque coding worker frame cannot access the workspace's sessionStorage.
+ if (window.top!==window)return;
  const original=window.fetch.bind(window), gate=sessionStorage.getItem('refresh-qa-gate');
  sessionStorage.removeItem('refresh-qa-gate');
  window.refreshReads=[];window.heldReads=[];
@@ -94,7 +97,18 @@ def run():
         go();page.evaluate("document.querySelector('#more-coding-btn').click()")
         gate("/api/status");expect(l("#coding-view")).to_be_visible()
         page.evaluate("releaseRefresh()");page.wait_for_function("() => chatReady")
-        print(f"PASS {w}x{h}: Plugins Skills, Space Images, Settings Appearance, Coding restore before held model status",flush=True)
+        # The hosted AI coding recipient is explicitly unavailable, but the
+        # isolated local JavaScript worker and editor must stay functional.
+        view=l("#coding-view")
+        expect(view.get_by_role("textbox",name="Coding task")).to_be_disabled()
+        expect(view.get_by_role("button",name="Send coding task")).to_be_disabled()
+        if w>=672:
+          view.get_by_role("button",name="Workspace",exact=True).click()
+          view.get_by_role("textbox",name="Code editor").fill("console.log('Fixture isolated worker');")
+          page.once("dialog",lambda dialog:dialog.accept())
+          view.get_by_role("button",name="Run",exact=True).click()
+          expect(view.locator("article pre")).to_contain_text("Fixture isolated worker")
+        print(f"PASS {w}x{h}: Plugins Skills, Space Images, Settings Appearance, Coding restore before held model status; hosted Ask blocked, editor retained",flush=True)
         for thread,marker in (("dot","TOD history marker"),(cid,"Saved history marker")):
           for held in ("/api/status","/api/settings","/api/conversations"):
             go("?thread="+thread);gate(held)

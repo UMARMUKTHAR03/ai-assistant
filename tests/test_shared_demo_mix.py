@@ -37,6 +37,24 @@ class MixedDemo(unittest.TestCase):
             self.assertEqual(response[-1]['messages'][-1].get('files',[]),[])
             self.assertEqual(self.left(),4)
 
+    def test_courteous_and_format_only_no_dispatch_mixed_text_only(self):
+        self.setup_general()
+        with patch.object(self.api.state.provider,'complete',return_value={'reply':'Fixture text.','model':MODEL}) as upstream,patch('app.find_sources',side_effect=AssertionError('No lookup')):
+            for prompt,kind in (('Can you generate an image of a tree?','image'),
+                ('Could you please make a PDF of solar energy?','file'),
+                ('Create a PNG of a mountain.','image'),
+                ('Would you draw a poster without text?','image')):
+                row=self.events(prompt)[-1]['messages'][-1]
+                self.assertIn('no '+kind+' was generated',row['content'])
+                self.assertFalse(row.get('files'))
+                self.assertEqual(self.left(),4)
+            upstream.assert_not_called()
+            row=self.events('Explain solar energy and can you also make a poster?')[-1]['messages'][-1]
+            self.assertIn('Fixture text.',row['content'])
+            self.assertIn('no image was generated',row['content'])
+            self.assertEqual(upstream.call_args.args[0][1:],[{'role':'user','content':'Explain solar energy'}])
+            self.assertEqual((upstream.call_count,self.left()),(1,3))
+
     def test_full_length_artifact_only_never_reserves_and_mixed_forwards_only_text(self):
         self.setup_general()
         text='Explain solar panels'
@@ -106,7 +124,10 @@ class MixedDemo(unittest.TestCase):
 class TransportAndRouting(unittest.TestCase):
     def test_mixed_request_only_text_is_forwardable(self):
         self.assertEqual(split_request(MIXED),('Explain solar energy in three bullet points',('source','image')))
-        for unchanged in ('Explain how to generate an image.', 'Do not search the web. Explain rain.', 'Translate "generate an image".'):
+        for unchanged in ('Explain how to generate an image.', 'Do not search the web. Explain rain.', 'Translate "generate an image".',
+                          'Can you explain how to create a PDF?', 'Could you write an explanation about PDF?',
+                          'Quote the example "can you generate an image?"', 'Could you make an argument about PNG format?',
+                          'Can you not create an image?', 'Suppose I ask you to generate a poster.'):
             self.assertEqual(split_request(unchanged),(unchanged,()))
 
     def test_socket_timeout_reports_deadline_not_generic_503(self):
