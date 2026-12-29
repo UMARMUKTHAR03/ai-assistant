@@ -137,12 +137,12 @@
         return {label,key};
     };
     function modelPanel(title="Model & API", hasVoice=false, initial="chat", mount=null) {
-        const embedded=Boolean(mount);let dlg;
+        const embedded=Boolean(mount);let dlg,closePanel;
         if(embedded){
             dlg=prefNode("dialog",null,"settings-dialog pref-dialog api-embedded");
             dlg.setAttribute("aria-label",title);
             const header=prefNode("h2","Model & API");
-            const close=prefButton("×",()=>dlg.close());close.setAttribute("aria-label","Close");
+            const close=prefButton("×",()=>closePanel());close.setAttribute("aria-label","Close");
             header.append(close);dlg.append(header);mount.append(dlg);
             let departing=false;
             const cleanup=()=>{
@@ -150,13 +150,22 @@
                 if(window.closeEmbeddedProviderSettings===cleanup)window.closeEmbeddedProviderSettings=null;
             };
             window.closeEmbeddedProviderSettings?.();window.closeEmbeddedProviderSettings=cleanup;
+            // Explicit close (including a completed connection) is a
+            // navigation intent, not an eventual dialog event. Publish the
+            // restored chat route synchronously before a possible reload.
+            // A retired panel must never close a successor settings page.
+            closePanel=()=>{
+                if(!departing&&dlg.open&&window.closeEmbeddedProviderSettings===cleanup&&
+                    mount.isConnected&&!fullSettingsViewEl.hidden)closeFullSettings();
+                else if(dlg.open)dlg.close();
+            };
             dlg.addEventListener("close",()=>{
                 dlg.remove();
                 if(window.closeEmbeddedProviderSettings===cleanup)window.closeEmbeddedProviderSettings=null;
                 if(!departing && mount.isConnected && !fullSettingsViewEl.hidden)closeFullSettings();
             });
             dlg.show();
-        }else dlg=prefDialog(title);
+        }else{dlg=prefDialog(title);closePanel=()=>dlg.close();}
         dlg.classList.add("api-panel","api-unified");
         const scope=window.account?.sessionContext;
         const current=()=>dlg.open && dlg.isConnected && !workspaceSessionBlocked && scope===window.account?.sessionContext &&
@@ -185,7 +194,7 @@
         });
         dlg.append(chat);
         if(hasVoice)dlg.append(advanced);
-        return {dlg,chat,voice,content,info,current,select,embedded,
+        return {dlg,chat,voice,content,info,current,select,embedded,close:closePanel,
             setLocked(value){lock=value;summary.setAttribute("aria-disabled",String(value));},
             setupVoice(init){initVoice=init;if(initial==="voice")select("voice");},
             setVoiceCleanup(fn){voiceCleanup=fn;},
@@ -380,7 +389,7 @@
                     const statuses={"connected":"connected","already-connected":"already connected","kept-override":"existing custom connection kept","unavailable":"unavailable","not-supported":"not supported","changed":"connection changed; retry"};
                     info.textContent="Mic: "+(statuses[result.speechSetup.stt]||"not confirmed")+" · Spoken replies: "+(statuses[result.speechSetup.tts]||"not confirmed")+". Catalog access does not verify quota or actual audio.";
                     panel.hideVoice();
-                }else dialog.close();
+                }else panel.close();
                 if (!mount && document.querySelector("#full-settings-view:not([hidden])")) renderFullSettings("general");
             } catch (error) {
                 info.textContent = error.message;

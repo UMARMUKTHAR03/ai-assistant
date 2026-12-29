@@ -6,6 +6,7 @@ from threading import Thread
 from types import SimpleNamespace
 from unittest.mock import patch
 import json, os, secrets, sqlite3, ssl, subprocess, time
+from urllib.parse import parse_qs,urlsplit
 import httpx
 from playwright.sync_api import expect,sync_playwright
 from app import Chat
@@ -22,6 +23,28 @@ from tests.browser_assistant_controls import ready
 from tests.browser_workspace_boot_navigation import TLSFixtureServer,Quiet,ROOT
 from tests.test_deepseek_byok import stream
 from tests.browser_unified_picker import linked_picker,agentrouter_picker,auto_voice_picker
+
+def close_and_reload(page,dialog,thread=None,keyboard=False):
+    # Capture the durable route in the original click task, before the
+    # asynchronous native close event, then immediately reload that URL.
+    close=dialog.get_by_role("button",name="Close",exact=True)
+    close.evaluate("""button=>button.addEventListener('click',()=>{
+        const params=new URL(location.href).searchParams;
+        sessionStorage.setItem('provider-close-route',JSON.stringify({
+            view:params.get('view'),thread:params.get('thread'),
+            chatHidden:document.querySelector('.chat').hidden,
+            settingsHidden:document.querySelector('#full-settings-view').hidden
+        }));
+        location.reload();
+    },{once:true})""")
+    with page.expect_navigation(wait_until="domcontentloaded"):
+        close.press("Enter") if keyboard else close.click()
+    actual=json.loads(page.evaluate("sessionStorage.getItem('provider-close-route')"))
+    assert actual=={"view":None,"thread":thread,"chatHidden":False,"settingsHidden":True},actual
+    expect(page.locator("#full-settings-view")).to_be_hidden()
+    expect(page.locator(".chat")).to_be_visible()
+    ready(page,"window.account && !input.disabled")
+    assert parse_qs(urlsplit(page.url).query)==({"thread":[thread]} if thread else {})
 
 def run():
     with TemporaryDirectory() as tmp,sync_playwright() as pw:
@@ -111,13 +134,44 @@ def run():
                     expect(d.locator("summary").filter(has_text="Advanced voice settings")).to_have_count(0)
                     d.get_by_role("combobox").select_option("gemini-typed")
                     expect(d.locator("summary").filter(has_text="Advanced voice settings")).to_have_count(0)
-                    d.get_by_role("button",name="Close",exact=True).click()
+                    close_and_reload(p,d)
+                    expect(p.locator("#composer-model-pill")).to_be_visible()
                 p.reload();ready(p,"window.account?.personalAudioBYOK && !input.disabled")
                 p.locator("#composer-model-pill").click();p.get_by_role("button",name="Model & API settings",exact=True).click()
                 expect(d.get_by_placeholder("Paste your API key")).to_be_visible()
                 d.locator("summary").filter(has_text="More settings").click()
                 expect(d.locator("summary").filter(has_text="Advanced voice settings")).to_be_visible()
-                d.get_by_role("button",name="Close",exact=True).click()
+                # Reload while the Model & API settings are still explicitly
+                # open: the durable Settings URL must remain supported.
+                assert parse_qs(urlsplit(p.url).query)=={"view":["settings"],"section":["provider"]}
+                p.reload();ready(p,"window.account?.personalAudioBYOK && !input.disabled")
+                expect(d.get_by_placeholder("Paste your API key")).to_be_visible()
+                # Retiring the old embedded dialog on a category switch must
+                # not let its asynchronous close hide the successor page.
+                p.locator('[data-settings-cat="appearance"]').click()
+                expect(p.locator("#settings-page-heading")).to_have_text("Appearance")
+                expect(d).to_have_count(0)
+                p.reload();expect(p.locator("#settings-page-heading")).to_have_text("Appearance")
+                p.locator('[data-settings-cat="provider"]').click()
+                expect(d.get_by_placeholder("Paste your API key")).to_be_visible()
+                close_and_reload(p,d,keyboard=True)
+                # The same one-click return must preserve the selected TOD or
+                # saved conversation, including from the mobile right panel.
+                chat=server.accounts.workspace(uid)
+                saved=chat.state.create_conversation("Provider return fixture")["id"]
+                chat.turn("Provider return saved marker",thread_id=saved)
+                chat.turn("Provider return TOD marker",thread_id="dot")
+                for thread,marker,size,keyboard in (("dot","Provider return TOD marker",(1363,936),True),
+                                        (saved,"Provider return saved marker",(390,844),False)):
+                    p.set_viewport_size({"width":size[0],"height":size[1]})
+                    p.goto(origin+"/?thread="+thread+"&view=settings&section=provider")
+                    ready(p,"window.account?.personalAudioBYOK && !input.disabled")
+                    expect(d.get_by_placeholder("Paste your API key")).to_be_visible()
+                    close_and_reload(p,d,thread,keyboard)
+                    expect(p.locator("#conversation")).to_contain_text(marker)
+                p.set_viewport_size({"width":1363,"height":936})
+                p.goto(origin);ready(p,"window.account?.personalAudioBYOK && !input.disabled")
+                print("PASS immediate embedded provider close/reload, keyboard, retained open Settings, category switch, TOD and mobile saved chat route",flush=True)
                 p.evaluate("window.openProvider()")
                 expect(d.get_by_placeholder("Paste your API key")).to_be_visible()
                 choose=d.get_by_role("combobox")
