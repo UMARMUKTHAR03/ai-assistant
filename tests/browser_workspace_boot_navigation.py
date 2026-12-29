@@ -7,6 +7,7 @@ import os
 import secrets
 from urllib.parse import parse_qs, urlsplit
 import sqlite3
+import socket
 import ssl
 import subprocess
 import time
@@ -33,15 +34,51 @@ window.fetch=(url,opts)=>{
             window.releaseBootHistory=()=>resolve(response);
         }));
     }
-    if(path==="/api/status" && !window.bootStatusHeld) {
-        window.bootStatusHeld=true;
-        return result.then(response=>new Promise(resolve=>{
-            window.releaseBootStatus=()=>resolve(response);
-        }));
+    if(path==="/api/status") {
+        window.bootStatusRequests=(window.bootStatusRequests||0)+1;
+        if(!window.bootStatusHeld){
+            window.bootStatusHeld=true;
+            return result.then(response=>new Promise(resolve=>{
+                window.releaseBootStatus=()=>resolve(response);
+            }));
+        }
     }
     return result;
 };
 """
+
+
+class TLSFixtureServer(ThreadingHTTPServer):
+    """Thread the TLS handshake as well as HTTP requests in this fixture.
+
+    Wrapping the listening socket performs each TLS handshake in the serial
+    accept loop. A browser's idle/speculative connection can then block a
+    later actual page navigation. Keep handshakes bounded and concurrent;
+    application request handling and HTTPS/session assertions are unchanged.
+    """
+    request_queue_size = 64
+
+    def __init__(self, address, handler, context):
+        self.tls_context=context
+        super().__init__(address,handler)
+
+    def get_request(self):
+        raw,address=super().get_request()
+        raw.settimeout(20)
+        try:
+            return self.tls_context.wrap_socket(raw,server_side=True,do_handshake_on_connect=False),address
+        except OSError:
+            raw.close()
+            raise
+
+    def process_request_thread(self, request, client_address):
+        try:
+            request.do_handshake()
+            request.settimeout(None)
+        except OSError:
+            self.shutdown_request(request)
+            return
+        super().process_request_thread(request,client_address)
 
 
 def seed_session(server, context, origin, owner, name):
@@ -54,6 +91,55 @@ def seed_session(server, context, origin, owner, name):
     return token
 
 
+def exercise_demo_notice(browser, server, origin):
+    # A configured demo shares the same authenticated startup status response.
+    # Verify the welcome actually appears once after boot, never adds a second
+    # model status request, and no unconfigured/provider requests are invented.
+    ctx=browser.new_context(viewport={"width":1363,"height":936},ignore_https_errors=True,
+                            service_workers="block",reduced_motion="reduce")
+    owner="0"*31+"d"
+    seed_session(server,ctx,origin,owner,"DemoNotice")
+    status_calls=[];demo_calls=[];denied=[]
+    snapshot={"version":"hosted-demo-v1","scope":"owner","appLedgerOnly":True,
+              "features":{"chat":{"sharedDailyRemaining":8,"available":True}}}
+    def routes(route):
+        path=urlsplit(route.request.url).path
+        if not route.request.url.startswith(origin+"/"):
+            denied.append(route.request.url);return route.abort()
+        if path=="/api/status":
+            status_calls.append(path)
+            response=route.fetch()
+            assert response.status==200
+            return route.fulfill(response=response,json={**response.json(),"sharedDemoConfigured":True})
+        if path=="/api/demo/status":
+            assert route.request.method=="POST" and route.request.headers.get("x-oxygen-workspace-context")
+            demo_calls.append(path);return route.fulfill(json=snapshot)
+        return route.continue_()
+    ctx.route("**/*",routes);ctx.add_init_script(HOLD_STATUS)
+    p=ctx.new_page();p.set_default_timeout(15000)
+    def boot():
+        p.goto(origin+"/",wait_until="domcontentloaded")
+        p.wait_for_function("() => typeof window.releaseBootStatus==='function'")
+        assert not p.evaluate("chatReady")
+        p.evaluate("window.releaseBootStatus()")
+        p.wait_for_function("() => chatReady && document.readyState==='complete'")
+    boot()
+    dialog=p.get_by_role("dialog",name="Hosted free demo")
+    expect(dialog).to_be_visible()
+    expect(dialog).to_contain_text("8 shared daily attempts left")
+    assert len(status_calls)==1 and len(demo_calls)==1
+    dialog.get_by_role("button",name="Continue",exact=True).click()
+    expect(dialog).to_have_count(0)
+    boot()
+    # Connector intent processing can be asynchronous; wait for the normal
+    # startup task to settle, not for a browser load-triggered second request.
+    p.wait_for_timeout(200)
+    expect(dialog).to_have_count(0)
+    assert len(status_calls)==2 and len(demo_calls)==1 and not denied
+    ctx.close()
+    print("PASS configured hosted welcome appears once per login tab and reuses exact boot status",flush=True)
+
+
 def run(entry_only=False):
     with TemporaryDirectory() as folder, sync_playwright() as pw:
         tmp=Path(folder)
@@ -62,14 +148,17 @@ def run(entry_only=False):
                        stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,check=True)
         tls=ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
         tls.load_cert_chain(tmp/"tls.crt",tmp/"tls.key")
-        server=ThreadingHTTPServer(("127.0.0.1",0),
-                                  partial(Quiet,chat=None,transcriber=TranscriptionJobs(TestTranscriptionAdapter())))
-        server.socket=tls.wrap_socket(server.socket,server_side=True)
+        server=TLSFixtureServer(("127.0.0.1",0),
+                                 partial(Quiet,chat=None,transcriber=TranscriptionJobs(TestTranscriptionAdapter())),tls)
         server.accounts=Accounts(tmp/"data",lambda path:Chat(path,MockAdapter()))
         origin=server.accounts.origin=f"https://127.0.0.1:{server.server_port}"
         server.local_personal_keys=False
         server.oxygen_unified=UnifiedEntry(guest=GuestStatic(ROOT/"public-preview-dist"),exchange=None,origin=origin)
         Thread(target=server.serve_forever,daemon=True).start()
+        # A raw TCP connection that never begins TLS deliberately occupies a
+        # worker. The real Chromium HTTPS navigation below must still settle;
+        # do not retry or skip any assertion if the fixture stalls.
+        idle=socket.create_connection(("127.0.0.1",server.server_port),timeout=5)
         try:
             browser=pw.chromium.launch(executable_path=os.getenv("OXYGEN_TEST_CHROMIUM"),args=["--no-sandbox"])
             for width,height in [(1363,936),(320,568)]:
@@ -98,6 +187,8 @@ def run(entry_only=False):
                         p.wait_for_function("() => typeof window.releaseBootStatus==='function'")
                         p.evaluate("window.releaseBootStatus()")
                         p.wait_for_function("() => chatReady")
+                        p.wait_for_function("() => document.readyState==='complete'")
+                        assert p.evaluate("bootStatusRequests")==1, "Startup must not issue redundant model status requests"
                         assert p.evaluate("activeThreadId")==target, (pref,query,target)
                         expect(p.locator(".chat")).to_be_visible()
                         assert urlsplit(p.url).netloc==urlsplit(origin).netloc
@@ -119,6 +210,8 @@ def run(entry_only=False):
                 def finish():
                     p.evaluate("window.releaseBootStatus()")
                     p.wait_for_function("() => chatReady")
+                    p.wait_for_function("() => document.readyState==='complete'")
+                    assert p.evaluate("bootStatusRequests")==1, "Startup must not issue redundant model status requests"
 
                 def go_plugins():
                     if width<600 and not p.locator("body").evaluate("e=>e.classList.contains('mobile-sidebar-open')"):
@@ -290,9 +383,10 @@ def run(entry_only=False):
                 print(f"PASS {width}x{height}: owner replacement locks old boot and rejects wrong-owner private link",flush=True)
                 assert not denied,denied
                 ctx.close()
+            if not entry_only:exercise_demo_notice(browser,server,origin)
             browser.close()
         finally:
-            server.shutdown();server.server_close()
+            idle.close();server.shutdown();server.server_close()
 
 
 if __name__=="__main__":

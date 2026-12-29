@@ -3205,7 +3205,10 @@ async function start() {
         modelStatus.textContent = "Could not check the model. Make sure the app is running, then reload.";
         showTurnStatus("No model available. Choose a model or configure a provider in the composer.", true);
     }
-    if(status.status === "fulfilled") await window.consumeConnectorIntent?.();
+    if(status.status === "fulfilled") {
+        await window.consumeConnectorIntent?.();
+        void window.maybeShowHostedDemoNotice?.(status.value);
+    }
 }
 
 // Start discovering voices before the first click. Playback always rechecks the list.

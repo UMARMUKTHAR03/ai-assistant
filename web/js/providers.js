@@ -323,16 +323,23 @@
     window.openDemoUsage=async()=>{
         try{showDemo(await demoStatus());}catch{prefDialog("Hosted free demo").append(prefNode("p","Shared demo availability is not configured or verified for this login."));}
     };
-    const welcome=async()=>{
-        if(!window.account?.referenceCatalog||!window.account.sessionContext||workspaceSessionBlocked)return;
-        const key="chattpg-demo-notice-v1:"+window.account.sessionContext;
+    // The workspace already fetches model status during boot. Reuse that
+    // result, instead of starting another status request on window.load.
+    // A rapid navigation or session change while the notice is loading must
+    // not hijack a newer view or open a stale account's dialog.
+    window.maybeShowHostedDemoNotice=async model=>{
+        if(!model?.sharedDemoConfigured||!window.account?.referenceCatalog||
+                !window.account.sessionContext||workspaceSessionBlocked)return;
+        const account=window.account,context=workspaceSessionContext;
+        const viewEpoch=workspaceViewEpoch,selectionEpoch=threadEpoch;
+        const key="chattpg-demo-notice-v1:"+account.sessionContext;
         try{
             if(sessionStorage.getItem(key))return;
-            const model=await request("/api/status",{cache:"no-store"});if(!model.sharedDemoConfigured)return;
             const snapshot=await demoStatus();
-            if(workspaceSessionBlocked||document.querySelector("dialog[open]")||activeCall||capture)return;
+            if(workspaceSessionBlocked||window.account!==account||workspaceSessionContext!==context||
+                    account.sessionContext!==context||workspaceViewEpoch!==viewEpoch||threadEpoch!==selectionEpoch||
+                    document.querySelector("dialog[open]")||activeCall||capture)return;
             const dlg=showDemo(snapshot);if(dlg)sessionStorage.setItem(key,"seen");
         }catch{}
     };
-    window.addEventListener("load",()=>void welcome(),{once:true});
 })();

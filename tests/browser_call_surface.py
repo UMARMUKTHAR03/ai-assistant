@@ -77,8 +77,29 @@ def run():
                 act(loc("#dictation-cancel"));expect(loc("#message")).to_have_value("Keep this draft")
                 assert page.evaluate("!capture && fx.micStops===1 && visibleMessages.length===0")
                 act(loc("#mic"));ready(page,"capture?.phase==='recording'")
-                page.evaluate("fx.samples(new Float32Array(16000).fill(.12))")
+                # Isolate the final chunk from an elapsed automatic preview,
+                # then hold the last exact-session check after recognition.
+                # The finished-looking draft must not be published before
+                # final authorization and capture teardown are both complete.
+                page.evaluate("""()=>{
+                    fx.finalContextChecks=0;
+                    const original=request;
+                    request=async(path,options)=>{
+                        const response=await original(path,options);
+                        if(path==="/api/session"&&capture?.phase==="transcribing"&&++fx.finalContextChecks===2){
+                            return await new Promise(resolve=>fx.releaseFinalContext=()=>resolve(response));
+                        }
+                        return response;
+                    };
+                    capture.lastPreviewAt=performance.now();
+                    fx.samples(new Float32Array(16000).fill(.12));
+                }""")
                 act(loc("#dictation-confirm"))
+                ready(page,"typeof fx.releaseFinalContext==='function'")
+                assert page.evaluate("capture?.phase==='transcribing' && fx.micStops===2 && visibleMessages.length===0")
+                held_draft=loc("#message").input_value()
+                assert held_draft=="Keep this draft", ("Final text published before its context check",held_draft)
+                page.evaluate("fx.releaseFinalContext()")
                 expect(loc("#message")).to_have_value("Keep this draft "+TEST_TRANSCRIPT,timeout=14000)
                 assert page.evaluate("!capture && fx.micStops===2 && visibleMessages.length===0")
                 proof("editable-draft")

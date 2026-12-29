@@ -496,7 +496,11 @@ function revertDictationDraft(session) {
 }
 
 function renderDictationDraft(session) {
-    if (capture !== session || !session.liveEnabled || dictationDraftChanged(session)) {
+    // While Stop resolves the final chunk, the committed text is still
+    // private to this session until the last account/context verification.
+    // Only live previews during active recording may update the composer;
+    // finishMic publishes the final draft after clearing capture.
+    if (capture !== session || session.phase !== "recording" || !session.liveEnabled || dictationDraftChanged(session)) {
         return;
     }
     const draft = joinDraftParts(session.baseDraft, [...session.segments, ...session.previewParts, session.livePreview]);
