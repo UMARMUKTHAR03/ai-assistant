@@ -37,7 +37,7 @@ def _paired_snapshot(path, main_sql, main_cap, public_sql, public_cap):
 def _summary(now,windows):
     wait=max(w[1] for w in windows)
     return {"available":not wait,"sharedDailyRemaining":windows[0][0],"resetAt":now+wait if wait else None,"providerQuotaKnown":False}
-def text_snapshot(budget,owner,peer,*,public_demo=False):
+def text_snapshot(budget,owner,peer,*,public_demo=False,include_personal=False):
     if type(budget) is not DurableTextBudget:raise ValueError
     main="SELECT at,peer,owner FROM oxygen_shared_text_reservations_v1 WHERE at>=? ORDER BY at LIMIT 25"
     if public_demo:
@@ -55,7 +55,9 @@ def text_snapshot(budget,owner,peer,*,public_demo=False):
         result.update(sharedDailyRemaining=min(w[0][0],public_w[0][0]),personalDailyRemaining=min(w[3][0],public_w[3][0]),
                       publicDailyCap=8,personalDailyCap=4)
         return result
-    return _summary(now,w)
+    result=_summary(now,w)
+    if include_personal:result["personalDailyRemaining"]=w[3][0]
+    return result
 def speech_snapshot(budget,owner,feature,*,public_demo=False):
     if type(budget) is not SpeechBudget:raise ValueError
     main="SELECT at,feature,units,owner FROM oxygen_shared_voice_reservations_v1 WHERE at>=? ORDER BY at LIMIT 25"

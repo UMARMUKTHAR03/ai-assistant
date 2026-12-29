@@ -173,7 +173,7 @@ body.call-active #call-video .ui-icon {width:1.16rem;height:1.16rem}
 #skydive.mini form button[aria-pressed=true] {background:#a72d3a;color:white}
 #skydive.mini form:has(input:placeholder-shown) button[type=submit] {display:none}
 #skydive.mini .sky-quick-tools {
-  position:absolute;bottom:100%;right:0;display:flex;align-items:flex-end;gap:4px;
+  position:absolute;bottom:100%;right:0;display:flex;align-items:flex-end;justify-content:flex-end;flex-wrap:wrap;max-width:100%;gap:4px;
   opacity:1;pointer-events:auto;transition:opacity .12s ease;
 }
 #skydive.mini:hover .sky-quick-tools,

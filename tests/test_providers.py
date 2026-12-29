@@ -174,7 +174,8 @@ class WeatherTests(unittest.TestCase):
     def test_measured_response_only_when_current(self):
         place = {"results":[dict(latitude=13,longitude=80,name="Chennai",country="India")]}
         data = {"current":dict(time=int(time.time()),temperature_2m=32,apparent_temperature=34,
-                                wind_speed_10m=8,relative_humidity_2m=60)}
+                                wind_speed_10m=8,relative_humidity_2m=60),
+                "current_units":{"time":"unixtime","temperature_2m":"°C","apparent_temperature":"°C","wind_speed_10m":"km/h","relative_humidity_2m":"%"}}
         for stale in (False,True):
             if stale:
                 data["current"]["time"] -= 7200

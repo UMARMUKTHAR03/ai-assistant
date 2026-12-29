@@ -114,14 +114,56 @@ function activeSendingTurn() {
 // visible when the user changes models. In-flight and queued sends, recordings
 // and calls still prevent a provider mutation.
 function providerWorkBusy() {
-    return Boolean(activeCall || capture || pendingCallSetup ||
+    return Boolean(readingFiles || activeCall || capture || pendingCallSetup ||
         window.sharedVoiceBusy?.() || window.skydiveMicActive?.() ||
         [...pendingTextTurns.values()].some(turn =>
             turn.state === "queued" || turn.state === "sending"));
 }
 
+// Explicit mode is latched independently of availability. Keep only a tab's
+// session and expected connection revision, never a credential or message.
+const sharedSelectionKey="chattpg.shared-main-selection.v1";
+let sharedModeScope=null,selectionLoaded=false;
+const modeAccount=()=>window.account?.sessionContext||"";
+const modeRevision=()=>window.personalProvider?.revision||"";
+function storeSharedMode(scope){
+    sharedModeScope=scope;
+    try{if(scope)sessionStorage.setItem(sharedSelectionKey,JSON.stringify(scope));else sessionStorage.removeItem(sharedSelectionKey);}catch{}
+}
+function ensureSharedMode(status){
+    if(!selectionLoaded && modeAccount()){
+        selectionLoaded=true;
+        try{const saved=JSON.parse(sessionStorage.getItem(sharedSelectionKey));if(saved?.account===modeAccount()&&typeof saved.revision==="string")sharedModeScope=saved;}catch{}
+    }
+    if(!sharedModeScope&&!window.personalProvider&&(status?.sharedMain||status?.sharedMainConfigured))storeSharedMode({account:modeAccount(),revision:""});
+}
+window.sharedDemoSelected=()=>Boolean(sharedModeScope);
+window.sharedDemoReady=()=>Boolean(sharedModeScope&&window.sharedMain&&Number.isInteger(window.sharedMain.dailyRemaining)&&sharedModeScope.account===modeAccount()&&sharedModeScope.revision===modeRevision()&&!workspaceSessionBlocked);
+window.sharedDemoRetained=()=>window.sharedDemoSelected()&&Boolean(window.personalProvider);
+window.sharedDemoAudioLocked=()=>window.sharedDemoSelected()&&(!window.sharedDemoReady()||Boolean(window.personalProvider||window.personalSpeech?.stt||window.personalSpeech?.tts));
+// Only confirmed intentional Connect or model-choice actions clear the latch.
+window.confirmPersonalProviderSelection=revision=>{if(revision&&revision===modeRevision())storeSharedMode(null);};
+window.confirmProviderDisconnect=()=>{if(sharedModeScope)storeSharedMode({account:modeAccount(),revision:""});};
+window.selectSharedDemoMode=enabled=>{
+    if((typeof providerWorkBusy==="function"&&providerWorkBusy()) || readingFiles || activeCall || capture || activeSendingTurn())throw Error("Finish the current reply, recording, attachment or call before switching models.");
+    if(enabled && !window.sharedMain)throw Error("Shared demo is not available for this login.");
+    if(!enabled&&!window.personalProvider)throw Error("Connect a personal provider first.");
+    storeSharedMode(enabled?{account:modeAccount(),revision:modeRevision()}:null);
+    refreshPendingTextRetryLabels();syncSharedDemoNotice();window.syncSearch?.();
+};
+const sharedDemoNotice=document.createElement("small");sharedDemoNotice.className="shared-main-notice";sharedDemoNotice.hidden=true;sharedDemoNotice.setAttribute("role","status");
+document.querySelector("#attachment-area").after(sharedDemoNotice);
+function syncSharedDemoNotice(){
+    const selected=window.sharedDemoSelected();sharedDemoNotice.hidden=!selected;
+    if(!selected)return;
+    if(!window.sharedDemoReady()){sharedDemoNotice.textContent="Qwen shared demo unavailable. Recheck this model or choose a connected provider explicitly. Nothing will be sent automatically.";return;}
+    const quota=window.sharedMain;
+    const limit=Number.isInteger(quota.dailyRemaining)?"Up to "+quota.dailyRemaining+" shared attempts left in the rolling day."+(quota.available===false?" Currently limited.":""):"Shared limits currently unavailable.";
+    sharedDemoNotice.textContent=limit+" Send shares only this message with Groq; current weather/news/score questions use public sources when Online research is enabled. No history or files.";
+}
+window.updateSharedDemoStatus=status=>{ensureSharedMode(status);window.sharedMain=status?.sharedMain||null;syncSharedDemoNotice();syncGeminiContextControl();window.syncSearch?.();};
 function textProviderRevision() {
-    return window.personalProvider?.revision || "";
+    return window.sharedDemoSelected()?"shared:"+(sharedModeScope?.revision||""):(window.personalProvider?.revision || "");
 }
 
 // User-controlled, session-memory-only scope. Never infer consent from a
@@ -141,7 +183,7 @@ let geminiContextScope="";
 function syncGeminiContextControl(){
     const provider=window.personalProvider?.provider;
     const name=({deepseek:"DeepSeek",anthropic:"Claude",groq:"Groq","openai-typed":"OpenAI","gemini-typed":"Gemini","openrouter-free-key":"OpenRouter free"})[provider];
-    const eligible=Boolean(name && window.personalProvider?.contextFiles===true &&
+    const eligible=Boolean(!window.sharedDemoSelected() && name && window.personalProvider?.contextFiles===true &&
         (window.account?.hostedOwnerRouterKey || window.account?.localTextBYOK ||
         (provider==="gemini-typed"?window.account?.publicGeminiContext:window.account?.publicTypedContext)));
     if(name){
@@ -163,7 +205,7 @@ geminiContextCheck.addEventListener("change",()=>{
 });
 function pendingTextRetryLabel(turn) {
     return (turn.providerRevision || "") === textProviderRevision()
-        ? "Retry" : "Retry with " + (window.personalProvider?.model || "host model");
+        ? "Retry" : "Retry with " + (window.sharedDemoSelected()?"Qwen":window.personalProvider?.model || "host model");
 }
 
 function refreshPendingTextRetryLabels() {
@@ -338,6 +380,11 @@ function requireWorkspaceSignIn(signIn) {
 async function workspaceFetch(path, options={}) {
     if (workspaceSessionBlocked) throw new Error("Sign in again to continue.");
     const method=String(options.method || "GET").toUpperCase();
+    if(method==="POST"&&window.sharedDemoSelected?.()&&path==="/api/chat"){
+        let marker=false;try{marker=JSON.parse(options.body).sharedDemoCurrentTurn===true;}catch{}
+        if(!marker||!window.sharedDemoReady())throw Error("Qwen shared demo is unavailable or not explicitly selected for this send. No automatic fallback.");
+    }
+    if(method==="POST"&&window.sharedDemoSelected?.()&&["/api/tts","/api/transcribe","/api/transcribe/preview","/api/skydive"].includes(path))throw Error("Choose your connected model for its voice or visual tools. Shared demo text does not use your key.");
     if(new URL(path,location.href).origin!==location.origin) throw Error("Workspace requests must stay on the ChatTPG origin.");
     const opts={...options};
     if (workspaceSessionContext) {
@@ -450,8 +497,16 @@ function submitTextTurn(turn) {
     if (window.studyChanging?.()) {showTurnStatus("Wait for the Study setting to finish saving.");return false;}
     turn.studyMode = window.studyForThisTurn?.();
     turn.threadId ??= activeThreadId;
+    turn.sharedDemo=window.sharedDemoSelected();
+    if(turn.sharedDemo){
+        if(!window.sharedDemoReady()){showTurnStatus("Qwen shared demo is unavailable. Recheck the model or explicitly choose your connected provider.",true);return false;}
+        if(turn.message.trim().length>500 || !turn.message.trim() || turn.attachments?.length || turn.reuseAttachmentsFrom || turn.editMessageId || turn.studyMode || turn.planOnly || ["dot","__temp__"].includes(turn.threadId) || window.draftProject && window.draftProject!=="General"){
+            showTurnStatus("Qwen free demo supports short typed messages in an ordinary chat only (500 characters).",true);return false;
+        }
+        turn.work=false;
+    }
     turn.geminiContextConsent=geminiContextForThread(turn.threadId);
-    if(window.personalProvider?.contextFiles===true && turn.attachments?.length && !turn.geminiContextConsent){
+    if(!turn.sharedDemo && window.personalProvider?.contextFiles===true && turn.attachments?.length && !turn.geminiContextConsent){
         showTurnStatus("Select Share recent chat + selected file excerpts before sending files.",true);return false;
     }
     turn.project ??= window.draftProject;
@@ -528,18 +583,19 @@ async function sendChatMessage(turn) {
     try {
         const data = await queueReply(async () => {
             const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(TEXT_REPLY_TIMEOUT)]);
-            if (turn.providerRevision !== textProviderRevision())
+            if (turn.providerRevision !== textProviderRevision() || turn.sharedDemo && !window.sharedDemoReady())
                 throw new Error("Model connection changed. Retry using the selected model.");
             if(turn.geminiContextConsent && !geminiContextForThread(turn.threadId))
                 throw new Error("Provider sharing consent or current chat changed. Review and send again.");
-            const openRouter=window.personalProvider?.provider==="openrouter";
-            const pilotProvider=window.personalProvider?.provider;
+            const openRouter=!turn.sharedDemo&&window.personalProvider?.provider==="openrouter";
+            const pilotProvider=turn.sharedDemo?null:window.personalProvider?.provider;
             const pilotName=({deepseek:"DeepSeek",anthropic:"Claude",groq:"Groq","openai-typed":"OpenAI","gemini-typed":"Google Gemini","openrouter-free-key":"OpenRouter free",agentrouter:"AgentRouter"})[pilotProvider];
-            const textOnly=openRouter||Boolean(pilotName);
+            const textOnly=turn.sharedDemo||openRouter||Boolean(pilotName);
             if(textOnly && ((turn.attachments?.length && !(window.personalProvider?.contextFiles===true && turn.geminiContextConsent)) || turn.reuseAttachmentsFrom || turn.editMessageId || turn.studyMode || turn.planOnly))
                 throw new Error((pilotName?pilotName+" pilot":"OpenRouter free")+" sends only the current typed message. Disconnect for files, editing, Study or Plan.");
-            const payload = {
+            const payload = turn.sharedDemo?{message:turn.message,sharedDemoCurrentTurn:true,attachments:[],requestId:turn.id,generation,threadId:turn.threadId,stream:true}:{
                 message: turn.message,
+                ownKeyCurrentTurn: window.personalProvider ? true : undefined,
                 openRouterCurrentTurn: openRouter ? true : undefined,
                 deepSeekCurrentTurn: pilotProvider==="deepseek" ? true : undefined,
                 anthropicCurrentTurn: pilotProvider==="anthropic" ? true : undefined,
@@ -681,6 +737,11 @@ async function sendChatMessage(turn) {
         return false;
     } finally {
         syncSendButton();
+        if(turn.sharedDemo && !workspaceSessionBlocked){
+            void request("/api/status",{cache:"no-store"}).then(status=>{
+                if(!workspaceSessionBlocked)window.updateSharedDemoStatus((status.personal?.revision||"")===(window.personalProvider?.revision||"")?status:{});
+            }).catch(()=>window.updateSharedDemoStatus({}));
+        }
     }
 }
 
@@ -1144,7 +1205,7 @@ function sendVoiceReply(message, voice, signal, current, onProgress) {
             method: "POST",
             headers: { ...window.providerHeaders(), "Content-Type": "application/json",
                 ...(personalVoice?{"X-Oxygen-Audio-STT":call.sttRevision,"X-Oxygen-Audio-TTS":call.ttsRevision}:{}) },
-            body: JSON.stringify({ message, voice, ...(personalVoice?{personalVoice:true}:{
+            body: JSON.stringify({ message, voice, ownKeyCurrentTurn:window.personalProvider?true:undefined, ...(personalVoice?{personalVoice:true}:{
                 frame:callViewVisible(call) && !document.hidden ? window.callFrame?.() : undefined}),
                 threadId: call.threadId }),
             signal,
@@ -2584,9 +2645,17 @@ form.addEventListener("submit", async (event) => {
     const epoch = threadEpoch;
     const rawMessage = input.value.trim();
     const files = [...selectedFiles];
+    // Reject before quote concatenation, task offers or attachment extraction/upload.
+    if(window.sharedDemoSelected()){
+        if(!window.sharedDemoReady()){showTurnStatus("Qwen shared demo unavailable. Choose a model explicitly; your draft is retained.",true);return;}
+        if(!rawMessage || rawMessage.length>500 || files.length || activeReplyQuote || ["dot","__temp__"].includes(activeThreadId) ||
+                (window.draftProject&&window.draftProject!=="General") || window.studyForThisTurn?.() || window.planForThisTurn?.()){
+            showTurnStatus("Qwen free demo accepts only your current typed message (500 characters) in an ordinary chat. Remove files/quotes or choose another model.",true);return;
+        }
+    }
     const openRouter=window.personalProvider?.provider==="openrouter";
     const pilotName=({deepseek:"DeepSeek",anthropic:"Claude",groq:"Groq","openai-typed":"OpenAI","gemini-typed":"Google Gemini","openrouter-free-key":"OpenRouter free",agentrouter:"AgentRouter"})[window.personalProvider?.provider];
-    const textOnly=openRouter||Boolean(pilotName);
+    const textOnly=window.sharedDemoSelected()||openRouter||Boolean(pilotName);
     const geminiContext=geminiContextForThread(activeThreadId);
     const providerAtUpload=textProviderRevision();
     if(geminiContext && files.some(file=>!/\.(txt|md|markdown|csv|tsv|json|log|pdf|docx|xlsx|pptx)$/i.test(file.name))){
@@ -3307,7 +3376,7 @@ async function start() {
     const [status] = await Promise.allSettled([statusRequest, loadConversations()]);
     await window.prefsReady;
     if (workspaceSessionBlocked) return;
-    if (status.status === "fulfilled") window.setPersonalProvider?.(status.value.personal);
+    if (status.status === "fulfilled") {window.setPersonalProvider?.(status.value.personal);window.updateSharedDemoStatus?.(status.value);window.refreshModel?.({modelStatus:status.value});}
     const requested = new URLSearchParams(location.search).get("thread");
     const target = new URLSearchParams(location.search).get("view") === "new" ? "__draft__"
         : requested === "dot" ? "dot" : threadListData.find(c => c.id === requested)?.id;
@@ -3360,7 +3429,7 @@ async function start() {
     }catch{}
     if(status.status === "fulfilled") {
         await window.consumeConnectorIntent?.();
-        void window.maybeShowHostedDemoNotice?.(status.value);
+        if(!window.sharedDemoSelected())void window.maybeShowHostedDemoNotice?.(status.value);
     }
 }
 

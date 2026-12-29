@@ -1,5 +1,8 @@
 # General verified-account shared text panel — off
 
+**Current normal workspace entry:** the verified Qwen main-composer route is now described in [Bounded public Groq demo](PUBLIC_GROQ_DEMO.md). This document describes the legacy compatibility panel only; its endpoint and quota protections remain active.
+
+
 This is a narrow new **signed-in, no visitor API key** path for the existing independent ChatTPG product, not the full ChatGPT interface or the normal composer default. No provider activation, actual credential access, external request, payment, new service, hosting change or before-login/auth UI change occurs in this patch. It is distinct from the allowlisted owner text/speech/TOD/image experiments and does not grant those capabilities to general users. Existing optional personal-provider connections retain their existing access rules; public BYOK has not been expanded here.
 
 ## Eligibility and activation

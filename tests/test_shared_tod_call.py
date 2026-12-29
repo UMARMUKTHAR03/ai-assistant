@@ -85,6 +85,40 @@ class TODCallTests(unittest.TestCase):
         self.assertFalse(self.pilot.sessions)
         self.transport.tts.assert_not_called()
 
+    def test_normal_chat_thread_bound_groq_audio_and_history(self):
+        self.setup_call()
+        self.pilot.owner_groq_tts_enabled=True
+        def create(client):
+            response=client.post('/api/conversations',json={'action':'create','title':'Voice chat','space':'General'})
+            self.assertEqual(response.status_code,200,response.text)
+            return response.json()['created']['id']
+        thread=create(self.a);other=create(self.a);foreign=create(self.b)
+        sid=uuid.uuid4().hex;body={'session':sid,'threadId':thread,'consent':True,'replyVoice':'groq-en'}
+        self.assertEqual(self.a.post(ROUTE+'start',json={**body,'threadId':foreign}).status_code,403)
+        started=self.a.post(ROUTE+'start',json=body)
+        self.assertEqual(started.status_code,200,started.text);self.assertEqual(started.json()['threadId'],thread)
+        rid=uuid.uuid4().hex
+        self.transport.stt.return_value='Recognized speech'
+        self.transport.tts.return_value=fixture.waveform()
+        with patch.object(self.api.state.provider,'complete',return_value={'reply':'Hello from the shared call','model':MODEL}) as model:
+            response=self.a.post(ROUTE+'turn',content=fixture.waveform(),headers=self.headers(sid,rid))
+            self.assertEqual(response.status_code,200,response.text)
+            data=response.json()
+            spoken=self.a.post(ROUTE+'cloud-speech',headers=self.headers(sid,rid))
+            self.assertEqual(spoken.status_code,200,spoken.text if spoken.status_code!=200 else '')
+            self.transport.stt.assert_called_once();model.assert_called_once();self.transport.tts.assert_called_once()
+        self.assertEqual(self.a.post(ROUTE+'end',headers=self.headers(sid)).status_code,200)
+        record={'session':str(uuid.UUID(hex=sid)),'generation':0,'duration':12,'voice':1,'typed':0,
+                'threadId':thread,'completedVoiceTurns':[],'sharedTurns':[{'turn':rid,'transcript':data['transcript'],'reply':data['reply'],'receipt':data['receipt']}]}
+        for wrong in (other,'dot',foreign):
+            self.assertEqual(self.a.post('/api/call-end',json={**record,'threadId':wrong}).status_code,400)
+        saved=self.a.post('/api/call-end',json=record);self.assertEqual(saved.status_code,200,saved.text)
+        self.assertEqual(self.a.post('/api/call-end',json=record).status_code,200)
+        self.assertEqual(self.a.post('/api/call-end',json={**record,'threadId':other}).status_code,400)
+        self.assertEqual(self.b.get('/api/calls/'+record['session']).json()['messages'],[])
+        result=self.a.get('/api/calls/'+record['session']).json()['messages']
+        self.assertEqual([m['content'] for m in result],['Recognized speech','Hello from the shared call'])
+
     def test_reflected_text_key_fails_closed_before_context_output_or_readout(self):
         self.setup_call();sid,response=self.start();self.assertEqual(response.status_code,200)
         session=next(iter(self.pilot.sessions.values()))

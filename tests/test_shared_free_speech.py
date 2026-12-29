@@ -115,7 +115,7 @@ class SpeechHTTPTests(unittest.TestCase):
         self.assertTrue(self.a.get('/api/mic').json()['sharedSpeechPilotConfigured'])
         result=self.a.post(ROUTE+'status')
         self.assertEqual(result.status_code,200,result.text)
-        self.assertEqual(result.json(),{'available':True,'transcription':True,'reviewedText':True,'ttsLanguages':['en','ar']})
+        self.assertEqual(result.json(),{'available':True,'transcription':True,'reviewedText':True,'ttsLanguages':['en','ar'],'livePrefixAvailable':True})
         self.assertEqual(self.a.post(ROUTE+'status',content=b'not empty').status_code,400)
         self.assertEqual(self.a.post(ROUTE+'status',headers={'Origin':'https://bad.invalid'}).status_code,403)
         self.assertEqual(self.a.post(ROUTE+'status',headers={'X-Oxygen-Workspace-Context':'stale'}).status_code,401)
@@ -128,6 +128,15 @@ class SpeechHTTPTests(unittest.TestCase):
         self.server.shared_free_speech=None
         self.assertFalse(self.a.get('/api/mic').json()['sharedSpeechPilotConfigured'])
         self.assertEqual(self.a.post(ROUTE+'status').status_code,404)
+
+    def test_one_remaining_attempt_prefers_final_not_live_prefix(self):
+        self.prepare()
+        self.assertTrue(self.a.post(ROUTE+'status').json()['livePrefixAvailable'])
+        self.assertEqual(self.a.post(ROUTE+'transcribe',content=waveform(),headers=self.headers()).status_code,200)
+        status=self.a.post(ROUTE+'status')
+        self.assertTrue(status.json()['available'])
+        self.assertFalse(status.json()['livePrefixAvailable'])
+        self.transport.stt.assert_called_once()
 
     def test_status_denies_revoked_native_registry_even_with_cached_login(self):
         self.prepare()

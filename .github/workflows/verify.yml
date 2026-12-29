@@ -51,6 +51,7 @@ jobs:
           python -m tests.browser_workspace_refine
           python -m tests.browser_owner_shared_text
           python -m tests.browser_general_free_text
+          python -m tests.browser_shared_main_chat
           python -m tests.browser_shared_free_image
           python -m tests.browser_sidebar_interactions
           python -m tests.browser_sidebar_sticky_history
@@ -113,6 +114,7 @@ jobs:
           python -m tests.browser_skydive_voice_review
           python -m tests.browser_shared_voice_review
           python -m tests.browser_shared_tod_call
+          python -m tests.browser_shared_normal_call
           python -m tests.browser_personal_voice_call
           python -m tests.browser_hosted_voice_reliability
           python -m tests.browser_skydive_armed_actions

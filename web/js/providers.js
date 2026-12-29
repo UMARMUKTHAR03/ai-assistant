@@ -8,9 +8,16 @@
     };
     window.providerHeaders = () => window.personalProvider
         ? {"X-Oxygen-Provider": window.personalProvider.revision} : {};
+    window.fixedResearchSelected=()=>Boolean(window.sharedDemoSelected?.() ||
+        ["gemini-typed","openai-typed","groq","anthropic","deepseek","openrouter-free-key","agentrouter","openrouter"].includes(window.personalProvider?.provider));
     window.syncSearch = () => {
         const api = window.personalProvider;
-        document.querySelector("#research-indicator").hidden = api ? api.search === "off" : !profile?.onlineResearch;
+        const current=window.fixedResearchSelected();
+        const indicator=document.querySelector("#research-indicator");
+        indicator.hidden=current ? false : (api ? api.search === "off" : !profile?.onlineResearch);
+        indicator.textContent=current ? ("Online research "+(profile?.onlineResearch?"on":"off")) : "Online research on";
+        if(current)indicator.title="Supported current weather, news and scores use separately enabled public sources, not provider web tools.";
+        else indicator.removeAttribute("title");
     };
     window.setPersonalProvider = value => {
         if (window.personalProvider?.revision !== value?.revision) {
@@ -73,6 +80,7 @@
             if(!current()||settings.modelStatus?.personal?.revision!==result.personal.revision)
                 throw Error("Model selection changed. Refresh the workspace.");
             window.setPersonalProvider(result.personal);
+            window.confirmPersonalProviderSelection?.(result.personal.revision);
             if(Object.hasOwn(result,"personalSpeech"))window.personalSpeech=result.personalSpeech;
             window.refreshModel(settings);
             chatReady=Boolean(settings.modelStatus?.ready);
@@ -116,7 +124,7 @@
         if(embedded){
             dlg=prefNode("dialog",null,"settings-dialog pref-dialog api-embedded");
             dlg.setAttribute("aria-label",title);
-            const header=prefNode("h2","Provider connection");
+            const header=prefNode("h2","Model & API");
             const close=prefButton("×",()=>dlg.close());close.setAttribute("aria-label","Close");
             header.append(close);dlg.append(header);mount.append(dlg);
             let departing=false;
@@ -139,32 +147,33 @@
         const content=prefNode("div",null,"api-fields"),info=caption("Checking your connection…","api-status");
         info.setAttribute("role","status");info.setAttribute("aria-atomic","true");
         const chat=prefNode("section",null,"api-section");chat.append(content,info);
-        const voice=prefNode("section",null,"api-section");voice.hidden=true;
-        const nav=prefNode("div",null,"api-tabs");
-        nav.setAttribute("role","group");nav.setAttribute("aria-label","Provider settings sections");
-        let lock=false, section="chat", voiceReady=false, initVoice, voiceCleanup;
-        const chatTab=prefButton("Chat & model",()=>select("chat"));
-        const voiceTab=prefButton("Voice settings",()=>select("voice"));
-        function select(next){
-            if(!current() || lock || next===section || next==="voice"&&!hasVoice)return;
-            // A model key awaiting confirmation stays in this dialog. The
-            // voice view never opens a second modal or discards a chat draft.
-            section=next;chat.hidden=next!=="chat";voice.hidden=next!=="voice";
-            chatTab.setAttribute("aria-pressed",String(next==="chat"));
-            voiceTab.setAttribute("aria-pressed",String(next==="voice"));
-            if(next==="voice" && !voiceReady && initVoice){voiceReady=true;void initVoice();}
+        const voice=prefNode("section",null,"api-section");
+        const advanced=details("Advanced voice settings",voice);
+        const summary=advanced.querySelector("summary");
+        let lock=false, voiceReady=false, initVoice, voiceCleanup;
+        function unloadVoice(){
+            voiceCleanup?.();voiceCleanup=null;voiceReady=false;voice.replaceChildren();
         }
-        chatTab.setAttribute("aria-pressed","true");voiceTab.setAttribute("aria-pressed","false");
-        if(hasVoice){nav.append(chatTab,voiceTab);dlg.append(nav);}
-        dlg.append(chat,voice);
+        function select(next){
+            if(!current()||lock||!hasVoice)return;
+            advanced.open=next==="voice";
+            if(advanced.open&&!voiceReady&&initVoice){voiceReady=true;void initVoice();}
+            if(!advanced.open)unloadVoice();
+        }
+        summary.addEventListener("click",event=>{if(lock)event.preventDefault();});
+        advanced.addEventListener("toggle",()=>{
+            if(!current()||lock)return;
+            if(advanced.open&&!voiceReady&&initVoice){voiceReady=true;void initVoice();}
+            if(!advanced.open)unloadVoice();
+        });
+        dlg.append(chat);
+        if(hasVoice)dlg.append(advanced);
         return {dlg,chat,voice,content,info,current,select,embedded,
-            setLocked(value){lock=value;chatTab.disabled=value;voiceTab.disabled=value;},
-            setupVoice(init){initVoice=init;if(initial==="voice"){select("voice");}},
+            setLocked(value){lock=value;summary.setAttribute("aria-disabled",String(value));},
+            setupVoice(init){initVoice=init;if(initial==="voice")select("voice");},
             setVoiceCleanup(fn){voiceCleanup=fn;},
-            refreshVoice(){
-                voiceCleanup?.();voiceCleanup=null;voiceReady=false;voice.replaceChildren();
-                select("voice");
-            },
+            refreshVoice(){unloadVoice();if(advanced.open)select("voice");},
+            hideVoice(){if(advanced.open){advanced.open=false;unloadVoice();}},
         };
     }
     window.openProviderSettings=({section="chat",changeProvider=false}={})=>{
@@ -277,7 +286,7 @@
         const {dlg:dialog,content,info,current}=panel;
         panel.setupVoice(()=>initVoice(panel));
         let pending, busy = false;
-        const change = async (data,{voiceAfter=false}={}) => {
+        const change = async data => {
             if (busy || !current() || modelWorkBusy()) return;
             if (strict) data.activeRevision = window.personalProvider?.revision || "";
             busy = true;++panelMutations;syncSendButton();
@@ -299,6 +308,8 @@
                 if(strict && (settings.modelStatus?.personal?.revision||"")!==(result.personal?.revision||""))
                     throw Error("Model connection changed. Refresh the workspace.");
                 window.setPersonalProvider(result.personal);
+                if(["connect","update"].includes(data.action)&&result.personal)window.confirmPersonalProviderSelection?.(result.personal.revision);
+                if(data.action==="disconnect")window.confirmProviderDisconnect?.();
                 if(Object.hasOwn(result,"personalSpeech"))window.personalSpeech=result.personalSpeech;
                 window.refreshModel(settings);
                 chatReady = Boolean(settings.modelStatus.ready);
@@ -312,10 +323,7 @@
                     showModels(result.personal);
                     const statuses={"connected":"connected","already-connected":"already connected","kept-override":"existing custom connection kept","unavailable":"unavailable","not-supported":"not supported","changed":"connection changed; retry"};
                     info.textContent="Mic: "+(statuses[result.speechSetup.stt]||"not confirmed")+" · Spoken replies: "+(statuses[result.speechSetup.tts]||"not confirmed")+". Catalog access does not verify quota or actual audio.";
-                    // Refresh the optional voice view only when explicitly requested.
-                    if(voiceAfter && window.account?.personalAudioBYOK){panel.setLocked(false);panel.refreshVoice();}
-                }else if(voiceAfter && result.personal && window.account?.personalAudioBYOK && current()){
-                    showModels(result.personal);panel.setLocked(false);panel.refreshVoice();
+                    panel.hideVoice();
                 }else dialog.close();
                 if (!mount && document.querySelector("#full-settings-view:not([hidden])")) renderFullSettings("general");
             } catch (error) {
@@ -412,35 +420,37 @@
                 ? "Sends only current text to "+name+". No history, memory, files, web search, image generation or computer control through this chat model."
                 : "Sends messages and relevant history, instructions, memory and attachments to "+name+". Model, search and audio charges may apply.";
             content.append(caption(disclosure));
+            const canAutoSpeech=Boolean(window.account?.personalAudioBYOK && window.canSelectConnectedModel(conn) && conn.autoSpeechSlots?.length);
             const consent=consentBox(agentrouter?"I authorize the selected AgentRouter model to receive my manually submitted current message.":"I authorize the selected provider to receive this content and charge my own account. No automatic paid fallback.");
             const freeCredit=consentBox("I confirm I will use only granted AgentRouter free credits; this account has no payment card, paid funding or top-ups. No automatic app retry or fallback.");
-            const canAutoSpeech=Boolean(window.account?.personalAudioBYOK && window.canSelectConnectedModel(conn) && conn.autoSpeechSlots?.length);
-            const autoSpeech=consentBox("Also configure mic & spoken replies using this key where compatible. No recording starts now. Confirm your free quota first; speech usage may be billed.");
-            const useModel=(voiceAfter=false)=>{
+            const chatOnly=consentBox("Chat only (do not configure voice now)");
+            if(pending&&canAutoSpeech){
+                const syncConsent=()=>{
+                    consent.input.checked=false;
+                    consent.field.querySelector("span").textContent=chatOnly.input.checked
+                        ?"Authorize this model for chat on my own account. Usage may be billed."
+                        :"Authorize chat and configure compatible microphone and spoken replies with this same key. Future recordings and spoken reply text use this provider. No recording starts now. Confirm your free quota; usage may be billed.";
+                };
+                syncConsent();chatOnly.input.addEventListener("change",syncConsent);
+            }
+            const useModel=()=>{
                 if (strict && !consent.input.checked) {consent.input.focus(); return;}
                 if(agentrouter && !freeCredit.input.checked){freeCredit.input.focus();return;}
                 change({action: pending ? "connect" : "update", model:model.select.value,
                     search:search.select.value, speech:speech.select.value, revision:conn.revision,
-                    ...(strict ? {consent:true} : {}), ...(agentrouter?{freeCreditOnly:true}:{}), ...(pending&&canAutoSpeech&&autoSpeech.input.checked?{autoSpeech:true}:{})},{voiceAfter});
+                    ...(strict ? {consent:true} : {}), ...(agentrouter?{freeCreditOnly:true}:{}), ...(pending&&canAutoSpeech&&!chatOnly.input.checked?{autoSpeech:true}:{})});
             };
             const apply = prefButton(pending ? "Connect" : "Save changes", () => useModel(), "primary");
             if (strict) content.append(consent.field);
             if(agentrouter)content.append(freeCredit.field);
-            if(pending&&canAutoSpeech)content.append(autoSpeech.field);
+            if(pending&&canAutoSpeech)content.append(details("Connection options",chatOnly.field));
             content.append(actions(apply));
-            if(!pending && canAutoSpeech && conn.autoSpeechSlots.some(slot=>!window.personalSpeech?.[slot])){
-                const consentVoice=consentBox("Configure compatible microphone and spoken replies with my connected key. No recording starts now; speech usage may be billed.");
-                content.append(details("Enable mic & voice",consentVoice.field,actions(prefButton("Set up voice with this key",()=>{
-                    if(!consentVoice.input.checked){consentVoice.input.focus();return;}
-                    change({action:"auto-speech",consent:true});
-                },"primary"))));
-            }
-            if(pending && window.account?.personalAudioBYOK && conn.linkedSpeechSlots?.length)
-                content.append(actions(prefButton("Connect & set up voice",()=>useModel(true))));
             const secondary=actions(prefButton(pending?"Back":"Use another key",()=>connect()));
             if (!pending) secondary.append(prefButton("Disconnect", () => change({action:"disconnect"})));
             content.append(secondary);
-            if(pending && window.account?.personalAudioBYOK && conn.linkedSpeechSlots?.length)content.append(caption("Connect this model first, then set up mic and spoken replies in Voice settings."));
+            if(pending&&!canAutoSpeech)content.append(caption(conn.linkedSpeechSlots?.length&&window.account?.personalAudioBYOK
+                ?"Automatic voice setup is unavailable for this connection. Compatible manual voice options are in Advanced voice settings."
+                :"Voice is not configured by this chat connection."));
             if(agentrouter){
                 const link=prefNode("a","Open AgentRouter account");link.href="https://agentrouter.org/";link.target="_blank";link.rel="noopener noreferrer";
                 content.append(details("Usage & limits",caption("Daily free allowance, expiry and billing entitlement are not verified by this catalog."),link));
@@ -454,6 +464,10 @@
                     if(current())info.textContent=result.quotaKnown?result.remaining+" of "+result.limit+" daily free requests remaining (OpenRouter).":"Exact quota unavailable; open the official dashboard.";
                 }catch{if(current())info.textContent="Could not verify quota. Open the official dashboard.";}
             })));
+            if(!pending&&window.account?.personalAudioBYOK){
+                const speech=window.personalSpeech||{};
+                content.append(caption("Mic: "+(speech.stt?"connected":"not configured")+" · Spoken replies: "+(speech.tts?"connected":"not configured")+"."));
+            }
             info.textContent = agentrouter
                 ? pending?"Model catalog returned. Connect within five minutes. Key inference access, free credits and actual reply still need checking.":"Connected using your free-credit confirmation. Verify available credits before testing."
                 : pending ? "Key accepted; choose a model and connect within five minutes. A reply still needs testing." : "Connected for this login.";
@@ -474,9 +488,11 @@
     // in their own form so switching sections does not erase a selected model.
     window.openAudioProviders=()=>window.openProviderSettings({section:"voice"});
     async function initVoice(panel){
-        const {dlg,voice,current}=panel;
-        if(!window.account?.personalAudioBYOK || !current())return;
+        const {dlg,voice}=panel;
+        const voiceOpen=()=>panel.current()&&voice.isConnected&&voice.closest("details")?.open;
+        if(!window.account?.personalAudioBYOK || !voiceOpen())return;
         const content=prefNode("div",null,"api-fields"),status=caption("Checking voice settings…","api-status");
+        const current=()=>voiceOpen()&&content.isConnected;
         status.setAttribute("role","status");voice.append(content,status);
         let slot="stt",pending=null,busy=false,active={stt:null,tts:null};
         let continueWithTTS=false;
@@ -528,8 +544,8 @@
             for(const [id,name] of [["stt","Mic & dictation"],["tts","Spoken replies"]]){
                 const row=prefNode("div");row.append(prefNode("span",name),prefNode("strong",connected(id)));overview.append(row);
             }
-            content.replaceChildren(caption("Voice settings","api-step"),overview,
-                caption("Connect mic and spoken replies to use TOD call. Choose a supported key once for each provider."),mode.label);
+            content.replaceChildren(caption("Voice overrides","api-step"),overview,
+                caption("Optional overrides for microphone and spoken replies. Keep the connected key wherever compatible."),mode.label);
             const activeConn=active[slot];
             if(activeConn)content.append(prefNode("div",providerNames[activeConn.provider]+" · "+activeConn.model+(activeConn.voice?" · "+activeConn.voice:"")+(activeConn.linked?" · Chat key":""),"api-provider-name"),
                 actions(prefButton("Disconnect "+(slot==="stt"?"mic":"spoken replies"),()=>mutate({action:"disconnect"}))));
@@ -537,6 +553,24 @@
                 content.append(caption("AgentRouter supports typed text only in this app. Switch to a supported chat provider before configuring or using voice."),actions(prefButton("Choose chat model",()=>panel.select("chat"))));
                 status.textContent="No speech request can use AgentRouter.";
                 return;
+            }
+            if(chat?.autoSpeechSlots?.length && window.canSelectConnectedModel(chat) &&
+                chat.autoSpeechSlots.some(id=>!active[id])){
+                const consentAuto=consentBox("Configure compatible mic and spoken replies with this connected key. Future recordings and spoken reply text go to this provider. No recording starts now; usage may be billed.");
+                const auto=prefButton("Configure both with connected key",async()=>{
+                    if(!consentAuto.input.checked){consentAuto.input.focus();return;}
+                    if(busy||!current()||modelWorkBusy())return;
+                    busy=true;++panelMutations;syncSendButton();panel.setLocked(true);content.inert=true;dlg.querySelector("h2 button").disabled=true;
+                    try{
+                        const result=await prefPost("/api/provider",{action:"auto-speech",activeRevision:chat.revision,consent:true});
+                        if(!current()||window.personalProvider?.revision!==chat.revision)return;
+                        if(Object.hasOwn(result,"personalSpeech"))window.personalSpeech=active=result.personalSpeech;
+                        window.dispatchEvent(new Event("personal-speech-change"));await setupMic();
+                        show();status.textContent="Compatible voice connection checked. Verify quota and test audio.";
+                    }catch(error){if(current())status.textContent=error.message;}
+                    finally{busy=false;--panelMutations;syncSendButton();content.inert=false;panel.setLocked(false);dlg.querySelector("h2 button").disabled=false;}
+                },"primary");
+                content.append(details("Configure both automatically",consentAuto.field,actions(auto)));
             }
             if(linkedSlots.includes(slot)){
                 const consent=consentBox("Check my connected "+providerNames[chat.provider]+" key for "+(slot==="stt"?"microphone":"speech playback")+" models. Usage may be billed.");

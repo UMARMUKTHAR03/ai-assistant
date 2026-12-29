@@ -132,11 +132,13 @@
 #browser-pane #browser-viewport-wrap.browser-show-direct {aspect-ratio:auto;min-height:12rem}
 #browser-direct-link {padding:.6rem .8rem;align-self:stretch;min-width:0;overflow-wrap:anywhere;text-align:start}
 #browser-direct-link p {font-size:.8rem;margin:.25rem 0;color:var(--muted)}
-#browser-direct-link a {display:inline-flex;align-items:center;min-height:36px;box-sizing:border-box;border-radius:1rem;padding:.4rem .75rem;background:var(--subtle);color:var(--ink);font-size:.8rem;text-decoration:underline}
+#browser-direct-link :is(a,button) {display:inline-flex;align-items:center;min-height:36px;box-sizing:border-box;border-radius:1rem;padding:.4rem .75rem;background:var(--subtle);color:var(--ink);font-size:.8rem;text-decoration:underline}
 #browser-stop-search {flex:none;color:#124f94;background:transparent;min-height:36px;padding:.2rem .4rem;font-size:.8rem}
 @media(max-width:42rem){
-  #browser-direct-link a,#browser-stop-search {min-height:44px}
+  #browser-direct-link :is(a,button),#browser-stop-search {min-height:44px}
 }
 
 #browser-stop-session {flex:none;min-height:32px;padding:.3rem .5rem;font-size:.78rem;color:var(--danger,#a72d3a);border:1px solid var(--border);border-radius:1rem;background:transparent}
 @media(pointer:coarse){#browser-stop-session{min-height:44px}}
+
+#browser-direct-link :is(a,button) {margin:.25rem .25rem .25rem 0}

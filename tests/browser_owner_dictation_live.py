@@ -17,7 +17,7 @@ PREFIX="/api/shared-free-voice/"
 def exercise(browser,server,origin,width,height):
     ctx=browser.new_context(viewport={"width":width,"height":height},service_workers="block")
     ctx.add_init_script(MEDIA)
-    calls=[];errors=[];blocked=[];allowed=[True];consent=[False];count=[0];failure=[False];replacement=[False];stale=[]
+    calls=[];errors=[];blocked=[];allowed=[True];consent=[False];count=[0];failure=[False];replacement=[False];stale=[];prefix_available=[True]
     def route(r):
         req=r.request;url=req.url
         if not url.startswith(origin+"/"):blocked.append(url);return r.abort()
@@ -29,7 +29,7 @@ def exercise(browser,server,origin,width,height):
                 assert not req.post_data_buffer
                 calls.append(("status",None))
                 if replacement[0]:stale.append(True);return r.continue_() # genuine stale cookie gate
-                return r.fulfill(status=200 if allowed[0] else 403,json={"available":True,"transcription":True,"reviewedText":True,"ttsLanguages":["en","ar"]})
+                return r.fulfill(status=200 if allowed[0] else 403,json={"available":True,"transcription":True,"reviewedText":True,"ttsLanguages":["en","ar"],"livePrefixAvailable":prefix_available[0]})
             if op=="cancel":
                 assert len(headers["x-shared-voice-request"])==32 and not req.post_data_buffer
                 calls.append(("cancel",None));return r.fulfill(json={"stopped":True})
@@ -38,9 +38,10 @@ def exercise(browser,server,origin,width,height):
             with wave.open(io.BytesIO(req.post_data_buffer),"rb") as f:
                 assert (f.getnchannels(),f.getsampwidth(),f.getframerate())==(1,2,16000)
                 frames=f.getnframes();assert 4800<=frames<=960000
+                leading=int.from_bytes(f.readframes(1),"little",signed=True)
             calls.append(("transcribe",frames));count[0]+=1
             if failure[0] and count[0]%2==0:return r.fulfill(status=429,json={"error":"capacity"})
-            return r.fulfill(json={"outcome":"transcript","text":"தமிழ் நேரடி வரைவு" if count[0]%2 else "தமிழ் இறுதி உரை","model":"whisper-large-v3"})
+            return r.fulfill(json={"outcome":"transcript","text":"தமிழ் இறுதி உரை" if leading>8000 else "தமிழ் நேரடி வரைவு","model":"whisper-large-v3"})
         if replacement[0] and path=="/api/session" and req.method=="GET":return r.fulfill(json={"ok":True})
         if path in ("/api/transcribe","/api/transcribe/preview") and req.method=="POST":calls.append(("local",None))
         return r.continue_()
@@ -57,7 +58,7 @@ def exercise(browser,server,origin,width,height):
     def start():
         mic.click();ready(p,"capture?.phase==='recording'")
     def speak():
-        p.evaluate("capture.lastPreviewAt=performance.now()-4000;fx.samples(fx.rate*3,.2)")
+        p.evaluate("fx.samples(fx.rate*6,.2)")
     # Declining external voice chooses server-local only, no owner speech call.
     field.fill("Typed");start();assert not p.evaluate("capture.ownerShared")
     assert calls==[("status",None)]
@@ -71,27 +72,37 @@ def exercise(browser,server,origin,width,height):
     assert meter["width"]>row["width"]-120,(row,meter)
     expect(field).to_be_visible();speak();expect(field).to_have_value("Typed தமிழ் நேரடி வரைவு")
     p.evaluate("capture.lastPreviewAt=performance.now()-5000;fx.samples(fx.rate*5,.3)")
-    assert [x for x in calls if x[0]=="transcribe"]==[("transcribe",48000)]
-    stop.click();expect(field).to_have_value("Typed தமிழ் இறுதி உரை")
-    assert [x for x in calls if x[0]=="transcribe"]==[("transcribe",48000),("transcribe",128000)]
+    assert [x for x in calls if x[0]=="transcribe"]==[("transcribe",96000)]
+    stop.click();expect(field).to_have_value("Typed தமிழ் நேரடி வரைவு தமிழ் இறுதி உரை")
+    assert [x for x in calls if x[0]=="transcribe"]==[("transcribe",96000),("transcribe",80000)]
     assert not p.evaluate("visibleMessages.length") and p.evaluate("fx.streams.at(-1).stopped")
+    # A real read-only budget hint declines a live prefix when only one
+    # app attempt remains, preserving the explicit final recording.
+    field.fill("");prefix_available[0]=False
+    before=len([x for x in calls if x[0]=="transcribe"])
+    start();assert not p.evaluate("capture.liveEnabled");speak()
+    assert len([x for x in calls if x[0]=="transcribe"])==before
+    stop.click();ready(p,"capture===null");expect(field).to_have_value("தமிழ் நேரடி வரைவு")
+    assert len([x for x in calls if x[0]=="transcribe"])==before+1
+    prefix_available[0]=True
     # A short natural phrase + pause should trigger the one authorized
     # preview automatically; no arbitrary timer adjustment or extra click.
     field.fill("")
     before=len([x for x in calls if x[0]=="transcribe"])
     start();expect(field).to_be_hidden();p.evaluate("fx.phrase()")
     expect(field).to_have_value("தமிழ் நேரடி வரைவு")
-    stop.click();expect(field).to_have_value("தமிழ் இறுதி உரை")
-    assert [x for x in calls if x[0]=="transcribe"][before:]==[("transcribe",27200),("transcribe",27200)]
+    stop.click();expect(field).to_have_value("தமிழ் நேரடி வரைவு")
+    assert [x for x in calls if x[0]=="transcribe"][before:]==[("transcribe",27200)]
     # The same owner-gated path works in TOD's composer without public scope
     # expansion or automatically invoking the TOD conversational call.
     if width<500:p.locator("#sidebar-toggle").click()
     p.locator("#dot-mode-btn").click();ready(p,"activeThreadId==='dot'")
-    field.fill("Keep draft");failure[0]=True;before_prompts=len(prompts);start();assert p.evaluate("capture.ownerShared")
+    field.fill("Keep draft");failure[0]=True;count[0]=0;before_prompts=len(prompts);start();assert p.evaluate("capture.ownerShared")
     assert len(prompts)==before_prompts, "same account/tab prompted again"
     speak();expect(field).to_have_value("Keep draft தமிழ் நேரடி வரைவு")
+    p.evaluate("fx.samples(fx.rate,.2)")
     stop.click();expect(field).to_have_value("Keep draft தமிழ் நேரடி வரைவு")
-    expect(p.locator("#mic-status")).to_contain_text("Only the earlier live transcript")
+    expect(p.locator("#mic-status")).to_contain_text("Only the recognized part")
     expect(p.get_by_role("dialog",name="Review dictation")).to_have_count(0)
     failure[0]=False
     if width>=500:
@@ -139,6 +150,7 @@ def exercise(browser,server,origin,width,height):
         p.evaluate("""()=>{const old=workspaceFetch;window.fxHoldFinal=true;
           workspaceFetch=(path,opts={})=>{if(path==='/api/shared-free-voice/transcribe'&&window.fxHoldFinal){window.fxHoldFinal=false;
           return new Promise(resolve=>{window.fxResolve=()=>resolve(new Response(JSON.stringify({error:'capacity'}),{status:429,headers:{'Content-Type':'application/json'}}));});}return old(path,opts);};}""")
+        p.evaluate("fx.samples(fx.rate,.2)")
         stop.click();ready(p,"window.fxHoldFinal===false")
     else:
         p.evaluate("window.fxHold=true");start();speak();ready(p,"window.fxHold===false")
@@ -150,7 +162,7 @@ def exercise(browser,server,origin,width,height):
     assert stale and "first partial" not in field.input_value()
     assert not blocked and not errors,(blocked,errors)
     assert not any(x[0]=="local" for x in calls)
-    ctx.close();print(f"PASS {width}x{height}: owner status+consent, Tamil preview and authoritative final, TOD composer, quota partial draft preservation, Stop waits bounded preview and stale cookie denied; synthetic only",flush=True)
+    ctx.close();print(f"PASS {width}x{height}: owner status+consent, Tamil non-overlapping live segment and remaining audio, TOD composer, quota partial draft preservation, Stop waits bounded preview and stale cookie denied; synthetic only",flush=True)
 
 def personal_stt(browser, origin, seed=None):
     """Own-key routing is a client contract fixture, never a real provider call."""

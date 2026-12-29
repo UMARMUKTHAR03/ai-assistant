@@ -665,6 +665,8 @@ class AssistantState:
                     "SELECT 1 FROM call_ends WHERE session=? AND thread_id<>? LIMIT 1",(session,thread_id)).fetchone():
                 raise ValueError("Call conversation changed.")
             if verified_shared_turns is not None:
+                from backend.personal_audio import call_thread_allowed
+                if not call_thread_allowed(connection,thread_id,session):raise ValueError("Shared call conversation unavailable.")
                 # Only the authenticated shared TOD receipt verifier supplies
                 # these bounded pairs. Never submit them to a recap model or
                 # persist raw audio. Repeated End requests are idempotent.

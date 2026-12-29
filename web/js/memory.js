@@ -125,7 +125,7 @@ function openResearchSettings() {
     if (typeof closeMobileSidebar === "function") {
         closeMobileSidebar();
     }
-    if (window.personalProvider) return window.openProviderSettings();
+    if (window.personalProvider && !window.fixedResearchSelected?.()) return window.openProviderSettings();
     showResearchStatus();
     researchDialog.showModal();
 }

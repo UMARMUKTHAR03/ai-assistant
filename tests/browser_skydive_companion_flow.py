@@ -98,6 +98,16 @@ def run():
                 page.evaluate("p=>companionFixture.receive({paired:'a'.repeat(43),product:p})",product)
                 expect(typed).to_be_focused()
                 return d,typed
+            # A failed native-host pairing never sends a document action.
+            sky.get_by_role("button",name="Windows companion",exact=True).click()
+            retry_dialog=page.get_by_role("dialog",name="Windows document companion")
+            retry_dialog.get_by_role("button",name="Connect Windows companion").click()
+            page.evaluate("companionFixture.disconnect()")
+            expect(retry_dialog.get_by_role("status").first).to_contain_text("Disconnected before pairing")
+            expect(retry_dialog.get_by_role("button",name="Connect Windows companion")).to_be_enabled()
+            expect(retry_dialog.get_by_label("Type one request")).to_be_hidden()
+            assert page.evaluate("companionFixture.posts.length")==0
+            retry_dialog.get_by_role("button",name="Stop & disconnect").click()
             d,typed=enter("Notepad")
             send=d.get_by_role("button",name="Request local review")
             preview=d.get_by_role("button",name="Preview typed request")
@@ -305,7 +315,8 @@ def run():
             ms.get_by_role("button",name="Windows companion",exact=True).tap()
             md=mp.get_by_role("dialog",name="Windows document companion")
             md.get_by_role("button",name="Connect Windows companion").tap()
-            expect(md.get_by_role("status")).to_contain_text("unavailable")
+            expect(md.get_by_role("status")).to_contain_text("Cannot reach companion from this browser or site.")
+            expect(md.get_by_role("status")).to_contain_text("No desktop control is active.")
             expect(md.get_by_label("Type one request")).to_be_hidden()
             assert mp.evaluate("document.documentElement.scrollWidth<=innerWidth")
             md.get_by_role("button",name="Stop & disconnect").tap()

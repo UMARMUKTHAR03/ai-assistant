@@ -46,7 +46,10 @@ def run():
             page.get_by_role("button",name="Windows document companion",exact=True).click()
             d=page.get_by_role("dialog",name="Windows document companion")
             d.get_by_role("button",name="Connect Windows companion").click()
-            expect(d.get_by_role("status")).to_contain_text("unavailable")
+            expect(d.get_by_role("status")).to_contain_text("Cannot reach companion from this browser or site.")
+            expect(d.get_by_role("status")).to_contain_text("No desktop control is active.")
+            expect(d.get_by_label("Type one request")).to_be_hidden()
+            assert not sent
             d.get_by_role("button",name="Stop & disconnect").click()
             expect(d).to_have_count(0)
             with page.expect_file_chooser() as choice:

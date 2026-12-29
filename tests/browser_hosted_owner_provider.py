@@ -106,7 +106,7 @@ def run():
                 expect(d.get_by_placeholder("Paste your API key")).to_be_visible()
                 choose=d.get_by_role("combobox")
                 assert choose.locator("option").evaluate_all("xs=>xs.map(x=>x.value)")==["openai-typed","gemini-typed","deepseek","anthropic","groq","openrouter-free-key","agentrouter"]
-                expect(d.get_by_role("button",name="Voice settings")).to_be_visible()
+                expect(d.locator("summary").filter(has_text="Advanced voice settings")).to_be_visible()
                 # The same dialog is used for both sections. Returning to
                 # chat does not close the modal or wipe a user's key draft.
                 for size in ((320,568),(390,844),(1363,936)):
@@ -116,11 +116,11 @@ def run():
                     assert ck.evaluate("el=>el.getBoundingClientRect().width < 24")
                 same_dialog=d.element_handle()
                 with p.expect_response(lambda r: r.url==origin+"/api/mic" and r.request.method=="GET") as voice_settings:
-                    d.get_by_role("button",name="Voice settings").click()
+                    d.locator("summary").filter(has_text="Advanced voice settings").click()
                 assert voice_settings.value.ok
                 expect(d.get_by_text("Mic & dictation",exact=True).first).to_be_visible()
                 assert d.element_handle().evaluate("(el,other)=>el===other",same_dialog)
-                d.get_by_role("button",name="Chat & model").click()
+                d.locator("summary").filter(has_text="Advanced voice settings").click()
                 expect(d.get_by_placeholder("Paste your API key")).to_be_visible()
                 choose.select_option("openrouter-free-key");d.get_by_placeholder("Paste your API key").fill(key)
                 d.get_by_role("button",name="Get models").click();assert not seen
@@ -128,9 +128,9 @@ def run():
                 expect(d.get_by_role("button",name="Connect",exact=True)).to_be_visible()
                 # Pending catalog stays live when the user inspects voice
                 # settings; no second dialog or automatic discard.
-                d.get_by_role("button",name="Voice settings").click()
+                d.locator("summary").filter(has_text="Advanced voice settings").click()
                 expect(d.get_by_text("Mic & dictation",exact=True).first).to_be_visible()
-                d.get_by_role("button",name="Chat & model").click()
+                d.locator("summary").filter(has_text="Advanced voice settings").click()
                 expect(d.get_by_role("button",name="Connect",exact=True)).to_be_visible()
                 assert d.get_by_role("combobox").first.locator("option").evaluate_all("xs=>xs.map(x=>x.value)")==["openrouter/free"]
                 d.get_by_role("checkbox").check();d.get_by_role("button",name="Connect",exact=True).click();expect(d).to_have_count(0)

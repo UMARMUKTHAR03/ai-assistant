@@ -62,23 +62,26 @@ class GeneralFreeText:
                 owner_pilot.api.state.quota is owner_pilot.budget and type(owner_pilot.api.state.provider) is GroqAdapter):return None
         return cls(owner_pilot)
 
-    def _authorize(self,h):
+    def _authorize(self,h,*,main=False,read_only=False):
         # Independently require a *current*, verified-email native sign-in, not
         # an email header, legacy password/phone-only account or relaxed owner pilot.
         unified=getattr(h.server,'oxygen_unified',None)
         validator=getattr(unified,'signup_exchange',None)
         if (not self.owner_pilot.public_demo_enabled or getattr(h.server,"general_free_text",None) is not self or not storage.production_ready() or self.api.state.quota is not self.budget or self.api.state.provider is not self.provider or
             getattr(unified,'origin',None)!=self.origin or not getattr(validator,'extended_sessions',False) or
-            h.headers.get_all('Host')!=[self.host] or h.headers.get_all('Origin')!=[self.origin] or
+            h.headers.get_all('Host')!=[self.host] or (h.headers.get_all('Origin')!=[self.origin] and not (main and read_only and h.command=='GET' and h.headers.get_all('Origin') is None)) or
             h.headers.get_all('Sec-Fetch-Site') not in (None,['same-origin']) or
             not (callable(getattr(h.request,'cipher',None)) or self.api.trusted_https_proxy and h.headers.get_all('X-Forwarded-Proto')==['https']) or
-            getattr(h,'personal',None) or h.headers.get_all('X-Oxygen-Provider') not in (None,[''])):return None
+            (not main and (getattr(h,'personal',None) or h.headers.get_all('X-Oxygen-Provider') not in (None,[''])))):return None
+        personal=getattr(h,'personal',None)
+        if main and not read_only and personal is not None and h.headers.get_all('X-Oxygen-Provider') != [personal.revision]:return None
+        if main and not personal and h.headers.get_all('X-Oxygen-Provider') not in (None,['']):return None
         try:
             if len(h.headers.get_all('Cookie',[]))!=1:return None
             token=SimpleCookie(h.headers.get('Cookie',''))['bot_session'].value
             if (not token.startswith(VERIFIED_SESSION_PREFIX) or digest(token)!=h.session_id or
                 h.headers.get_all('X-Oxygen-Workspace-Context')!=[workspace_context(token)] or
-                not valid_id(h.owner) or h.server.accounts.providers.get(h.session_id,h.owner) is not None):return None
+                not valid_id(h.owner) or h.server.accounts.providers.get(h.session_id,h.owner) is not (personal if main else None)):return None
             project=getattr(validator,'project',None)
             if not project:return None
             # Accounts.handle already verifies the real provider session. Recheck
@@ -92,6 +95,83 @@ class GeneralFreeText:
                     (h.session_id,h.owner,time(),project,time())).fetchone()
             return row[0].casefold() if row and isinstance(row[0],str) and row[0].isascii() and len(row[0])<=254 and re.fullmatch(r'[^\s@]+@[^\s@]+\.[^\s@]+',row[0]) else None
         except Exception:return None
+
+    def main_status(self,h):
+        """Read-only, exact verified session; no upstream request/charge."""
+        from backend.demo_status import text_snapshot
+        from groq_adapter import MODEL
+        from server import bucket
+        email=self._authorize(h,main=True,read_only=True)
+        if not email:return None
+        try:
+            public=email not in self.owner_pilot.owner_budgets
+            snapshot=text_snapshot(self.budget,h.owner,bucket(h.client_address[0]),public_demo=public,include_personal=True)
+            # One effective limit for display, not an upstream guarantee.
+            remaining=min(snapshot['sharedDailyRemaining'],snapshot.get('personalDailyRemaining',snapshot['sharedDailyRemaining']))
+            return {'model':MODEL,'available':snapshot['available'],'dailyRemaining':remaining,'resetAt':snapshot['resetAt'],'maxChars':500}
+        except Exception:
+            return {'model':MODEL,'available':False,'dailyRemaining':None,'resetAt':None,'maxChars':500}
+
+    def safe_main_text(self,h,text):
+        # Fail closed for the retained chat key and separate speech overrides,
+        # plus recognizable credential formats, before any Groq reservation.
+        if not self.safe_text(text):return False
+        if re.search(r"(?i)(?:AIza[A-Za-z0-9_-]{20,}|(?:sk|gsk|rk|pk)[_-][A-Za-z0-9_-]{16,}|Bearer\s+[A-Za-z0-9._~-]{16,}|(?:ghp_|github_pat_)[A-Za-z0-9_-]{18,}|-----BEGIN (?:[A-Z]+ )*PRIVATE KEY-----)",text):return False
+        try:
+            registry=h.server.accounts.providers
+            connections=[getattr(h,'personal',None),registry.audio.get(h.session_id,h.owner,'stt'),registry.audio.get(h.session_id,h.owner,'tts')]
+            return all(not getattr(c,'key',None) or c.key not in text for c in connections)
+        except Exception:return False
+
+    def main_reply(self,h,message,request_id,cancelled,thread_current):
+        """One ordinary saved-chat turn, same durable quota and gates as the panel.
+
+        The retained personal connection is identity/revision only; its key,
+        instructions, memory, history and tools never reach this transport.
+        """
+        from groq_adapter import ProviderError,MODEL
+        from server import rows,bucket,Turn
+        from backend.model import ModelError,ReplyCancelled
+        email=self._authorize(h,main=True)
+        if not email or not thread_current():raise ReplyCancelled
+        if not self.safe_main_text(h,message) or not valid_id(request_id):raise ModelError('Remove credentials or invalid content before sending to the shared demo.')
+        try:
+            prompt=rows(json.dumps({'message':message,'context':[]}).encode(),system_prompt=(
+                "You are ChatTPG's independent shared text assistant. Answer briefly and accurately in the user's language. "
+                "You receive only this current message. You have no prior chat, tools, files, account data or live web access. "
+                "Do not claim actions or knowledge you lack."))
+        except (ValueError,TypeError):raise ModelError('Use up to 500 characters for the shared demo.') from None
+        pilot=self
+        class CheckedTurn(Turn):
+            def __init__(self):self.stopped=Event();self.last_auth=0.0
+            def check(self,force=False):
+                if self.stopped.is_set() or cancelled():raise ProviderError(409,'Shared turn ended.')
+                if force or monotonic()-self.last_auth>.25:
+                    self.last_auth=monotonic()
+                    if pilot._authorize(h,main=True)!=email or not thread_current():raise ProviderError(409,'Shared turn ended.')
+        turn=CheckedTurn();acquired=[]
+        try:
+            gates=[self.api.workers,self.budget.active,self.owner_pilot.owner_gate(email) if email in self.owner_pilot.owner_budgets else self.owner_pilot.visitor_gate]
+            for gate in gates:
+                if not gate.acquire(False):raise ModelError('Shared demo is busy. Try again later.')
+                acquired.append(gate)
+            turn.check(force=True)
+            wait=self.budget.charge(bucket(h.client_address[0]),owner=h.owner,request=request_id,public_demo=email not in self.owner_pilot.owner_budgets)
+            if wait:raise ModelError('Shared demo limit reached. Try again later. No paid fallback.')
+            turn.check(force=True)
+            result=self.provider.complete(prompt,turn,lambda _:None)
+            turn.check(force=True)
+            reply=result.get('reply')
+            if not self.safe_main_text(h,reply) or len(reply)>6000 or result.get('model')!=MODEL or result.get('truncated') is True:
+                raise ModelError('Shared demo did not return a complete reply. No fallback.')
+            return reply.strip()
+        except ProviderError as exc:
+            if exc.status==409:raise ReplyCancelled from None
+            if exc.status==429:raise ModelError('Shared demo limit reached. Try again later. No paid fallback.') from None
+            raise ModelError('Shared demo unavailable. No fallback.') from None
+        except (ValueError,TypeError,AttributeError,OSError):raise ModelError('Shared demo unavailable. No fallback.') from None
+        finally:
+            for gate in reversed(acquired):gate.release()
 
     def _detach(self,panel):
         if self.panels.get(panel.owner) is panel:self.panels.pop(panel.owner,None)

@@ -1361,6 +1361,11 @@
     };
     label.textContent = "Instant";
     const showModel = window.refreshModel = ({config = {}, modelStatus = {}}) => {
+        window.updateSharedDemoStatus?.(modelStatus);
+        if(window.sharedDemoSelected?.()){
+            label.dataset.effort="Qwen";label.dataset.id=modelStatus.sharedMain?.model||"Qwen";label.textContent="Qwen";
+            pill.title="Qwen · Free demo";pill.setAttribute("aria-label","Choose AI model: Qwen free demo");return;
+        }
         const automaticUnavailable=modelStatus.localOllamaSelection?.automatic && modelStatus.localOllamaSelection?.manualRequired;
         const id = automaticUnavailable ? "" : modelStatus.model || config[config.provider + "_model"];
         const effort = {fast:"Instant",medium:"Medium",high:"High",thinking:"Thinking"}[modelStatus.reasoning || config.reasoning] || "Instant";
@@ -1397,12 +1402,39 @@
             const personal=status.personal;
             // Do not adopt another tab's revision or silently route to the host.
             if((personal?.revision||"")!==(window.personalProvider?.revision||"")){
+                if(window.sharedDemoSelected?.())window.updateSharedDemoStatus?.({});
                 models.replaceChildren(make("small","Connection changed in another tab. Refresh the workspace."),
                     button("Refresh workspace",()=>location.reload()),button("Change provider",changeProvider));
                 fitTools(models);return;
             }
             showModel(value);
-            models.classList.toggle("compact-model-menu",Boolean(personal));
+            models.classList.toggle("compact-model-menu",Boolean(personal||status.sharedMain||window.sharedDemoSelected?.()));
+            if(status.sharedMain||window.sharedDemoSelected?.()){
+                const rows=make("div",null,"compact-model-options");
+                const statusLine=make("small","");statusLine.setAttribute("role","status");statusLine.hidden=true;
+                const pick=(name,selected,action)=>{
+                    const item=button("",async()=>{
+                        if(!stillOpen())return;
+                        const controls=[...models.querySelectorAll("button")];controls.forEach(x=>x.disabled=true);
+                        try{await action();if(stillOpen())closeModelMenu(true);}
+                        catch(error){statusLine.hidden=false;statusLine.textContent=error.message;controls.forEach(x=>x.disabled=false);}
+                    },"model-choice-row");item.append(make("span",name));if(selected){item.append(icon("check"));item.setAttribute("aria-current","true");}rows.append(item);
+                };
+                pick(status.sharedMain?"Qwen · Free demo":"Qwen · Unavailable",window.sharedDemoSelected(),()=>{window.selectSharedDemoMode(true);showModel(value);syncLockState();});
+                if(personal){
+                    for(const id of (window.canSelectConnectedModel?.(personal)?personal.models:[personal.model])||[]){
+                        pick(id,!window.sharedDemoSelected()&&id===personal.model,async()=>{
+                            if(id!==personal.model)await window.selectConnectedModel(id,personal.revision);
+                            window.selectSharedDemoMode(false);
+                            if(id===personal.model)showModel(value);
+                            syncLockState();
+                        });
+                    }
+                }
+                models.replaceChildren(make("strong","Choose model","compact-provider-heading"),rows,statusLine,
+                    button("Manage providers",changeProvider,"compact-provider-settings"));
+                fitTools(models);return;
+            }
             if(personal){
                 const heading=make("strong",window.providerDisplayName?.(personal.provider)||personal.provider,"compact-provider-heading");
                 const list=make("div",null,"compact-model-options");
@@ -1505,7 +1537,7 @@
                 }).catch(()=>{});
             }
             fitTools(models);
-        } catch (error) {if(!stillOpen())return;models.replaceChildren(make("small",error.message));}
+        } catch (error) {if(!stillOpen())return;if(window.sharedDemoSelected?.())window.updateSharedDemoStatus?.({});models.replaceChildren(make("small",error.message));}
         models.append(button("Model & API settings", () => {closeModelMenu(false); window.openProviderSettings();}));
         fitTools(models);
     };

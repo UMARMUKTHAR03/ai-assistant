@@ -54,6 +54,34 @@ class SpeechBudget:
                 id INTEGER PRIMARY KEY, at INTEGER NOT NULL, feature TEXT NOT NULL,
                 units INTEGER NOT NULL, owner TEXT NOT NULL, request TEXT UNIQUE NOT NULL)''')
 
+    def live_prefix_available(self, owner, public_demo=False):
+        """Conservative read-only room for two non-overlapping STT uploads.
+
+        This is a snapshot, not a reservation or confidence in provider quota.
+        Prefer the final recording if only one app request might remain.
+        """
+        if not storage.production_ready():return False
+        try:
+            oid=_id('voice-owner',owner)
+            with closing(storage.connect(self.path)) as db, db:
+                db.execute("BEGIN")
+                now,=db.execute("SELECT CAST(strftime('%s','now') AS INTEGER)").fetchone()
+                rows=db.execute("SELECT at,feature,units,owner FROM oxygen_shared_voice_reservations_v1 WHERE at>=? ORDER BY at LIMIT 25",(now-86400,)).fetchall()
+                public=db.execute("SELECT at,feature,units,owner FROM oxygen_public_voice_demo_reservations_v1 WHERE at>=? ORDER BY at LIMIT 9",(now-86400,)).fetchall() if public_demo else []
+            if type(now) is not int or now<=0 or len(rows)>24 or len(public)>8 or any(type(r[0]) is not int or r[0]>now or type(r[2]) is not int or r[2]<=0 or r[1] not in ('stt','tts') for r in rows+public):return False
+            same=lambda r:r[1]=='stt'
+            mine=lambda r:r[3]==oid
+            def room(source,seconds,cap,match=lambda r:True,units=None):
+                return sum((r[2] if units is not None else 1) for r in source if r[0]>=now-seconds and match(r))+(units or 2)<=cap
+            if not all((room(rows,86400,24),room(rows,60,4),room(rows,86400,20,same),room(rows,60,3,same),
+                room(rows,86400,6,mine),room(rows,3600,2,mine),room(rows,60,2,mine),
+                room(rows,3600,480,same,70),room(rows,86400,1200,same,70))):return False
+            if public_demo and not all((room(public,86400,8),room(public,60,2),room(public,86400,6,same),
+                room(public,86400,4,mine),room(public,3600,2,mine),room(public,86400,180,same,70),
+                room(public,86400,90,lambda r:mine(r) and same(r),70))):return False
+            return True
+        except Exception:return False
+
     def reserve(self, feature, units, *, owner=None, request=None, public_demo=False):
         if not storage.production_ready(): raise SpeechFailure(503)
         if type(units) is not int or not ((feature == 'stt' and 10 <= units <= 60) or (feature == 'tts' and 129 <= units <= 328)):
@@ -299,7 +327,7 @@ class SharedFreeSpeech:
                     h.headers.get_all('Transfer-Encoding') or h.headers.get_all('Content-Encoding') or
                     rid or h.headers.get_all('X-Shared-Voice-Consent')):return reply(400)
             if not storage.production_ready() or self.api.state.quota is not self.text_pilot.budget:return reply(503)
-            return h._json(200,{'available':True,'transcription':True,'reviewedText':True,'ttsLanguages':['en','ar'],**({'scope':'verified-demo','maxAudioSeconds':60,'publicCallGroqTTS':bool(getattr(getattr(h.server,'shared_tod_call',None),'public_groq_tts_enabled',False))} if public_demo else {})})
+            return h._json(200,{'available':True,'transcription':True,'reviewedText':True,'ttsLanguages':['en','ar'],'livePrefixAvailable':self.budget.live_prefix_available(h.owner,public_demo),**({'scope':'verified-demo','maxAudioSeconds':60,'publicCallGroqTTS':bool(getattr(getattr(h.server,'shared_tod_call',None),'public_groq_tts_enabled',False))} if public_demo else {}),**({'ownerCallGroqTTS':True} if not public_demo and getattr(getattr(h.server,'shared_tod_call',None),'owner_groq_tts_enabled',False) else {})})
         if len(rid)!=1 or not re.fullmatch('[0-9a-f]{32}',rid[0]):return reply(400)
         key=(h.session_id,rid[0])
         if op=='cancel':

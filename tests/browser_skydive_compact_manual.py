@@ -93,6 +93,21 @@ def exercise(browser,origin,width,height):
     expect(result).to_contain_text("Review action")
     expect(result.get_by_role("link")).to_have_attribute("rel","noopener noreferrer")
     go(result.get_by_role("button",name="Cancel action"));field.fill("")
+    # Real desktop/mobile lazy arm: no unwanted tab, blocked popup retains
+    # the exact reviewed destination, then Stop fully revokes the scope.
+    before_pages=len(ctx.pages)
+    p.once("dialog",lambda dialog:dialog.accept())
+    go(sky.get_by_role("button",name="Allow browser actions",exact=True))
+    expect(result).to_contain_text("Browser access enabled")
+    assert len(ctx.pages)==before_pages
+    reachable(sky.get_by_role("button",name="Prepare voice tab"))
+    p.evaluate("window.fixtureOpen=window.open;window.open=()=>null")
+    field.fill("Open YouTube");field.press("Enter")
+    expect(result).to_contain_text("Browser blocked the dedicated tab. Nothing opened")
+    expect(result.get_by_role("link")).to_have_attribute("href","https://www.youtube.com/")
+    assert len(ctx.pages)==before_pages and not outside
+    p.evaluate("window.open=window.fixtureOpen")
+    go(hide);enter();field.fill("")
     start();shot("compact-mic-active")
     samples(8000,.12);samples(32000,0)
     # Manual compact stop, not the automatic pause path of advanced Actions.

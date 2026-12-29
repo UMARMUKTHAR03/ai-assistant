@@ -67,6 +67,26 @@ def run():
                     expect(l("#browser-form")).to_be_visible()
                 openpane()
                 address=l("#browser-url");results=l("#browser-search-results")
+                review=l("#browser-direct-link")
+                # A named YouTube destination is not a generic search query.
+                address.fill("YouTube");l("#browser-search-submit").click()
+                expect(review).to_be_visible()
+                expect(review).to_contain_text("cannot provide the interactive YouTube experience")
+                yt=review.get_by_role("link",name="Open in your browser (new tab)")
+                expect(yt).to_have_attribute("href","https://www.youtube.com/")
+                assert p.evaluate("searchFixture.actions.length")==0 and not outside
+                expect(review.get_by_role("button",name="Open in TOD browser")).to_have_count(0)
+                address.fill("Search YouTube for Tamil + Python");address.press("Enter")
+                expect(yt).to_have_attribute("href","https://www.youtube.com/results?search_query=Tamil+%2B+Python")
+                review.get_by_role("button",name="Cancel",exact=True).click()
+                expect(review).to_be_hidden()
+                # An actually configured managed browser uses a specific reviewed route.
+                address.fill("Open Google");address.press("Enter")
+                expect(review.get_by_role("button",name="Open in TOD browser")).to_be_visible()
+                assert p.evaluate("searchFixture.actions.length")==0
+                review.get_by_role("button",name="Open in TOD browser").click()
+                ready(p,"searchFixture.actions.some(x=>x.action==='navigate'&&x.url==='https://www.google.com/')")
+                p.evaluate("searchFixture.actions=[]")
                 address.fill("Oxygen keyword test");address.press("Enter")
                 expect(results).to_be_visible()
                 expect(results.locator("h3")).to_be_focused()

@@ -3053,3 +3053,7 @@ dialog[aria-label="Export chat text"] a[download] {color:var(--ink);text-decorat
 /* Visible, explicit per-chat Gemini sharing scope. */
 .gemini-context-consent:not([hidden]) { display:flex; align-items:center; gap:.45rem; padding:.15rem .6rem; font-size:.75rem; line-height:1.25; color:var(--muted,inherit); }
 .gemini-context-consent input { flex:none; margin:0; }
+
+/* Compact disclosure for the verified shared main-composer route. */
+.shared-main-notice {display:block;font-size:11px;line-height:1.35;color:var(--muted);padding:3px 8px;overflow-wrap:anywhere;}
+.shared-main-notice[hidden] {display:none;}

@@ -4,6 +4,7 @@ import html
 import json
 import math
 import os
+import socket
 from concurrent.futures import ThreadPoolExecutor
 import re
 from contextlib import closing
@@ -15,8 +16,8 @@ from urllib.parse import quote, urlsplit, urlunsplit
 from xml.etree import ElementTree
 
 import httpx
-from backend.live_sources import DAILY_RE, daily_weather, sports_intent, sports_sources
-from backend import source_budget
+from backend.live_sources import DAILY_RE, daily_weather, sports_intent, sports_sources, weather_place, location_sources
+from backend import source_budget, source_diagnostics as diagnostic
 
 
 FEED_HOST = "feeds.bbci.co.uk"
@@ -101,6 +102,7 @@ def automatic_source_allowed(message):
     # Conservative: never interpret a quoted, negated or hypothetical lookup
     # as permission to leave the workspace.
     if not isinstance(message,str) or len(message)>300: return False
+    if re.search(r"(?i)(?:AIza[A-Za-z0-9_-]{20,}|(?:sk|gsk|rk|pk)[_-][A-Za-z0-9_-]{16,}|Bearer\s+[A-Za-z0-9._~-]{16,}|-----BEGIN (?:[A-Z]+ )*PRIVATE KEY-----)",message):return False
     if re.search(r"\b(?:don.t|do not|never|no need to|avoid|without|not asking|pretend|hypothetical|imagine|suppose|example|translate|quote|explain how to|if i (?:ask|say))\b|வேண்டாம்|தேடாத",message,re.I):
         return False
     if re.search(r'["“”‘’`]', message) or re.search(r"(?:^|\s)'[^']{2,}'(?:\s|$|[.!?])",message):
@@ -129,7 +131,7 @@ def topic_for(message):
         return "news"
     if CURRENCY.search(text):
         return "currency"
-    if WEATHER.search(text) and not re.search(r"\b(?:what is weather|define weather|how does weather)\b",text):
+    if WEATHER.search(text) and not re.fullmatch(r"(?:what is weather|define weather|how does weather work)[.!? ]*",text):
         return "weather"
     if TIME_SENSITIVE.search(text) or FRESH_INTENT.search(text):
         return "live"
@@ -138,14 +140,16 @@ def topic_for(message):
     return None
 
 
-def research_unavailable(message, *, enabled):
+def research_unavailable(message, *, enabled, reason=None):
+    if reason=="offline":
+        return diagnostic.failure_text(reason,bool(re.search(r"[\u0b80-\u0bff]",message)))
     if re.search(r"[\u0b80-\u0bff]", message):
         if not enabled:
             return "நேரடி ஆதாரங்களைச் சரிபார்க்கவில்லை. ‘Online research’ அமைப்பை இயக்கி மீண்டும் கேளுங்கள்."
-        return "இந்தக் கேள்விக்குப் பொருத்தமான தேதியிட்ட ஆதாரங்களைச் சரிபார்க்க முடியவில்லை."
+        return "இந்தக் கேள்விக்குப் பொருத்தமான தேதியிட்ட ஆதாரங்களைச் சரிபார்க்க முடியவில்லை." + (" "+diagnostic.failure_text(reason,True) if reason else "")
     if not enabled:
         return "I haven't checked live sources. Enable Online research and ask again."
-    return "I couldn't verify a relevant, dated public source for this question."
+    return "I couldn't verify a relevant, dated public source for this question." + (" "+diagnostic.failure_text(reason) if reason else "")
 
 
 USER_AGENT = "DotAssistant/1.0 (+https://github.com/UMARMUKTHAR03/bot-assistant)"
@@ -153,6 +157,7 @@ USER_AGENT = "DotAssistant/1.0 (+https://github.com/UMARMUKTHAR03/bot-assistant)
 
 def _public_read(url):
     # Fixed public API origins only. Do not follow links returned by providers.
+    stage="source"
     try:
         parsed = urlsplit(url)
         paths = {
@@ -167,24 +172,44 @@ def _public_read(url):
         allowed = paths.get(parsed.hostname, set())
         if (parsed.scheme != "https" or parsed.username or parsed.password or parsed.port is not None
             or parsed.fragment or not any(parsed.path == path or path.endswith("/") and path != "/api/widget/matches/" and parsed.path.startswith(path) for path in allowed)):
-            return b""
-        if not source_budget.allow(): return b""
+            diagnostic.note("unsupported");return b""
+        stage={"geocoding-api.open-meteo.com":"geocoding","api.open-meteo.com":"forecast",
+               FEED_HOST:"news_feed","sportscore.com":"score_feed","api.frankfurter.dev":"currency",
+               "api.openalex.org":"literature",**{host:"wiki" for host in WIKI_HOSTS.values()}}.get(parsed.hostname,"source")
+        # A fresh bounded cache hit performs no network request, so do not
+        # charge request quota. Caller still validates source freshness/units.
         cached=source_budget.cached(url)
-        if cached is not None: return cached
+        if cached is not None:return cached
+        if not source_budget.allow():diagnostic.note("budget",stage);return b""
         with httpx.stream("GET", url, headers={"User-Agent": USER_AGENT}, timeout=6,
                           follow_redirects=False, trust_env=False) as response:
             if response.status_code != 200:
+                diagnostic.note("rate_limited" if response.status_code==429 else "http_denied" if response.status_code in (401,403) else "upstream_unavailable",stage)
                 return b""
             body = bytearray()
             for block in response.iter_bytes():
                 if len(body) + len(block) > FEED_LIMIT:
-                    return b""
+                    diagnostic.note("invalid_response",stage);return b""
                 body.extend(block)
             result=bytes(body)
             source_budget.cache(url,result)
             return result
+    except httpx.TimeoutException:
+        diagnostic.note("timeout",stage);return b""
+    except httpx.TransportError as exc:
+        # Classify DNS only from exception types/error numbers, never echo
+        # raw exception strings that may contain query/URL/private details.
+        pending=[exc];seen=set();dns=False
+        while pending and len(seen)<10:
+            item=pending.pop()
+            if id(item) in seen:continue
+            seen.add(id(item))
+            if isinstance(item,socket.gaierror) or isinstance(item,OSError) and item.errno in (socket.EAI_AGAIN,socket.EAI_NONAME):
+                dns=True;break
+            pending.extend(v for v in (item.__cause__,item.__context__) if v is not None)
+        diagnostic.note("dns" if dns else "network",stage);return b""
     except (httpx.HTTPError, ValueError):
-        return b""
+        diagnostic.note("invalid_response",stage);return b""
 
 
 def fetch_feed(topic):
@@ -544,46 +569,59 @@ def currency_rate(message):
 
 def current_weather(message):
     """Use explicit place names only. Do not infer a location from the visitor IP."""
-    cleaned = re.sub(r"\b(?:today|now|right now|currently|please|right)\b", "", message, flags=re.I).strip(" .!?")
+    cleaned = re.sub(r"\b(?:today|now|right now|currently|please|right)\b|இப்போது|இப்பொழுது|தற்போது|இன்று", "", message, flags=re.I).strip(" .!?")
     if re.search(r"\b(?:tomorrow|yesterday|week|forecast|next|last|tonight|hourly)\b", cleaned, re.I):
         return []
-    location = re.search(r"(?:\b(?:in|at|for)\s+)([\w .'-]{2,60})$", cleaned, re.I)
+    # Exact Tamil city+weather phrase, not a broad substring or user location.
+    tamil_phrase=re.fullmatch(r"(அபுதாபி)\s+வானிலை(?:\s+என்ன)?",cleaned)
+    location = tamil_phrase or re.search(r"(?:\b(?:in|at|for)\s+)([\w .,'-]{2,60})$", cleaned, re.I)
     if not location:
-        location = re.fullmatch(r"([\w .'-]{2,60})\s+(?:weather|வானிலை)", cleaned, re.I)
+        location = re.fullmatch(r"([\w .,'-]{2,60})\s+(?:weather|வானிலை)", cleaned, re.I)
     if not location:
-        return []
+        location = re.fullmatch(r"(?:weather|temperature|வானிலை)\s+([\w .,'-]{2,60})",cleaned,re.I)
+    if not location:
+        diagnostic.note("no_location","geocoding");return []
     city = location[1].strip()
     if len(city.split()) > 5 or not any(c.isalpha() for c in city) or any(c.isdigit() for c in city):
-        return []
+        diagnostic.note("no_location","geocoding");return []
     try:
-        found = json.loads(_public_read("https://geocoding-api.open-meteo.com/v1/search?count=1&name=" + quote(city)))
-        place = found["results"][0]
+        place = weather_place(city,_public_read)
+        if not place:return []
         lat, lon = float(place["latitude"]), float(place["longitude"])
         if not (-90 <= lat <= 90 and -180 <= lon <= 180):
             return []
         url = (f"https://api.open-meteo.com/v1/forecast?latitude={lat}&longitude={lon}"
                "&current=temperature_2m,apparent_temperature,wind_speed_10m,relative_humidity_2m&timeformat=unixtime")
-        current = json.loads(_public_read(url))["current"]
+        data=json.loads(_public_read(url))
+        current=data["current"]
+        units=data["current_units"]
+        expected={"time":"unixtime","temperature_2m":"°C","apparent_temperature":"°C","wind_speed_10m":"km/h","relative_humidity_2m":"%"}
+        if any(units[k]!=v for k,v in expected.items()):diagnostic.note("invalid_response");return []
+        if type(current["time"]) is not int:diagnostic.note("invalid_response");return []
         stamp = datetime.fromtimestamp(current["time"], timezone.utc)
-        if abs(datetime.now(timezone.utc) - stamp) > timedelta(minutes=90):
-            return []
-        temp, feels, wind, humidity = (float(current[key]) for key in
-            ("temperature_2m","apparent_temperature","wind_speed_10m","relative_humidity_2m"))
+        delta=datetime.now(timezone.utc)-stamp
+        if not timedelta(minutes=-15)<=delta<=timedelta(minutes=90):
+            diagnostic.note("stale","forecast");return []
+        fields=("temperature_2m","apparent_temperature","wind_speed_10m","relative_humidity_2m")
+        if any(type(current[key]) not in (int,float) for key in fields):
+            diagnostic.note("invalid_response");return []
+        temp, feels, wind, humidity = (float(current[key]) for key in fields)
         if not (all(math.isfinite(x) for x in (temp, feels, wind, humidity)) and 0 <= humidity <= 100
                 and -110 <= temp <= 70 and -150 <= feels <= 130 and 0 <= wind <= 500):
-            return []
+            diagnostic.note("invalid_response");return []
         name = ", ".join(dict.fromkeys(filter(None, [place["name"], place.get("admin1"), place.get("country")])))
         detail = (f"In {name}, it’s {temp:g}°C and feels like {feels:g}°C. "
                   f"Humidity is {humidity:g}% with winds at {wind:g} km/h. "
                   f"Open-Meteo estimate for {stamp:%H:%M} UTC.")
         return [{"publisher":"Open-Meteo","title":"Current weather · " + name,"url":url,
-                 "published":stamp.isoformat(),"detail":detail}]
+                 "published":stamp.isoformat(),"detail":detail}]+location_sources(place)
     except (KeyError, IndexError, TypeError, ValueError, OSError, OverflowError, AttributeError):
-        return []
+        diagnostic.note("invalid_response");return []
 
 
 def find_sources(topic, message, config=None, *, fixed_only=False):
-    if not automatic_source_allowed(message) or os.getenv("CHATTPG_OFFLINE_RESEARCH")=="1": return []
+    if os.getenv("CHATTPG_OFFLINE_RESEARCH")=="1":diagnostic.note("offline");return []
+    if not automatic_source_allowed(message):diagnostic.note("unsupported");return []
     if fixed_only and topic not in ("weather","sports-score","news","cricket"): return []
     if topic == "deep":
         return deep_sources(message, config)
@@ -593,8 +631,7 @@ def find_sources(topic, message, config=None, *, fixed_only=False):
         return daily_weather(message, _public_read)
     if topic in ("weather", "currency"):
         direct = current_weather(message) if topic == "weather" else currency_rate(message)
-        if direct or fixed_only:
-            return direct
+        return direct
     configured = None if fixed_only else search_configured_web(message, config)
     if configured:
         return configured

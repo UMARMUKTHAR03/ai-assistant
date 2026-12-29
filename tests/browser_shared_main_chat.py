@@ -1,0 +1,120 @@
+"""Actual native hosted HTTPS main composer, desktop/mobile, mock upstream only."""
+from functools import partial
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from threading import Thread
+from types import SimpleNamespace
+from unittest.mock import patch
+import os,secrets,sqlite3,ssl,subprocess,time,sys
+from playwright.sync_api import expect,sync_playwright
+from app import Chat
+from backend.accounts import Accounts,digest
+from backend.firebase_native import NativeFirebaseExchange
+from backend.guest_static import GuestStatic
+from backend.model import MockAdapter
+from backend.providers import HostedPersonalAPI
+from backend.transcribe import TestTranscriptionAdapter,TranscriptionJobs
+from backend.unified_entry import UnifiedEntry
+from backend.shared_free_text import SharedFreeText
+from backend.general_free_text import GeneralFreeText
+from tests.browser_workspace_boot_navigation import TLSFixtureServer,Quiet,ROOT
+from tests.browser_assistant_controls import ready
+sys.path.insert(0,str(ROOT/'guest/public-text-backend'))
+from guest_api import GuestAPI
+from groq_adapter import GroqAdapter,MODEL
+
+def run_case(browser,width,height):
+    with TemporaryDirectory() as tmp:
+        path=Path(tmp)
+        subprocess.run(['openssl','req','-x509','-newkey','rsa:2048','-nodes','-days','1','-subj','/CN=localhost','-keyout',str(path/'tls.key'),'-out',str(path/'tls.crt')],stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,check=True)
+        tls=ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER);tls.load_cert_chain(path/'tls.crt',path/'tls.key')
+        server=TLSFixtureServer(('127.0.0.1',0),partial(Quiet,chat=None,transcriber=TranscriptionJobs(TestTranscriptionAdapter())),tls)
+        server.accounts=Accounts(path/'data',lambda p:Chat(p,MockAdapter()))
+        origin=server.accounts.origin=f'https://127.0.0.1:{server.server_port}'
+        server.local_personal_keys=False;server.hosted_verified_text_api=None
+        server.hosted_personal_api=HostedPersonalAPI(origin,'first@example.org')
+        project='fixture-project';server.oxygen_unified=UnifiedEntry(guest=GuestStatic(ROOT/'public-preview-dist'),exchange=None,origin=origin)
+        server.oxygen_unified.signup_exchange=SimpleNamespace(project=project,extended_sessions=True,verify_workspace_session=lambda *_:None)
+        api=GuestAPI(origin,provider=GroqAdapter('synthetic-server-key'),trusted_https_proxy=True);server.oxygen_unified.guest_api=api
+        NativeFirebaseExchange.initialize(server.accounts.db)
+        token='v2.'+secrets.token_hex(32);session=digest(token);owner='0'*31+'1';now=int(time.time())
+        with sqlite3.connect(server.accounts.db) as db:
+            db.execute('CREATE TABLE oxygen_verified_workspace_session (digest TEXT PRIMARY KEY,project TEXT NOT NULL,uid TEXT NOT NULL,issued INTEGER NOT NULL,qr_until INTEGER NOT NULL)')
+            db.execute('INSERT INTO accounts VALUES(?,?,?,?,?,?)',(owner,'first@example.org','First',b'',b'',now))
+            db.execute('INSERT INTO sessions VALUES(?,?,?)',(session,owner,now+3600))
+            db.execute('INSERT INTO oxygen_firebase_native_identity VALUES(?,?,?)',(project,'first',owner))
+            db.execute('INSERT INTO oxygen_verified_workspace_session VALUES(?,?,?,?,?)',(session,project,'first',now-1,0))
+        env={'BOT_ORIGIN':origin,'OXYGEN_SHARED_FREE_TEXT_TEST_EMAILS':'first@example.org',**{flag:'1' for flag in ('OXYGEN_SHARED_FREE_TEXT_PILOT','OXYGEN_GENERAL_FREE_TEXT_PILOT','OXYGEN_GENERAL_FREE_TEXT_ABUSE_REVIEWED','OXYGEN_GROQ_FREE_PLAN_REVIEWED','OXYGEN_GROQ_NO_SPEND_CONFIRMED','OXYGEN_HOSTED_SHARED_DEMO','OXYGEN_HOSTED_SHARED_DEMO_REVIEWED','OXYGEN_PUBLIC_GROQ_DEMO_KEY_DEDICATED')}}
+        outside=[];errors=[];payloads=[];personal=[];posts=[];source_calls=[]
+        def mock_shared(prompt,turn,progress):
+            turn.check();payloads.append(prompt);return {'reply':'Qwen fixture: '+prompt[-1]['content'],'model':MODEL}
+        def mock_personal(_self,messages,**kw):
+            personal.append(messages);return 'Own fixture reply'
+        try:
+            with patch('backend.storage.production_ready',return_value=True),patch.object(api.state.provider,'complete',side_effect=mock_shared),patch('backend.providers.discover',return_value=('deepseek-chat','deepseek-reasoner')),patch('backend.providers.PersonalAdapter.reply',autospec=True,side_effect=mock_personal):
+                server.shared_free_text=SharedFreeText.from_env(env,server.oxygen_unified,server.accounts)
+                server.general_free_text=GeneralFreeText.from_env(env,server.oxygen_unified,server.shared_free_text)
+                assert server.general_free_text
+                Thread(target=server.serve_forever,daemon=True).start()
+                ctx=browser.new_context(ignore_https_errors=True,service_workers='block',viewport={'width':width,'height':height});ctx.add_cookies([{'name':'bot_session','value':token,'url':origin,'secure':True,'httpOnly':True}])
+                ctx.route('**/*',lambda r:r.continue_() if r.request.url.startswith(origin+'/') else outside.append(r.request.url) or r.abort())
+                page=ctx.new_page();page.on('pageerror',lambda e:errors.append(str(e)));page.on("request",lambda req:posts.append(req.url) if req.method=="POST" else None);page.goto(origin)
+                ready(page,'window.sharedDemoSelected?.() && chatReady && !input.disabled')
+                expect(page.locator('#composer-model-label')).to_have_text('Qwen');expect(page.locator('.shared-main-notice')).to_be_visible();expect(page.locator('#general-free-text-dialog')).to_have_count(0)
+                page.locator('#message').fill('Main first');page.locator('#send').click();ready(page,"document.body.innerText.includes('Qwen fixture: Main first') && !pendingTextTurns.size")
+                thread=page.evaluate('activeThreadId');assert thread!='__draft__'
+                # Explicit source consent is separately toggleable even on
+                # Qwen. A factual response uses no Qwen turn or paid fallback.
+                indicator=page.locator('#research-indicator');expect(indicator).to_be_visible()
+                indicator.click();rd=page.get_by_role('dialog',name='Online research')
+                expect(rd).to_be_visible()
+                if not page.evaluate('Boolean(profile?.onlineResearch)'):
+                    rd.get_by_role('button',name='Enable online research').click()
+                    expect(rd.get_by_role('button',name='Disable online research')).to_be_visible()
+                rd.get_by_role('button',name='Close').click()
+                weather={"publisher":"Open-Meteo","title":"Current weather · Abu Dhabi","url":"https://api.open-meteo.com/v1/forecast?latitude=24.45118&longitude=54.39696","published":"2026-12-29T12:00:00+00:00","detail":"Synthetic source: Abu Dhabi 24.5°C."}
+                def source(topic,message,**kw):
+                    assert topic=="weather" and kw.get("fixed_only") is True
+                    source_calls.append(message);return [weather]
+                with patch('app.find_sources',side_effect=source):
+                    page.locator('#message').fill('What is the weather in Abu Dhabi now?');page.locator('#send').click()
+                    ready(page,"document.body.innerText.includes('Synthetic source: Abu Dhabi 24.5°C.') && !pendingTextTurns.size")
+                assert len(source_calls)==1 and len(payloads)==1 and not personal
+                assert page.get_by_text('Open-Meteo',exact=False).count()
+                # Excluded form actions do not upload, append a private quote,
+                # dispatch a provider request, or offer a task before rejection.
+                before=len(posts);page.locator('#message').fill('Keep draft');page.locator('#attachments').set_input_files({'name':'private.txt','mimeType':'text/plain','buffer':b'PRIVATE'});page.evaluate('form.requestSubmit()');expect(page.locator('#message')).to_have_value('Keep draft');assert len(posts)==before
+                page.evaluate("clearAttachments();activeReplyQuote='Private prior quote';form.requestSubmit()");expect(page.locator('#message')).to_have_value('Keep draft');assert len(posts)==before
+                page.evaluate("clearReplyQuote();window.offerDotTask=()=>{window.taskOffered=true;return true};window.taskOffered=false;activeThreadId='dot';form.requestSubmit()");assert not page.evaluate('window.taskOffered');assert len(posts)==before
+                page.evaluate(f"activeThreadId='{thread}'");page.locator('#message').fill('')
+                # Independent audio overrides are never implicitly used.
+                assert page.evaluate("async()=>{window.personalSpeech={stt:{revision:'fixture'}};try{await workspaceFetch('/api/transcribe',{method:'POST'});return false}catch(e){return e.message.includes('does not use your key')}finally{window.personalSpeech={}}}")
+                page.locator('#composer-model-pill').click();menu=page.locator('#configured-model-menu');expect(menu.get_by_role('button',name='Qwen · Free demo')).to_be_visible();expect(menu.get_by_label('Response effort')).to_have_count(0)
+                menu.get_by_role('button',name='Manage providers').click();d=page.get_by_role('dialog',name='Model & API');expect(d).to_be_visible()
+                d.get_by_role('combobox').first.select_option('deepseek');d.get_by_placeholder('Paste your API key').fill('synthetic-own-key');d.get_by_role('checkbox').first.check();d.get_by_role('button',name='Get models').click();expect(d.get_by_role('button',name='Connect',exact=True)).to_be_visible();d.get_by_role('checkbox').first.check();d.get_by_role('button',name='Connect',exact=True).click();ready(page,"window.personalProvider?.model==='deepseek-chat' && !window.sharedDemoSelected() && !input.disabled")
+                rev=page.evaluate('window.personalProvider.revision')
+                page.locator('#composer-model-pill').click();menu.get_by_role('button',name='Qwen · Free demo').click();ready(page,'window.sharedDemoRetained()');assert page.evaluate('window.personalProvider.revision')==rev
+                assert page.evaluate("async()=>{try{await workspaceFetch('/api/tts',{method:'POST',body:'{}'});return false;}catch(e){return e.message.includes('does not use your key')}}")
+                page.evaluate("callOpen.click()");assert page.evaluate("!activeCall && !pendingCallSetup")
+                # A passive loss, stale revision and reload never select the
+                # retained key. User must explicitly select a model again.
+                page.evaluate('window.updateSharedDemoStatus({})');assert page.evaluate('window.sharedDemoSelected()&&!window.sharedDemoReady()')
+                page.locator('#message').fill('Do not send');page.locator('#send').click();expect(page.locator('#message')).to_have_value('Do not send');assert len(payloads)==1 and not personal
+                general=server.general_free_text;server.general_free_text=None;page.reload();ready(page,'window.sharedDemoSelected()&&!window.sharedDemoReady()');expect(page.locator('#composer-model-label')).to_have_text('Qwen')
+                server.general_free_text=general;page.goto(origin+'?thread='+thread);ready(page,'window.sharedDemoReady()&&window.sharedDemoRetained()')
+                page.evaluate("window.setPersonalProvider({...window.personalProvider,revision:'stale-fixture'})");assert page.evaluate('window.sharedDemoSelected()&&!window.sharedDemoReady()')
+                page.goto(origin+'?thread='+thread);ready(page,'window.sharedDemoReady()&&window.sharedDemoRetained()')
+                page.locator('#message').fill('Main second');page.locator('#send').click();ready(page,"document.body.innerText.includes('Qwen fixture: Main second') && !pendingTextTurns.size")
+                assert page.evaluate('activeThreadId')==thread and payloads[-1][1:]==[{'role':'user','content':'Main second'}] and not personal
+                page.locator('#composer-model-pill').click();menu.get_by_role('button',name='deepseek-reasoner').click();ready(page,"!window.sharedDemoSelected() && window.personalProvider?.model==='deepseek-reasoner'");expect(page.locator('#composer-model-label')).to_have_text('deepseek-reasoner');expect(page.locator('#composer-model-pill')).to_have_attribute('aria-label','Choose DeepSeek model: deepseek-reasoner');assert page.evaluate('window.personalProvider.revision')!=rev
+                page.locator('#message').fill('Own typed');page.locator('#send').click();ready(page,"document.body.innerText.includes('Own fixture reply') && !pendingTextTurns.size")
+                assert personal==[[{"role":"user","content":"Own typed"}]] and len(payloads)==2 and page.evaluate('activeThreadId')==thread
+                assert not outside and not errors,(outside,errors);ctx.close()
+                print(f'PASS {width}x{height}: hosted Qwen main chat, one clear disclosure, same conversation, retained key switch/revision and explicit own route; no external requests',flush=True)
+        finally:server.shutdown();server.server_close()
+
+if __name__=='__main__':
+    with sync_playwright() as p:
+        browser=p.chromium.launch(executable_path=os.getenv('OXYGEN_TEST_CHROMIUM'),args=['--disable-background-networking'])
+        for w,h in ((1363,936),(390,844)):run_case(browser,w,h)
+        browser.close()

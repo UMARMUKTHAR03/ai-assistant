@@ -568,3 +568,23 @@ body .composer-stack:has(#dictation-bar:not([hidden])) .composer-right {display:
 #dictation-bar #dictation-wave:not([hidden]) {flex:1 1 0;width:100%;min-width:0}
 #dictation-bar #dictation-wave[aria-pressed=true] {background:transparent}
 body .composer-stack:has(#dictation-bar:not([hidden])) #message:placeholder-shown {display:none}
+
+/* Shared normal calls are a real foreground audio-only surface. Unsupported
+   camera/screen actions are not displayed as pretend controls. */
+#call-panel.shared-normal-call .call-actions {display:flex;flex-wrap:wrap;justify-content:center;gap:.5rem;min-width:0}
+#call-panel.shared-normal-call .call-actions button {min-height:44px;max-width:100%;white-space:normal}
+#call-panel.shared-normal-call .call-options {display:flex;flex-wrap:wrap;gap:.5rem;justify-content:center;max-width:100%}
+#call-panel.shared-normal-call .call-options button:not([hidden]),#call-panel.shared-normal-call #call-minimize {min-width:44px;min-height:44px}
+#call-panel.shared-normal-call #call-video {display:none!important}
+#call-panel.shared-normal-call .call-controls {align-items:center;justify-content:center;gap:.6rem;grid-template-columns:repeat(2,minmax(0,1fr))}
+#call-panel.shared-normal-call .call-controls button:not([hidden]) {min-height:44px}
+#call-panel.shared-normal-call #call-end {background:#d93025;color:white}
+@media(max-width:42rem){
+  #call-panel.shared-normal-call .call-panel-content {gap:.8rem}
+  #call-panel.shared-normal-call .call-identity {max-width:100%;gap:.5rem}
+  #call-panel.shared-normal-call .call-controls {gap:clamp(.5rem,4vw,1rem);flex-wrap:wrap}
+  #call-panel.shared-normal-call #call-end .call-control-icon {background:#d93025;color:white}
+  #call-panel.shared-normal-call .call-state {overflow:auto;overflow-wrap:anywhere}
+}
+body.call-active #call-panel.shared-normal-call .call-controls :is(#call-mute,#call-end) {min-height:44px;height:auto}
+body.call-active #call-panel.shared-normal-call .call-options #call-cc {min-width:44px;min-height:44px}

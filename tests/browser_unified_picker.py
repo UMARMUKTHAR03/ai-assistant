@@ -14,16 +14,20 @@ def linked_picker(page,key):
     d.get_by_role("checkbox").check()
     d.get_by_role("button",name="Get models",exact=True).click()
     expect(d.get_by_label("Google Gemini model")).to_have_value("gemini-3.5-flash-lite")
-    same_dialog=d.element_handle()
+    # Chat-only is an explicit opt-out, then optional manual voice remains.
+    d.locator("summary").filter(has_text="Connection options").click()
+    d.get_by_role("checkbox",name="Chat only",exact=False).check()
     d.get_by_role("checkbox").first.check()
     with page.expect_response(lambda r:r.url.endswith("/api/provider") and r.request.method=="POST",timeout=15000) as saved, page.expect_response(lambda r:r.url.endswith("/api/mic") and r.request.method=="GET",timeout=15000) as mic_refresh:
-        d.get_by_role("button",name="Connect & set up voice",exact=True).click()
+        d.get_by_role("button",name="Connect",exact=True).click()
     assert saved.value.ok and mic_refresh.value.ok
+    expect(d).to_have_count(0)
+    page.evaluate("window.openProviderSettings({section:'voice'})")
     expect(d.get_by_role("button",name="Use connected key",exact=True)).to_be_visible(timeout=15000)
-    assert d.element_handle().evaluate("(el,other)=>el===other",same_dialog)
     expect(d.get_by_label("Voice feature")).to_have_value("stt")
-    assert d.get_by_role("button",name="Voice settings").get_attribute("aria-pressed")=="true"
+    assert d.locator('details:has(> summary:text-is("Advanced voice settings"))').evaluate("el=>el.open")
     assert d.get_by_placeholder("Paste your own restricted key").is_hidden()
+    voice=d.locator('details:has(> summary:text-is("Advanced voice settings"))')
     calls=[]
     def capture(req):
         if req.url.endswith("/api/provider/audio") and req.method=="POST":
@@ -33,18 +37,18 @@ def linked_picker(page,key):
     # No speech provider request until the user grants explicit consent.
     d.get_by_role("button",name="Use connected key",exact=True).click()
     assert not calls
-    d.get_by_role("checkbox").check()
+    voice.get_by_role("checkbox",name="Check my connected",exact=False).check()
     d.get_by_role("button",name="Use connected key",exact=True).click()
     expect(d.get_by_label("Choose supported model")).to_have_value("gemini-transcribe-1")
-    d.get_by_role("checkbox").check();d.get_by_role("button",name="Connect",exact=True).click()
+    voice.get_by_role("checkbox").check();voice.get_by_role("button",name="Connect",exact=True).click()
     # The requested mic + call workflow advances to spoken replies without
     # closing the picker or asking for the same credential again.
     expect(d.get_by_label("Voice feature")).to_have_value("tts")
     assert d.get_by_placeholder("Paste your own restricted key").is_hidden()
-    d.get_by_role("checkbox").check();d.get_by_role("button",name="Use connected key",exact=True).click()
+    voice.get_by_role("checkbox",name="Check my connected",exact=False).check();voice.get_by_role("button",name="Use connected key",exact=True).click()
     expect(d.get_by_label("Choose supported model")).to_have_value("gemini-3.8-flash-tts")
     d.get_by_label("Voice",exact=True).select_option("Charon")
-    d.get_by_role("checkbox").check();d.get_by_role("button",name="Connect",exact=True).click()
+    voice.get_by_role("checkbox").check();voice.get_by_role("button",name="Connect",exact=True).click()
     ready(page,"window.personalSpeech?.stt?.linked && window.personalSpeech?.tts?.linked")
     expect(d.get_by_text("Connected",exact=True)).to_have_count(2)
     assert calls and [(action,slot) for action,slot,_ in calls]==[("discover-linked","stt"),("connect","stt"),("discover-linked","tts"),("connect","tts")],calls
@@ -52,7 +56,7 @@ def linked_picker(page,key):
     page.remove_listener("request",capture)
     assert not page.evaluate("k => [localStorage,sessionStorage].some(s=>JSON.stringify(s).includes(k))",key)
     assert key not in d.inner_text()
-    d.get_by_role("button",name="Chat & model").click()
+    d.locator("summary").filter(has_text="Advanced voice settings").click()
     expect(d.get_by_role("button",name="Disconnect",exact=True)).to_be_visible()
     d.get_by_role("button",name="Disconnect",exact=True).click()
     expect(d).to_have_count(0)
@@ -123,11 +127,11 @@ def agentrouter_picker(page,key,seen,accounts):
     page.evaluate("window.openProvider()")
     if page.evaluate("Boolean(window.account?.personalAudioBYOK)"):
         with page.expect_response(lambda r:r.url.endswith("/api/mic") and r.request.method=="GET") as voice_status:
-            d.get_by_role("button",name="Voice settings").click()
+            d.locator("summary").filter(has_text="Advanced voice settings").click()
         assert voice_status.value.ok
         expect(d).to_contain_text("No speech request can use AgentRouter")
         expect(d.get_by_placeholder("Paste your own restricted key")).to_have_count(0)
-        d.get_by_role("button",name="Chat & model").click()
+        d.locator("summary").filter(has_text="Advanced voice settings").click()
     with page.expect_response(lambda r:r.url.endswith("/api/provider") and r.request.method=="POST") as saved, page.expect_response(lambda r:r.url.endswith("/api/mic") and r.request.method=="GET") as mic_refresh:
         d.get_by_role("button",name="Disconnect",exact=True).click()
     assert saved.value.ok and mic_refresh.value.ok
@@ -154,10 +158,15 @@ def auto_voice_picker(page,key,accounts):
     d.get_by_role("checkbox").check()
     d.get_by_role("button",name="Get models",exact=True).click()
     expect(d.get_by_label("Google Gemini model")).to_have_value("gemini-3.5-flash-lite")
-    # Explicit opt-in only; app must not start capture or speech inference.
-    consent=d.get_by_role("checkbox").first
-    auto=d.get_by_role("checkbox",name="Also configure mic",exact=False)
-    expect(auto).not_to_be_checked();consent.check();auto.check()
+    # Single explicit authorization, with compatible voice setup included.
+    # Refusal must not submit anything; auto-setup does not start capture.
+    consent=d.get_by_role("checkbox",name="Authorize chat and configure",exact=False)
+    expect(consent).not_to_be_checked()
+    expect(d.get_by_role("button",name="Connect & set up voice")).to_have_count(0)
+    expect(d.get_by_role("button",name="Voice settings",exact=True)).to_have_count(0)
+    d.get_by_role("button",name="Connect",exact=True).click()
+    assert not page.evaluate("window.personalProvider")
+    consent.check()
     sent=[]
     def capture(req):
         if req.url.endswith("/api/provider/audio") and req.method=="POST":
@@ -174,9 +183,9 @@ def auto_voice_picker(page,key,accounts):
     assert sent==[("connect",True)],sent
     assert page.evaluate("!capture && !activeCall && !pendingCallSetup")
     assert not page.evaluate("k=>[localStorage,sessionStorage].some(s=>JSON.stringify(s).includes(k))",key)
-    d.get_by_role("button",name="Voice settings").click()
+    d.locator("summary").filter(has_text="Advanced voice settings").click()
     expect(d.get_by_text("Connected",exact=True)).to_have_count(2)
-    d.get_by_role("button",name="Chat & model").click()
+    d.locator("summary").filter(has_text="Advanced voice settings").click()
     d.get_by_role("button",name="Disconnect",exact=True).click()
     expect(d).to_have_count(0)
     ready(page,"!window.personalProvider && !window.personalSpeech?.stt && !window.personalSpeech?.tts")

@@ -52,6 +52,7 @@
     function stop() {
         const old=session; session=null;
         if (!old) return;
+        clearTimeout(old.pairTimer);
         try { old.port?.postMessage({stop:true}); } catch {}
         try { old.port?.disconnect(); } catch {}
         if (old.dialog.open) old.dialog.close();
@@ -68,6 +69,7 @@
         const status=prefNode("p","Optional local pilot, not whole-computer control. Requires the reviewed Chrome extension and Windows helper. Screen sharing alone cannot control apps.");
         status.setAttribute("role","status");
         if(transferred)status.textContent+=" Your reviewed request will appear as an editable draft after pairing.";
+        const prerequisites=prefNode("p","Supported setup: Windows desktop, approved Chrome extension, locally installed and registered Windows helper, official ChatTPG tab. Other browsers (including Opera), phones and an ordinary website cannot be assumed to support this pilot. No installation or desktop action happens here.");
         const instructions=prefNode("p",launch
             ? "Click the companion extension in the Chrome toolbar on this ChatTPG tab, then Connect. In the visible Windows helper, click Open installed Notepad to approve the actual launch. Refresh windows and select the intended non-sensitive note. Typing still requires local review and approval."
             : "Open a non-sensitive Notepad document, or choose Open installed Notepad in the Windows helper. Click the companion extension in the Chrome toolbar on this ChatTPG tab, then Connect. Select and approve the document in the Windows helper.");
@@ -130,18 +132,24 @@
         }
         const connect=prefButton("Connect Windows companion",()=>{
             if (location.origin!==origin || !window.chrome?.runtime?.connect) {
-                status.textContent="Companion unavailable. Use the approved Chrome pilot build on the official ChatTPG site. No desktop control is active.";return;
+                status.textContent="Cannot reach companion from this browser or site. On Windows, open the official ChatTPG site in Chrome with the approved pilot installed and armed via its toolbar icon. No desktop control is active.";return;
             }
             connect.disabled=true;
             try {
                 const port=window.chrome.runtime.connect(id,{name:"skydive-v1"});
                 s.port=port;
-                status.textContent="Waiting for local permission. No document access yet.";
+                status.textContent="Waiting for local permission. Check the visible Windows helper and approve the intended Notepad document. No document access yet.";
+                s.pairTimer=setTimeout(()=>{
+                    if(session!==s||s.port!==port||s.key)return;
+                    s.port=null;connect.disabled=false;
+                    try{port.postMessage({stop:true});port.disconnect();}catch{}
+                    status.textContent="Pairing timed out. Check the Chrome toolbar extension and Windows helper registration, then arm this tab and Connect again. No action taken.";
+                },35000);
                 port.onMessage.addListener(m=>{
                     if(session!==s || port!==s.port) return;
                     if(!s.key && typeof m?.paired==="string" && /^[\w-]{43}$/.test(m.paired) &&
                        ["Notepad","WordPad (read only)"].includes(m.product)){
-                        s.key=m.paired;s.product=m.product;
+                        clearTimeout(s.pairTimer);s.key=m.paired;s.product=m.product;
                         tools.hidden=false;
                         for(const opt of kind.options) if(["insert","click"].includes(opt.value)) opt.disabled=m.product!=="Notepad";
                         kind.value="find";value.value="";
@@ -159,18 +167,25 @@
                     }
                 });
                 port.onDisconnect.addListener(()=>{
-                    void window.chrome.runtime.lastError;
+                    const failure=String(window.chrome.runtime.lastError?.message||"");
                     if(session!==s || port!==s.port) return;
+                    clearTimeout(s.pairTimer);
+                    const paired=Boolean(s.key);
                     s.key="";s.port=null;s.product="";s.seq=0;
                     tools.hidden=true;typed.value=value.value="";kind.value="find";
                     busy(false);
                     connect.disabled=false;
-                    status.textContent="Disconnected. If the pilot is installed, click its toolbar icon and try again. No desktop control is active.";
+                    status.textContent=paired?"Disconnected. The previous reviewed action may not have completed; no desktop control is active."
+                        :/receiving end|could not establish|extension context/i.test(failure)
+                            ?"Cannot reach companion extension. In Windows Chrome, verify the approved extension is enabled, click its toolbar icon on this ChatTPG tab, then Connect. No action taken."
+                            :/native messaging|native host/i.test(failure)
+                                ?"Cannot reach the Windows helper. Confirm the approved native helper is installed and registered for Chrome, then arm this tab again. No action taken."
+                                :"Disconnected before pairing. Check the approved Chrome extension is armed on this tab and the Windows helper is registered and visible. If using Opera or mobile, use the supported Windows Chrome setup instead. No desktop control is active.";
                     connect.focus({preventScroll:true});
                 });
-            } catch { connect.disabled=false; status.textContent="No companion connection. No action taken."; }
+            } catch { clearTimeout(s.pairTimer);connect.disabled=false; status.textContent="No companion connection. Check the Windows Chrome extension and registered helper. No action taken."; }
         });
-        const s=session={dialog:d,port:null,key:"",product:"",seq:0,busy:false};
+        const s=session={dialog:d,port:null,key:"",product:"",seq:0,busy:false,pairTimer:null};
         tools.hidden=true;
         form.append(kind,value,draft,send);
         tools.append(typedLabel,typed,typedHelp,interpret,form);
@@ -184,7 +199,7 @@
             catch {stop();return;}
             status.textContent="Awaiting your local review. Use the Windows helper to review or decline, or Stop & disconnect here. Nothing executes automatically.";
         };
-        d.append(status,instructions,connect,tools,prefButton("Stop & disconnect",stop));
+        d.append(status,prerequisites,instructions,connect,tools,prefButton("Stop & disconnect",stop));
         d.addEventListener("close",()=>{if(session===s) stop();},{once:true});
     }
     window.addEventListener("pagehide",stop);

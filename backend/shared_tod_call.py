@@ -5,6 +5,8 @@ fixed-provider dispatch. No browser/tools, stored chat history, paid fallback,
 cloud TTS, or automatic deployment/activation.
 """
 from dataclasses import dataclass, field
+from contextlib import closing
+from backend.personal_audio import call_thread_allowed
 import io
 import hashlib
 import hmac
@@ -43,6 +45,7 @@ class Session:
     deadline:float
     generation:int
     reply_voice:str="device"
+    thread:str="dot"
     context:list=field(default_factory=list,repr=False)
     count:int=0
     active:object=None
@@ -63,6 +66,7 @@ class SharedTODCall:
         self.speech=speech;self.text=speech.text_pilot;self.api=speech.api
         self.public_demo_enabled=False
         self.public_groq_tts_enabled=False
+        self.owner_groq_tts_enabled=False
         self.lock=Lock();self.sessions={};self._history_key=secrets.token_bytes(32)
 
     @classmethod
@@ -72,6 +76,7 @@ class SharedTODCall:
         pilot.public_demo_enabled=bool(getattr(speech,"public_demo_enabled",False) and all(env.get(k)=='1' for k in
             ('OXYGEN_PUBLIC_GROQ_CALL_DEMO','OXYGEN_PUBLIC_GROQ_CALL_DEMO_REVIEWED')))
         pilot.public_groq_tts_enabled=bool(pilot.public_demo_enabled and env.get("OXYGEN_PUBLIC_GROQ_CALL_TTS_REVIEWED")=="1")
+        pilot.owner_groq_tts_enabled=bool(env.get("OXYGEN_PUBLIC_GROQ_CALL_TTS_REVIEWED")=="1" or env.get("OXYGEN_SHARED_TOD_CALL_GROQ_TTS_REVIEWED")=="1")
         return pilot
 
     def _eligible(self,h):
@@ -83,11 +88,25 @@ class SharedTODCall:
             if personal_audio.get(h,"stt") or personal_audio.get(h,"tts"):return None
         return self.speech.eligible(h) if self.public_demo_enabled else self.text._authorize(h)
 
-    def _receipt(self,owner,login,email,sid,generation,rid,transcript,reply):
+    def _thread_allowed(self,h,thread,sid):
+        if not isinstance(thread,str):return False
+        if thread!="dot":
+            try:
+                if str(UUID(thread))!=thread:return False
+            except (ValueError,TypeError,AttributeError):return False
+        try:
+            with closing(storage.connect(h.chat.state.database)) as db:
+                return call_thread_allowed(db,thread,str(UUID(hex=sid)))
+        except Exception:return False
+
+    def groq_tts_allowed(self,public_demo):
+        return self.public_groq_tts_enabled if public_demo else self.owner_groq_tts_enabled
+
+    def _receipt(self,owner,login,email,sid,generation,rid,transcript,reply,thread="dot"):
         # Proof of a completed provider turn, not audio or credentials. A
         # browser may save only text actually delivered for this exact login,
         # call and assistant generation. No replay into another call/account.
-        payload=json.dumps([owner,login,email,sid,generation,rid,transcript,reply],
+        payload=json.dumps([owner,login,email,sid,generation,rid,transcript,reply,thread],
                            ensure_ascii=True,separators=(',',':')).encode()
         return hmac.new(self._history_key,payload,hashlib.sha256).hexdigest()
 
@@ -98,7 +117,7 @@ class SharedTODCall:
         generation=data.get('generation')
         turns=data.get('sharedTurns')
         if (type(generation) is not int or generation!=h.chat.state.generation
-                or data.get('threadId')!='dot' or type(turns) is not list
+                or type(data.get('threadId')) is not str or type(turns) is not list
                 or not 1<=len(turns)<=MAX_TURNS or type(data.get('voice')) is not int
                 or data['voice']!=len(turns) or data.get('typed')!=0
                 or data.get('completedVoiceTurns')!=[] or data.get('interrupted') is not None):
@@ -107,6 +126,8 @@ class SharedTODCall:
             sid=UUID(data['session']).hex
         except (ValueError,TypeError,AttributeError,KeyError):
             raise ValueError("Invalid shared call history.") from None
+        thread=data["threadId"]
+        if not self._thread_allowed(h,thread,sid):raise ValueError("Shared call conversation unavailable.")
         verified=[];seen=set()
         for turn in turns:
             if type(turn) is not dict or set(turn)!={'turn','transcript','reply','receipt'}:
@@ -116,7 +137,7 @@ class SharedTODCall:
                     or not self._safe_text(reply) or not 1<=len(reply)<=900
                     or not isinstance(receipt,str) or not re.fullmatch('[0-9a-f]{64}',receipt)):
                 raise ValueError("Invalid shared call history.")
-            expected=self._receipt(h.owner,h.session_id,email,sid,generation,rid,transcript,reply)
+            expected=self._receipt(h.owner,h.session_id,email,sid,generation,rid,transcript,reply,thread)
             if not hmac.compare_digest(expected,receipt):
                 raise ValueError("Invalid shared call history.")
             seen.add(rid);verified.append((str(UUID(hex=rid)),transcript,reply))
@@ -188,11 +209,13 @@ class SharedTODCall:
         op=h.path.rsplit('/',1)[-1]
         try:
             if op=='start':
-                value=self.body(h,{'session','consent'},{'replyVoice'})
+                value=self.body(h,{'session','consent'},{'replyVoice','threadId'})
                 reply_voice=value.get('replyVoice','device')
                 if type(reply_voice) is not str or reply_voice not in ('device','groq-en','groq-ar'):raise SpeechFailure(400)
-                if reply_voice!='device' and not (public_demo and self.public_groq_tts_enabled):return error(403)
+                if reply_voice!='device' and not self.groq_tts_allowed(public_demo):return error(403)
                 if value['consent'] is not True or not valid_id(value['session']):raise SpeechFailure(400)
+                thread=value.get('threadId','dot')
+                if not self._thread_allowed(h,thread,value['session']):return error(403)
                 if public_demo and not h.server.accounts.allow('public-call-start:'+h.owner,3):return error(429)
                 interrupted=None
                 with self.lock:
@@ -200,16 +223,16 @@ class SharedTODCall:
                     if prior and prior.login!=h.session_id and monotonic()<prior.deadline:return error(409)
                     if prior:interrupted=self._detach(prior)
                     if len(self.sessions)>=10 or public_demo and any(x.email not in self.text.owner_budgets for x in self.sessions.values()):return error(429)
-                    s=Session(value['session'],h.owner,h.session_id,email,monotonic()+MAX_SECONDS,h.chat.state.generation,reply_voice)
+                    s=Session(value['session'],h.owner,h.session_id,email,monotonic()+MAX_SECONDS,h.chat.state.generation,reply_voice,thread)
                     self.sessions[h.owner]=s
                     s.timer=Timer(MAX_SECONDS,self.close,args=(s,));s.timer.daemon=True;s.timer.start()
                 if interrupted:interrupted.interrupt()
-                return h._json(200,{'session':s.id,'seconds':MAX_SECONDS,'turns':MAX_TURNS,'maxAudioSeconds':MAX_AUDIO_SECONDS,**({'replyVoice':reply_voice} if 'replyVoice' in value else {})})
+                return h._json(200,{'session':s.id,'seconds':MAX_SECONDS,'turns':MAX_TURNS,'maxAudioSeconds':MAX_AUDIO_SECONDS,**({'replyVoice':reply_voice} if 'replyVoice' in value else {}),**({'threadId':thread} if 'threadId' in value else {})})
             sid=self.header(h,'X-Shared-Call-Session')
             with self.lock:
                 s=self.sessions.get(h.owner)
                 if not s or s.id!=sid or s.login!=h.session_id or s.email!=email:return error(409)
-            if not self.check_session(s,h,email):self.close(s);return error(409)
+            if not self.check_session(s,h,email) or not self._thread_allowed(h,s.thread,s.id):self.close(s);return error(409)
             if op in ('end','cancel'):
                 if h.headers.get_all('Content-Length') not in (None,['0']) or h.headers.get_all('Transfer-Encoding') or h.headers.get_all('Content-Encoding'):raise SpeechFailure(400)
                 if op=='end':self.close(s);return h._json(200,{'ended':True})
@@ -221,13 +244,13 @@ class SharedTODCall:
                 return h._json(200,{'stopped':bool(active)})
             rid=self.header(h,'X-Shared-Call-Request')
             if op not in ('turn','local-speech','cloud-speech'):raise SpeechFailure(400)
-            if op=='cloud-speech' and not (public_demo and self.public_groq_tts_enabled and s.reply_voice in ('groq-en','groq-ar')):return error(403)
+            if op=='cloud-speech' and not (self.groq_tts_allowed(public_demo) and s.reply_voice in ('groq-en','groq-ar')):return error(403)
             if op=='local-speech' and public_demo:return error(403)
             last_auth=[0.0,True]
             def cancelled(force=False):
-                if not self.check_session(s,h,email) or h._client_disconnected() or op=="cloud-speech" and not self.public_groq_tts_enabled:return True
+                if not self.check_session(s,h,email) or h._client_disconnected() or op=="cloud-speech" and not self.groq_tts_allowed(public_demo):return True
                 if force or monotonic()-last_auth[0]>.25:
-                    last_auth[:]=[monotonic(),self._eligible(h)==email]
+                    last_auth[:]=[monotonic(),self._eligible(h)==email and self._thread_allowed(h,s.thread,s.id)]
                     # Authorization loss ends this temporary call and erases
                     # its context; an ordinary user Stop still only stops a turn.
                     if not last_auth[1]:self.close(s)
@@ -266,10 +289,10 @@ class SharedTODCall:
                     acquired.append(gate)
                 check()
                 if op=='cloud-speech':
-                    if not self.public_groq_tts_enabled or h.headers.get_all('Content-Length') not in (None,['0']) or h.headers.get_all('Transfer-Encoding') or h.headers.get_all('Content-Encoding'):raise SpeechFailure(403)
+                    if not self.groq_tts_allowed(public_demo) or h.headers.get_all('Content-Length') not in (None,['0']) or h.headers.get_all('Transfer-Encoding') or h.headers.get_all('Content-Encoding'):raise SpeechFailure(403)
                     text,language,units=tts_input({'text':reply_text,'language':s.reply_voice[5:]})
                     voice_rid=hashlib.sha256(('call-tts:'+rid).encode('ascii')).hexdigest()[:32]
-                    check();self.speech.budget.reserve('tts',units,owner=h.owner,request=voice_rid,public_demo=True);check()
+                    check();self.speech.budget.reserve('tts',units,owner=h.owner,request=voice_rid,public_demo=public_demo);check()
                     audio=self.speech.transport.tts(text,language,turn);check()
                     if type(audio) is not bytes or not 44<=len(audio)<=2*1024*1024:raise SpeechFailure(503)
                     with self.lock:
@@ -319,7 +342,7 @@ class SharedTODCall:
                     if s.active is not turn or s.closed or turn.stopped.is_set() or monotonic()>=s.deadline:raise SpeechFailure(409)
                     s.context=(s.context+pair)[-4:];s.last_request=rid;s.active=None;s.request=''
                     remaining=MAX_TURNS-s.count
-                receipt=self._receipt(s.owner,s.login,s.email,s.id,s.generation,rid,msg,reply.strip())
+                receipt=self._receipt(s.owner,s.login,s.email,s.id,s.generation,rid,msg,reply.strip(),s.thread)
                 return h._json(200,{'outcome':'reply','transcript':msg,'reply':reply.strip(),'model':MODEL,'speechModel':STT_MODEL,'remaining':remaining,'receipt':receipt})
             except ProviderError as exc:
                 return terminal_error(429 if exc.status==429 else 409 if exc.status==409 else 503,exc.status!=409)

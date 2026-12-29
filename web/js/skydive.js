@@ -32,6 +32,17 @@
     // The launcher is the compact composer. Advanced source selection is a
     // separate, explicitly opened tool (attachment menu or settings), never
     // a second button on the composer.
+    const prepareVoiceTab=prefButton("Prepare voice tab",event=>{
+        if(!event.isTrusted||!browserArmed()||liveDedicatedTab(browserArm))return;
+        const authorization=browserArm;authorization.initial=true;
+        authorization.tab=reserveBrowserTab();authorization.initial=false;
+        result.textContent=authorization.tab
+            ?"Voice tab prepared. Return to ChatTPG and speak a fixed public-site command. Stop ends access."
+            :"Your browser blocked the voice tab. Speak or type the command; a reviewed link will be available.";
+        prepareVoiceTab.hidden=Boolean(authorization.tab);
+        if(authorization.tab)prepareVoiceTab.remove();
+    },"sky-arm");
+    prepareVoiceTab.hidden=true;
     quickTools.append(prefButton("Allow browser actions",event=>{
         if(!event.isTrusted || host.hidden || source.mode || activeCall || pendingCallSetup || capture || recording || speechWork || document.hidden) return;
         if(browserArmed()){ result.textContent="Browser access is already enabled. Speak or type one fixed command, or Stop."; return; }
@@ -190,7 +201,7 @@
         try { return Boolean(arm?.tab && !arm.tab.closed); } catch { return false; }
     }
     const browserArmed = (initial = false) => Boolean(sameScope(browserArm) && browserArm.expires > performance.now() &&
-        browserArm.remaining > 0 && liveDedicatedTab(browserArm) && (!document.hidden || initial && browserArm.initial) &&
+        browserArm.remaining > 0 && (!document.hidden || initial && browserArm.initial) &&
         !host.hidden && !source.mode && !activeCall && !pendingCallSetup &&
         !assistantPaused && !capture && !window.sharedVoiceBusy?.());
     function disarmBrowser() {
@@ -203,6 +214,7 @@
         submitGesture = null;
         readyBadge.textContent = "Ready";
         host.removeAttribute("data-browser-armed");
+        prepareVoiceTab.hidden=true;prepareVoiceTab.remove();
     }
     function reserveBrowserTab() {
         let tab;
@@ -222,16 +234,15 @@
     }
     function armBrowser(command, current = () => true) {
         if(!current() || !sameScope(scopedAccount()) || document.hidden || host.hidden || source.mode || activeCall || pendingCallSetup || capture || recording || speechWork || assistantPaused) return;
-        if(!window.confirm("Allow Sky Dive to open only YouTube, Google, Wikipedia or GitHub in one dedicated browser tab for up to 3 minutes (at most 5 commands, if your browser permits tab reuse)? Your ChatTPG tab stays open. Return here to speak or type; Stop ends access. Other apps, tabs and consequential requests still need review.")) return;
+        // The quick action confirms bounded scope without opening a blank tab.
+        // A reviewed fixed command includes the same scope visibly and its
+        // explicit click authorizes it without a gesture-consuming native prompt.
+        if(!command&&!window.confirm("Allow Sky Dive to open only YouTube, Google, Wikipedia or GitHub for up to 3 minutes (at most 5 commands, one dedicated tab at a time if supported)? Other apps and consequential requests still need review. Stop ends access."))return;
         if(!current() || !sameScope(scopedAccount())) return;
         disarmBrowser();
-        const tab = reserveBrowserTab();
-        if(!tab){
-            if(command) reviewCommand(command, field.value, false, "Browser blocked the dedicated tab. Nothing opened. Use the reviewed new-tab link.");
-            else result.textContent="Browser blocked the dedicated tab. Nothing opened. Type a fixed command to review its new-tab link.";
-            return;
-        }
-        const armed = browserArm = {...scopedAccount(),tab,expires:performance.now()+DIRECT_BROWSER_MS,remaining:DIRECT_BROWSER_MAX,initial:Boolean(command),navigated:false};
+        const armed = browserArm = {...scopedAccount(),tab:null,expires:performance.now()+DIRECT_BROWSER_MS,remaining:DIRECT_BROWSER_MAX,initial:Boolean(command),navigated:false};
+        prepareVoiceTab.hidden=Boolean(command);
+        if(!command)quickTools.insertBefore(prepareVoiceTab,hideButton);
         host.dataset.browserArmed="true";
         browserArmTimer=setTimeout(()=>{
             if(browserArm!==armed)return;
@@ -241,10 +252,12 @@
         reviewedCommand=null;
         readyBadge.textContent="Browser armed";
         if(command){
+            armed.tab=reserveBrowserTab();
+            if(!armed.tab){disarmBrowser();reviewCommand(command,field.value,false,"Browser blocked the dedicated tab. Nothing opened. Use the reviewed new-tab link.");return;}
             const draft=field.value,epoch=mediaEpoch,controller=active=new AbortController();
             result.textContent="Checking your sign-in before opening the approved site…";
             void directBrowser(command,armed,controller,()=>active===controller && !controller.signal.aborted && field.value===draft && epoch===mediaEpoch,true).finally(()=>{armed.initial=false;if(active===controller)active=null;});
-        }else result.textContent="Browser access enabled. Return to this ChatTPG tab and speak or type a fixed command. Stop ends access.";
+        }else result.textContent="Browser access enabled. Type a fixed command and Send to open the dedicated tab, or speak and use its reviewed link. Prepare a voice tab only if you want hands-free navigation. Stop ends access.";
     }
     const source = new VisualSource((reason) => {
         if (source.mode) {
@@ -371,6 +384,7 @@
         clampMovedCard();
     }
     function openComposer(tools) {
+        if(window.sharedDemoAudioLocked?.()){showTurnStatus("Select your connected model for Sky Dive tools. Shared demo text does not use your key.",true);return;}
         if (window.sharedVoiceBusy?.()) { showTurnStatus("Close the reviewed voice turn first.", true); return; }
         // Local fixed browser actions do not depend on a chat provider. Visual and speech gates remain separate.
         if (workspaceSessionBlocked) return;
@@ -772,7 +786,7 @@
             // Never submit free-form model output or edited/stale drafts.
             const command = !localDiagnostic && session.oneAction && !session.baseDraft.trim() &&
                 (fixedCommand(text) || documentCommand(text));
-            if (command?.direct && session.navigationArm === browserArm && browserArmed()) {
+            if (command?.direct && session.navigationArm === browserArm && browserArmed() && liveDedicatedTab(browserArm)) {
                 await directBrowser(command, session.navigationArm, controller, () =>
                     active === controller && speechWork === controller && !controller.signal.aborted &&
                     voiceContextCurrent(session) && field.value === draft);
@@ -1081,7 +1095,7 @@
         };
     }
     async function directBrowser(command, authorization, controller, current, initial = false) {
-        if (!command.direct || authorization !== browserArm || !browserArmed(initial) || !current()) return;
+        if (!command.direct || authorization !== browserArm || !browserArmed(initial) || !liveDedicatedTab(authorization) || !current()) return;
         if (![...DIRECT_SITES.values()].some(site=>site[1]===command.url)) return;
         let data;
         try {
@@ -1127,6 +1141,7 @@
             });
             result.append(open);
             if (command.direct) {
+                result.append(node("p","Optional: enable only these fixed public sites (YouTube, Google, Wikipedia and GitHub) for 3 minutes or up to 5 commands in a dedicated tab. Stop revokes access; other apps require review."));
                 result.append(prefButton("Enable direct browser actions",event=>{
                     if (!current() || !event.isTrusted) return;
                     armBrowser(command,current);
@@ -1167,10 +1182,20 @@
         const fixed=fixedCommand(question);
         if (fixed?.direct && trusted && browserArmed()) {
             const authorization = browserArm, draft = field.value, epoch = mediaEpoch;
+            if(!liveDedicatedTab(authorization)){
+                authorization.initial=true;authorization.navigated=false;
+                authorization.tab=reserveBrowserTab();
+                if(!authorization.tab){
+                    authorization.initial=false;disarmBrowser();
+                    reviewCommand(fixed,question,false,"Browser blocked the dedicated tab. Nothing opened. Use the reviewed new-tab link.");return;
+                }
+                prepareVoiceTab.hidden=true;prepareVoiceTab.remove();
+            }
             const controller = active = new AbortController();
-            await directBrowser(fixed,authorization,controller,()=>active===controller &&
-                !controller.signal.aborted && field.value===draft && mediaEpoch===epoch);
-            if (active===controller) active=null;
+            try{
+                await directBrowser(fixed,authorization,controller,()=>active===controller &&
+                    !controller.signal.aborted && field.value===draft && mediaEpoch===epoch,authorization.initial);
+            }finally{authorization.initial=false;if(active===controller)active=null;}
             return;
         }
         if(fixed){reviewCommand(fixed,question);return;}
@@ -1403,7 +1428,7 @@
         // An explicitly approved dedicated tab may take foreground focus.
         // Never retain capture, speech work, review or native pairing in a hidden app.
         // An already approved initial fixed-site navigation can finish its short sign-in check.
-        if(sameScope(browserArm) && browserArm.expires>performance.now() && liveDedicatedTab(browserArm) && !recording && !speechWork && !source.mode && (browserArm.initial || !active)) {
+        if(sameScope(browserArm) && browserArm.expires>performance.now() && (browserArm.initial || liveDedicatedTab(browserArm)) && !recording && !speechWork && !source.mode && (browserArm.initial || !active)) {
             sharedSpeechConsent=personalSpeechConsent=null;
             window.chatTPGDocumentCompanion?.stop();
             reviewedCommand=lastAction=null;

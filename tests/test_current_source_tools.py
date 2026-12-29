@@ -35,12 +35,15 @@ class CurrentSources(unittest.TestCase):
         place={"results":[dict(latitude=24.4,longitude=54.4,name="Abu Dhabi",country="UAE")]}
         weather={"utc_offset_seconds":14400,"daily_units":{"temperature_2m_min":"°C","temperature_2m_max":"°C","precipitation_sum":"mm"},
                  "daily":{"time":["2026-12-29","2026-12-30"],"temperature_2m_min":[10,12],"temperature_2m_max":[25,24],"precipitation_sum":[0,1]}}
-        fetch=Mock(side_effect=[json.dumps(place),json.dumps(weather)])
-        row=live_sources.daily_weather("Weather tomorrow in Abu Dhabi",fetch,now=NOW)[0]
+        fetch=Mock(return_value=json.dumps(weather))
+        rows=live_sources.daily_weather("Weather tomorrow in Abu Dhabi",fetch,now=NOW)
+        row=rows[0]
+        self.assertEqual(rows[1]["url"],"https://www.geonames.org/292968")
+        self.assertEqual(fetch.call_count,1)
         self.assertIn("30 Dec 2026: 12–24°C",row["detail"])
         self.assertIn("forecast_days=2",fetch.call_args.args[0])
         weather["daily"]["temperature_2m_min"]=[10,None]
-        self.assertFalse(live_sources.daily_weather("Weather tomorrow in Abu Dhabi",Mock(side_effect=[json.dumps(place),json.dumps(weather)]),now=NOW))
+        self.assertFalse(live_sources.daily_weather("Weather tomorrow in Abu Dhabi",Mock(return_value=json.dumps(weather)),now=NOW))
     def test_chat_uses_exact_score_and_source_no_model(self):
         from app import Chat
         with tempfile.TemporaryDirectory(dir=Path.cwd()) as tmp:

@@ -5,6 +5,7 @@ import math
 import re
 from threading import Lock
 from urllib.parse import quote
+from backend import source_diagnostics as diagnostic
 
 SPORTS = {"cricket":"cricket", "football":"football", "soccer":"football", "basketball":"basketball", "tennis":"tennis"}
 SCORE_INTENT = re.compile(r"\b(?:scores?|scoreboard|who won|results?)\b|ஸ்கோர்|முடிவு", re.I)
@@ -91,6 +92,38 @@ def sports_sources(message, fetch, *, now=None):
     return [{"publisher":"SportScore","title":"Powered by SportScore","url":SPORT_URL,"dateType":"retrieved","retrieved":checked.isoformat(),"detail":detail}]
 
 
+# GeoNames populated capital 292968, https://www.geonames.org/292968
+# City-center coordinates, not a user's precise location. Exact aliases
+# only; no fuzzy matching to distinguish the emirate/airport/other places.
+_ABU_DHABI_ALIASES=frozenset(("abu dhabi","abu dhabi uae","abu dhabi united arab emirates",
+    "அபுதாபி","அபுதாபி யுஏஇ","أبو ظبي","ابوظبي"))
+def known_weather_place(city):
+    normalized=" ".join(city.casefold().replace(","," ").split())
+    if normalized in _ABU_DHABI_ALIASES:
+        return {"name":"Abu Dhabi","country":"United Arab Emirates","latitude":24.45118,"longitude":54.39696,
+            "reference":"https://www.geonames.org/292968"}
+    return None
+
+def weather_place(city,fetch):
+    known=known_weather_place(city)
+    if known:return known
+    try:
+        # Only explicitly extracted city names; never forward the full prompt.
+        document=json.loads(fetch("https://geocoding-api.open-meteo.com/v1/search?count=1&name="+quote(city,safe="")))
+        rows=document["results"]
+        if not isinstance(rows,list) or len(rows)!=1:raise ValueError
+        place=rows[0]
+        if not isinstance(place,dict) or not _plain(place.get("name"),80) or not _plain(place.get("country"),80):raise ValueError
+        return place
+    except (KeyError,IndexError,TypeError,ValueError,OverflowError,OSError):
+        diagnostic.note("no_location","geocoding");return None
+
+def location_sources(place):
+    if place.get("reference")=="https://www.geonames.org/292968":
+        return [{"publisher":"GeoNames","title":"Abu Dhabi city coordinate reference (CC BY 4.0)",
+                 "url":place["reference"],"detail":"GeoNames city center coordinates 24.45118, 54.39696."}]
+    return []
+
 def daily_weather(message, fetch, *, now=None):
     now=now or datetime.now(timezone.utc)
     if not DAILY_RE.search(message): return []
@@ -107,8 +140,8 @@ def daily_weather(message, fetch, *, now=None):
     n=re.search(r"\bnext ([2-7]|two|three|four|five|six|seven) days?\b",message,re.I)
     count=int(n[1]) if n and n[1].isdigit() else ({"two":2,"three":3,"four":4,"five":5,"six":6,"seven":7}.get(n[1].lower(),1) if n else 1)
     try:
-        found=json.loads(fetch("https://geocoding-api.open-meteo.com/v1/search?count=1&name="+quote(city)))
-        place=found["results"][0]
+        place=weather_place(city,fetch)
+        if not place:return []
         lat,lon=float(place["latitude"]),float(place["longitude"])
         if not (-90<=lat<=90 and -180<=lon<=180): return []
         url=(f"https://api.open-meteo.com/v1/forecast?latitude={lat}&longitude={lon}&daily=temperature_2m_min,temperature_2m_max,precipitation_sum"
@@ -133,5 +166,5 @@ def daily_weather(message, fetch, *, now=None):
         name=", ".join(dict.fromkeys(filter(None,[place["name"],place.get("admin1"),place.get("country")])))
         label="Archived model estimate (not observed station data)" if yesterday else "Model forecast"
         return [{"publisher":"Open-Meteo","title":label+" · "+name,"url":url,"dateType":"retrieved","retrieved":now.isoformat(),
-                 "detail":label+" for "+name+" (local dates):\n"+"\n".join(lines)+f"\nOpen-Meteo checked {now:%H:%M} UTC."}]
+                 "detail":label+" for "+name+" (local dates):\n"+"\n".join(lines)+f"\nOpen-Meteo checked {now:%H:%M} UTC."}]+location_sources(place)
     except (KeyError,IndexError,ValueError,TypeError,OverflowError,AttributeError,OSError): return []

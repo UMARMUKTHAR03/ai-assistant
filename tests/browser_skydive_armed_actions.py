@@ -59,7 +59,7 @@ def exercise(browser,origin):
                 return r.fulfill(json={"outcome":"transcript","text":"Open YouTube"})
             events.append("wrong-local")
             return r.fulfill(json={"outcome":"no-speech"})
-        if url in (YOUTUBE,GITHUB) and req.is_navigation_request():
+        if url in (YOUTUBE,GITHUB,"https://www.google.com/") and req.is_navigation_request():
             assert req.headers.get("referer") is None, "Dedicated navigation must not expose the app referrer"
             outside.append(url)
             return r.fulfill(content_type="text/html",body="<title>Fixture public destination</title><h1>Fixture public destination</h1>")
@@ -122,13 +122,17 @@ def exercise(browser,origin):
     result=sky.locator(".sky-result"); mic=sky.locator("#sky-mic")
     def typed(cmd):
         field.fill(cmd);field.press("Enter")
-    def arm():
-        # Consent can be granted before speaking. The dedicated blank tab is
-        # reserved synchronously so a delayed STT result doesn't need a popup.
-        with context.expect_page() as confirmed:
-            sky.get_by_role("button",name="Allow browser actions",exact=True).click()
-        popup=confirmed.value
+    def arm(prepare=True):
+        # Approval grants scoped access but does not open an unwanted blank tab.
+        pages_before=len(context.pages)
+        sky.get_by_role("button",name="Allow browser actions",exact=True).click()
         expect(result).to_contain_text("Browser access enabled")
+        assert len(context.pages)==pages_before
+        if not prepare:return None
+        with context.expect_page() as confirmed:
+            sky.get_by_role("button",name="Prepare voice tab",exact=True).click()
+        popup=confirmed.value
+        expect(result).to_contain_text("Voice tab prepared")
         assert popup.url=="about:blank"
         page.bring_to_front()
         return popup
@@ -143,11 +147,11 @@ def exercise(browser,origin):
     typed("Open YouTube")
     expect(result).to_contain_text("Review action")
     assert not outside
-    allow[0]=False
-    result.get_by_role("button",name="Enable direct browser actions").click()
-    expect(result).to_contain_text("Review action")
+    result.get_by_role("button",name="Cancel action").click()
+    expect(result).to_contain_text("Action canceled")
     assert not outside and len(context.pages)==1
-    allow[0]=True
+    typed("Open YouTube")
+    expect(result).to_contain_text("Review action")
     with context.expect_page() as confirmed:
         result.get_by_role("button",name="Enable direct browser actions").click()
     popup=confirmed.value
@@ -180,6 +184,13 @@ def exercise(browser,origin):
     assert outside==[YOUTUBE,GITHUB] and page.url.startswith(origin) and len(context.pages)==2
     # Stop revokes future navigation and never closes a page the user opened.
     stop.click();assert not popup.is_closed();popup.close()
+    page.locator("#sky-open").click();arm(prepare=False)
+    with context.expect_page() as confirmed:
+        typed("Open Google")
+    popup=confirmed.value;popup.wait_for_url("https://www.google.com/")
+    assert outside[-1]=="https://www.google.com/"
+    page.bring_to_front();stop.click();popup.close()
+    outside.pop()  # independent lazy-arm fixture; prior assertions track modal-linked sequence
     page.locator("#sky-open").click();popup=arm()
     # Explicit consent denial cannot start a shared speech call.
     allow[0]=False

@@ -113,7 +113,20 @@ function closeBrowserPane() {
             return parsed.href;
         } catch (_) { return null; }
     }
-    function reviewDirectAddress(raw) {
+    function knownDestination(text){
+        const exact=text.toLowerCase().trim().replace(/[.!?]$/u,"");
+        const roots={youtube:"https://www.youtube.com/",google:"https://www.google.com/",wikipedia:"https://www.wikipedia.org/",github:"https://github.com/"};
+        const name=exact.replace(/^open /,"");
+        if(Object.hasOwn(roots,name))return {url:roots[name],site:name};
+        const search=/^(?:search youtube for |youtube search )(.{1,160})$/iu.exec(text);
+        if(search&&search[1].trim()&&!/[\p{C}]/u.test(search[1])){
+            const url=new URL("https://www.youtube.com/results");
+            url.searchParams.set("search_query",search[1].trim());
+            return {url:url.href,site:"youtube"};
+        }
+        return null;
+    }
+    function reviewDirectAddress(raw,known=null) {
         // With no hosted browser, opening a typed URL is a separate,
         // explicit new-tab action. Bare public hostnames use HTTPS; all
         // other schemes and unsafe authorities fail closed. This performs
@@ -130,7 +143,12 @@ function closeBrowserPane() {
         }
         lastError = "";
         const note = document.createElement("p");
-        note.textContent = "Hosted browser control is temporarily unavailable. Review this address before opening it in a separate browser tab. ChatTPG does not fetch it, send it to a search provider, or verify the destination.";
+        const managed=Boolean(known&&!managedUnavailable()&&(!state.restricted||known.site!=="youtube"));
+        note.textContent = managed
+            ?"Review the destination and open it in the separate TOD browser. Your ChatTPG chat stays open."
+            :known?.site==="youtube"&&state.restricted
+                ?"The hosted TOD browser is restricted to approved public reader sites and cannot provide the interactive YouTube experience. Open YouTube in your own browser tab; ChatTPG does not control it."
+                :"Hosted browser control is temporarily unavailable. Review this address before opening it in a separate browser tab. ChatTPG does not fetch it, send it to a search provider, or verify the destination.";
         const destination = document.createElement("p");
         destination.className = "browser-result-url";
         destination.textContent = url;
@@ -142,10 +160,22 @@ function closeBrowserPane() {
         link.rel = "noopener noreferrer";
         link.referrerPolicy = "no-referrer";
         link.setAttribute("aria-describedby", destination.id);
-        directLinkPanel.append(note, destination, link);
-        directLink = url;
-        render();
-        link.focus();
+        link.addEventListener("click",event=>{
+            if(!event.isTrusted||directLink!==url||!browserOpen||workspaceSessionBlocked)event.preventDefault();
+        });
+        const stop=document.createElement("button");
+        stop.type="button";stop.textContent="Cancel";stop.onclick=()=>{clearDirectLink();render();address.focus();};
+        directLinkPanel.append(note,destination);
+        if(managed){
+            const open=document.createElement("button");
+            open.type="button";open.textContent="Open in TOD browser";
+            open.setAttribute("aria-describedby",destination.id);
+            open.onclick=event=>{
+                if(!event.isTrusted||directLink!==url||!browserOpen||workspaceSessionBlocked||managedUnavailable())return;
+                address.value=url;addressDirty=false;command("navigate",{url,manual:manual()});
+            };
+            directLinkPanel.append(open,link,stop);directLink=url;render();open.focus();
+        }else{directLinkPanel.append(link,stop);directLink=url;render();link.focus();}
     }
     function stopSearch(notify = true) {
         const ticket = activeSearch;
@@ -288,10 +318,10 @@ function closeBrowserPane() {
         const active = observed && !pollError && !ending && !managedUnavailable() && state.active && /^https?:\/\//.test(state.url);
         const user = manual();
         const resultsVisible=Boolean(searchView);
-        const directVisible = Boolean(directLink && managedUnavailable() && !connecting && !pollError && !ending && !searching);
+        const directVisible = Boolean(directLink && !connecting && !pollError && !ending && !searching);
         directLinkPanel.hidden = !directVisible;
         wrap.classList.toggle("browser-show-direct", directVisible);
-        frame.hidden = resultsVisible || searching || !active || connecting || !frameUrl;
+        frame.hidden = directVisible || resultsVisible || searching || !active || connecting || !frameUrl;
         welcome.hidden = directVisible || resultsVisible || searching || !frame.hidden;
         resultsPanel.hidden = !resultsVisible;
         wrap.classList.toggle("browser-show-results",resultsVisible);
@@ -309,8 +339,8 @@ function closeBrowserPane() {
         frameNote.textContent = frameError ? "Browser image unavailable. Retrying while this pane is open." : "Loading browser image…";
         el("save-frame").disabled = !frameUrl || frameError || !active || connecting;
         el("expand").setAttribute("aria-pressed", String(document.body.classList.contains("rail-expanded")));
-        el("control-bar").hidden = resultsVisible || searching || !active || loading;
-        typeForm.hidden = resultsVisible || searching || !user || !active || loading || state.restricted;
+        el("control-bar").hidden = directVisible || resultsVisible || searching || !active || loading;
+        typeForm.hidden = directVisible || resultsVisible || searching || !user || !active || loading || state.restricted;
         modeNote.hidden = resultsVisible || searching || !active || loading || !state.restricted;
         el("options").hidden = resultsVisible || searching || !active;
         for (const action of ["back", "forward", "reload"]) el(action).disabled = !user || searching || managedUnavailable();
@@ -583,7 +613,15 @@ function closeBrowserPane() {
         event.preventDefault();
         const url = address.value.trim();
         if (!url || submitPending || searching || loading || ending) return;
+        const known=knownDestination(url);
+        if(known){reviewDirectAddress(known.url,known);return;}
         const isAddress = looksLikeAddress(url);
+        if(state.restricted&&isAddress){
+            const youtube=externalResultURL(/^https:\/\//i.test(url)?url:"https://"+url);
+            if(youtube&&["youtube.com","www.youtube.com","m.youtube.com","youtu.be"].includes(new URL(youtube).hostname)){
+                reviewDirectAddress(youtube,{site:"youtube"});return;
+            }
+        }
         // Never send pasted/typed addresses to either backend or search
         // provider merely because hosted browser control is unavailable.
         const unavailableAddress = isAddress || /^\/\//.test(url) ||
