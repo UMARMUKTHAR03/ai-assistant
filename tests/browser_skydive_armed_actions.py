@@ -53,14 +53,39 @@ def exercise(browser,origin):
         return r.abort()
     context.route("**/*",route)
     context.add_init_script(MEDIA)
+    # Force startup `/api/status` to resolve *after* microphone setup on
+    # the final (personal-key) page. A fixture that writes personalProvider
+    # before the real boot hydration can silently lose its mock selection.
+    context.add_init_script("""(()=>{
+        if(location.origin!==%r || sessionStorage.getItem("qa-hold-sky-boot-status")!=="1")return;
+        sessionStorage.removeItem("qa-hold-sky-boot-status");
+        const original=window.fetch.bind(window);
+        window.fetch=(url,opts)=>{
+            const response=original(url,opts);
+            if(new URL(url,location.href).pathname!=="/api/status"||window.fxSkyStatusHeld)return response;
+            window.fxSkyStatusHeld=true;
+            return response.then(value=>new Promise(resolve=>{
+                window.fxReleaseSkyBootStatus=()=>resolve(value);
+            }));
+        };
+    })()""" % origin)
     assert context.request.post(origin+"/auth/register",headers={"Origin":origin},data={
         "name":"Armed fixture","email":token_urlsafe(8)+"@example.test","password":token_urlsafe(20)}).ok
     page=context.new_page()
     page.on("dialog",lambda d:d.accept() if allow[0] else d.dismiss())
     errors=[];page.on("pageerror",lambda e:errors.append(str(e)))
     def open_sky(personal=False):
+        if personal:
+            page.evaluate("sessionStorage.setItem('qa-hold-sky-boot-status','1')")
         page.goto(origin,wait_until="domcontentloaded")
         ready(page,"window.account && workspaceSessionContext && micConfig?.ready && typeof window.openSkydive==='function'")
+        if personal:
+            ready(page,"typeof window.fxReleaseSkyBootStatus==='function'")
+            assert not page.evaluate("chatReady"), "Fixture must exercise mic-ready before boot hydration"
+            # Old test set mocked key revisions here. The real startup
+            # would overwrite them when this held status completes.
+            page.evaluate("window.fxReleaseSkyBootStatus()")
+        ready(page,"chatReady && !input.disabled && document.readyState==='complete'")
         page.evaluate("""()=>{
           micConfig={...micConfig,sharedSpeechPilotConfigured:true};
           openMicrophone=async(session,current,samples,ended)=>{
@@ -76,6 +101,8 @@ def exercise(browser,origin):
             }""")
         page.locator("#sky-open").click()
         expect(page.locator("#skydive")).to_have_class("mini")
+        if personal:
+            assert page.evaluate("window.personalProvider?.revision==='chat-fixture' && window.personalSpeech?.stt?.revision==='stt-revision-fixture'")
     sky=page.locator("#skydive");field=sky.get_by_role("textbox",name="Control computer",exact=True)
     result=sky.locator(".sky-result"); mic=sky.locator("#sky-mic")
     def typed(cmd):
