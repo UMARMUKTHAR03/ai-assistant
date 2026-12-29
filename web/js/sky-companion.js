@@ -33,6 +33,16 @@
         if (insert) return proposal("insert",insert[1],product);
         return null;
     }
+    function launchProposal(text) {
+        if(typeof text!=="string" || /[\r\n]/.test(text))return null;
+        const match=/^open notepad(?: and (?:type|insert)(?::)? (.+))?[.!]?$/iu.exec(text.trim());
+        if(!match)return null;
+        if(!match[1])return {draft:""};
+        // Everything after the exact positive command is literal document
+        // text, not a command, hotkey, file path, or program instruction.
+        const item=proposal("insert",match[1],"Notepad");
+        return item?{draft:"Type: "+item.value}:null;
+    }
     function describe(item) {
         if(item.kind==="find") return "Find visible label "+JSON.stringify(item.value)+".";
         if(item.kind==="click") return "Click the visible document label "+JSON.stringify(item.value)+".";
@@ -50,14 +60,17 @@
         stop();
         // An explicit, reviewed transfer from the web prompt is still only a
         // draft. No pairing or local request occurs until the normal buttons.
-        let transferred = typeof initialDraft === "string" && initialDraft.length<=140 &&
+        const launch=launchProposal(initialDraft);
+        let transferred = launch ? launch.draft : typeof initialDraft === "string" && initialDraft.length<=140 &&
             typedProposal(initialDraft,"Notepad") ? initialDraft : "";
         const d=prefDialog("Windows document companion");
         d.classList.add("sky-companion-dialog");
         const status=prefNode("p","Optional local pilot, not whole-computer control. Requires the reviewed Chrome extension and Windows helper. Screen sharing alone cannot control apps.");
         status.setAttribute("role","status");
         if(transferred)status.textContent+=" Your reviewed request will appear as an editable draft after pairing.";
-        const instructions=prefNode("p","Open a non-sensitive Notepad document. Click the companion extension in the Chrome toolbar on this ChatTPG tab, then Connect. Select and approve the document in the Windows helper.");
+        const instructions=prefNode("p",launch
+            ? "Click the companion extension in the Chrome toolbar on this ChatTPG tab, then Connect. In the visible Windows helper, click Open installed Notepad to approve the actual launch. Refresh windows and select the intended non-sensitive note. Typing still requires local review and approval."
+            : "Open a non-sensitive Notepad document, or choose Open installed Notepad in the Windows helper. Click the companion extension in the Chrome toolbar on this ChatTPG tab, then Connect. Select and approve the document in the Windows helper.");
         const tools=prefNode("section");
         tools.setAttribute("aria-label","Document requests");
         const typedLabel=prefNode("label","Type one request");
@@ -175,5 +188,5 @@
         d.addEventListener("close",()=>{if(session===s) stop();},{once:true});
     }
     window.addEventListener("pagehide",stop);
-    window.chatTPGDocumentCompanion=Object.freeze({open,stop,isDocumentRequest:text=>typeof text==="string" && text.length<=140 && Boolean(typedProposal(text,"Notepad"))});
+    window.chatTPGDocumentCompanion=Object.freeze({open,stop,isDocumentRequest:text=>typeof text==="string" && text.length<=160 && Boolean(launchProposal(text) || typedProposal(text,"Notepad"))});
 })();

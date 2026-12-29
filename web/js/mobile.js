@@ -55,7 +55,7 @@
         Search:["search","#8b65e1",()=>window.searchChats()],
         Skydive:["skydive","#3389eb",()=>window.openSkydive()],
         Diagnostics:["gear","#5778f2",()=>$("#more-diagnostics-btn").click()],
-        "Model & API":["gear","#14a885",()=>window.openProvider()],
+        "Model & API":["gear","#14a885",()=>window.openProviderSettings()],
         Install:["sidebar","#5778f2",()=>window.openInstall()]
     };
     const toolLabel = name=>name==="Codex" ? "Coding workspace" : name;

@@ -45,6 +45,7 @@
     if (photo && files) photo.after(files);
     if (create && document.body.dataset.guestImages==="cloudflare-free" && search) search.before(create);
     const addDescription=(row,description)=>{
+      if(document.body.dataset.guestSigninRequired==="1")description="Sign in to try the free demo";
       if(!row)return;
       const title=row.querySelector("span[data-oxygen-text]");
       if(!title)return;

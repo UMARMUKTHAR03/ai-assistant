@@ -29,6 +29,8 @@ class GeneralTextTests(unittest.TestCase):
         self.configure()
         # Second verified user deliberately NOT in any owner cohort.
         self.env['OXYGEN_SHARED_FREE_TEXT_TEST_EMAILS']='first@example.org'
+        self.env.update({'OXYGEN_GENERAL_FREE_TEXT_PILOT':'1','OXYGEN_GENERAL_FREE_TEXT_ABUSE_REVIEWED':'1',
+            'OXYGEN_HOSTED_SHARED_DEMO':'1','OXYGEN_HOSTED_SHARED_DEMO_REVIEWED':'1','OXYGEN_PUBLIC_GROQ_DEMO_KEY_DEDICATED':'1'})
         self.server.shared_free_text=SharedFreeText.from_env(self.env,self.server.oxygen_unified,self.accounts)
         self.owner=self.server.shared_free_text
         self.env.update({'OXYGEN_GENERAL_FREE_TEXT_PILOT':'1','OXYGEN_GENERAL_FREE_TEXT_ABUSE_REVIEWED':'1'})
@@ -51,6 +53,32 @@ class GeneralTextTests(unittest.TestCase):
         self.assertEqual(self.b.post('/api/shared-free-voice/status').status_code,403)
         self.assertEqual(self.start(consent=False)[1].status_code,400)
         self.server.general_free_text=None;self.assertEqual(self.b.post(ROUTE+'status').status_code,404)
+    def test_public_quota_subset_is_atomic_and_preserves_owner_capacity(self):
+        self.setup_general()
+        self.assertIsNone(GeneralFreeText.from_env({**self.env,'OXYGEN_PUBLIC_GROQ_DEMO_KEY_DEDICATED':'0'},self.server.oxygen_unified,self.owner))
+        budget=self.owner.budget
+        owners=[uuid.uuid4().hex for _ in range(5)]
+        rid=uuid.uuid4().hex
+        def age():
+            with sqlite3.connect(self.accounts.db) as db:
+                for table in ('oxygen_shared_text_reservations_v1','oxygen_public_text_demo_reservations_v1'):
+                    db.execute(f"UPDATE {table} SET at=CAST(strftime('%s','now') AS INTEGER)-3601")
+        # Four rolling-day attempts per account, no peer/account bypass.
+        for i in range(4):
+            self.assertEqual(budget.charge(f"192.0.2.{i+1}",owner=owners[0],request=uuid.uuid4().hex,public_demo=True),0)
+            age()
+        self.assertGreater(budget.charge("192.0.2.8",owner=owners[0],request=rid,public_demo=True),0)
+        for i in range(1,5):
+            self.assertEqual(budget.charge(f"192.0.2.{i+10}",owner=owners[i],request=uuid.uuid4().hex,public_demo=True),0)
+            age()
+        self.assertGreater(budget.charge("192.0.2.99",owner=uuid.uuid4().hex,request=rid,public_demo=True),0)
+        self.assertEqual(budget.charge("192.0.2.98",owner=uuid.uuid4().hex,request=rid),0)
+        with sqlite3.connect(self.accounts.db) as db:
+            self.assertEqual(db.execute("SELECT COUNT(*) FROM oxygen_public_text_demo_reservations_v1").fetchone()[0],8)
+            self.assertEqual(db.execute("SELECT COUNT(*) FROM oxygen_shared_text_reservations_v1").fetchone()[0],9)
+        snap=self.b.post('/api/demo/status').json()['features']['chat']
+        self.assertEqual(snap['sharedDailyRemaining'],0);self.assertFalse(snap['providerQuotaKnown'])
+
     def test_current_message_default_and_optional_context(self):
         self.setup_general();sid,r=self.start();self.assertEqual(r.status_code,200,r.text);self.assertFalse(r.json()['recent'])
         first='Private fixture first question';second='Another question'
@@ -61,7 +89,9 @@ class GeneralTextTests(unittest.TestCase):
             self.assertEqual(self.b.post(ROUTE+'end',json={'sessionId':sid}).status_code,200)
         self.assertNotIn(first.encode(),self.accounts.db.read_bytes())
         # Simulate an elapsed quota hour in this fixture only; no real limit changes.
-        with sqlite3.connect(self.accounts.db) as db:db.execute("UPDATE oxygen_shared_text_reservations_v1 SET at=CAST(strftime('%s','now') AS INTEGER)-3601")
+        with sqlite3.connect(self.accounts.db) as db:
+            for table in ('oxygen_shared_text_reservations_v1','oxygen_public_text_demo_reservations_v1'):
+                db.execute(f"UPDATE {table} SET at=CAST(strftime('%s','now') AS INTEGER)-3601")
         sid,r=self.start(recent=True);self.assertEqual(r.status_code,200,r.text);self.assertTrue(r.json()['recent'])
         with patch.object(self.api.state.provider,'complete',return_value={'reply':'Context reply','model':MODEL}) as model:
             self.assertEqual(self.b.post(ROUTE+'send',json=self.payload(sid,first)).json()['recentPairsUsed'],0)

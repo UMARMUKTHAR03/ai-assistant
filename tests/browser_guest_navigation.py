@@ -212,9 +212,9 @@ def fixture(guest, browser, touch, enabled):
     else:
         expect(choice).to_be_hidden()
     p.locator("#voice").click()
-    voice=p.locator("#guest-voice")
-    expect(voice).to_be_visible();expect(voice).to_contain_text("Tap to talk")
-    expect(voice.locator('a[href*="login"]')).to_have_count(0)
+    voice=p.locator("#info.guest-auth-chooser")
+    expect(voice).to_be_visible();expect(voice.locator("#dialog-description")).to_contain_text("Sign in to try the free demo")
+    expect(p.locator("#guest-voice")).to_have_count(0)
     p.keyboard.press("Escape")
     expect(p.locator("#voice")).to_be_focused()
     p.goto(APP)

@@ -264,3 +264,7 @@
 .shared-image-dialog .shared-image-status {color:var(--muted)}
 .shared-image-dialog [hidden] {display:none!important}
 @media(pointer:coarse) {.shared-image-dialog button,.shared-image-dialog .shared-image-consent {min-height:44px}}
+
+.image-convert-dialog label {display:grid;gap:.35rem;margin:.65rem 0;font-size:.86rem;font-weight:500;min-width:0}
+.image-convert-dialog input,.image-convert-dialog select {width:100%;min-width:0;box-sizing:border-box;border:1px solid var(--line);border-radius:.55rem;background:var(--panel);color:var(--ink);padding:.6rem;font:inherit}
+.image-convert-bounds {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:.65rem}

@@ -55,8 +55,8 @@ class GeneralFreeText:
     @classmethod
     def from_env(cls,env,unified,owner_pilot):
         from groq_adapter import GroqAdapter
-        if not all(env.get(flag)=='1' for flag in ('OXYGEN_GENERAL_FREE_TEXT_PILOT','OXYGEN_GENERAL_FREE_TEXT_ABUSE_REVIEWED','OXYGEN_GROQ_FREE_PLAN_REVIEWED','OXYGEN_GROQ_NO_SPEND_CONFIRMED')):return None
-        if not (unified and owner_pilot and storage.production_ready() and
+        if not all(env.get(flag)=='1' for flag in ('OXYGEN_GENERAL_FREE_TEXT_PILOT','OXYGEN_GENERAL_FREE_TEXT_ABUSE_REVIEWED','OXYGEN_GROQ_FREE_PLAN_REVIEWED','OXYGEN_GROQ_NO_SPEND_CONFIRMED','OXYGEN_HOSTED_SHARED_DEMO','OXYGEN_HOSTED_SHARED_DEMO_REVIEWED','OXYGEN_PUBLIC_GROQ_DEMO_KEY_DEDICATED')):return None
+        if not (unified and owner_pilot and owner_pilot.public_demo_enabled and storage.production_ready() and
                 getattr(getattr(unified,'signup_exchange',None),'extended_sessions',False) and
                 type(owner_pilot.budget) is DurableTextBudget and owner_pilot.api is unified.guest_api and
                 owner_pilot.api.state.quota is owner_pilot.budget and type(owner_pilot.api.state.provider) is GroqAdapter):return None
@@ -67,7 +67,7 @@ class GeneralFreeText:
         # an email header, legacy password/phone-only account or relaxed owner pilot.
         unified=getattr(h.server,'oxygen_unified',None)
         validator=getattr(unified,'signup_exchange',None)
-        if (not storage.production_ready() or self.api.state.quota is not self.budget or self.api.state.provider is not self.provider or
+        if (not self.owner_pilot.public_demo_enabled or getattr(h.server,"general_free_text",None) is not self or not storage.production_ready() or self.api.state.quota is not self.budget or self.api.state.provider is not self.provider or
             getattr(unified,'origin',None)!=self.origin or not getattr(validator,'extended_sessions',False) or
             h.headers.get_all('Host')!=[self.host] or h.headers.get_all('Origin')!=[self.origin] or
             h.headers.get_all('Sec-Fetch-Site') not in (None,['same-origin']) or
@@ -88,10 +88,10 @@ class GeneralFreeText:
                 row=db.execute('''SELECT a.email FROM accounts a JOIN sessions s ON s.owner=a.id
                     JOIN oxygen_verified_workspace_session v ON v.digest=s.digest
                     JOIN oxygen_firebase_native_identity i ON i.project=v.project AND i.uid=v.uid AND i.owner=a.id
-                    WHERE s.digest=? AND a.id=? AND s.expires>? AND v.project=? AND length(a.salt)=0 AND typeof(v.issued)='integer' AND v.issued<=?''',
+                    WHERE s.digest=? AND a.id=? AND s.expires>? AND v.project=? AND length(a.salt)=0 AND typeof(v.issued)='integer' AND v.issued>0 AND v.issued<=?''',
                     (h.session_id,h.owner,time(),project,time())).fetchone()
-            return row[0].casefold() if row and isinstance(row[0],str) and re.fullmatch(r'[^\s@]+@[^\s@]+\.[^\s@]+',row[0]) else None
-        except (AttributeError,CookieError,KeyError,sqlite3.Error):return None
+            return row[0].casefold() if row and isinstance(row[0],str) and row[0].isascii() and len(row[0])<=254 and re.fullmatch(r'[^\s@]+@[^\s@]+\.[^\s@]+',row[0]) else None
+        except Exception:return None
 
     def _detach(self,panel):
         if self.panels.get(panel.owner) is panel:self.panels.pop(panel.owner,None)
@@ -133,7 +133,7 @@ class GeneralFreeText:
         op=h.path.rsplit('/',1)[-1]
         if op=='status':
             if h.headers.get_all('Content-Length') not in (None,['0']) or h.headers.get_all('Transfer-Encoding') or h.headers.get_all('Content-Encoding'):return error(400)
-            return h._json(200,{'available':True,'model':MODEL,'maxChars':500,'recentPairs':2,'seconds':SESSION_SECONDS,'maxTurns':PANEL_TURNS})
+            return h._json(200,{'available':True,'model':MODEL,'maxChars':500,'recentPairs':2,'seconds':SESSION_SECONDS,'maxTurns':PANEL_TURNS,'publicDailyCap':8,'personalDailyCap':4})
         try:
             data=SharedFreeText._read(h)
             if op=='start':
@@ -193,8 +193,10 @@ class GeneralFreeText:
         acquired=[]
         try:
             gates=[self.api.workers,self.budget.active]
-            if email in self.owner_pilot.owner_budgets or getattr(self.owner_pilot,"public_demo_enabled",False):
+            if email in self.owner_pilot.owner_budgets:
                 gates.append(self.owner_pilot.owner_gate(email))
+            else:
+                gates.append(self.owner_pilot.visitor_gate)
             for gate in gates:
                 if not gate.acquire(False):return error(429,30)
                 acquired.append(gate)
@@ -205,7 +207,7 @@ class GeneralFreeText:
                 try:prompt=rows(json.dumps({'message':msg,'context':context}).encode(),system_prompt=SYSTEM);break
                 except (ValueError,TypeError):context=context[2:]
             turn.check(force=True)
-            wait=self.budget.charge(bucket(h.client_address[0]),owner=h.owner,request=rid)
+            wait=self.budget.charge(bucket(h.client_address[0]),owner=h.owner,request=rid,public_demo=email not in self.owner_pilot.owner_budgets)
             if wait:return error(429,wait)
             with self.lock:
                 denied=panel.closed or panel.active is not turn or turn.stopped.is_set()

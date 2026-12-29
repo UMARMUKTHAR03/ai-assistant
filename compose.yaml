@@ -18,6 +18,7 @@ services:
       BOT_CONFIG_KEY: ${BOT_CONFIG_KEY:-}
       # Same personal provider UI as the native loopback launcher.
       # Credentials and inference remain opt-in through account-scoped consent.
+      CHATTPG_OFFLINE_RESEARCH: ${CHATTPG_COMPOSE_NO_DOWNLOADS:-0}
       OXYGEN_LOCAL_TEXT_BYOK: ${OXYGEN_LOCAL_TEXT_BYOK:-1}
       OXYGEN_LOCAL_AUDIO_BYOK: ${OXYGEN_LOCAL_AUDIO_BYOK:-1}
     volumes:
@@ -46,8 +47,20 @@ services:
         condition: service_healthy
     environment:
       OLLAMA_HOST: http://ollama:11434
+      CHATTPG_COMPOSE_NO_DOWNLOADS: "${CHATTPG_COMPOSE_NO_DOWNLOADS:-0}"
     entrypoint: ["/bin/sh", "-ec"]
-    command: ["ollama pull qwen3:1.7b && ollama pull qwen3:0.6b"]
+    command:
+      - |
+        for model in qwen3:1.7b qwen3:0.6b; do
+          if ollama show "$$model" >/dev/null 2>&1; then
+            continue
+          fi
+          if [ "$$CHATTPG_COMPOSE_NO_DOWNLOADS" = "1" ]; then
+            echo "Missing local model $$model. Run initial setup online; nothing downloaded." >&2
+            exit 1
+          fi
+          ollama pull "$$model"
+        done
 volumes:
   assistant:
   models:

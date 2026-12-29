@@ -134,6 +134,20 @@ def verify_chat_model(port, model, ram):
         raise RuntimeError('Installed model is not a verified local chat model.')
 
 
+def select_installed_chat_model(port, ram):
+    """Select only an already-installed, verified, conservatively fitting local model."""
+    catalog = parse_tags(ollama_json(port, '/api/tags'))
+    for name, _size in safe_candidates(catalog, ram):
+        try:
+            detail = ollama_json(port, '/api/show', {'model':name})
+        except (OSError, ValueError, RuntimeError, TypeError, http.client.HTTPException):
+            continue
+        if (isinstance(detail, dict) and not remote_metadata(detail)
+                and set(capabilities(detail)) & {'completion','chat'}):
+            return name
+    raise RuntimeError('No installed, verified local chat model fits available RAM. Run normal setup online or free memory; nothing downloaded.')
+
+
 def checked_run(command, *, env, timeout=None):
     subprocess.run([str(v) for v in command], cwd=ROOT, env=env, check=True, timeout=timeout)
 
@@ -157,8 +171,12 @@ def prepare_dependencies(env):
         checked_run([python,'-m','pip','--isolated','install','-r',ROOT/'requirements.txt'],env=env,timeout=1800)
         checked_run([python,'-m','playwright','install','chromium'],env=env,timeout=1800)
         (ROOT/'.venv'/'chattpg-requirements.sha256').write_text(digest(ROOT/'requirements.txt'),encoding='ascii')
-    checked_run([python,'-c','import app, webrtcvad, pywhispercpp, espeakng_loader'],env=env,timeout=60)
+    check_dependencies(python, env)
     return python
+
+
+def check_dependencies(python, env):
+    checked_run([python,'-c','import app, webrtcvad, pywhispercpp, espeakng_loader'],env=env,timeout=60)
 
 
 def plan():
@@ -198,6 +216,8 @@ def main(argv=None):
     p=argparse.ArgumentParser(description=__doc__)
     p.add_argument('--plan',action='store_true',help='Read-only hardware plan; no network')
     p.add_argument('--yes',action='store_true',help='Approve project/model downloads; no system install')
+    p.add_argument('--no-downloads','--offline-ready',dest='no_downloads',action='store_true',
+                   help='Prepared local setup only: refuse downloads, choose a verified installed chat model')
     p.add_argument('--port',type=int,default=8000)
     args=p.parse_args(argv)
     if not 1024<=args.port<=65535: p.error('--port must be between 1024 and 65535')
@@ -209,22 +229,41 @@ def main(argv=None):
     if not report['python_supported'] or not report['ollama_installed']:
         raise RuntimeError('Install official Python 3.12 and Ollama first. No automated system install.')
     model=report['model']
-    if not model or not report['project_disk_ok']:
-        raise RuntimeError('Insufficient measured RAM/disk. Close other apps or use a supported setup.')
-    require_free_port(args.port)
     whisper=ROOT/'models'/'ggml-base.bin'; consent=args.yes
-    if not (dependencies_prepared() and verify_whisper(whisper) and cached_model_hint(model)):
-        print('Setup may download project dependencies, Chromium, Whisper Base and chosen Ollama weights (several GB). Local synthetic voices enabled; no cloud API/subscription.',flush=True)
-        consent=ask_setup(consent)
-        if not consent:
-            print('Setup declined; nothing installed or started.'); return 2
-    port=free_port(); env=local_environment(port,args.port,model)
-    python=prepare_dependencies(env); prepare_whisper(whisper)
+    if args.no_downloads:
+        # Free disk estimates for *new* weights must not force another download
+        # or prevent use of a smaller, already-installed model on a prepared PC.
+        if not dependencies_prepared() or not verify_whisper(whisper):
+            raise RuntimeError('Prepared project dependencies or verified Whisper Base are missing. Run normal setup online first; nothing downloaded.')
+        if shutil.disk_usage(ROOT).free < 512 * 1024**2:
+            raise RuntimeError('Leave at least 512 MiB free for local workspace data.')
+        print('No-download mode: inspect installed local chat models only. Keep online research off and use installed local voices for offline use.',flush=True)
+    else:
+        if not model or not report['project_disk_ok']:
+            raise RuntimeError('Insufficient measured RAM/disk. Close other apps or use a supported setup.')
+        if not (dependencies_prepared() and verify_whisper(whisper) and cached_model_hint(model)):
+            print('Setup may download project dependencies, Chromium, Whisper Base and chosen Ollama weights (several GB). Local synthetic voices enabled; no cloud API/subscription.',flush=True)
+            consent=ask_setup(consent)
+            if not consent:
+                print('Setup declined; nothing installed or started.'); return 2
+    require_free_port(args.port)
+    port=free_port(); env=local_environment(port,args.port,model or 'qwen3:0.6b')
+    if args.no_downloads:
+        # Do not call dependency or model download helpers on this path, even
+        # when --yes was also supplied. Import checks have no installation step.
+        python=dependency_python()
+        check_dependencies(python,env)
+    else:
+        python=prepare_dependencies(env); prepare_whisper(whisper)
     executable=shutil.which('ollama')
     process=subprocess.Popen([executable,'serve'],cwd=ROOT,env=env,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
     try:
         wait_for_ollama(process,port)
-        if model not in parse_tags(ollama_json(port,'/api/tags')):
+        if args.no_downloads:
+            model=select_installed_chat_model(port,available_ram_bytes())
+            env=local_environment(port,args.port,model)
+            env['CHATTPG_OFFLINE_RESEARCH']='1'
+        elif model not in parse_tags(ollama_json(port,'/api/tags')):
             if not ask_setup(consent): print('Model download declined; no app started.'); return 2
             checked_run([executable,'pull',model],env=env,timeout=7200)
         verify_chat_model(port,model,available_ram_bytes()); preflight_speech(python,model,whisper,env)

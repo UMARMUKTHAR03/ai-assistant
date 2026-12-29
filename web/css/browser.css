@@ -137,3 +137,6 @@
 @media(max-width:42rem){
   #browser-direct-link a,#browser-stop-search {min-height:44px}
 }
+
+#browser-stop-session {flex:none;min-height:32px;padding:.3rem .5rem;font-size:.78rem;color:var(--danger,#a72d3a);border:1px solid var(--border);border-radius:1rem;background:transparent}
+@media(pointer:coarse){#browser-stop-session{min-height:44px}}

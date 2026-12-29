@@ -62,7 +62,7 @@ class AssistantFlowTests(unittest.TestCase):
             self.assertNotIn("memory", adapter.calls[-1][1])
 
     def test_sources_are_real_dated_records_and_requests_are_fixed(self):
-        self.assertEqual(topic_for("இன்றைய cricket score என்ன?"), "cricket")
+        self.assertEqual(topic_for("இன்றைய cricket score என்ன?"), "sports-score")
         self.assertEqual(terms("இன்றைய cricket செய்திகள் என்ன? தமிழில் பதில்."), set())
         self.assertEqual(topic_for("What is the latest news?"), "news")
         self.assertIsNone(topic_for("Explain the rules of cricket"))
@@ -75,13 +75,13 @@ class AssistantFlowTests(unittest.TestCase):
             response = connection.getresponse.return_value
             response.status = 200
             response.read.return_value = feed()
-            articles = find_sources("cricket", "latest cricket score India")
+            articles = find_sources("cricket", "latest cricket news India")
             self.assertEqual(len(articles), 1)
             transport.assert_called_once_with(FEED_HOST, timeout=6)
             connection.request.assert_called_once_with(
                 "GET", FEEDS["cricket"], headers={"Accept": "application/rss+xml, application/xml"}
             )
-            self.assertEqual(find_sources("cricket", "latest cricket score private-needle"), [])
+            self.assertEqual(find_sources("cricket", "latest cricket news private-needle"), [])
             response.status = 302
             self.assertEqual(fetch_feed("news"), b"")
 
@@ -97,7 +97,7 @@ class AssistantFlowTests(unittest.TestCase):
                 self.assertEqual(adapter.calls, [])
                 fetch.assert_not_called()
                 chat.state.change({"action": "online-research", "enabled": True})
-                result = chat.turn("latest cricket score India", voice=("session", "turn"))
+                result = chat.turn("latest cricket news India", voice=("session", "turn"))
                 self.assertEqual(result["sources"][0]["publisher"], "BBC")
                 self.assertIn("published", result["sources"][0])
                 self.assertEqual(adapter.calls[-1][1]["articles"][0]["detail"], "India beat Australia by five runs.")

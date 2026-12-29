@@ -39,7 +39,11 @@ class DurableTextBudget:
                 id INTEGER PRIMARY KEY, at INTEGER NOT NULL,
                 peer TEXT NOT NULL, owner TEXT, request TEXT UNIQUE)""")
 
-    def charge(self, peer, *, owner=None, request=None):
+            db.execute("""CREATE TABLE IF NOT EXISTS oxygen_public_text_demo_reservations_v1 (
+                id INTEGER PRIMARY KEY, at INTEGER NOT NULL,
+                peer TEXT NOT NULL, owner TEXT NOT NULL, request TEXT UNIQUE NOT NULL)""")
+
+    def charge(self, peer, *, owner=None, request=None, public_demo=False):
         """Return a positive retry delay, 0 on committed charge, or a safe error.
 
         A provider request may start ONLY after this returns zero. Denials and
@@ -54,6 +58,8 @@ class DurableTextBudget:
         if (owner is None) != (request is None) or (owner is not None and
                 (not isinstance(owner, str) or not re.fullmatch(r"[0-9a-f]{32}", owner)
                  or not isinstance(request, str) or not re.fullmatch(r"[0-9a-f]{32}", request))):
+            raise ProviderError(400, "Invalid shared text request.")
+        if type(public_demo) is not bool or public_demo and owner is None:
             raise ProviderError(400, "Invalid shared text request.")
         try:
             peer_id = _id("peer", peer)
@@ -83,8 +89,25 @@ class DurableTextBudget:
                     times = [row[0] for row in events if row[0] >= now-seconds and match(row)]
                     if len(times) >= cap:
                         delay = max(delay, times[-cap]+seconds+1-now)
+                if public_demo:
+                    db.execute("DELETE FROM oxygen_public_text_demo_reservations_v1 WHERE at < ?", (now - 86400,))
+                    public = db.execute("SELECT at,peer,owner,request FROM oxygen_public_text_demo_reservations_v1 ORDER BY at LIMIT 9").fetchall()
+                    if len(public) > 8 or any(type(at) is not int or at > now for at, *_ in public):
+                        raise ValueError("Unusable public reservation ledger")
+                    if any(row[3] == request_id for row in public):
+                        raise ProviderError(409, "Shared text request already used.")
+                    public_windows = [(86400,8,lambda r: True),(60,2,lambda r: True),
+                        (3600,2,lambda r:r[1]==peer_id),
+                        (86400,4,lambda r:r[2]==owner_id),(3600,2,lambda r:r[2]==owner_id)]
+                    for seconds,cap,match in public_windows:
+                        times=[row[0] for row in public if row[0]>=now-seconds and match(row)]
+                        if len(times)>=cap:
+                            delay=max(delay,times[-cap]+seconds+1-now)
                 if delay:
                     return delay
+                if public_demo:
+                    db.execute("INSERT INTO oxygen_public_text_demo_reservations_v1(at,peer,owner,request) VALUES(?,?,?,?)",
+                               (now,peer_id,owner_id,request_id))
                 db.execute("INSERT INTO oxygen_shared_text_reservations_v1(at,peer,owner,request) VALUES(?,?,?,?)", (now,peer_id,owner_id,request_id))
             # Context manager has committed successfully before dispatch allowed.
             return 0

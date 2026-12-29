@@ -296,6 +296,9 @@ class Accounts:
             if project and self.session_current(digest(token),uid,project,email):
                 h.hosted_verified_text_byok=True
                 h.hosted_verified_text_email=email
+        # Separately reviewed public-personal features are attached to the
+        # exact current durable verified-login gate, not the owner allowlist.
+        h.hosted_public_personal_byok=bool(h.hosted_verified_text_byok and getattr(verified_text,"public_personal",False) is True)
         # A direct typed manual-key option for the exact native owner pilot,
         # including OAuth-eligible accounts. An active OAuth connection must
         # be explicitly disconnected; never replace it implicitly.
@@ -320,7 +323,7 @@ class Accounts:
                       "openai-typed":h.hosted_verified_text_byok or h.hosted_owner_router_key or h.local_text_byok,
                       "gemini-typed":h.hosted_verified_text_byok or h.hosted_owner_router_key or h.local_text_byok,
                       "openrouter-free-key":h.local_text_byok or h.hosted_verified_text_byok or h.hosted_owner_router_key,
-                      "agentrouter":h.local_text_byok or h.hosted_owner_router_key}
+                      "agentrouter":h.local_text_byok or h.hosted_owner_router_key or h.hosted_public_personal_byok}
         if path in ("/auth/password", "/auth/logout-others") and h.command == "POST":
             if not self.allow("security:" + uid, 6):
                 return h._json(429, {"error": "Try again in a minute."})
@@ -346,7 +349,7 @@ class Accounts:
             h._json(200, {"ok":True})
             return False
         if path == "/account.js":
-            body = "window.account=" + json.dumps(dict(name=name, email=email, passwordManagement="local" if legacy_password and not unified else "sign-in-provider", referenceCatalog=bool(unified), driveOAuth=bool(oauth and oauth.authorized("drive",h.oauth_email)), openRouterOAuth=bool(oauth and oauth.authorized("openrouter",h.oauth_email)), hostedPersonalAPI=h.hosted_personal_keys, hostedDeepSeekAPI=h.hosted_deepseek, hostedAnthropicAPI=h.hosted_anthropic, hostedGroqAPI=h.hosted_groq, localTextBYOK=h.local_text_byok, hostedVerifiedTextBYOK=h.hosted_verified_text_byok, hostedOwnerRouterKey=h.hosted_owner_router_key, personalAudioBYOK=h.audio_enabled, sessionContext=workspace_context(token), **({"storageKey":"phone-"+uid,"signInMethod":"phone"} if email is None else {}))) + ";"
+            body = "window.account=" + json.dumps(dict(name=name, email=email, passwordManagement="local" if legacy_password and not unified else "sign-in-provider", referenceCatalog=bool(unified), driveOAuth=bool(oauth and oauth.authorized("drive",h.oauth_email)), openRouterOAuth=bool(oauth and oauth.authorized("openrouter",h.oauth_email)), hostedPersonalAPI=h.hosted_personal_keys, hostedDeepSeekAPI=h.hosted_deepseek, hostedAnthropicAPI=h.hosted_anthropic, hostedGroqAPI=h.hosted_groq, localTextBYOK=h.local_text_byok, hostedVerifiedTextBYOK=h.hosted_verified_text_byok, hostedPublicPersonalBYOK=h.hosted_public_personal_byok, publicGeminiContext=bool(h.hosted_public_personal_byok and os.getenv("CHATTPG_PUBLIC_GEMINI_CONTEXT_REVIEWED")=="1"), publicTypedContext=bool(h.hosted_public_personal_byok and os.getenv("CHATTPG_PUBLIC_TYPED_CONTEXT_REVIEWED")=="1"), publicLocalImageTools=bool(h.hosted_public_personal_byok and os.getenv("CHATTPG_PUBLIC_LOCAL_IMAGE_TOOLS_REVIEWED")=="1"), publicLocalTableTools=bool(h.hosted_public_personal_byok and os.getenv("CHATTPG_PUBLIC_LOCAL_TABLE_TOOLS_REVIEWED")=="1"), hostedOwnerRouterKey=h.hosted_owner_router_key, personalAudioBYOK=h.audio_enabled, sessionContext=workspace_context(token), **({"storageKey":"phone-"+uid,"signInMethod":"phone"} if email is None else {}))) + ";"
             h._send(200, body.encode(), "text/javascript; charset=utf-8")
             return False
         if path == "/api/session" and h.command == "GET":
@@ -357,6 +360,11 @@ class Accounts:
             return False
         h.session_id, h.owner = digest(token), uid
         connection = self.providers.get(h.session_id, uid)
+        # Avoid retaining a now-ineligible extended-only key in a still
+        # valid login. A stale client revision will still be rejected.
+        if connection and connection.provider=="agentrouter" and not allowed_text["agentrouter"]:
+            self.providers.revoke(h.session_id)
+            connection=None
         h.personal = connection if (connection and (
             (connection.provider == "openrouter" and oauth and oauth.authorized("openrouter",h.oauth_email)) or
             (connection.provider in TEXT_PILOTS and allowed_text[connection.provider]) or

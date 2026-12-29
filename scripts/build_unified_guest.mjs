@@ -53,7 +53,7 @@ replaceOnce("index.html",'placeholder="Ask anything"','placeholder="Ask ChatTPG"
 replaceOnce("index.html","<title>ChatTPG · Public demo</title>","<title>ChatTPG · Guest chat</title>");
 replaceOnce("index.html",
   '<span id="conversation-disclosure" data-oxygen-text="ChatTPG can make mistakes. These replies are simulated.">ChatTPG can make mistakes. These replies are simulated.</span>',
-  '<span id="conversation-disclosure" data-oxygen-text="ChatTPG can make mistakes. Verify important replies.">ChatTPG can make mistakes. Verify important replies.</span>');
+  '<span id="conversation-disclosure" data-oxygen-text="Sign in to try the free demo. No message or audio is sent before sign-in.">Sign in to try the free demo. No message or audio is sent before sign-in.</span>');
 copyFileSync(join(root,"guest/public-preview/guest-voice.js"),join(guest,"scripts/guest-voice.js"));
 // The unified runtime provisions bounded guest chat + mic together. Keep the
 // button inert until its controller really initializes; don't inherit the
@@ -71,7 +71,7 @@ if (!markup.includes('href="#login"')) throw Error("Missing released login links
 // or open them in another tab. Only the opt-in signup runtime unhides signup.
 writeFileSync(entryPage,markup
   .replace('<html lang="en">', '<html lang="en" data-theme="light">')
-  .replace('<body class="sidebar-closed"', '<body class="sidebar-closed" data-guest-auth="login"')
+  .replace('<body class="sidebar-closed"', '<body class="sidebar-closed" data-guest-auth="login" data-guest-signin-required="1"')
   .replaceAll('href="#login"', 'href="/auth/firebase/login"')
   .replace('href="#login?view=chat-search" aria-haspopup="dialog"','href="/auth/firebase/login"')
   .replaceAll('href="#signup"','hidden data-signup-gate href="/auth/firebase/login"')
@@ -79,7 +79,7 @@ writeFileSync(entryPage,markup
   .replaceAll("Learn more about preview data","Data use")
   .replaceAll("Make ChatTPG yours","Keep your conversations")
   .replaceAll("Try a sample workspace without creating an account.","Log in to save and revisit chats in your ChatTPG workspace.")
-  .replace("Public ChatTPG Chat and dictation preview. Accounts and search are off.","ChatTPG is an independent AI assistant project, not an OpenAI service. Explore public guest chat.")
+  .replace("Public ChatTPG Chat and dictation preview. Accounts and search are off.","ChatTPG is an independent AI assistant project, not an OpenAI service. Explore the guest preview; sign in to try the free demo.")
   .replace("Limited public Chat and dictation. Voice calls, web search and accounts are off.",'<a href="https://github.com/UMARMUKTHAR03/bot-assistant" target="_blank" rel="noopener noreferrer" referrerpolicy="no-referrer">ChatTPG</a> · <span data-oxygen-text="Independent, not an OpenAI service.">Independent, not an OpenAI service.</span>'));
 
 

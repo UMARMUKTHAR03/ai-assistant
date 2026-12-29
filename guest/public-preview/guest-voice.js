@@ -2,6 +2,7 @@
 // Explicit, visible, half-duplex guest conversation. No background capture,
 // account history, automatic paid fallback, or simultaneous playback/capture.
 (() => {
+  if(document.body?.dataset.guestSigninRequired==="1")return;
   const trigger=document.getElementById("voice"), input=window.oxygenGuestVoiceInput;
   if(!trigger||!input||!document.body.dataset.guestAuth||!input.available())return;
   const create=(tag,text,cls)=>{const e=document.createElement(tag);if(text)e.textContent=text;if(cls)e.className=cls;return e;};

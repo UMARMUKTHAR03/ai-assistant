@@ -57,7 +57,7 @@ def exercise(browser,origin,width,height):
             go(p.locator(".phone-grid").get_by_role("button",name="Skydive",exact=True))
         else:go(p.locator("#sky-open"))
         expect(sky).to_have_class("mini");expect(field).to_be_visible()
-        expect(sky.locator(".sky-quick-tools button")).to_have_count(1)
+        expect(sky.locator(".sky-quick-tools button")).to_have_count(2)
         expect(sky.get_by_role("button",name="Expand Skydive")).to_have_count(0)
         expect(sky.locator(".sky-body")).to_be_hidden()
         expect(mic).to_have_accessible_name("Speak one reviewed action")

@@ -111,10 +111,12 @@ class Connection:
     free_credit_only: bool = False
 
     def public(self):
-        from backend.personal_audio import linkable_slots
+        from backend.personal_audio import linkable_slots, auto_slots
+        from backend.gemini_context import SUPPORTED_PROVIDERS
         return {"provider": self.provider, "model": self.model, "models": self.models,
                 "search": self.search, "speech": self.speech, "revision": self.revision,
-                "linkedSpeechSlots": linkable_slots(self.provider),
+                "linkedSpeechSlots": linkable_slots(self.provider),"autoSpeechSlots":auto_slots(self.provider),
+                **({"contextFiles":True} if self.provider in SUPPORTED_PROVIDERS else {}),
                 **({"generationAvailable":self.free_credit_only,"freeCreditOnly":self.free_credit_only} if self.provider=="agentrouter" else {})}
 
     def status(self, reasoning):
@@ -163,18 +165,20 @@ class HostedPersonalAPI:
 
 class HostedVerifiedTextAPI:
     """Separate current verified-login typed-only mode; never widens owner gate."""
-    def __init__(self,origin):
+    def __init__(self,origin,*,public_personal=False):
         url=urlsplit(origin)
         if url.scheme!="https" or not url.hostname or url.username or url.password or url.path or url.query or url.fragment:
             raise ValueError("An exact HTTPS origin is required.")
         self.origin,self.host=origin,url.netloc
+        # Public additions are independent of the older verified typed scope.
+        self.public_personal=public_personal is True
 
     @classmethod
     def from_env(cls,env):
         if (env.get("OXYGEN_HOSTED_VERIFIED_TEXT_BYOK")!="1" or
                 env.get("OXYGEN_HOSTED_VERIFIED_TEXT_BYOK_REVIEWED")!="1" or env.get("OXYGEN_UNIFIED_ENTRY")!="pilot"):
             return None
-        try:return cls(env.get("BOT_ORIGIN",""))
+        try:return cls(env.get("BOT_ORIGIN",""), public_personal=(env.get("OXYGEN_HOSTED_PUBLIC_PERSONAL_BYOK")=="1" and env.get("OXYGEN_HOSTED_PUBLIC_PERSONAL_BYOK_REVIEWED")=="1"))
         except ValueError:return None
 
     def authorized(self,h,unified):
@@ -275,7 +279,7 @@ class SessionConnections:
         if data.get("activeRevision") != (active[1].revision if active else ""):
             raise ValueError("The connection expired or changed. Refresh API settings.")
 
-    def change(self, session, owner, data, *, hosted=False, local_text=False, verified_text=False, owner_router=False, allow_deepseek=False, allow_anthropic=False, allow_groq=False, current=None):
+    def change(self, session, owner, data, *, hosted=False, local_text=False, verified_text=False, owner_router=False, public_personal=False, allow_deepseek=False, allow_anthropic=False, allow_groq=False, current=None):
         if not isinstance(data, dict):
             raise ValueError("Invalid connection request.")
         action = data.get("action")
@@ -285,24 +289,35 @@ class SessionConnections:
                 raise ValueError("The sign-in expired. Reopen API settings.")
         check_current()
         strict = bool(hosted or local_text or verified_text or owner_router)
+        public_personal=bool(verified_text and public_personal is True and current is not None)
         pilot_allowed={"deepseek":bool(local_text or verified_text or owner_router or hosted and allow_deepseek is True),
                        "anthropic":bool(local_text or verified_text or owner_router or hosted and allow_anthropic is True),
                        "groq":bool(local_text or verified_text or owner_router or hosted and allow_groq is True),
                        "openrouter-free-key":bool(local_text or verified_text or owner_router),
-                       "agentrouter":bool(local_text or owner_router),
+                       "agentrouter":bool(local_text or owner_router or public_personal),
                        **{p:bool(local_text or verified_text or owner_router) for p in verified_og_text.NAMES}}
         if strict:
             allowed = {
                 "discover": {"action","activeRevision","provider","key","consent"},
                 "connect": {"action","activeRevision","revision","model","search","speech","consent"},
                 "update": {"action","activeRevision","revision","model","search","speech","consent"},
+                "select-model": {"action","activeRevision","model"},
+                "auto-speech": {"action","activeRevision","consent"},
                 "disconnect": {"action","activeRevision"},
                 "discard": {"action","revision"},
             }
-            if not isinstance(action,str) or action not in allowed or (set(data) != allowed[action] and not (action in ("discover","connect","update") and set(data)==allowed[action]|{"freeCreditOnly"})):
+            extras=set()
+            if isinstance(action,str) and action in ("discover","connect","update") and "freeCreditOnly" in data:extras.add("freeCreditOnly")
+            if action=="connect" and "autoSpeech" in data:
+                if data["autoSpeech"] is not True:raise ValueError("Explicit speech setup consent is required.")
+                extras.add("autoSpeech")
+            if not isinstance(action,str) or action not in allowed or set(data)!=allowed[action]|extras:
                 raise ValueError("Invalid connection request.")
-            if action in ("discover","connect","update") and data.get("consent") is not True:
+            if action in ("discover","connect","update","auto-speech") and data.get("consent") is not True:
                 raise ValueError("Explicit provider and billing consent is required.")
+        if action in ("select-model","auto-speech") or "autoSpeech" in data:
+            if not (local_text or owner_router or public_personal) or not strict or current is None:
+                raise ValueError("Unified own-key setup is unavailable for this sign-in.")
         if action == "discover":
             provider, key = data.get("provider"), data.get("key")
             if owner_router and not (hosted or verified_text or local_text) and (not isinstance(provider,str) or provider not in TEXT_PILOTS):
@@ -367,6 +382,23 @@ class SessionConnections:
                 if row and row[0] == owner and data.get("revision"):
                     self._remove((session, True), data["revision"])
                 return {"ok": True}
+            if action in ("select-model","auto-speech"):
+                row=self.entries.get((session,False))
+                if not row or row[0]!=owner or not isinstance(row[1],Connection):
+                    raise ValueError("The connection expired or changed. Reopen API settings.")
+                conn=row[1]
+                if not ((conn.provider in TEXT_PILOTS and pilot_allowed[conn.provider]) or (local_text and conn.provider in ("gemini","openai"))):
+                    raise ValueError("This connection does not support compact model selection.")
+                if conn.provider=="agentrouter" and not conn.free_credit_only:
+                    raise ValueError(agentrouter_byok.ATTESTATION)
+                if action=="select-model":
+                    if not isinstance(data.get("model"),str) or data["model"] not in conn.models:
+                        raise ValueError("Choose an available model.")
+                    conn=replace(conn,model=data["model"],revision=secrets.token_hex(12))
+                    self._remove((session,True))
+                    self._save(session,owner,conn,False)
+                    self.audio.clear_call(session,owner)
+                return {"personal":conn.public()}
             if action not in ("connect", "update"):
                 raise ValueError("Unknown connection request.")
             index = session, action == "connect"

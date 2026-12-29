@@ -34,7 +34,7 @@ def run():
                     cards=p.locator('#guest-help-results .panel-card');assert cards.count()>=8
                     if w==1363:assert abs(cards.nth(0).bounding_box()['y']-cards.nth(1).bounding_box()['y'])<2
                     search.fill('unlikely unmatched');expect(p.locator('#guest-help-results .panel-card:visible')).to_have_count(0);expect(p.locator('[role=status].guest-help-search-status')).to_contain_text('No matching')
-                    search.press('Escape');expect(search).to_have_value('');expect(cards.first).to_be_visible();search.fill('Web search');expect(p.locator('#guest-help-results .panel-card:visible')).to_have_count(1);expect(p.locator('#guest-help-results .panel-card:visible')).to_contain_text('Tavily');search.press('Escape')
+                    search.press('Escape');expect(search).to_have_value('');expect(cards.first).to_be_visible();search.fill('Web search');expect(p.locator('#guest-help-results .panel-card:visible')).to_have_count(1);expect(p.locator('#guest-help-results .panel-card:visible')).to_contain_text('Sign in');search.press('Escape')
                 if key=='plans':
                     cards=p.locator('.guest-plans-grid .panel-card');expect(cards).to_have_count(2)
                     expect(p.locator('#panel')).to_contain_text('does not sell subscriptions or take payments')
@@ -63,7 +63,7 @@ def run():
                     search.press('Escape');expect(search).to_have_value('');expect(p.locator('.plugin-reference-overview')).to_be_visible()
                 if key=='images':
                     field=p.locator('#image-description');send=p.locator('#image-send');expect(field).to_be_visible();expect(send).to_be_disabled()
-                    expect(p.locator('#image-help')).to_contain_text('Cloudflare Workers AI')
+                    expect(p.locator('#image-help')).to_contain_text('Sign in to try the free demo')
                     r=p.locator('.image-composer').bounding_box();assert r['y']<200 and 48<=r['height']<=62,r
                     cards=p.locator('.image-example-card');expect(cards).to_have_count(8);expect(cards.first.locator('svg')).to_be_visible()
                     field.fill('Local draft');cards.first.click();expect(field).not_to_have_value('Local draft');expect(p.locator('.image-example-undo')).to_be_visible()

@@ -257,6 +257,8 @@ function createMenu(opener=createBtn){
     const formats=[['Page','docx'],['Slides','pptx'],['Sheet','xlsx'],['Site','html']];
     el('span','Create a file',d,'sr-only');
     if(category==='Images')row(d,'Create image',()=>window.openSharedImagePicker?.({focus:opener,fromSpace:true}));
+    if(category==='Images'&&window.imageConversionEligible?.())
+        row(d,'Convert image',()=>window.openImageConverter?.({focus:opener}));
     for(const [label,fmt] of formats)row(d,label,()=>editor(fmt));
     el('hr',null,d);
     row(d,'Folder',newFolder);

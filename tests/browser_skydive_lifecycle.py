@@ -115,8 +115,8 @@ def exercise(browser, origin, width, height):
     assert 47<=geom["height"]<=54 and geom["width"]<=360 and abs(geom["x"]+geom["width"]/2-width/2)<2
     assert sky.locator("form").evaluate("f=>getComputedStyle(f).backgroundColor")== "rgb(61, 63, 67)"
     assert 0<=quick_field.bounding_box()["x"]<compact_mic.bounding_box()["x"]<width
-    assert sky.locator(".sky-quick-tools").evaluate("e=>getComputedStyle(e).pointerEvents")== ("auto" if phone else "none")
-    expect(sky.locator(".sky-quick-tools button")).to_have_count(1)
+    assert sky.locator(".sky-quick-tools").evaluate("e=>getComputedStyle(e).pointerEvents")== "auto"
+    expect(sky.locator(".sky-quick-tools button")).to_have_count(2)
     page.keyboard.press("Tab")
     expect(quick_field).to_be_focused()
     assert sky.locator("form").evaluate("e=>getComputedStyle(e).outlineStyle")!="none"
@@ -163,7 +163,7 @@ def exercise(browser, origin, width, height):
     # Minimize from the question with the keyboard, restoring reachable focus.
     page.keyboard.press("Control+Space")
     expect(sky).to_have_class("mini")
-    expect(sky.locator(".sky-quick-tools button")).to_have_count(1)
+    expect(sky.locator(".sky-quick-tools button")).to_have_count(2)
     expect(sky).to_be_focused()
     assert page.evaluate("fx.micStarts===0 && fx.screenCalls===0")
     open_sky_tools(page)

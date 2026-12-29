@@ -61,7 +61,8 @@ class SharedFreeText:
             # still pass exact current native/verified-email session checks.
             pilot.public_demo_enabled=all(env.get(f)=="1" for f in (
                 "OXYGEN_HOSTED_SHARED_DEMO","OXYGEN_HOSTED_SHARED_DEMO_REVIEWED",
-                "OXYGEN_GENERAL_FREE_TEXT_PILOT","OXYGEN_GENERAL_FREE_TEXT_ABUSE_REVIEWED"))
+                "OXYGEN_GENERAL_FREE_TEXT_PILOT","OXYGEN_GENERAL_FREE_TEXT_ABUSE_REVIEWED",
+                "OXYGEN_PUBLIC_GROQ_DEMO_KEY_DEDICATED"))
             api.state.quota = budget
             return pilot
         except (AttributeError,ValueError,ImportError,sqlite3.Error):
@@ -69,13 +70,18 @@ class SharedFreeText:
 
     def owner_gate(self,email):
         if email in self.owner_budgets:return self.owner_budgets[email]
-        if self.public_demo_enabled:return self.visitor_gate
         raise ValueError("Shared demo unavailable.")
 
-    def _authorize(self, h):
+    def _authorize(self, h, *, separately_reviewed_images=False, owner_image_with_personal=False):
         # Owner pilot authorization must remain exact even when the outer
         # Firebase status validation is cached. All signed-in shared text,
         # voice, TOD and image operations use this same current registry gate.
+        image_exception = separately_reviewed_images and owner_image_with_personal
+        personal = getattr(h,"personal",None)
+        revision = h.headers.get_all("X-Oxygen-Provider")
+        if personal is not None:
+            if not image_exception or revision != [personal.revision]:return None
+        elif revision not in (None,[""]):return None
         unified = getattr(h.server,"oxygen_unified",None)
         validator = getattr(unified,"signup_exchange",None)
         if (not storage.production_ready() or getattr(unified,"origin",None)!=self.origin
@@ -84,8 +90,7 @@ class SharedFreeText:
                 or h.headers.get_all("Origin")!=[self.origin]
                 or h.headers.get_all("Sec-Fetch-Site") not in (None,["same-origin"])
                 or not (callable(getattr(h.request,"cipher",None)) or self.api.trusted_https_proxy
-                        and h.headers.get_all("X-Forwarded-Proto")==["https"])
-                or getattr(h,"personal",None) or h.headers.get_all("X-Oxygen-Provider") not in (None,[""])):
+                        and h.headers.get_all("X-Forwarded-Proto")==["https"])):
             return None
         try:
             if len(h.headers.get_all("Cookie",[]))!=1:
@@ -96,7 +101,7 @@ class SharedFreeText:
                     or not isinstance(h.owner,str) or not re.fullmatch("[0-9a-f]{32}",h.owner)
                     or h.headers.get_all("X-Oxygen-Workspace-Context")!=[workspace_context(token)]):
                 return None
-            if h.server.accounts.providers.get(h.session_id,h.owner) is not None:
+            if h.server.accounts.providers.get(h.session_id,h.owner) is not personal:
                 return None
             project = getattr(validator,"project",None)
             if not project:
@@ -113,7 +118,8 @@ class SharedFreeText:
                     or not re.fullmatch(r"[^\s@]+@[^\s@]+\.[^\s@]+",row[0])):
                 return None
             email=row[0].casefold()
-            return email if email in self.owner_budgets or getattr(self,"public_demo_enabled",False) is True else None
+            if personal is not None and email not in self.owner_budgets:return None
+            return email if email in self.owner_budgets or separately_reviewed_images and getattr(self,"public_demo_enabled",False) is True else None
         except Exception:
             # Any unavailable/corrupt registry or ambiguous binding denies the
             # request. Never return provider/session internals or identifiers.

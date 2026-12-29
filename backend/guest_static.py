@@ -65,7 +65,7 @@ class GuestStatic:
         handler.send_header("Cache-Control", "no-store")
         handler.send_header("X-Content-Type-Options", "nosniff")
         handler.send_header("Referrer-Policy", "no-referrer")
-        handler.send_header("Permissions-Policy", "microphone=(self), camera=(), geolocation=()")
+        handler.send_header("Permissions-Policy", "microphone=(), camera=(), geolocation=()")
         if mime == MIME["html"]:
             # frame-ancestors requires a response header; the existing meta resource policy still applies.
             handler.send_header("Content-Security-Policy", "frame-ancestors 'none'")

@@ -227,6 +227,11 @@ function closeBrowserPane() {
     welcome.append(document.querySelector("#profile-avatar svg").cloneNode(true), help);
     const typeForm = el("type-form");
     el("control-bar").after(typeForm);
+    const stopSession=document.createElement("button");
+    stopSession.id="browser-stop-session";stopSession.type="button";stopSession.textContent="Stop";
+    stopSession.title="Stop waiting and end the managed browser session";stopSession.setAttribute("aria-label","Stop browser session");
+    stopSession.onclick=()=>command("close");
+    el("expand").before(stopSession);
     const modeNote=document.createElement("p");modeNote.id="browser-mode-note";modeNote.hidden=true;
     modeNote.textContent="Read-only public browsing. Text entry and sign-in are unavailable.";
     el("control-bar").after(modeNote);
@@ -324,6 +329,8 @@ function closeBrowserPane() {
         if (status.textContent !== statusText) status.textContent = statusText;
         retry.hidden = !pollError || pending || ending;
         button.disabled = queued > 0 || pollError || connecting || managedUnavailable();
+        stopSession.disabled = ending;
+        stopSession.hidden = managedUnavailable() && !searching && !queued;
         help.textContent = loading || ending ? "" : pollError ? "The browser connection is unavailable. Retry to reconnect." : active && !frameUrl ? "Browser page opened; waiting for its image." : managedUnavailable() ? "Hosted browser control is temporarily unavailable. Public search and reviewed links in a separate browser tab are available above." : "This separate ChatTPG browser does not control your computer or personal tabs. " + (state.restricted
             ? "Hosted mode disables scripts and sign-in."
             : "Enter an address or search above.");
@@ -454,7 +461,7 @@ function closeBrowserPane() {
         });
         return sequence;
     }
-    function show() {
+    function show(skipInitialPoll=false) {
         paneEpoch++;
         stopSearch(false);
         clearDirectLink();
@@ -467,9 +474,38 @@ function closeBrowserPane() {
         lastError = "";
         observed = false; pollError = false;
         render();
-        poll();
+        if(skipInitialPoll!==true)poll();
         el("close").focus();
     }
+    // Sky Dive may request actual navigation only to these exact public roots.
+    // The server still owns its existing allowlist, reader sandbox and actor check.
+    // Never silently switch to an external tab on failure or override user control.
+    window.openSkydiveManagedBrowser=async url=>{
+        if(!["https://www.google.com/","https://www.wikipedia.org/","https://github.com/"].includes(url))return;
+        const account=window.account, scope=workspaceSessionContext;
+        const current=()=>Boolean(account && account===window.account && scope && scope===workspaceSessionContext &&
+            account.sessionContext===scope && !workspaceSessionBlocked && !document.hidden);
+        if(!current() || typeof providerWorkBusy==="function" && providerWorkBusy()){
+            showTurnStatus("Finish the current call, microphone or reply before opening TOD browser.",true);return;
+        }
+        if(activeThreadId!=="dot")await switchThread("dot");
+        if(!current() || activeThreadId!=="dot")return;
+        show(true);
+        const opening=paneEpoch,epoch=sessionEpoch;
+        try{
+            const fresh=await request("/api/browser",{cache:"no-store"});
+            if(!current() || opening!==paneEpoch || epoch!==sessionEpoch || !browserOpen)return;
+            state=fresh;observed=true;pollError=false;render();
+            if(managedUnavailable()){reviewDirectAddress(url);return;}
+            if(fresh.control!=="dot"){
+                lastError="You have control. Hand back to TOD before requesting navigation.";render();return;
+            }
+            address.value=url;addressDirty=false;
+            await command("navigate",{url,manual:false});
+        }catch(error){
+            if(current() && opening===paneEpoch && epoch===sessionEpoch && browserOpen){observed=true;lastError="Could not open the TOD browser. "+error.message;render();}
+        }finally{if(current() && opening===paneEpoch && browserOpen)schedule(30);}
+    };
     el("entry").addEventListener("click", show);
     retry.onclick = () => { if (!pending) { observed = false; pollError = false; lastError = ""; render(); poll(); } };
     const menu = document.getElementById("assistant-menu");

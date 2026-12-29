@@ -37,6 +37,7 @@ class GuestAPI:
             raise ValueError("Expected a canonical guest origin")
         if url.scheme == "http" and (not local_test or url.hostname not in ("127.0.0.1","localhost","::1")):
             raise ValueError("HTTPS required outside loopback fixtures")
+        self.preview_only = False  # unified hosted entry sets this before serving
         self.host, self.origin = url.netloc, origin
         self.trusted_https_proxy = trusted_https_proxy
         self.scheme = url.scheme
@@ -58,6 +59,12 @@ class GuestAPI:
     def handle(self, main):
         if main.command != "POST" or main.path not in ROUTES:
             return False
+        if self.preview_only:
+            # No body read, provider call, quota reservation or media/file work
+            # from the public hosted preview, even with a forged client.
+            main.close_connection = True
+            main._json(403, {"error":"Sign in to try the free demo."})
+            return True
         guest = object.__new__(_BoundGuestHandler)
         for name in ("request","rfile","wfile","headers","command","request_version","requestline","client_address"):
             setattr(guest,name,getattr(main,name))

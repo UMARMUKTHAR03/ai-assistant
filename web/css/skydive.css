@@ -174,7 +174,7 @@ body.call-active #call-video .ui-icon {width:1.16rem;height:1.16rem}
 #skydive.mini form:has(input:placeholder-shown) button[type=submit] {display:none}
 #skydive.mini .sky-quick-tools {
   position:absolute;bottom:100%;right:0;display:flex;align-items:flex-end;gap:4px;
-  opacity:0;pointer-events:none;transition:opacity .12s ease;
+  opacity:1;pointer-events:auto;transition:opacity .12s ease;
 }
 #skydive.mini:hover .sky-quick-tools,
 #skydive.mini .sky-quick-tools:focus-within,
@@ -186,6 +186,8 @@ body.call-active #call-video .ui-icon {width:1.16rem;height:1.16rem}
   box-shadow:0 2px 6px #0003;font-size:1.05rem;
 }
 #skydive.mini .sky-quick-tools .ui-icon {width:15px;height:15px}
+#skydive.mini .sky-quick-tools .sky-arm {width:auto;min-width:44px;padding:0 .65rem;font-size:.78rem}
+#skydive.mini[data-browser-armed=true] .sky-quick-tools .sky-arm {background:#276443}
 #skydive.mini .sky-quick-tools button:hover {background:#55585b}
 #skydive.mini .sky-result:not(:empty) {
   margin:.45rem auto 0;max-width:100%;max-height:min(25dvh,9rem);overflow:auto;
@@ -199,10 +201,11 @@ body.call-active #call-video .ui-icon {width:1.16rem;height:1.16rem}
   #skydive:not(.mini) header .sky-stop::before {width:11px;height:11px}
 }
 @media(pointer:coarse) {
-  #skydive.mini {top:calc(4rem + env(safe-area-inset-top,0px))}
-  /* The header's navigation and temporary-chat buttons sit at the edges. */
-  #skydive.mini .sky-quick-tools {right:calc(50% - 22px);opacity:1;pointer-events:auto}
+  #skydive.mini {top:calc(7rem + env(safe-area-inset-top,0px))}
+  /* Keep the right-side quick tools below header navigation on touch screens. */
+  #skydive.mini .sky-quick-tools {right:0;opacity:1;pointer-events:auto}
   #skydive.mini .sky-quick-tools button {width:44px;height:44px}
+  #skydive.mini .sky-quick-tools .sky-arm {width:auto}
 }
 @media(prefers-reduced-motion:reduce) {
   #skydive.mini .sky-quick-tools {transition:none}

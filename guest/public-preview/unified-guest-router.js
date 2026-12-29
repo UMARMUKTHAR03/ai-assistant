@@ -6,7 +6,11 @@ const demoAccount = false; // Shared tool menu: a public guest is not authentica
 // abandoned. The same-tab successful auth path goes to the signed-in receiver,
 // not this guest document.
 clearGuestConnectorIntent();
-window.addEventListener("pageshow",event=>{if(event.persisted)clearGuestConnectorIntent();});
+// Re-entering the guest document means the previous auth handoff was
+// abandoned. Keep any visible draft in the page, but retire the stored copy.
+function clearAbandonedGuestDraft(){try{sessionStorage.removeItem("chattpg.guest-draft.v1");}catch{}}
+clearAbandonedGuestDraft();
+window.addEventListener("pageshow",event=>{if(event.persisted){clearGuestConnectorIntent();clearAbandonedGuestDraft();}});
 function openGuestAuth(hash) {
   const target=guestAuthTarget(hash);
   if (target) location.assign(target);
@@ -59,8 +63,9 @@ let authChooserTrigger = null, chooserVersion=0, guestTitleBeforeAuth="", skipAu
 const authMethodKey="oxygen.auth.method.v1",googleHandoffKey="oxygen.auth.google-handoff.v1",emailHandoffKey="oxygen.auth.email-handoff.v1";
 function clearAuthMethod(){try{sessionStorage.removeItem(authMethodKey);sessionStorage.removeItem(googleHandoffKey);sessionStorage.removeItem(emailHandoffKey);}catch{}}
 function chooserMark(){const mark=document.createElement("img");mark.src="./assets/oxygen-mark.svg";mark.alt="";mark.width=24;mark.height=24;return mark;}
+let previewFeatureGate=false;
 function guestAuthDescription(signup){
-  return (signup?"Create an account to save your chats. ":"Continue to your workspace. ")+"ChatTPG is independent, not an OpenAI service.";
+  return (previewFeatureGate?"Sign in to try the free demo. ":(signup?"Create an account to save your chats. ":"Continue to your workspace. "))+"ChatTPG is independent, not an OpenAI service.";
 }
 function clearAuthModalExtras(){
   $("auth-modal-links")?.remove();
@@ -406,8 +411,67 @@ for (const link of document.querySelectorAll("#demo-account-actions a[href], #de
     paintAuthChoices(signup);
   });
 }
+// Hosted before-login is a visual preview only. Keep the composer draft
+// visible, never invoke live adapters or a file chooser from feature buttons.
+const guestDraftKey="chattpg.guest-draft.v1";
+function gatePreviewFeature(trigger){
+  if(document.body.dataset.guestSigninRequired!=="1")return false;
+  if(modal.open&&authChooserTrigger)return true;
+  previewFeatureGate=true;setMenu(false);
+  const text=prompt.value.trim();
+  try{
+    sessionStorage.removeItem(guestDraftKey);
+    if(text&&text.length<=500&&!/(?:AIza[A-Za-z0-9_-]{20,}|(?:sk-|gsk_|ghp_|github_pat_)[A-Za-z0-9_-]{15,}|PRIVATE KEY)/i.test(text))
+      sessionStorage.setItem(guestDraftKey,JSON.stringify({text,issuedAt:Date.now()}));
+  }catch{}
+  const login=document.querySelector("#demo-account-actions a[href='/auth/firebase/login']:not([hidden]), #demo-sidebar-account a.pill[href='/auth/firebase/login']:not([hidden])");
+  if(login){login.click();if(modal.open&&trigger?.isConnected)authChooserTrigger=trigger;}
+  else location.assign("/auth/firebase/login");
+  return true;
+}
+if(document.body.dataset.guestSigninRequired==="1"){
+  // Buttons remain recognisable previews; their actual actions request sign-in.
+  for(const id of ["dictate","voice"]){
+    const b=$(id);b.disabled=false;b.title=id==="dictate"?"Start dictation":"Start Voice";b.setAttribute("aria-label",b.title);
+  }
+  $("conversation-disclosure").textContent="Sign in to try the free demo. No messages or audio are sent.";
+  $("conversation-disclosure").dataset.oxygenText=$("conversation-disclosure").textContent;
+  panels.plans.cards=[["Free demo","Sign in to try the limited free demo.","home"]];
+  panels.help.cards[0]=["Try the composer","Type a draft and press Send to open sign-in. Nothing is sent before sign-in.","home"];
+  panels.privacy.cards[0]=["Guest draft","Preview only. No guest message, recording or file is sent to an AI provider. A short unsent draft can be restored after sign-in in this tab."];
+  panels["data-use"].intro="Before sign-in this is a preview only; no AI model receives your content.";
+  panels["data-use"].cards=[["Drafts","Only your text draft stays in this browser until you explicitly sign in and choose to restore it."],["Microphone and files","No capture or upload starts before sign-in."]];
+  panels.terms.intro="Explore the public preview. Sign in to try the free demo; no AI answers are generated before sign-in.";
+  sendMessage=()=>gatePreviewFeature($("send"));
+  document.addEventListener("submit",e=>{
+    if(e.target===$("composer")||e.target.matches?.("form.image-composer")){
+      e.preventDefault();e.stopImmediatePropagation();gatePreviewFeature(e.submitter||prompt);
+    }
+  },true);
+  document.addEventListener("click",e=>{
+    const b=e.target.closest?.("#dictate,#voice,#send,#starter,#attach,#search-mode,#tools-menu button,#image-tools button,#image-send,#image-dictate");
+    if(!b||b.closest("[hidden],[inert]"))return;
+    e.preventDefault();e.stopImmediatePropagation();gatePreviewFeature(b);
+  },true);
+  for(const kind of ["drop","paste"]){
+    document.addEventListener(kind,e=>{
+      const files=Array.from((e.dataTransfer||e.clipboardData)?.files||[]);
+      if(files.length){e.preventDefault();e.stopImmediatePropagation();gatePreviewFeature(prompt);}
+    },true);
+  }
+  // Existing feature-only sign-in links use the same compact chooser.
+  const originalFeatureAuth=openGuestAuth;
+  openGuestAuth=function(hash,trigger){
+    if(hash==="#login"||hash==="#login?view=images"){gatePreviewFeature(trigger||prompt);return;}
+    return originalFeatureAuth(hash);
+  };
+}
+
 modal.addEventListener("close",()=>{
   if(!authChooserTrigger||modal.open)return;
+  previewFeatureGate=false;
+  try{sessionStorage.removeItem("chattpg.guest-draft.v1");}catch{}
+
   // Closing the chooser discards the address immediately, even while the
   // closed dialog's DOM remains present until its next render.
   const email=document.getElementById("guest-auth-email");if(email)email.value="";
@@ -446,9 +510,12 @@ try{
   }
 }catch{}
 if(!earlyAccountChoice?.cancelled&&(earlyAccountChoice||returnSignup!==null)){
+  if(earlyAccountChoice?.feature){gatePreviewFeature(earlyAccountChoice.feature);}
+  else {
   const signup=(earlyAccountChoice?.signup??returnSignup)&&document.body.dataset.guestAuth==="signup";
   const visibleLink=earlyAccountChoice?.link;
   const trigger=visibleLink?.isConnected&&!visibleLink.closest("[hidden],[inert]")&&visibleLink.getClientRects().length
     ?visibleLink:document.querySelector(signup?"#demo-account-actions a[href$='#signup']:not([hidden])":"#demo-account-actions a[href='/auth/firebase/login']:not([hidden])");
   trigger?.click(); // opens own methods only; never launches a provider
+  }
 }

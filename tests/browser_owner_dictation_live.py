@@ -152,16 +152,19 @@ def exercise(browser,server,origin,width,height):
     assert not any(x[0]=="local" for x in calls)
     ctx.close();print(f"PASS {width}x{height}: owner status+consent, Tamil preview and authoritative final, TOD composer, quota partial draft preservation, Stop waits bounded preview and stale cookie denied; synthetic only",flush=True)
 
-def personal_stt(browser, origin):
+def personal_stt(browser, origin, seed=None):
     """Own-key routing is a client contract fixture, never a real provider call."""
-    ctx=browser.new_context(viewport={"width":390,"height":844},service_workers="block")
+    ctx=browser.new_context(viewport={"width":390,"height":844},service_workers="block",ignore_https_errors=bool(seed))
     ctx.add_init_script(MEDIA)
     blocked=[];prompts=[]
     def route(r):
         if not r.request.url.startswith(origin+"/"):blocked.append(r.request.url);return r.abort()
         return r.continue_()
     ctx.route("**/*",route)
-    assert ctx.request.post(origin+"/auth/register",headers={"Origin":origin},data={"name":"Own-key speech fixture","email":secrets.token_hex(7)+"@example.test","password":secrets.token_urlsafe(20)}).ok
+    if seed:
+        seed(ctx)
+    else:
+        assert ctx.request.post(origin+"/auth/register",headers={"Origin":origin},data={"name":"Own-key speech fixture","email":secrets.token_hex(7)+"@example.test","password":secrets.token_urlsafe(20)}).ok
     p=ctx.new_page()
     p.on("dialog",lambda d:(prompts.append(d.message),d.accept()))
     p.goto(origin,wait_until="domcontentloaded")
@@ -174,8 +177,11 @@ def personal_stt(browser, origin):
       request=(path,opts={})=>{
         if(path.startsWith('/api/shared-free-voice/'))throw Error('Unexpected shared fallback');
         if(path==='/api/transcribe/preview'||path==='/api/transcribe'){
-          fxSpeechCalls.push({path,revision:opts.headers['X-Oxygen-Audio-STT']});
-          return Promise.resolve({outcome:'transcript',text:path.endsWith('preview')?'own live words':'own final words'});
+          fxSpeechCalls.push({path,revision:opts.headers['X-Oxygen-Audio-STT'],frames:(opts.body.byteLength-44)/2});
+          if(path.endsWith('preview'))throw Error('Duplicate speculative preview');
+          if(window.fxSpeechFail){window.fxSpeechFail=false;return Promise.reject(Object.assign(Error('Speech limit reached. Check the provider usage dashboard.'),{status:429}));}
+          if(window.fxSpeechHold){window.fxSpeechHold=false;return new Promise(resolve=>{window.fxSpeechRelease=()=>resolve({outcome:'transcript',text:'delayed live words'});});}
+          return Promise.resolve({outcome:'transcript',text:'own words'});
         }
         return old(path,opts);
       };syncDictationUI();
@@ -183,18 +189,45 @@ def personal_stt(browser, origin):
     field=p.locator("#message");field.fill("Typed")
     p.locator("#mic").click()
     ready(p,"capture?.phase==='recording' && capture.liveEnabled && !capture.ownerShared && !capture.sharedFree")
-    p.evaluate("capture.lastPreviewAt=performance.now()-3000;fx.samples(fx.rate,.2)")
-    expect(field).to_have_value("Typed own live words")
+    p.evaluate("fx.phrase()")
+    expect(field).to_have_value("Typed own words")
     p.locator("#dictation-confirm").click()
-    expect(field).to_have_value("Typed own final words")
-    assert p.evaluate("fxSpeechCalls.length===2 && fxSpeechCalls.every(x=>x.revision==='fixture-audio')")
+    ready(p,"capture===null")
+    expect(field).to_have_value("Typed own words")
+    assert p.evaluate("fxSpeechCalls.length===1 && fxSpeechCalls[0].frames===27200 && fxSpeechCalls[0].path==='/api/transcribe'")
+    expect(p.locator("#mic-status")).to_have_text("")
     assert len(prompts)==1 and "own API key" in prompts[0]
+    # A pending live chunk and the later Stop chunk are serial, never a
+    # duplicate preview racing finalization. Stop releases the microphone now.
+    field.fill("Second")
+    p.locator("#mic").click();ready(p,"capture?.phase==='recording'")
+    p.evaluate("window.fxSpeechHold=true;fx.phrase()");ready(p,"window.fxSpeechRelease")
+    p.evaluate("fx.samples(fx.rate,.2)")
+    p.locator("#dictation-confirm").click();ready(p,"capture?.phase==='transcribing' && fx.streams.at(-1).stopped")
+    assert p.evaluate("fxSpeechCalls.length===2")
+    p.evaluate("window.fxSpeechRelease()")
+    ready(p,"capture===null")
+    expect(field).to_have_value("Second delayed live words own words")
+    expect(p.locator("#mic-status")).to_have_text("")
+    assert p.evaluate("fxSpeechCalls.length===3 && fxSpeechCalls[2].frames===16000")
+    # Real quota failure is not masked by a later success or automatically
+    # retried. Successful earlier text is retained and partial status is clear.
+    field.fill("Quota")
+    p.locator("#mic").click();ready(p,"capture?.phase==='recording'")
+    p.evaluate("fx.phrase()");expect(field).to_have_value("Quota own words")
+    p.evaluate("window.fxSpeechFail=true;fx.phrase()");ready(p,"capture?.phase==='held' && fx.streams.at(-1).stopped")
+    p.locator("#dictation-confirm").click();ready(p,"capture===null")
+    expect(field).to_have_value("Quota own words")
+    expect(p.locator("#mic-status")).to_contain_text("Only the recognized part was kept. Speech limit reached.")
+    assert p.evaluate("fxSpeechCalls.length===5 && fxSpeechCalls.every(x=>x.revision==='fixture-audio' && x.path==='/api/transcribe')")
+    # Same consent still applies. Provider revision change aborts and releases
+    # active capture even when the new connection is in the same account.
     p.locator("#mic").click();ready(p,"capture?.phase==='recording'")
     assert len(prompts)==1
     p.evaluate("window.personalSpeech={...window.personalSpeech,stt:{...window.personalSpeech.stt,revision:'new-audio'}};window.dispatchEvent(new Event('personal-speech-change'))")
     ready(p,"capture===null && fx.streams.at(-1).stopped")
-    assert p.evaluate("fxSpeechCalls.length===2") and not blocked
-    ctx.close();print("PASS own-key STT browser routing: independent typed provider, dedicated revision header, informed live/final consent, no shared fallback, stale slot mic release (synthetic)",flush=True)
+    assert p.evaluate("fxSpeechCalls.length===5") and not blocked
+    ctx.close();print("PASS own-key STT browser routing: independent typed provider, dedicated revision header, non-overlapping live and Stop chunks, accurate quota/partial, no shared fallback, stale slot mic release (synthetic)",flush=True)
 
 def local_replacement(browser,origin):
     ctx=browser.new_context(viewport={"width":1363,"height":936},service_workers="block")

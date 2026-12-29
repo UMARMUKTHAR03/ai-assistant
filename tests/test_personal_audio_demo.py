@@ -160,6 +160,79 @@ class VoiceHTTP(unittest.TestCase):
                 new={**call,"message":"New call","voice":{"session":str(uuid4()),"turn":str(uuid4())}}
                 r=self.a.post("/api/chat",headers=headers,json=new)
                 self.assertEqual(r.status_code,200,r.text);self.assertEqual(reply.call_args.args[1],"New call")
+            with patch.object(self.accounts,"allow",return_value=True):
+                # Real normal-chat scoped own-key calls: create two ordinary
+                # threads; bounded context stays within exact conversation/call.
+                first_normal=self.a.post("/api/conversations",json={"action":"create","title":"Normal voice","space":"General"}).json()["created"]["id"]
+                second_normal=self.a.post("/api/conversations",json={"action":"create","title":"Other chat","space":"General"}).json()["created"]["id"]
+                normal_sid=str(uuid4())
+                def scoped(thread,message,sid=normal_sid):
+                    return self.a.post("/api/chat",headers=headers,json={**call,"threadId":thread,"message":message,
+                        "voice":{"session":sid,"turn":str(uuid4())}})
+                foreign=self.b.post("/api/conversations",json={"action":"create","title":"Foreign chat","space":"General"}).json()["created"]["id"]
+                project=self.a.post("/api/conversations",json={"action":"create","title":"Project chat","space":"Restricted project"}).json()["created"]["id"]
+                archived=self.a.post("/api/conversations",json={"action":"create","title":"Archived chat","space":"General"}).json()["created"]["id"]
+                with sqlite3.connect(self.accounts.folder/f"{owner}.sqlite3") as db:
+                    db.execute("UPDATE conversations SET archived=1 WHERE id=?",(archived,))
+                with patch("backend.verified_og_text.reply",return_value="Earlier ordinary typed answer"):
+                    self.assertEqual(self.a.post("/api/chat",headers=headers,json={"message":"Earlier private typed history",
+                        "threadId":first_normal,"geminiTextCurrentTurn":True}).status_code,200)
+                with patch("backend.verified_og_text.reply",return_value="Normal answer") as reply:
+                    for bad in ("__temp__","__draft__",str(uuid4()),foreign,project,archived):
+                        self.assertIn(scoped(bad,"not allowed").status_code,(400,409))
+                    reply.assert_not_called()
+                    self.assertEqual(scoped(first_normal,"Private normal call phrase").status_code,200)
+                    self.assertEqual(reply.call_args.args[1],"Private normal call phrase")
+                    self.assertEqual(scoped(first_normal,"Follow up only").status_code,200)
+                    self.assertIn("Private normal call phrase",reply.call_args.args[1])
+                    self.assertIn("Normal answer",reply.call_args.args[1])
+                    before=reply.call_count
+                    # Cross-chat same UUID rejected before provider dispatch, even
+                    # when the original conversation has already completed a turn.
+                    self.assertEqual(scoped(second_normal,"Do not copy context").status_code,409)
+                    self.assertEqual(scoped("dot","Do not copy context").status_code,409)
+                    self.assertEqual(reply.call_count,before)
+                    end={"session":normal_sid,"generation":0,"duration":4,"voice":2,"typed":0,
+                        "threadId":second_normal,"completedVoiceTurns":[]}
+                    self.assertEqual(self.a.post("/api/call-end",json=end).status_code,400)
+                    end["threadId"]=first_normal
+                    self.assertEqual(self.a.post("/api/call-end",json=end).status_code,200)
+                    # A new call in the other ordinary chat starts with no old
+                    # history/context, and only its own messages are persisted.
+                    next_sid=str(uuid4())
+                    self.assertEqual(scoped(second_normal,"New private call",next_sid).status_code,200)
+                    self.assertEqual(reply.call_args.args[1],"New private call")
+                with sqlite3.connect(self.accounts.folder/f"{owner}.sqlite3") as db:
+                    self.assertEqual(db.execute("SELECT DISTINCT thread_id FROM messages WHERE voice_session=?",(normal_sid,)).fetchall(),[(first_normal,)])
+                    self.assertEqual(db.execute("SELECT thread_id FROM call_ends WHERE session=?",(normal_sid,)).fetchone(),(first_normal,))
+                    db.execute("UPDATE conversations SET locked=1 WHERE id=?",(first_normal,))
+                    db.execute("UPDATE conversations SET study=1 WHERE id=?",(second_normal,))
+                with patch("backend.verified_og_text.reply") as reply:
+                    self.assertEqual(scoped(first_normal,"Locked chat",str(uuid4())).status_code,409)
+                    self.assertEqual(scoped(second_normal,"Study chat",str(uuid4())).status_code,409)
+                    reply.assert_not_called()
+                # A valid normal call revoked while the provider is running
+                # cannot deliver its fragment or persist a cross-thread answer.
+                from threading import Event,Thread
+                from queue import Queue
+                in_flight=self.a.post("/api/conversations",json={"action":"create","title":"Lock during voice","space":"General"}).json()["created"]["id"]
+                in_flight_sid=str(uuid4());entered=Event();release=Event();out=Queue()
+                def blocked(*args,**kwargs):
+                    entered.set();self.assertTrue(release.wait(5))
+                    return "LATE PRIVATE NORMAL VOICE"
+                with patch("backend.verified_og_text.reply",side_effect=blocked):
+                    worker=Thread(target=lambda:out.put(scoped(in_flight,"Recognized before lock",in_flight_sid)))
+                    worker.start()
+                    try:
+                        self.assertTrue(entered.wait(5))
+                        with sqlite3.connect(self.accounts.folder/f"{owner}.sqlite3") as db:
+                            db.execute("UPDATE conversations SET locked=1 WHERE id=?",(in_flight,))
+                    finally:
+                        release.set();worker.join(8)
+                    self.assertFalse(worker.is_alive())
+                    self.assertNotIn("LATE PRIVATE NORMAL VOICE",out.get_nowait().text)
+                with sqlite3.connect(self.accounts.folder/f"{owner}.sqlite3") as db:
+                    self.assertFalse(db.execute("SELECT 1 FROM messages WHERE voice_session=?",(in_flight_sid,)).fetchone())
             r=self.a.post("/api/provider/audio",json={"action":"disconnect","slot":"stt","activeRevision":headers["X-Oxygen-Audio-STT"]})
             self.assertEqual(r.status_code,200,r.text)
             self.assertEqual(self.a.post("/api/chat",headers=headers,json=call).status_code,409)
@@ -226,15 +299,22 @@ class DemoHTTP(unittest.TestCase):
     def test_separate_review_required_and_snapshot_does_not_charge(self):
         self.configure()
         env={**self.env,"OXYGEN_SHARED_FREE_TEXT_TEST_EMAILS":"first@example.org"}
-        flags={"OXYGEN_HOSTED_SHARED_DEMO":"1","OXYGEN_HOSTED_SHARED_DEMO_REVIEWED":"1","OXYGEN_GENERAL_FREE_TEXT_PILOT":"1","OXYGEN_GENERAL_FREE_TEXT_ABUSE_REVIEWED":"1"}
+        flags={"OXYGEN_HOSTED_SHARED_DEMO":"1","OXYGEN_HOSTED_SHARED_DEMO_REVIEWED":"1","OXYGEN_GENERAL_FREE_TEXT_PILOT":"1","OXYGEN_GENERAL_FREE_TEXT_ABUSE_REVIEWED":"1","OXYGEN_PUBLIC_GROQ_DEMO_KEY_DEDICATED":"1"}
         self.server.shared_free_text=SharedFreeText.from_env({**env,**flags,"OXYGEN_HOSTED_SHARED_DEMO_REVIEWED":"0"},self.server.oxygen_unified,self.accounts)
         self.assertEqual(self.b.post(ROUTE+"/status").status_code,403)
         self.server.shared_free_text=SharedFreeText.from_env({**env,**flags},self.server.oxygen_unified,self.accounts)
         pilot=self.server.shared_free_text
-        self.assertIs(pilot.owner_gate("other@example.org"),pilot.visitor_gate)
+        from backend.general_free_text import GeneralFreeText
+        self.server.general_free_text=GeneralFreeText.from_env({**env,**flags},self.server.oxygen_unified,pilot)
+        self.assertIsNotNone(self.server.general_free_text)
+        with self.assertRaises(ValueError):pilot.owner_gate("other@example.org")
         with patch.object(self.api.state.provider,"complete") as model,patch.object(pilot.budget,"charge") as charge:
-            self.assertEqual(self.b.post(ROUTE+"/status").status_code,200)
-            self.assertEqual(self.b.post("/api/demo/status").json()["scope"],"verified-demo")
+            self.assertEqual(self.b.post("/api/general-free-text/status").status_code,200)
+            snapshot=self.b.post("/api/demo/status").json()
+            self.assertEqual(snapshot["scope"],"verified-demo")
+            self.assertEqual(snapshot["features"]["chat"]["sharedDailyRemaining"],8)
+            self.assertEqual(snapshot["features"]["chat"]["personalDailyRemaining"],4)
+            self.assertEqual(self.b.post(ROUTE+"/status").status_code,403)
             self.assertEqual(self.b.post("/api/demo/status",headers={"X-Oxygen-Workspace-Context":"stale"}).status_code,401)
             model.assert_not_called();charge.assert_not_called()
             with sqlite3.connect(self.accounts.db) as db:db.execute("DELETE FROM oxygen_verified_workspace_session WHERE uid='other'")

@@ -132,6 +132,14 @@ def main():
         picker.configure(values=[w.product+" · "+editor.local_caption(w) for w in windows])
         picker.set(""); pair.configure(state="disabled")
         status.set("Select the exact document. It must not contain private information." if windows else "No supported visible plain-text editor. Open a test note and refresh.")
+    def launch_notepad():
+        # Native-only control. Nothing in reader(), Session.submit(), or the
+        # extension protocol can invoke the launcher. Keep review explicit.
+        if target is not None or ended.is_set() or state.suspended or not review_visible():return
+        try:
+            editor.open_notepad(lambda:target is None and not ended.is_set() and not state.suspended and review_visible())
+            status.set("Notepad launch requested. Wait for the actual editor, then Refresh windows and select the intended non-sensitive document.")
+        except Refused as exc:status.set(str(exc)+" Nothing else was done.")
     def allow():
         nonlocal target
         i=picker.current()
@@ -140,7 +148,7 @@ def main():
         except Refused:
             refresh();return
         reply({"paired":state.pair(),"product":target.product})
-        picker.configure(state="disabled"); pair.configure(state="disabled"); reload_button.configure(state="disabled")
+        picker.configure(state="disabled"); pair.configure(state="disabled"); reload_button.configure(state="disabled"); launch_button.configure(state="disabled")
         status.set("Paired for 3 minutes. Each request needs separate local review. Esc stops everything.")
     def start_worker(action):
         # A canceled/slow COM request must not create concurrent readers.
@@ -224,6 +232,8 @@ def main():
             finish(msg,True)
         except Exception:
             finish("Document changed, unavailable or operation not permitted. Inspect the document before retrying.")
+    launch_button=ttk.Button(box,text="Open installed Notepad (local approval)",command=launch_notepad)
+    launch_button.pack(fill="x",pady=(3,0),before=bar)
     reload_button=ttk.Button(bar,text="Refresh windows",command=refresh);reload_button.pack(side="left")
     pair=ttk.Button(bar,text="Allow selected document",command=allow,state="disabled");pair.pack(side="left")
     picker.bind("<<ComboboxSelected>>",lambda ev:pair.configure(state="normal"))

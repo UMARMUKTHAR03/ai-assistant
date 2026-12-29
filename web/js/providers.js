@@ -35,12 +35,61 @@
         label.append(select);
         return {label, select};
     };
-    const modelWorkBusy=()=>typeof providerWorkBusy==="function"?providerWorkBusy():Boolean(activeCall || capture || pendingTextTurns.size || window.sharedVoiceBusy?.());
+    let compactSwitchBusy=false,panelMutations=0;
+    window.providerMutationBusy=()=>compactSwitchBusy||panelMutations>0;
+    const modelWorkBusy=()=>window.providerMutationBusy() || (typeof providerWorkBusy==="function"?providerWorkBusy():Boolean(activeCall || capture || pendingTextTurns.size || window.sharedVoiceBusy?.()));
     const providerNames=Object.freeze({
         openai:"OpenAI","openai-typed":"OpenAI",gemini:"Google Gemini","gemini-typed":"Google Gemini",
         deepseek:"DeepSeek",anthropic:"Claude",groq:"Groq",openrouter:"OpenRouter","openrouter-free-key":"OpenRouter",agentrouter:"AgentRouter"
     });
     const textOnlyProviders=new Set(["openai-typed","gemini-typed","deepseek","anthropic","groq","openrouter-free-key","agentrouter"]);
+    window.providerDisplayName=id=>providerNames[id]||id||"Host model";
+    window.providerIsTextOnly=id=>textOnlyProviders.has(id)||id==="openrouter";
+    window.canSelectConnectedModel=conn=>{
+        const local=window.account?.localTextBYOK===true;
+        const owner=window.account?.hostedOwnerRouterKey===true;
+        const publicEnabled=window.account?.hostedVerifiedTextBYOK===true&&window.account?.hostedPublicPersonalBYOK===true;
+        return Boolean(conn&&(local||owner||publicEnabled)&&(textOnlyProviders.has(conn.provider)||
+            local&&["openai","gemini"].includes(conn.provider)));
+    };
+    // An explicit model click reuses the existing authorized credential and
+    // catalog. It must never invent a new consent or silently switch a stale tab.
+    window.selectConnectedModel=async(model,revision)=>{
+        const before=window.personalProvider,account=window.account,context=workspaceSessionContext;
+        const current=()=>!workspaceSessionBlocked && account===window.account && context===workspaceSessionContext;
+        if(!current()||!before||before.revision!==revision||!window.canSelectConnectedModel(before)||
+            !Array.isArray(before.models)||!before.models.includes(model))throw Error("The model connection changed. Refresh the workspace.");
+        if(model===before.model)return before;
+        if(modelWorkBusy())throw Error("Finish your call, recording or reply before switching models.");
+        compactSwitchBusy=true;
+        const previousReady=chatReady;let changed=false;
+        chatReady=false;syncLockState();
+        try{
+            const result=await prefPost("/api/provider",{action:"select-model",activeRevision:revision,model});
+            changed=true;
+            if(!current()||!result.personal||result.personal.provider!==before.provider||result.personal.model!==model||
+                !result.personal.revision)throw Error("Model selection changed. Refresh the workspace.");
+            const settings=await request("/api/settings",{cache:"no-store"});
+            if(!current()||settings.modelStatus?.personal?.revision!==result.personal.revision)
+                throw Error("Model selection changed. Refresh the workspace.");
+            window.setPersonalProvider(result.personal);
+            if(Object.hasOwn(result,"personalSpeech"))window.personalSpeech=result.personalSpeech;
+            window.refreshModel(settings);
+            chatReady=Boolean(settings.modelStatus?.ready);
+            syncLockState();
+            await setupMic();
+            if(current())showTurnStatus("Using "+model+".");
+            return result.personal;
+        }catch(error){
+            if(current()){
+                // If the server may already have mutated the credential,
+                // keep messages blocked until the workspace is refreshed.
+                chatReady=changed||error.status===409?false:previousReady;
+                syncLockState();
+            }
+            throw error;
+        }finally{compactSwitchBusy=false; if(current())syncSendButton();}
+    };
     const caption=(text,css="api-caption")=>prefNode("p",text,css);
     const consentBox=text=>{
         const field=prefNode("label",null,"api-consent"),input=prefNode("input");
@@ -62,10 +111,31 @@
         key.setAttribute("autocapitalize","none");label.append(key);
         return {label,key};
     };
-    function modelPanel(title="Model & API", hasVoice=false, initial="chat") {
-        const dlg=prefDialog(title);dlg.classList.add("api-panel","api-unified");
+    function modelPanel(title="Model & API", hasVoice=false, initial="chat", mount=null) {
+        const embedded=Boolean(mount);let dlg;
+        if(embedded){
+            dlg=prefNode("dialog",null,"settings-dialog pref-dialog api-embedded");
+            dlg.setAttribute("aria-label",title);
+            const header=prefNode("h2","Provider connection");
+            const close=prefButton("×",()=>dlg.close());close.setAttribute("aria-label","Close");
+            header.append(close);dlg.append(header);mount.append(dlg);
+            let departing=false;
+            const cleanup=()=>{
+                departing=true;if(dlg.open)dlg.close();dlg.remove();
+                if(window.closeEmbeddedProviderSettings===cleanup)window.closeEmbeddedProviderSettings=null;
+            };
+            window.closeEmbeddedProviderSettings?.();window.closeEmbeddedProviderSettings=cleanup;
+            dlg.addEventListener("close",()=>{
+                dlg.remove();
+                if(window.closeEmbeddedProviderSettings===cleanup)window.closeEmbeddedProviderSettings=null;
+                if(!departing && mount.isConnected && !fullSettingsViewEl.hidden)closeFullSettings();
+            });
+            dlg.show();
+        }else dlg=prefDialog(title);
+        dlg.classList.add("api-panel","api-unified");
         const scope=window.account?.sessionContext;
-        const current=()=>dlg.open && !workspaceSessionBlocked && scope===window.account?.sessionContext;
+        const current=()=>dlg.open && dlg.isConnected && !workspaceSessionBlocked && scope===window.account?.sessionContext &&
+            (!embedded||mount.isConnected&&!fullSettingsViewEl.hidden);
         const content=prefNode("div",null,"api-fields"),info=caption("Checking your connection…","api-status");
         info.setAttribute("role","status");info.setAttribute("aria-atomic","true");
         const chat=prefNode("section",null,"api-section");chat.append(content,info);
@@ -87,7 +157,7 @@
         chatTab.setAttribute("aria-pressed","true");voiceTab.setAttribute("aria-pressed","false");
         if(hasVoice){nav.append(chatTab,voiceTab);dlg.append(nav);}
         dlg.append(chat,voice);
-        return {dlg,chat,voice,content,info,current,select,
+        return {dlg,chat,voice,content,info,current,select,embedded,
             setLocked(value){lock=value;chatTab.disabled=value;voiceTab.disabled=value;},
             setupVoice(init){initVoice=init;if(initial==="voice"){select("voice");}},
             setVoiceCleanup(fn){voiceCleanup=fn;},
@@ -97,29 +167,35 @@
             },
         };
     }
-    window.openProvider = async (forceOAuth = false, initialSection = "chat") => {
+    window.openProviderSettings=({section="chat",changeProvider=false}={})=>{
+        if(!window.account)return window.openProvider(false,section);
+        showPreferences("provider",{section,changeProvider});
+    };
+    window.openProvider = async (forceOAuth = false, initialSection = "chat", mount=null, startChange=false) => {
         const hosted = window.account?.hostedPersonalAPI === true;
         const verifiedText = window.account?.hostedVerifiedTextBYOK === true;
         const ownerRouter = window.account?.hostedOwnerRouterKey === true;
+        const publicPersonal = verifiedText && window.account?.hostedPublicPersonalBYOK === true;
         const localText = !hosted && !verifiedText && !ownerRouter && window.account?.localTextBYOK === true;
         const strict = hosted || localText || verifiedText || ownerRouter;
         const activeRouter = window.personalProvider?.provider === "openrouter" && window.account?.openRouterOAuth;
         if (activeRouter || forceOAuth === true && window.account?.openRouterOAuth || !hosted && !verifiedText && !ownerRouter && (!document.querySelector('#settings-form[data-local-personal-keys="true"]') || !window.account)) {
             if (!window.account?.openRouterOAuth) {
                 if(initialSection==="voice" && window.account?.personalAudioBYOK===true){
-                    if(modelWorkBusy())return prefDialog("Model & API").append(caption("Finish your active recording, call or reply first."));
-                    const panel=modelPanel("Model & API",true,initialSection);
+                    if(modelWorkBusy())return modelPanel("Model & API",false,"chat",mount).content.append(caption("Finish your active recording, call or reply first."));
+                    const panel=modelPanel("Model & API",true,initialSection,mount);
                     panel.content.append(caption("Chat model switching is unavailable in this workspace."));
                     panel.setupVoice(()=>initVoice(panel));
                     return;
                 }
+                if(mount)return modelPanel("Model & API",false,"chat",mount).content.append(caption("Personal API connections are not enabled for this account."));
                 return openSettingsDialog();
             }
             if (modelWorkBusy()) {
-                prefDialog("Model & API").append(prefNode("p","Finish your call, recording or reply before switching models."));
+                modelPanel("Model & API",false,"chat",mount).content.append(prefNode("p","Finish your call, recording or reply before switching models."));
                 return;
             }
-            const panel=modelPanel("Model & API",window.account?.personalAudioBYOK===true,initialSection);
+            const panel=modelPanel("Model & API",window.account?.personalAudioBYOK===true,initialSection,mount);
             const {dlg,content,info}=panel;
             info.textContent="Checking this sign-in session…";
             panel.setupVoice(()=>initVoice(panel));
@@ -193,18 +269,18 @@
             return;
         }
         if (modelWorkBusy()) {
-            const wait = prefDialog("Model & API");
-            wait.append(prefNode("p","Finish your call, recording or reply before switching models."));
+            const wait = modelPanel("Model & API",false,"chat",mount);
+            wait.content.append(prefNode("p","Finish your call, recording or reply before switching models."));
             return;
         }
-        const panel=modelPanel("Model & API",window.account?.personalAudioBYOK===true,initialSection);
+        const panel=modelPanel("Model & API",window.account?.personalAudioBYOK===true,initialSection,mount);
         const {dlg:dialog,content,info,current}=panel;
         panel.setupVoice(()=>initVoice(panel));
         let pending, busy = false;
         const change = async (data,{voiceAfter=false}={}) => {
             if (busy || !current() || modelWorkBusy()) return;
             if (strict) data.activeRevision = window.personalProvider?.revision || "";
-            busy = true;
+            busy = true;++panelMutations;syncSendButton();
             panel.setLocked(true);content.inert = true;
             dialog.querySelector("h2 button").disabled=true;
             info.textContent = data.action === "discover" ? "Getting your models…" : "Updating connection…";
@@ -218,8 +294,12 @@
                 }
                 pending = null;
                 if(!current())return;
+                const settings = await request("/api/settings",{cache:"no-store"});
+                if(!current())return;
+                if(strict && (settings.modelStatus?.personal?.revision||"")!==(result.personal?.revision||""))
+                    throw Error("Model connection changed. Refresh the workspace.");
                 window.setPersonalProvider(result.personal);
-                const settings = await request("/api/settings");
+                if(Object.hasOwn(result,"personalSpeech"))window.personalSpeech=result.personalSpeech;
                 window.refreshModel(settings);
                 chatReady = Boolean(settings.modelStatus.ready);
                 syncLockState();
@@ -227,14 +307,22 @@
                 showTurnStatus(result.personal?.provider==="agentrouter"
                     ? "AgentRouter model saved. Confirm your free-credit balance before testing. No automatic app retry or fallback."
                     : result.personal ? "Connected to " + result.personal.model + ". Verify your quota, then send a test message." : "Back to the host model.");
-                if(voiceAfter && result.personal && window.account?.personalAudioBYOK && current()){
+                if(!current())return;
+                if(result.speechSetup && result.personal){
+                    showModels(result.personal);
+                    const statuses={"connected":"connected","already-connected":"already connected","kept-override":"existing custom connection kept","unavailable":"unavailable","not-supported":"not supported","changed":"connection changed; retry"};
+                    info.textContent="Mic: "+(statuses[result.speechSetup.stt]||"not confirmed")+" · Spoken replies: "+(statuses[result.speechSetup.tts]||"not confirmed")+". Catalog access does not verify quota or actual audio.";
+                    // Refresh the optional voice view only when explicitly requested.
+                    if(voiceAfter && window.account?.personalAudioBYOK){panel.setLocked(false);panel.refreshVoice();}
+                }else if(voiceAfter && result.personal && window.account?.personalAudioBYOK && current()){
                     showModels(result.personal);panel.setLocked(false);panel.refreshVoice();
                 }else dialog.close();
-                if (document.querySelector("#full-settings-view:not([hidden])")) renderFullSettings("general");
+                if (!mount && document.querySelector("#full-settings-view:not([hidden])")) renderFullSettings("general");
             } catch (error) {
                 info.textContent = error.message;
             } finally {
                 busy = content.inert = false;
+                --panelMutations;syncSendButton();
                 panel.setLocked(false);
                 dialog.querySelector("h2 button").disabled=false;
             }
@@ -259,7 +347,7 @@
             if(typedEnabled&&!extended)choices.push(["openrouter-free-key","OpenRouter · free models only"]);
             // This limited catalog preview is scoped to the exact owner gate
             // or local typed mode, not the general verified-user pilot.
-            if(!extended && (ownerRouter || localText))choices.push(["agentrouter","AgentRouter · own credits"]);
+            if(!extended && (ownerRouter || localText || publicPersonal))choices.push(["agentrouter","AgentRouter · own credits"]);
             const provider = choose("Provider",choices);
             const {label,key}=keyField();
             dialog.addEventListener("close", () => { key.value = ""; }, {once:true});
@@ -299,7 +387,10 @@
             else {
                 const extra=[];
                 if(typedEnabled && (localText || hosted))extra.push(caption("Extended model connections can send more context and may use paid tools."),prefButton("Extended OpenAI / Gemini tools",()=>connect(true)));
-                if ((verifiedText || ownerRouter) && window.account?.openRouterOAuth && !window.personalProvider) extra.push(prefButton("OpenRouter free connection",()=>{dialog.close();window.openProvider(true);}));
+                if ((verifiedText || ownerRouter) && window.account?.openRouterOAuth && !window.personalProvider) extra.push(prefButton("OpenRouter free connection",()=>{
+                    if(mount){window.closeEmbeddedProviderSettings?.();window.openProvider(true,"chat",mount);}
+                    else{dialog.close();window.openProvider(true);}
+                }));
                 if(extra.length)content.append(details("More connection options",...extra));
             }
         };
@@ -312,8 +403,8 @@
             const speech = choose("Dictation & voice", [["","Host or device audio"],
                 ...["alloy","ash","coral","echo","fable","nova","onyx","sage","shimmer"].map(name => [name,"OpenAI · " + name])], conn.speech);
             content.replaceChildren(caption(pending?"2 of 2 · Select a model":"Connected provider","api-step"),
-                prefNode("div",name,"api-provider-name"),model.label,search.label);
-            if(typed) search.select.disabled=true; // Keep unavailable capability visible, never imply it works.
+                prefNode("div",name,"api-provider-name"),model.label);
+            if(!typed)content.append(search.label); // Unsupported search is disclosed below, not a misleading disabled control.
             if (conn.provider === "openai") content.append(speech.label,caption("Provider dictation and AI voice may have additional charges."));
             const disclosure=agentrouter
                 ? "Sends only each manually submitted text to AgentRouter, which may route it to the selected model provider. No history, memory, files, voice, images, web search or computer control. Free credits are account-attested, not independently verified here. No automatic app retry, paid top-up or alternate-provider fallback."
@@ -323,17 +414,27 @@
             content.append(caption(disclosure));
             const consent=consentBox(agentrouter?"I authorize the selected AgentRouter model to receive my manually submitted current message.":"I authorize the selected provider to receive this content and charge my own account. No automatic paid fallback.");
             const freeCredit=consentBox("I confirm I will use only granted AgentRouter free credits; this account has no payment card, paid funding or top-ups. No automatic app retry or fallback.");
+            const canAutoSpeech=Boolean(window.account?.personalAudioBYOK && window.canSelectConnectedModel(conn) && conn.autoSpeechSlots?.length);
+            const autoSpeech=consentBox("Also configure mic & spoken replies using this key where compatible. No recording starts now. Confirm your free quota first; speech usage may be billed.");
             const useModel=(voiceAfter=false)=>{
                 if (strict && !consent.input.checked) {consent.input.focus(); return;}
                 if(agentrouter && !freeCredit.input.checked){freeCredit.input.focus();return;}
                 change({action: pending ? "connect" : "update", model:model.select.value,
                     search:search.select.value, speech:speech.select.value, revision:conn.revision,
-                    ...(strict ? {consent:true} : {}), ...(agentrouter?{freeCreditOnly:true}:{})},{voiceAfter});
+                    ...(strict ? {consent:true} : {}), ...(agentrouter?{freeCreditOnly:true}:{}), ...(pending&&canAutoSpeech&&autoSpeech.input.checked?{autoSpeech:true}:{})},{voiceAfter});
             };
             const apply = prefButton(pending ? "Connect" : "Save changes", () => useModel(), "primary");
             if (strict) content.append(consent.field);
             if(agentrouter)content.append(freeCredit.field);
+            if(pending&&canAutoSpeech)content.append(autoSpeech.field);
             content.append(actions(apply));
+            if(!pending && canAutoSpeech && conn.autoSpeechSlots.some(slot=>!window.personalSpeech?.[slot])){
+                const consentVoice=consentBox("Configure compatible microphone and spoken replies with my connected key. No recording starts now; speech usage may be billed.");
+                content.append(details("Enable mic & voice",consentVoice.field,actions(prefButton("Set up voice with this key",()=>{
+                    if(!consentVoice.input.checked){consentVoice.input.focus();return;}
+                    change({action:"auto-speech",consent:true});
+                },"primary"))));
+            }
             if(pending && window.account?.personalAudioBYOK && conn.linkedSpeechSlots?.length)
                 content.append(actions(prefButton("Connect & set up voice",()=>useModel(true))));
             const secondary=actions(prefButton(pending?"Back":"Use another key",()=>connect()));
@@ -364,14 +465,14 @@
                 content.replaceChildren(prefNode("p","Connection changed. Refresh before switching models."),prefButton("Refresh workspace",()=>location.reload()));
                 info.textContent=""; return;
             }
-            if (status.personal) showModels(status.personal);
+            if (status.personal && !startChange) showModels(status.personal);
             else connect();
         } catch (e) {if(current())info.textContent = e.message;}
     };
 
     // Voice and chat share one modal. The optional voice overrides are kept
     // in their own form so switching sections does not erase a selected model.
-    window.openAudioProviders=()=>window.openProvider(false,"voice");
+    window.openAudioProviders=()=>window.openProviderSettings({section:"voice"});
     async function initVoice(panel){
         const {dlg,voice,current}=panel;
         if(!window.account?.personalAudioBYOK || !current())return;
@@ -384,7 +485,7 @@
         panel.setVoiceCleanup(discard);
         const mutate=async data=>{
             if(busy || !current() || modelWorkBusy())return;
-            busy=true;panel.setLocked(true);content.inert=true;dlg.querySelector("h2 button").disabled=true;
+            busy=true;++panelMutations;syncSendButton();panel.setLocked(true);content.inert=true;dlg.querySelector("h2 button").disabled=true;
             const selected=slot;
             status.textContent=data.action.startsWith("discover")?"Checking key and loading compatible voice models…":"Updating voice settings…";
             try{
@@ -397,7 +498,7 @@
                 if(data.action==="connect" && selected==="stt" && continueWithTTS && !active.tts){slot="tts";continueWithTTS=false;}
                 show();
             }catch(error){if(current())status.textContent=error.message;}
-            finally{busy=false;content.inert=false;panel.setLocked(false);dlg.querySelector("h2 button").disabled=false;}
+            finally{busy=false;--panelMutations;syncSendButton();content.inert=false;panel.setLocked(false);dlg.querySelector("h2 button").disabled=false;}
         };
         const showPending=conn=>{
             const model=choose("Choose supported model",conn.models.map(m=>[m,m]));
@@ -467,23 +568,36 @@
         try{const data=await request("/api/mic",{cache:"no-store"});if(!current())return;active=data.personalSpeech||{stt:null,tts:null};show();}
         catch(error){if(current())status.textContent=error.message;}
     }
-    const demoStatus=()=>request("/api/demo/status",{method:"POST",cache:"no-store",body:""});
+    const demoStatus=()=>request("/api/demo/status",{method:"POST",cache:"no-store",body:"",
+        headers:window.personalProvider?.revision?{"X-Oxygen-Provider":window.personalProvider.revision}:{}});
     function showDemo(snapshot){
         if(!snapshot||snapshot.version!=="hosted-demo-v1"||!snapshot.appLedgerOnly||workspaceSessionBlocked)return;
         const dlg=prefDialog("Hosted free demo");
-        dlg.append(prefNode("p",snapshot.scope==="owner"?"This signed-in account is eligible for the limited shared demo. Public access is not granted by this notice.":"This verified account can try the shared free demo."));
-        dlg.append(prefNode("p","The demo quota is common to all users. Counts below are reservations enforced by this app; providers may have a lower allowance or outages. Your own API key does not grant unlimited cloud usage."));
+        const publicText=snapshot.scope==="verified-demo";
+        const imageOnlyOwner=snapshot.scope==="owner"&&Object.hasOwn(snapshot.features||{},"images")&&!Object.hasOwn(snapshot.features||{},"chat");
+        const publicVoice=publicText&&["stt","tts","call"].some(feature=>Object.hasOwn(snapshot.features||{},feature));
+        dlg.append(prefNode("p",imageOnlyOwner?"This signed-in account has a separately reviewed image pilot. Your chat provider remains unchanged.":snapshot.scope==="owner"?"This signed-in account is eligible for the limited shared demo. Public access is not granted by this notice.":publicText?"This verified account can try the limited public shared demo.":"This verified account can try the shared free demo."));
+        if(publicText){
+            const publicCap=snapshot.publicDailyCap??snapshot.features?.chat?.publicDailyCap;
+            const personalCap=snapshot.personalDailyCap??snapshot.features?.chat?.personalDailyCap;
+            const caps=Number.isInteger(publicCap)&&Number.isInteger(personalCap)
+                ? "Up to "+publicCap+" shared attempts across eligible users and "+personalCap+" per account in a rolling day."
+                : "Shared and per-account rolling-day limits apply.";
+            dlg.append(prefNode("p",caps+(publicVoice?" Listed voice features have separate limits.":" Text only.")+" No public shared images or paid fallback."));
+        }
+        dlg.append(prefNode("p","Shared demo quotas are separate from your own optional API key. Counts below are app-enforced reservations; providers may have a lower allowance or outages."));
         const titles={chat:"Groq chat",stt:"Groq speech-to-text / microphone",tts:"Groq text-to-speech",call:"TOD call (uses chat and microphone quota)",images:"Cloudflare images"};
         for(const [feature,value] of Object.entries(snapshot.features||{})){
-            if(!Object.hasOwn(titles,feature))continue;
+            if(!Object.hasOwn(titles,feature)||publicText&&feature==="images")continue;
             let summary=value.unknown?"Unavailable / cannot verify":value.available?"App quota available":"App quota exhausted or unavailable";
-            if(Number.isInteger(value.sharedDailyRemaining))summary+=" · "+Math.max(0,value.sharedDailyRemaining)+" shared daily attempts left";
+            if(Number.isInteger(value.sharedDailyRemaining))summary+=" · "+Math.max(0,value.sharedDailyRemaining)+(publicText?" public shared attempts left":" shared daily attempts left");
+            if(publicText&&Number.isInteger(value.personalDailyRemaining))summary+=" · "+Math.max(0,value.personalDailyRemaining)+" attempts left for your account";
             if(Number.isInteger(value.sharedDailyFeatureRemaining))summary+=" · "+value.sharedDailyFeatureRemaining+" for this feature";
             if(Number.isInteger(value.resetAt))summary+=" · next app window "+new Date(value.resetAt*1000).toLocaleString();
             dlg.append(prefNode("h3",titles[feature]),prefNode("p",summary));
         }
-        dlg.append(prefNode("p","Hosted text goes to Groq. If you later opt into the hosted microphone route, audio clips and final recording go to Groq. This informational notice grants no audio access. No paid fallback."));
-        dlg.append(prefButton("Use my API key",()=>{dlg.close();window.openProvider();}),prefButton("Continue",()=>dlg.close(),"primary"));return dlg;
+        dlg.append(prefNode("p",imageOnlyOwner?"Cloudflare receives only an explicitly consented image description. This notice does not contact the image provider or grant shared text or voice access. No paid fallback.":publicText?(publicVoice?"Shared text goes to Groq. Voice is limited to the listed features; microphone audio is sent only after you opt in. No image requests or paid fallback.":"Shared text requests go to Groq. No microphone or image requests are enabled by this notice. No paid fallback."):"Hosted text goes to Groq. If you later opt into the hosted microphone route, audio clips and final recording go to Groq. This informational notice grants no audio access. No paid fallback."));
+        dlg.append(prefButton("Use my API key",()=>{dlg.close();window.openProviderSettings({changeProvider:true});}),prefButton("Continue",()=>dlg.close(),"primary"));return dlg;
     }
     window.openDemoUsage=async()=>{
         try{showDemo(await demoStatus());}catch{prefDialog("Hosted free demo").append(prefNode("p","Shared demo availability is not configured or verified for this login."));}

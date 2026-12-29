@@ -39,6 +39,12 @@ def run():
             shutil.copytree(ROOT / directory, work / directory)
         subprocess.run(["node", str(work / "scripts/build_unified_guest.mjs"), str(work)], check=True)
         dist = work / "public-preview-dist/oxygen-app"
+        # Isolated test transport fixture only. The real unified hosted page
+        # remains marked and guest API dispatch denied (browser_guest_preview_only).
+        fixture_html=dist/"index.html"
+        fixture=fixture_html.read_text()
+        assert fixture.count(' data-guest-signin-required="1"')==1
+        fixture_html.write_text(fixture.replace(' data-guest-signin-required="1"',""))
 
         other_hosts = set()
 

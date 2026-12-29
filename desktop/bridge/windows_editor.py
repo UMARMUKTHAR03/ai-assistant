@@ -7,7 +7,7 @@ import hashlib
 import os
 import re
 from dataclasses import dataclass
-from pathlib import PureWindowsPath
+from pathlib import Path, PureWindowsPath
 
 from .protocol import Refused
 
@@ -92,6 +92,30 @@ class WindowsEditor:
             return buf.value
         finally:
             handle.Close()
+
+    def open_notepad(self, guard):
+        """Open only the installed Windows Notepad from a physical local button.
+
+        The web protocol cannot invoke this function. No arguments, shell,
+        paths supplied by the browser, elevated execution or automatic target
+        selection are permitted. Packaged Notepad may reuse a window: the
+        operator must still select and review the exact visible document.
+        """
+        import subprocess
+        try:
+            system=Path(self.a.GetSystemDirectory()).resolve(strict=True)
+            executable=system / "notepad.exe"
+            resolved=executable.resolve(strict=True)
+            if (resolved != executable or not resolved.is_file() or
+                    system.name.casefold() not in ("system32","syswow64") or not guard()):
+                raise Refused("Installed Notepad could not be safely opened.")
+            # Windows' fixed system directory is obtained from the OS, not
+            # the command, PATH, browser, document or environment.
+            subprocess.Popen([str(resolved)], cwd=str(system), shell=False, close_fds=True)
+        except Refused:
+            raise
+        except Exception:
+            raise Refused("Installed Notepad could not be safely opened.") from None
 
     def targets(self):
         g = self.g

@@ -164,3 +164,14 @@ body:not(.chat-thread-mode):not(.call-active) .chat-header {background:var(--cha
 .api-unified .api-overview {display:grid;gap:.4rem;padding:.7rem;border:1px solid var(--line);border-radius:.7rem;font-size:.86rem}
 .api-unified .api-overview > div {display:flex;justify-content:space-between;align-items:baseline;gap:.5rem}
 .api-unified .api-overview strong {text-align:end;font-size:.8rem;font-weight:550;color:var(--muted)}
+
+/* The same provider form now lives inside the Settings content rather than
+   opening a second popup. The page scrolls naturally on smaller displays. */
+.api-panel.api-unified.api-embedded[open] {
+    position:static;margin:0;inset:auto;width:min(100%,34rem);max-width:100%;
+    max-height:none;overflow:visible;box-shadow:none;display:block;
+    color:var(--ink);background:var(--surface);border:1px solid var(--border);
+}
+.api-embedded.api-unified h2 {margin:0 0 .8rem;font-size:1.05rem}
+.api-embedded .api-actions button {max-width:none}
+.api-embedded .api-tabs button {max-width:none}

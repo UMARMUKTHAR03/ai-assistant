@@ -49,7 +49,7 @@ def run():
                 ctx.route(origin+"/provider-auth/**",oauth);ctx.route(origin+"/api/status",status)
                 def open_dialog():
                     p.locator("#composer-model-pill").click()
-                    p.get_by_role("button",name="Model & API settings",exact=True).click()
+                    p.locator("#configured-model-menu").get_by_role("button",name="Change provider",exact=True).or_(p.locator("#configured-model-menu").get_by_role("button",name="Model & API settings",exact=True)).click()
                     d=p.get_by_role("dialog",name="Model & API")
                     expect(d).to_be_visible();return d
                 def close(d):

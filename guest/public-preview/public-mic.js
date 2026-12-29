@@ -1,5 +1,6 @@
 "use strict";
 (() => {
+  if(document.body?.dataset.guestSigninRequired==="1")return;
   const id = name => document.getElementById(name), mic=id("dictate"), field=id("prompt"),
     box=id("public-mic"), status=id("public-mic-status"), composer=id("composer"),
     cancel=id("public-mic-cancel"), stop=id("public-mic-stop"), wave=id("public-mic-wave"),

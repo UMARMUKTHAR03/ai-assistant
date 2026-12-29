@@ -15,6 +15,8 @@ from urllib.parse import quote, urlsplit, urlunsplit
 from xml.etree import ElementTree
 
 import httpx
+from backend.live_sources import DAILY_RE, daily_weather, sports_intent, sports_sources
+from backend import source_budget
 
 
 FEED_HOST = "feeds.bbci.co.uk"
@@ -95,10 +97,32 @@ TIME_SENSITIVE = re.compile(
 FRESH_INTENT = re.compile(r"\b(?:latest|current|recent|today.s|this week.s)\s+(?!flow|affairs quiz|through|in a circuit)\w+",re.I)
 
 
+def automatic_source_allowed(message):
+    # Conservative: never interpret a quoted, negated or hypothetical lookup
+    # as permission to leave the workspace.
+    if not isinstance(message,str) or len(message)>300: return False
+    if re.search(r"\b(?:don.t|do not|never|no need to|avoid|without|not asking|pretend|hypothetical|imagine|suppose|example|translate|quote|explain how to|if i (?:ask|say))\b|வேண்டாம்|தேடாத",message,re.I):
+        return False
+    if re.search(r'["“”‘’`]', message) or re.search(r"(?:^|\s)'[^']{2,}'(?:\s|$|[.!?])",message):
+        return False
+    return True
+
+
+def current_topic(message):
+    if not automatic_source_allowed(message): return None
+    if re.search(r"\b(?:my|our|previous|earlier|attached|uploaded)\s+(?:chat|conversation|file|document|data|message|record)\b",message,re.I): return None
+    topic=topic_for(message)
+    if topic=="cricket" and not (NEWS.search(message.casefold()) and FRESH.search(message.casefold())): return None
+    return topic if topic in ("weather","sports-score","news","cricket") else None
+
+
 def topic_for(message):
+    if not automatic_source_allowed(message): return None
     text = message.casefold()
     if DEEP_SEARCH.search(text):
         return "deep"
+    if sports_intent(text):
+        return "sports-score"
     if CRICKET.search(text) and (FRESH.search(text) or NEWS.search(text) or MATCH_RESULT.search(text)):
         return "cricket"
     if NEWS.search(text) and FRESH.search(text):
@@ -130,7 +154,25 @@ USER_AGENT = "DotAssistant/1.0 (+https://github.com/UMARMUKTHAR03/bot-assistant)
 def _public_read(url):
     # Fixed public API origins only. Do not follow links returned by providers.
     try:
-        with httpx.stream("GET", url, headers={"User-Agent": USER_AGENT}, timeout=6) as response:
+        parsed = urlsplit(url)
+        paths = {
+            FEED_HOST: set(FEEDS.values()),
+            "api.openalex.org": {"/works"},
+            "api.frankfurter.dev": {"/v2/rate/"},
+            "api.open-meteo.com": {"/v1/forecast"},
+            "geocoding-api.open-meteo.com": {"/v1/search"},
+            "sportscore.com": {"/api/widget/matches/"},
+            **{host: {"/w/api.php", "/api/rest_v1/page/summary/"} for host in WIKI_HOSTS.values()},
+        }
+        allowed = paths.get(parsed.hostname, set())
+        if (parsed.scheme != "https" or parsed.username or parsed.password or parsed.port is not None
+            or parsed.fragment or not any(parsed.path == path or path.endswith("/") and path != "/api/widget/matches/" and parsed.path.startswith(path) for path in allowed)):
+            return b""
+        if not source_budget.allow(): return b""
+        cached=source_budget.cached(url)
+        if cached is not None: return cached
+        with httpx.stream("GET", url, headers={"User-Agent": USER_AGENT}, timeout=6,
+                          follow_redirects=False, trust_env=False) as response:
             if response.status_code != 200:
                 return b""
             body = bytearray()
@@ -138,8 +180,10 @@ def _public_read(url):
                 if len(body) + len(block) > FEED_LIMIT:
                     return b""
                 body.extend(block)
-            return bytes(body)
-    except httpx.HTTPError:
+            result=bytes(body)
+            source_budget.cache(url,result)
+            return result
+    except (httpx.HTTPError, ValueError):
         return b""
 
 
@@ -147,6 +191,7 @@ def fetch_feed(topic):
     # The only outbound request is a fixed provider URL. No prompt, memory, query, or cookies.
     if os.getenv("BOT_HOSTED") == "1":
         return _public_read("https://" + FEED_HOST + FEEDS[topic])
+    if not source_budget.allow(): return b""
     try:
         with closing(HTTPSConnection(FEED_HOST, timeout=6)) as connection:
             connection.request("GET", FEEDS[topic], headers={"Accept": "application/rss+xml, application/xml"})
@@ -353,6 +398,9 @@ def search_configured_web(message, config, *, strict=False):
         if strict:
             raise ValueError("Web search is unavailable: no supported search provider is configured.")
         return None
+    if not source_budget.allow():
+        if strict: raise ValueError("Search rate limit reached.")
+        return []
     now_iso = datetime.now(timezone.utc).isoformat()
     try:
         if provider == "tavily":
@@ -534,14 +582,20 @@ def current_weather(message):
         return []
 
 
-def find_sources(topic, message, config=None):
+def find_sources(topic, message, config=None, *, fixed_only=False):
+    if not automatic_source_allowed(message) or os.getenv("CHATTPG_OFFLINE_RESEARCH")=="1": return []
+    if fixed_only and topic not in ("weather","sports-score","news","cricket"): return []
     if topic == "deep":
         return deep_sources(message, config)
+    if topic == "sports-score" or sports_intent(message):
+        return sports_sources(message, _public_read)
+    if topic == "weather" and DAILY_RE.search(message):
+        return daily_weather(message, _public_read)
     if topic in ("weather", "currency"):
         direct = current_weather(message) if topic == "weather" else currency_rate(message)
-        if direct:
+        if direct or fixed_only:
             return direct
-    configured = search_configured_web(message, config)
+    configured = None if fixed_only else search_configured_web(message, config)
     if configured:
         return configured
     if topic in ("live","weather","currency"):
@@ -549,13 +603,20 @@ def find_sources(topic, message, config=None):
     if topic == "search":
         return search_wikipedia(message)
     articles = parse_feed(fetch_feed(topic))
+    now = datetime.now(timezone.utc)
+    if re.search(r"\btoday\b|இன்றைய|இன்று", message, re.I):
+        articles = [a for a in articles if datetime.fromisoformat(a["published"]).date() == now.date()]
+    elif re.search(r"\byesterday\b|நேற்று", message, re.I):
+        articles = [a for a in articles if datetime.fromisoformat(a["published"]).date() == now.date()-timedelta(days=1)]
+    elif FRESH.search(message.casefold()):
+        articles = [a for a in articles if datetime.fromisoformat(a["published"]) >= now-timedelta(days=2)]
     if not articles:
         return []
     keywords = terms(message)
     if not keywords:
         return articles[:3]
     if any(re.search(r"[\u0b80-\u0bff]", word) for word in keywords):
-        keywords = keywords | _tamil_to_english_terms(keywords)
+        keywords = keywords | (set().union(*(terms(TAMIL_ENGLISH_TERMS[w]) for w in keywords if w in TAMIL_ENGLISH_TERMS)) if fixed_only else _tamil_to_english_terms(keywords))
     candidates = [
         (len(keywords & terms(article["title"] + " " + article["detail"])), article)
         for article in articles

@@ -91,7 +91,7 @@ FIXTURE="""()=>{
 def exercise(browser,origin,viewport=(1363,936)):
     mobile=viewport[0]<500
     ctx=browser.new_context(viewport={'width':viewport[0],'height':viewport[1]},has_touch=mobile,service_workers='block');ctx.add_init_script(MEDIA)
-    events=[];errors=[];forbidden=[];history=[];consent=[False];limit=[False];owner_denied=[False]
+    events=[];errors=[];forbidden=[];history=[];consent=[False];limit=[False];owner_denied=[False];public_voice=[False]
     def route(r):
         url=r.request.url
         if not url.startswith(origin+'/'):
@@ -106,20 +106,20 @@ def exercise(browser,origin,viewport=(1363,936)):
             if actual.status==401:return r.fulfill(response=actual)
             assert actual.status==404,actual.status
             if owner_denied[0]:return r.fulfill(status=403,json={'error':'Shared speech unavailable for this sign-in.'})
-            return r.fulfill(json={'available':True,'transcription':True,'reviewedText':True,'ttsLanguages':['en','ar']})
+            return r.fulfill(json={'available':True,'transcription':True,'reviewedText':True,'ttsLanguages':['en','ar'],**({'scope':'verified-demo','publicCallGroqTTS':True} if public_voice[0] else {})})
         if p.startswith(PREFIX):
             op=p.removeprefix(PREFIX);events.append((op,req.headers,req.post_data_buffer))
             assert req.headers.get('x-oxygen-workspace-context') and req.method=='POST'
             if op=='start':
-                d=req.post_data_json;assert set(d)=={'session','consent'} and d['consent'] is True
-                return r.fulfill(json={'session':d['session'],'seconds':180,'turns':3,'maxAudioSeconds':20})
+                d=req.post_data_json;assert set(d)==({'session','consent','replyVoice'} if public_voice[0] else {'session','consent'}) and d['consent'] is True
+                return r.fulfill(json={'session':d['session'],'seconds':180,'turns':3,'maxAudioSeconds':20,**({'replyVoice':d['replyVoice']} if public_voice[0] else {})})
             assert len(req.headers['x-shared-call-session'])==32
             if op=='turn':
                 with wave.open(io.BytesIO(req.post_data_buffer),'rb') as w:
                     assert (w.getnchannels(),w.getsampwidth(),w.getframerate())==(1,2,16000) and 4800<=w.getnframes()<=320000
                 if limit[0]:return r.fulfill(status=429,json={'error':'limit'})
-                return r.fulfill(json={'outcome':'reply','transcript':'Synthetic first speech','reply':'வணக்கம்','remaining':2,'receipt':'a'*64})
-            if op=='local-speech':
+                return r.fulfill(json={'outcome':'reply','transcript':'Synthetic first speech','reply':'Hello friend' if public_voice[0] else 'வணக்கம்','remaining':2,'receipt':'a'*64})
+            if op in ('local-speech','cloud-speech'):
                 assert not req.post_data_buffer and len(req.headers['x-shared-call-request'])==32
                 turn=next(h for op,h,_ in reversed(events[:-1]) if op=='turn')
                 assert all(req.headers[k]==turn[k] for k in ('x-shared-call-session','x-shared-call-request'))
@@ -272,6 +272,25 @@ def exercise(browser,origin,viewport=(1363,936)):
     reset_page();p.evaluate('fx.deferLocal=true');before=begin('voice-unavailable');ready(p,'fx.finishLocal')
     replace_account();p.evaluate('fx.finishLocal()');ready(p,'!activeCall && workspaceSessionBlocked')
     assert p.evaluate('fx.plays')==before['plays'] and count('local-speech')==1
+    # Explicit public Groq voice mode never attempts device/local playback.
+    reset_page();public_voice[0]=True;events.clear();p.evaluate("fx.deviceMode='success'")
+    start();expect(p.get_by_role('dialog',name='Choose spoken reply')).to_be_visible()
+    assert not events and p.evaluate('fx.micStarts')==0
+    act(p.get_by_role('button',name='Groq English'))
+    ready(p,'activeCall?.sharedTOD && activeCall.phase==="Listening"')
+    p.evaluate('fx.speakTurn()');ready(p,'activeCall?.phase==="Listening" && activeCall.lines.length===2')
+    assert count('cloud-speech')==1 and count('local-speech')==0
+    assert p.evaluate('fx.deviceAttempts===0 && fx.plays===1')
+    finish()
+    # Choosing the device route is explicit; lack of device voice is surfaced
+    # rather than silently dispatching Groq TTS or server-local synthesis.
+    reset_page();events.clear();p.evaluate("fx.deviceMode='none'")
+    start();expect(p.get_by_role('dialog',name='Choose spoken reply')).to_be_visible()
+    act(p.get_by_role('button',name='Device voice'))
+    ready(p,'activeCall?.sharedTOD && activeCall.phase==="Listening"')
+    p.evaluate('fx.speakTurn()');ready(p,'!activeCall')
+    assert count('cloud-speech')==0 and count('local-speech')==0
+    expect(p.locator('#turn-status')).to_contain_text('No compatible on-device voice')
     assert not forbidden and not errors,(forbidden,errors)
     ctx.close();print(f'PASS {viewport[0]}x{viewport[1]}: consent denied no mic/provider, late setup cap, account-change setup/capture cancellation, short hosted turns, local-only playback, mute/late cancel, quota end, foreground navigation stop, definitive pre-start local-only fallback, no duplicate/uncertain playback, mute/end and exact native-owner denial and actual replaced-cookie stale speech suppression. Synthetic source only.',flush=True)
 

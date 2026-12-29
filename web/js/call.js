@@ -42,9 +42,29 @@ const selectedCallProvider=()=>({
     tts:window.personalSpeech?.tts?.revision||null,
 });
 const sameCallProvider=(a,b)=>a.name===b.name&&a.chat===b.chat&&a.stt===b.stt&&a.tts===b.tts;
-const eligiblePersonalVoice=selection=>activeThreadId==="dot" && typedCallProviders.has(selection.name) &&
+const eligiblePersonalVoice=selection=>typedCallProviders.has(selection.name) &&
     [selection.chat,selection.stt,selection.tts].every(id=>typeof id==="string"&&Boolean(id)) &&
     Boolean(window.account && workspaceSessionContext && !workspaceSessionBlocked);
+const personalVoiceThreadAllowed=(thread,allowDraft=false)=>{
+    if(thread==="dot")return true;
+    if(thread==="__draft__")return allowDraft && !window.draftProjectId &&
+        (!window.draftProject || window.draftProject==="General");
+    const meta=threadListData.find(item=>item.id===thread);
+    return Boolean(meta && meta.mode==="chat" && meta.space==="General" &&
+        !meta.locked && !meta.archived && !meta.studyMode);
+};
+// Recognize an explicit, complete spoken instruction, never an assistant
+// reply, quoted phrase, negation, or phrase embedded in another request.
+function spokenEndCallCommand(text) {
+    if(typeof text!=="string")return false;
+    const command=text.normalize("NFKC").toLocaleLowerCase("en-US").trim()
+        .replace(/[.!。！？।]+$/u,"").trim().replace(/\s+/gu," ");
+    return /^(?:(?:hey )?(?:tod|dot|chattpg)[, ]+)?(?:please )?(?:end (?:the |this |my )?call|hang up(?: the call)?|cut (?:the |this |my )?call|disconnect (?:the |this )?call)(?: please)?$/u.test(command) ||
+        /^(?:(?:டாட்|டாட் டி|டாட் டி ஓ டி)[, ]+)?(?:கால்|காலை|கால்ல|இந்த கால்|இந்த காலை) (?:கட் (?:பண்ணு(?:ங்க|ங்கள்)?|பண்ணிடு(?:ங்க|ங்கள்)?|செய்யு(?:ங்க|ங்கள்)?)|எண்ட் (?:பண்ணு(?:ங்க|ங்கள்)?|பண்ணிடு(?:ங்க|ங்கள்)?)|முடி(?:ங்க|ங்கள்)?|முடித்திடு(?:ங்க|ங்கள்)?|முடிச்சிடு(?:ங்க|ங்கள்)?|முடிக்கவும்)$/u.test(command) ||
+        /^(?:(?:tod|dot)[, ]+)?call (?:cut|end) pann(?:u|unga|idu|idunga)$/u.test(command);
+}
+const OWN_TTS_LIMIT_NOTICE="Selected API voice usage limit reached (provider or workspace rate limit). Check your provider usage dashboard. No automatic retry or fallback.";
+const OWN_TTS_CONNECTION_NOTICE="Selected API voice connection changed or is unavailable. Reconnect before calling.";
 let personalVoiceConsent=null;
 const personalVoiceConsentCurrent=selection=>personalVoiceConsent?.account===window.account &&
     personalVoiceConsent?.context===workspaceSessionContext && sameCallProvider(personalVoiceConsent.selection,selection);
@@ -400,9 +420,10 @@ const callOwnerCurrent = call => !workspaceSessionBlocked && call.owner === wind
     (call.chatProvider || null)===(window.personalProvider?.provider || null) &&
     (call.sttRevision || null)===(window.personalSpeech?.stt?.revision || null) &&
     (call.ttsRevision || null)===(window.personalSpeech?.tts?.revision || null) &&
+    (!call.personalVoice || personalVoiceThreadAllowed(call.threadId)) &&
     (!call.sharedTOD || (!window.personalProvider && !window.personalSpeech?.stt && !window.personalSpeech?.tts));
 const callMediaAllowed = call => Boolean(call && activeCall === call && callOwnerCurrent(call) && !call.suspended &&
-    (backgroundTOD(call) || (callViewVisible(call) && (call.mode !== "dot" || !document.hidden))));
+    (backgroundTOD(call) || (callViewVisible(call) && ((!call.personalVoice && call.mode!=="dot") || !document.hidden))));
 function syncCallTitle() {
     // The page title belongs to the visible workspace, not the call lifecycle.
     // The shared title renderer keeps the background-call indicator intact.
@@ -1092,7 +1113,8 @@ async function speakCallSentence(text, voice, signal, onStart, prefetchedPromise
         if (signal.aborted) {
             return "";
         }
-        if (explicitApiVoice) return "Selected API voice is unavailable.";
+        if (explicitApiVoice) return error?.status===429 ? OWN_TTS_LIMIT_NOTICE : ([401,403,409].includes(error?.status)
+            ? OWN_TTS_CONNECTION_NOTICE : "Selected API voice is unavailable.");
         if (error?.status === 422 && !voice) {
             return error.message;
         }
@@ -1172,6 +1194,15 @@ async function sharedTODConfirmSession(call, rid, signal) {
 async function sharedTODPlayback(call, text, rid, signal, onStart) {
     const current=()=>sharedTODPlaybackCurrent(call,rid,signal);
     if(!current())return "";
+    if(call.sharedReplyVoice?.startsWith("groq-")){
+        const response=await workspaceFetch(SHARED_TOD+"cloud-speech",{method:"POST",signal,
+            headers:{"X-Shared-Call-Session":call.sharedTOD,"X-Shared-Call-Request":rid}});
+        if(!current())return "";
+        if(!response.ok||response.headers.get("Content-Type")!=="audio/wav"||Number(response.headers.get("Content-Length"))>2097152)throw Error(sharedTODError(response.status)+" Selected Groq voice did not complete.");
+        const blob=await response.blob();if(blob.size<44||blob.size>2097152)throw Error("Selected Groq voice unavailable. No fallback.");
+        if(!await sharedTODConfirmSession(call,rid,signal))return "Shared call session changed.";
+        return playTtsBlob(blob,signal,onStart);
+    }
     const voice=callVoice(text);
     if(voice?.localService===true && typeof window.SpeechSynthesisUtterance==="function") {
         const result=await new Promise(resolve=>{
@@ -1208,6 +1239,7 @@ async function sharedTODPlayback(call, text, rid, signal, onStart) {
         if(!current())return "";
         if(!result.useServer)return result.notice;
     }
+    if(call.sharedPublic)return "No compatible on-device voice. No automatic cloud fallback.";
     // No eligible device voice, or definite pre-playback availability failure.
     // The existing endpoint forces local server synthesis of only this reply,
     // once for the same call/request. Never send text or route through cloud TTS.
@@ -1301,6 +1333,14 @@ async function completeCallRecording(call, automatic = false) {
             call.notice = transcript ? "The transcript was too long. Try a shorter turn." : "No words were recognized. Try speaking again.";
             return;
         }
+        if(call.personalVoice && spokenEndCallCommand(transcript)){
+            // This explicit control never goes to the chat model or consumes
+            // a TTS request. Previously completed transcript text is saved
+            // by the same normal End path; no synthetic assistant answer.
+            endCall();
+            showTurnStatus("Call ended by your spoken instruction.");
+            return;
+        }
         recordSpeech(call, "user", transcript);
         showCall(call, "Thinking");
         const voice = {session: call.id, turn: crypto.randomUUID()};
@@ -1345,7 +1385,7 @@ async function completeCallRecording(call, automatic = false) {
                 call.preview = ((call.preview || "") + event.fragment).slice(-5000);
                 renderLiveTranscript(call);
             }
-            if (current() && !earlyPlayback && event.fragment && prefix.length < 2_048) {
+            if (!call.personalVoice && current() && !earlyPlayback && event.fragment && prefix.length < 2_048) {
                 prefix += event.fragment;
                 const sentence = firstCompleteSentence(prefix);
                 const localVoice = sentence && (callVoice(sentence));
@@ -1375,7 +1415,7 @@ async function completeCallRecording(call, automatic = false) {
         if (!notice) {
             const remaining = reply.startsWith(first) ? reply.slice(first.length).trim() : (first ? "" : reply);
             if (remaining) {
-                const chunks = splitCallSentences(spokenText(remaining)).filter(Boolean);
+                const chunks = (call.personalVoice ? [spokenText(remaining)] : splitCallSentences(spokenText(remaining))).filter(Boolean);
                 const prefetch = !window.personalSpeech?.tts && (window.personalProvider?.speech || !window.prefs?.voice);
                 let nextBlobPromise = prefetch && chunks.length > 1 ? fetchServerTtsBlob(chunks[0], work.abort.signal).catch(() => null) : null;
                 for (let i = 0; i < chunks.length && current(); i++) {
@@ -1395,10 +1435,30 @@ async function completeCallRecording(call, automatic = false) {
             }
         }
         if (current()) {
+            if(call.personalVoice && notice===OWN_TTS_LIMIT_NOTICE){
+                endCall(false);
+                showTurnStatus(notice+" Completed text is retained in your call history.",true);
+                return;
+            }
+            if(call.personalVoice && notice===OWN_TTS_CONNECTION_NOTICE){
+                endCall(false,false);
+                showTurnStatus(notice+" No automatic fallback.",true);
+                return;
+            }
             call.notice = notice ? `${notice} ${reply}` : "";
         }
     } catch (error) {
         if (current()) {
+            if(call.personalVoice && error?.status===429){
+                endCall(false);
+                showTurnStatus(error.message+" No automatic retry or fallback.",true);
+                return;
+            }
+            if(call.personalVoice && [401,403,409].includes(error?.status)){
+                endCall(false,false);
+                showTurnStatus(error.message+" Call stopped. No automatic fallback.",true);
+                return;
+            }
             call.notice = error.message;
         }
     } finally {
@@ -1572,6 +1632,7 @@ window.addEventListener("threadchange", () => {
     if (pendingCallSetup) clearCallSetup(pendingCallSetup);
 });
 callOpen.addEventListener("click", async () => {
+    if(window.providerMutationBusy?.() && !activeCall){showTurnStatus("Wait for the model connection to finish changing.",true);return;}
     if (window.sharedVoiceBusy?.()) { showTurnStatus("Close the reviewed voice turn before starting a call.", true); return; }
     if (pendingCallSetup) {
         clearCallSetup(pendingCallSetup);
@@ -1585,6 +1646,17 @@ callOpen.addEventListener("click", async () => {
     if (typedCallProviders.has(selectedProvider.name) && !activeCall && !personalVoice) {
         showTurnStatus("Choose both speech-to-text and text-to-speech providers in Settings to use your selected API in a TOD call.",true);
         return;
+    }
+    if(personalVoice && !activeCall){
+        if(!personalVoiceThreadAllowed(activeThreadId,true)){
+            showTurnStatus("Own-key calls are available in TOD and ordinary unlocked chats, not Temporary, project, archived or Study chats.",true);return;
+        }
+        // The normal draft call creates a saved conversation. Don't
+        // silently discard unsent attachments or an unresolved message.
+        if(input.readOnly || input.disabled || assistantPaused || capture || selectedFiles.length || readingFiles ||
+            activeSendingTurn() || pendingTextTurns.size || chatSurface.hidden){
+            showTurnStatus("Finish the active recording, message or attachment before starting the call.",true);return;
+        }
     }
     if (activeCall && !callViewVisible(activeCall)) {
         if (!chatSurface.hidden) showTurnStatus("Finish the other voice session before starting another.");
@@ -1602,7 +1674,7 @@ callOpen.addEventListener("click", async () => {
         }
         const startEpoch = threadEpoch, startThread = activeThreadId, startAccount=window.account,
             startContext=workspaceSessionContext,startGeneration=assistantGeneration;
-        const sameStart = () => !workspaceSessionBlocked && (startThread !== "dot" || !document.hidden) &&
+        const sameStart = () => !workspaceSessionBlocked && ((!personalVoice && startThread!=="dot") || !document.hidden) &&
             startEpoch === threadEpoch && startThread === activeThreadId && !chatSurface.hidden &&
             startAccount===window.account && startContext===workspaceSessionContext && startGeneration===assistantGeneration &&
             sameCallProvider(selectedProvider,selectedCallProvider());
@@ -1618,7 +1690,7 @@ callOpen.addEventListener("click", async () => {
             }
         }
         if (!sameStart() || assistantPaused) return;
-        let sharedSession=null, sharedDeadline=0;
+        let sharedSession=null, sharedDeadline=0, sharedPublic=false, sharedReplyVoice="device", sharedGroqTTS=false;
         // A ready embedded Whisper adapter is not proof of a usable hosted
         // conversation. The normal handset selects the actual eligible shared
         // voice path before local capture, unless a personal provider is active.
@@ -1633,6 +1705,7 @@ callOpen.addEventListener("click", async () => {
                     const status=await response.json();
                     if(pendingCallSetup!==check||!sameStart())return;
                     eligibleShared=status?.available===true&&status.transcription===true&&status.reviewedText===true;
+                    sharedPublic=status.scope==="verified-demo";sharedGroqTTS=sharedPublic&&status.publicCallGroqTTS===true;
                 } else if(response.status!==403&&response.status!==404) {
                     showTurnStatus(sharedTODError(response.status),true);return;
                 }
@@ -1651,6 +1724,23 @@ callOpen.addEventListener("click", async () => {
                 sharedTODConsent={account:window.account,context:workspaceSessionContext};
             }
             if(!sameStart())return;
+            if(sharedPublic){
+                const choice=await new Promise(resolve=>{
+                    const dialog=prefDialog("Choose spoken reply");
+                    let done=false;
+                    const finish=value=>{if(done)return;done=true;resolve(value);if(dialog.open)dialog.close();};
+                    dialog.addEventListener("close",()=>finish(null),{once:true});
+                    dialog.append(prefNode("p","Device voice stays on this device and requires a compatible installed voice. No automatic alternative."));
+                    dialog.append(prefButton("Device voice",()=>finish("device")));
+                    if(sharedGroqTTS){
+                        dialog.append(prefNode("p","Groq spoken replies send the generated reply text to Groq. English or Arabic only; shared audio quota applies. No fallback."));
+                        dialog.append(prefButton("Groq English",()=>finish("groq-en")),prefButton("Groq Arabic",()=>finish("groq-ar")));
+                    }
+                    dialog.append(prefButton("Cancel",()=>finish(null)));
+                });
+                if(!choice||!sameStart()||activeCall||capture||assistantPaused)return;
+                sharedReplyVoice=choice;
+            }
             // Anchor the capture lifetime to consent, never a delayed response.
             sharedDeadline=performance.now()+180000;
             const attempt=pendingCallSetup={sharedId:sharedTODId(),controller:new AbortController(),
@@ -1658,13 +1748,13 @@ callOpen.addEventListener("click", async () => {
             callOpen.setAttribute("aria-busy","true");callOpen.setAttribute("aria-label","Cancel call setup");
             try{
                 const response=await workspaceFetch(SHARED_TOD+"start",{method:"POST",signal:attempt.controller.signal,
-                    headers:{"Content-Type":"application/json"},body:JSON.stringify({session:attempt.sharedId,consent:true})});
+                    headers:{"Content-Type":"application/json"},body:JSON.stringify({session:attempt.sharedId,consent:true,...(sharedPublic?{replyVoice:sharedReplyVoice}:{})})});
                 if(!response.ok)throw Error(sharedTODError(response.status));
                 const data=await response.json();
                 if(pendingCallSetup!==attempt||!sameStart()||assistantPaused||window.personalProvider||
                     attempt.account!==window.account||window.account?.sessionContext!==attempt.context)return;
                 if(performance.now()>=sharedDeadline)throw Error("Shared call reached its time limit before microphone access.");
-                if(data.session!==attempt.sharedId||data.seconds!==180||data.turns!==3||data.maxAudioSeconds!==20)throw Error("Incomplete shared call setup.");
+                if(data.session!==attempt.sharedId||data.seconds!==180||data.turns!==3||data.maxAudioSeconds!==20||sharedPublic&&data.replyVoice!==sharedReplyVoice)throw Error("Incomplete shared call setup.");
                 sharedSession=attempt.sharedId;attempt.sharedId="";
             }catch(error){if(pendingCallSetup===attempt)showTurnStatus(error.message,true);return;}
             finally{clearCallSetup(attempt);}
@@ -1681,7 +1771,7 @@ callOpen.addEventListener("click", async () => {
         }
         if(personalVoice){
             if(!personalVoiceConsentCurrent(selectedProvider)){
-                if(!window.confirm("Use your three selected API connections for this TOD call? Your microphone audio goes to the selected speech-to-text provider, each recognized spoken message and up to two recent question/reply pairs from this call only go to the selected chat provider, and its reply goes to the selected text-to-speech provider. Completed text is saved in your private call history; raw audio and screen are not saved or sent to chat. Your providers' own quotas or charges apply. No automatic provider fallback."))return;
+                if(!window.confirm("Use your three selected API connections for this voice call? Your microphone audio goes to the selected speech-to-text provider, each recognized spoken message and up to two recent question/reply pairs from this call only go to the selected chat provider, and its reply goes to the selected text-to-speech provider. Completed text is saved in your private call history in this conversation; raw audio and screen are not saved or sent to chat. You can say \"end the call\" or \"கால் கட் பண்ணு\" to end the call without another chat or speech request. Your providers' own quotas or charges apply. No automatic provider fallback."))return;
                 if(!sameStart())return;
                 personalVoiceConsent={account:window.account,context:workspaceSessionContext,selection:selectedProvider};
             }
@@ -1702,6 +1792,17 @@ callOpen.addEventListener("click", async () => {
         player.play().catch(() => {}).finally(() => URL.revokeObjectURL(silentURL));
         if (activeThreadId === "__draft__") {
             if (callOpen.dataset.connecting) return;
+            if(personalVoice && input.value){
+                // A new call gets its own saved ordinary conversation. Keep
+                // the original unsent text in New chat, exactly as entered.
+                input.dispatchEvent(new Event("input",{bubbles:true}));
+                try{
+                    const key="assistant:"+(window.account?.storageKey||window.account?.email||"local")+":draft:__draft__";
+                    if(JSON.parse(localStorage.getItem(key))!==input.value)throw Error();
+                }catch{
+                    showTurnStatus("Could not preserve your typed draft. Send or copy it before starting a voice chat.",true);return;
+                }
+            }
             callOpen.dataset.connecting = "true";
             try {
                 const {created, conversations} = await prefPost("/api/conversations", {
@@ -1720,10 +1821,13 @@ callOpen.addEventListener("click", async () => {
                 delete callOpen.dataset.connecting;
             }
         }
+        if(personalVoice && (startAccount!==window.account || startContext!==workspaceSessionContext ||
+            startGeneration!==assistantGeneration || !sameCallProvider(selectedProvider,selectedCallProvider()) ||
+            !personalVoiceThreadAllowed(activeThreadId) || document.hidden || workspaceSessionBlocked))return;
         stopReading();
         showTurnStatus("");
         const call = {
-            player, background, sharedTOD:sharedSession, sharedDeadline, owner:window.account?.storageKey, context:window.account?.sessionContext,
+            player, background, sharedTOD:sharedSession, sharedDeadline, sharedPublic, sharedReplyVoice, owner:window.account?.storageKey, context:window.account?.sessionContext,
             generation:assistantGeneration, personalVoice, chatProvider:selectedProvider.name, chatRevision:selectedProvider.chat,
             sttRevision:selectedProvider.stt, ttsRevision:selectedProvider.tts, muted: false, minimized: false, queuedText: null, notice: "", startedAt: performance.now(),
             id: sharedSession ? sharedSession.replace(/^(.{8})(.{4})(.{4})(.{4})(.{12})$/,"$1-$2-$3-$4-$5") : crypto.randomUUID(),
@@ -2055,7 +2159,7 @@ function syncCallContext() {
         endCall(false, false);
         return;
     }
-    if (call && (!callViewVisible(call) || (call.mode === "dot" && document.hidden))) {
+    if (call && (!callViewVisible(call) || ((call.mode === "dot" || call.personalVoice) && document.hidden))) {
         closeCallViewPanels();
         if (call.sharedTOD || call.personalVoice) {
             endCall(false);

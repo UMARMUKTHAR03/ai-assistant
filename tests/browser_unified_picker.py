@@ -15,9 +15,11 @@ def linked_picker(page,key):
     d.get_by_role("button",name="Get models",exact=True).click()
     expect(d.get_by_label("Google Gemini model")).to_have_value("gemini-3.5-flash-lite")
     same_dialog=d.element_handle()
-    d.get_by_role("checkbox").check()
-    d.get_by_role("button",name="Connect & set up voice",exact=True).click()
-    expect(d.get_by_role("button",name="Use connected key",exact=True)).to_be_visible()
+    d.get_by_role("checkbox").first.check()
+    with page.expect_response(lambda r:r.url.endswith("/api/provider") and r.request.method=="POST",timeout=15000) as saved, page.expect_response(lambda r:r.url.endswith("/api/mic") and r.request.method=="GET",timeout=15000) as mic_refresh:
+        d.get_by_role("button",name="Connect & set up voice",exact=True).click()
+    assert saved.value.ok and mic_refresh.value.ok
+    expect(d.get_by_role("button",name="Use connected key",exact=True)).to_be_visible(timeout=15000)
     assert d.element_handle().evaluate("(el,other)=>el===other",same_dialog)
     expect(d.get_by_label("Voice feature")).to_have_value("stt")
     assert d.get_by_role("button",name="Voice settings").get_attribute("aria-pressed")=="true"
@@ -85,7 +87,7 @@ def agentrouter_picker(page,key,seen,accounts):
     d.get_by_role("button",name="Get models",exact=True).click()
     expect(d.get_by_label("AgentRouter model",exact=True)).to_have_value("claude-agentrouter-fixture")
     assert seen==[("GET","/v1/models")],seen
-    expect(d.get_by_label("Web search")).to_be_disabled()
+    expect(d.get_by_label("Web search")).to_have_count(0)
     expect(d.get_by_role("button",name="Connect & set up voice")).to_have_count(0)
     expect(d).to_contain_text("Free credits are account-attested")
     d.get_by_role("checkbox").first.check()
@@ -132,3 +134,50 @@ def agentrouter_picker(page,key,seen,accounts):
     expect(d).to_have_count(0)
     ready(page,"!window.personalProvider && !input.disabled")
     assert seen==[("GET","/v1/models"),("POST","/v1/chat/completions")],seen
+
+def auto_voice_picker(page,key,accounts):
+    # This is a separate connection scenario following the existing manual
+    # linked voice test. Expire only its test fixture's provider bucket.
+    with accounts.lock:
+        for name in list(accounts.buckets):
+            if name.startswith("provider:") or name.startswith("audio-provider:"):
+                accounts.buckets.pop(name)
+    ready(page,"!window.personalProvider && window.account?.personalAudioBYOK && !input.disabled")
+    page.locator("#composer-model-pill").click()
+    page.get_by_role("button",name="Model & API settings",exact=True).click()
+    d=page.get_by_role("dialog",name="Model & API")
+    expect(page.locator("#full-settings-view")).to_be_visible()
+    assert d.evaluate("el=>el.closest('#full-settings-view')!==null")
+    expect(d.get_by_placeholder("Paste your API key")).to_be_visible()
+    d.get_by_role("combobox").select_option("gemini-typed")
+    d.get_by_placeholder("Paste your API key").fill(key)
+    d.get_by_role("checkbox").check()
+    d.get_by_role("button",name="Get models",exact=True).click()
+    expect(d.get_by_label("Google Gemini model")).to_have_value("gemini-3.5-flash-lite")
+    # Explicit opt-in only; app must not start capture or speech inference.
+    consent=d.get_by_role("checkbox").first
+    auto=d.get_by_role("checkbox",name="Also configure mic",exact=False)
+    expect(auto).not_to_be_checked();consent.check();auto.check()
+    sent=[]
+    def capture(req):
+        if req.url.endswith("/api/provider/audio") and req.method=="POST":
+            sent.append(("manual-audio",None))
+        if req.url.endswith("/api/provider") and req.method=="POST":
+            payload=req.post_data_json
+            sent.append((payload.get("action"),payload.get("autoSpeech")))
+    page.on("request",capture)
+    with page.expect_response(lambda r:r.url.endswith("/api/provider") and r.request.method=="POST",timeout=20000) as saved, page.expect_response(lambda r:r.url.endswith("/api/mic") and r.request.method=="GET",timeout=20000) as mic_refresh:
+        d.get_by_role("button",name="Connect",exact=True).click()
+    assert saved.value.ok and mic_refresh.value.ok
+    expect(d.get_by_role("status")).to_contain_text("Mic: connected · Spoken replies: connected",timeout=15000)
+    ready(page,"window.personalSpeech?.stt?.linked && window.personalSpeech?.tts?.linked")
+    assert sent==[("connect",True)],sent
+    assert page.evaluate("!capture && !activeCall && !pendingCallSetup")
+    assert not page.evaluate("k=>[localStorage,sessionStorage].some(s=>JSON.stringify(s).includes(k))",key)
+    d.get_by_role("button",name="Voice settings").click()
+    expect(d.get_by_text("Connected",exact=True)).to_have_count(2)
+    d.get_by_role("button",name="Chat & model").click()
+    d.get_by_role("button",name="Disconnect",exact=True).click()
+    expect(d).to_have_count(0)
+    ready(page,"!window.personalProvider && !window.personalSpeech?.stt && !window.personalSpeech?.tts")
+    page.remove_listener("request",capture)

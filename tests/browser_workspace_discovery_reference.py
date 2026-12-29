@@ -82,7 +82,7 @@ def exercise(page,width,height,touch):
     expect(content.get_by_role("heading",name="General",exact=True)).to_be_visible()
     expected_groups={
       "Account":["Security and login","Account","Parental controls","Safety & wellbeing","Trusted contact","Usage","Billing"],
-      "App":["General","Appearance","Notifications","Voice","Personalization","Pets","Keyboard"],
+      "App":["General","Model & API","Appearance","Notifications","Voice","Personalization","Pets","Keyboard"],
       "Data & Privacy":["Archived chats","File storage","Data controls"],
       "Integrations":["Plugins","Passwords","Browser","Cloud computer"],
       "Coding":["Connections","Cloud coding","Code Review","Environments"],

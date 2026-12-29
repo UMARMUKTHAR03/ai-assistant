@@ -3049,3 +3049,7 @@ dialog[aria-label="Export chat text"] a[download] {color:var(--ink);text-decorat
 #attachment-menu .composer-provider-mark img {display:block;width:18px;height:18px;object-fit:contain;padding:0}
 
 #attachment-menu .composer-provider-mark[data-mark="publisher"] {background:#fff}
+
+/* Visible, explicit per-chat Gemini sharing scope. */
+.gemini-context-consent:not([hidden]) { display:flex; align-items:center; gap:.45rem; padding:.15rem .6rem; font-size:.75rem; line-height:1.25; color:var(--muted,inherit); }
+.gemini-context-consent input { flex:none; margin:0; }

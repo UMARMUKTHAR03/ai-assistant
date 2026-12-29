@@ -1025,7 +1025,7 @@ function closeSpaceView() {
     const codingEl = document.querySelector("#coding-view");
     if (codingEl) codingEl.hidden = true;
     const fullSettingsEl = document.querySelector("#full-settings-view");
-    if (fullSettingsEl) fullSettingsEl.hidden = true;
+    if (fullSettingsEl) {window.closeEmbeddedProviderSettings?.();fullSettingsEl.hidden = true;}
     const chatEl = document.querySelector(".chat");
     if (chatEl) chatEl.hidden = false;
 }
@@ -1601,7 +1601,7 @@ function setAccountMenu(open,restore=false) {
         prefMenu.querySelector("button")?.focus({preventScroll:true});
     } else if (restore) prefAccountTrigger.focus({preventScroll:true});
 }
-function showPreferences(category) {
+function showPreferences(category,categoryOptions={}) {
     setAccountMenu(false);
     settingsReturnFocus = document.activeElement;
     prefSearch.value = "";
@@ -1612,7 +1612,7 @@ function showPreferences(category) {
     closeSpaceView();
     document.querySelector(".chat").hidden = true;
     fullSettingsViewEl.hidden = false;
-    void renderFullSettings(category);
+    void renderFullSettings(category,categoryOptions);
     prefBack.focus({preventScroll:true});
 }
 let settingsReturnFocus = null;
@@ -1811,7 +1811,8 @@ window.addEventListener("resize",()=>{
 });
 window.visualViewport?.addEventListener("resize",positionAccountMenu);
 document.addEventListener("keydown", e => {
-    if (e.key !== "Escape" || e.defaultPrevented || document.querySelector("dialog[open]")) return;
+    if (e.key !== "Escape" || e.defaultPrevented || document.querySelector("dialog[open]:not(.api-embedded)")) return;
+    if(document.querySelector(".api-embedded[open]")&&window.providerMutationBusy?.()){e.preventDefault();return;}
     if(!accountSubmenu.hidden){e.preventDefault();closeAccountSubmenu(true);positionAccountMenu();return;}
     if(!prefMenu.hidden){e.preventDefault();setAccountMenu(false,true);return;}
     if (!fullSettingsViewEl.hidden) {
@@ -1827,7 +1828,7 @@ accountIdentity();
 const prefSections = {
     Profile:{profile:"Profile"},
     Account:{security:"Security and login",account:"Account",parental:"Parental controls",wellbeing:"Safety & wellbeing",trusted:"Trusted contact",storage:"Usage",billing:"Billing"},
-    App:{general:"General", appearance:"Appearance",notifications:"Notifications",voice:"Voice",personalization:"Personalization",pets:"Pets",keyboard:"Keyboard"},
+    App:{general:"General",provider:"Model & API", appearance:"Appearance",notifications:"Notifications",voice:"Voice",personalization:"Personalization",pets:"Pets",keyboard:"Keyboard"},
     "Data & Privacy":{archived:"Archived chats",files:"File storage",privacy:"Data controls"},
     Integrations:{plugins:"Plugins",passwords:"Passwords",browser:"Browser",cloudcomputer:"Cloud computer"},
     Coding:{connections:"Connections",cloudcoding:"Cloud coding",codereview:"Code Review",coding:"Environments"},
@@ -1855,7 +1856,7 @@ const prefPicker = prefButton("Settings categories", () => {
 prefPicker.id = "settings-category-picker";
 prefPicker.setAttribute("aria-controls",prefCategoryList.id);
 const prefPickerMedia = matchMedia("(max-width:48rem)");
-const settingsIcons = {profile:"settings-person",notifications:"settings-bell",security:"lock",account:"settings-person",storage:"settings-usage",general:"gear",appearance:"settings-appearance",voice:"audio",personalization:"sliders",keyboard:"account-keyboard",archived:"archive",files:"space",privacy:"settings-shield",plugins:"sidebar-plugins-tiles",browser:"site",coding:"settings-code",help:"account-help",parental:"settings-family",wellbeing:"settings-shield",trusted:"settings-trusted",billing:"profile-finance",pets:"profile-pet",passwords:"lock",cloudcomputer:"profile-device",connections:"chat-link",cloudcoding:"settings-code",codereview:"profile-instructions"};
+const settingsIcons = {profile:"settings-person",notifications:"settings-bell",security:"lock",account:"settings-person",storage:"settings-usage",general:"gear",provider:"sliders",appearance:"settings-appearance",voice:"audio",personalization:"sliders",keyboard:"account-keyboard",archived:"archive",files:"space",privacy:"settings-shield",plugins:"sidebar-plugins-tiles",browser:"site",coding:"settings-code",help:"account-help",parental:"settings-family",wellbeing:"settings-shield",trusted:"settings-trusted",billing:"profile-finance",pets:"profile-pet",passwords:"lock",cloudcomputer:"profile-device",connections:"chat-link",cloudcoding:"settings-code",codereview:"profile-instructions"};
 function setSettingsPicker(open) {
     prefNav.classList.toggle("category-expanded",open);
     prefPicker.setAttribute("aria-expanded",String(open));
@@ -1895,7 +1896,8 @@ const settingsKeywords = Object.freeze({
     security:"password sign in authentication sessions devices log out",
     account:"name email plan identity sign in",
     storage:"usage messages calls files storage quota database",
-    general:"app language send message enter reply language suggestions compact mobile tabs hide project chats new chat work start screen nickname automatic effort automatic higher intelligence persistent mode reasoning AI provider install skydive",
+    general:"app language send message enter reply language suggestions compact mobile tabs hide project chats new chat work start screen nickname automatic effort automatic higher intelligence persistent mode reasoning install skydive",
+    provider:"model api provider API key Gemini OpenAI OpenRouter Groq DeepSeek Claude AgentRouter free credit speech key connection",
     appearance:"color mode theme import copy dark light system high contrast accent background foreground font animation motion message text size code text size restore defaults",
     notifications:"scheduled tasks activity delivery push email unavailable notification categories marketing tips responses usage",
     voice:"chat voice TOD voice speech language pause before sending interrupt dictation dictate in ChatTPG live transcription recording history recent recordings voice dictionary read aloud model microphone audio output",
@@ -2199,7 +2201,8 @@ function appearancePresetDialog(importing) {
     area.addEventListener("input",()=>{reviewed=null;apply.disabled=true;preview.textContent="";status.textContent="";});
     dlg.append(preview,review,apply);
 }
-async function renderFullSettings(cat = activeSettingsCat) {
+async function renderFullSettings(cat = activeSettingsCat, options={}) {
+    window.closeEmbeddedProviderSettings?.();
     activeSettingsCat = cat;
     const page = prefNode("section");
     const navItem = prefNav.querySelector('[data-settings-cat="'+cat+'"]');
@@ -2214,7 +2217,7 @@ async function renderFullSettings(cat = activeSettingsCat) {
     title.id="settings-page-heading";
     page.setAttribute("aria-labelledby",title.id);
     page.append(title);
-    const settingsSubtitles={profile:"Review your identity and customize how ChatTPG greets you.",notifications:"Review where supported updates and scheduled results appear.",general:"Choose your language and app preferences.",appearance:"Personalize colors, fonts and visual comfort.",voice:"Configure supported voice and dictation preferences.",personalization:"Manage your private memory and reply preferences.",keyboard:"Review available keyboard shortcuts.",archived:"Find and restore archived chats.",files:"Manage private files and their storage.",privacy:"Review privacy controls and export eligible chat text.",plugins:"Review actual enabled tools and connector availability.",browser:"Manage supported browser permissions.",account:"Manage your ChatTPG account.",security:"Review account security and sign-in options.",storage:"Review storage and provider usage."};
+    const settingsSubtitles={profile:"Review your identity and customize how ChatTPG greets you.",notifications:"Review where supported updates and scheduled results appear.",general:"Choose your language and app preferences.",provider:"Choose and connect one provider for your chats and supported voice features.",appearance:"Personalize colors, fonts and visual comfort.",voice:"Configure supported voice and dictation preferences.",personalization:"Manage your private memory and reply preferences.",keyboard:"Review available keyboard shortcuts.",archived:"Find and restore archived chats.",files:"Manage private files and their storage.",privacy:"Review privacy controls and export eligible chat text.",plugins:"Review actual enabled tools and connector availability.",browser:"Manage supported browser permissions.",account:"Manage your ChatTPG account.",security:"Review account security and sign-in options.",storage:"Review storage and provider usage."};
     if(settingsSubtitles[cat]) page.append(prefNode("p",settingsSubtitles[cat],"settings-page-description"));
     fullSettingsContentEl.replaceChildren(page);
     fullSettingsContentEl.scrollTop = 0;
@@ -2225,7 +2228,16 @@ async function renderFullSettings(cat = activeSettingsCat) {
     const manage = ()=>document.querySelector("#more-memory-btn").click();
     try {
         await window.prefsReady;
-        if (cat === "profile") {
+        if(!page.isConnected || activeSettingsCat!==cat || fullSettingsViewEl.hidden)return;
+        if(cat === "provider"){
+            if(!window.account){
+                row("Host model",link("Configure",()=>openSettingsDialog()),"Single-user local settings are separate from account API connections.");
+            }else{
+                // The unified connection form is rendered inline on this Settings
+                // page, not as a second modal over the composer.
+                await window.openProvider(false,options.section||"chat",page,Boolean(options.changeProvider));
+            }
+        }else if (cat === "profile") {
             group("Your profile");
             row("Account name",prefUser());
             row("Preferred nickname",window.prefs.nickname || "Account name","Used for greetings only.");
@@ -2283,19 +2295,20 @@ async function renderFullSettings(cat = activeSettingsCat) {
             };
             row("Nickname",nicknameForm,"Used for home greetings only. Does not change your account name.");
             group("Model and reasoning");
-            row("Automatic Higher Intelligence",prefSwitch("autoEffort"),"Use more detail for complex requests on Instant when supported by the selected model.");
             const {config,modelStatus} = await request("/api/settings");
-            if (modelStatus?.capabilities?.includes("thinking")) {
+            const typed=Boolean(modelStatus?.personal && window.providerIsTextOnly?.(modelStatus.personal.provider));
+            if(!typed) row("Automatic Higher Intelligence",prefSwitch("autoEffort"),"Use more detail for complex requests on Instant when supported by the selected model.");
+            if (!typed && modelStatus?.capabilities?.includes("thinking")) {
                 const selector = prefSelect("reasoning",[["fast","Instant"],["thinking","Thinking"]],async reasoning=>{
                     await prefPost("/api/settings",{reasoning});
                     document.querySelector("#composer-model-label").textContent=reasoning==="thinking"?"Thinking":"Instant";
                 });
                 selector.value = config.reasoning;
                 row("Available reasoning levels",selector);
-            } else disclose("Available reasoning levels","The selected model does not report configurable reasoning levels. ChatTPG does not show unsupported model controls.","Depends on the selected model.");
+            } else if(!typed) disclose("Available reasoning levels","The selected model does not report configurable reasoning levels. ChatTPG does not show unsupported model controls.","Depends on the selected model.");
             disclose("Persistent mode","There is no separate persistent-mode setting. Ordinary saved chats use your account history; Temporary chat and owner-only current-message preview have separate storage rules.","No separate control.");
-            row("AI provider",link(window.account ? "Model & API" : "Configure",window.openProvider),modelStatus.model);
-            if(window.account?.personalAudioBYOK)row("Voice settings",link("Configure",window.openAudioProviders),"Use your connected key or a different supported voice provider.");
+            row("AI provider",link(window.account ? "Model & API" : "Configure",()=>window.openProviderSettings()),modelStatus.model);
+            if(window.account?.personalAudioBYOK)row("Voice settings",link("Configure",()=>window.openProviderSettings({section:"voice"})),"Use your connected key or a different supported voice provider.");
 
             group("App shortcuts");
             row("ChatTPG app",link("Installation",window.openInstall),"Open ChatTPG in its own window.");

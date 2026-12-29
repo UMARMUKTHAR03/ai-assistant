@@ -73,7 +73,7 @@
         p.consent=prefNode("input");p.consent.type="checkbox";const consentLabel=prefNode("label","I agree to send this message (and recent panel pairs only if enabled) to Groq. Shared limits apply.");consentLabel.prepend(p.consent);
         p.send=prefButton("Send",()=>send(p),"primary");p.stop=prefButton("Stop",()=>{if(valid(p)){cancel(p);p.consent.checked=false;controls(p);p.status.textContent="Stopped. No automatic retry.";}});
         p.input.oninput=()=>controls(p);p.consent.onchange=()=>controls(p);
-        dlg.append(prefNode("p","No personal API key required. This is a temporary text-only panel, not saved chat history. No files, tools, voice, personal history or automatic paid fallback."),p.status,p.messages,p.recentLabel,p.begin,p.input,consentLabel,p.send,p.stop);
+        dlg.append(prefNode("p","No personal API key required. This is a temporary text-only panel, not saved chat history. No files, tools, voice, personal history or automatic paid fallback. Visitor demo: 8 shared attempts and 4 per verified account in a rolling 24-hour window; upstream capacity may be lower."),p.status,p.messages,p.recentLabel,p.begin,p.input,consentLabel,p.send,p.stop);
         dlg.addEventListener("close",()=>close(p));dlg.addEventListener("cancel",e=>{e.preventDefault();close(p);});
         p.guard=setInterval(()=>{if(!valid(p))close(p,same(p));},200);
         controls(p);const op={controller:new AbortController()};p.op=op;

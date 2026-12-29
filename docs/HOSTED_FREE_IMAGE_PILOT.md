@@ -42,9 +42,17 @@ the previous separately configured guest behavior is unchanged. It cannot be
 used to claim the new durable safety guarantees.
 
 The signed-in pilot uses the existing verified Firebase session and workspace
-context, exact HTTPS Host/Origin and allowlist, with no personal BYOK connection
-active. Same-origin POST status (empty body) at
-`/api/shared-free-image/status` checks current authorization and readiness only.
+context, exact HTTPS Host/Origin and allowlist. A separately reviewed owner may
+explicitly use this independent image tool while a personal chat provider is
+connected, only with its exact current session revision; ordinary shared text,
+voice, and unreviewed accounts retain their existing restrictions. No chat key
+or history is sent to Cloudflare. Same-origin POST status (empty body) at
+`/api/shared-free-image/status` checks current authorization and readiness only, not the upstream provider model,
+key or remaining quota. Unresolved reservations are reported as awaiting review;
+they are never automatically reset. Cloudflare Free has a daily allocation;
+Paid plans can charge overages. The pilot continues to require reviewed Free,
+no-spend, and terms flags; a generic personal Cloudflare token is not offered
+as a free-only guarantee. No automatic fallback or public image expansion.
 POST `/api/shared-free-image/generate` accepts precisely JSON
 `{requestId,prompt,consent:true}` (request id = 32 lowercase hex).
 A successful response is private no-store `image/png`, at most 1024 pixels a

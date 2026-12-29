@@ -124,12 +124,50 @@ function textProviderRevision() {
     return window.personalProvider?.revision || "";
 }
 
+// User-controlled, session-memory-only scope. Never infer consent from a
+// provider connection, existing chat history, attachment or another tab.
+const geminiContextLabel=document.createElement("label");
+geminiContextLabel.className="gemini-context-consent";
+geminiContextLabel.hidden=true;
+const geminiContextCheck=document.createElement("input");
+geminiContextCheck.type="checkbox";
+geminiContextCheck.setAttribute("aria-label","Share recent chat and selected file excerpts with Gemini");
+const geminiContextCopy=document.createElement("span");
+geminiContextCopy.textContent="Share recent chat + selected file excerpts with Gemini";
+geminiContextLabel.title="Only this chat, exact account and provider connection: bounded recent messages and current selected file text. No other chats, raw files, personal memory or web tools. Eligible free project only; quota not verified.";
+geminiContextLabel.append(geminiContextCheck,geminiContextCopy);
+document.querySelector("#attachment-area").after(geminiContextLabel);
+let geminiContextScope="";
+function syncGeminiContextControl(){
+    const provider=window.personalProvider?.provider;
+    const name=({deepseek:"DeepSeek",anthropic:"Claude",groq:"Groq","openai-typed":"OpenAI","gemini-typed":"Gemini","openrouter-free-key":"OpenRouter free"})[provider];
+    const eligible=Boolean(name && window.personalProvider?.contextFiles===true &&
+        (window.account?.hostedOwnerRouterKey || window.account?.localTextBYOK ||
+        (provider==="gemini-typed"?window.account?.publicGeminiContext:window.account?.publicTypedContext)));
+    if(name){
+        geminiContextCheck.setAttribute("aria-label","Share recent chat and selected file excerpts with "+name);
+        geminiContextCopy.textContent="Share recent chat + selected file excerpts with "+name;
+    }
+    const accountScope=window.account?.sessionContext || "";
+    const scope=eligible && accountScope?JSON.stringify([accountScope,textProviderRevision(),activeThreadId]):"";
+    if(scope!==geminiContextScope){geminiContextCheck.checked=false;geminiContextScope=scope;}
+    geminiContextLabel.hidden=!scope || ["dot","__temp__"].includes(activeThreadId);
+}
+function geminiContextForThread(thread){
+    syncGeminiContextControl();
+    return !geminiContextLabel.hidden && geminiContextCheck.checked && thread===activeThreadId;
+}
+window.addEventListener("threadchange",syncGeminiContextControl);
+geminiContextCheck.addEventListener("change",()=>{
+    if(!geminiContextCheck.checked && activeSendingTurn()?.geminiContextConsent)stopPendingTurn();
+});
 function pendingTextRetryLabel(turn) {
     return (turn.providerRevision || "") === textProviderRevision()
         ? "Retry" : "Retry with " + (window.personalProvider?.model || "host model");
 }
 
 function refreshPendingTextRetryLabels() {
+    syncGeminiContextControl();
     for (const row of messageList.querySelectorAll("[data-pending-turn]")) {
         const turn = pendingTextTurns.get(row.dataset.pendingTurn);
         const retry = row.querySelector("[data-provider-retry]");
@@ -156,7 +194,7 @@ function syncSendButton() {
         send.setAttribute("aria-label", "Send message");
         send.title = "Send message";
         sendIcon.setAttribute("href", "#icon-send");
-        send.disabled = !chatReady || assistantPaused || readingFiles || inDictation;
+        send.disabled = !chatReady || assistantPaused || readingFiles || inDictation || Boolean(window.providerMutationBusy?.());
     }
 }
 
@@ -400,6 +438,7 @@ function queueReply(send, shouldSend = () => true, visible = () => true) {
 }
 
 function submitTextTurn(turn) {
+    if(window.providerMutationBusy?.()){showTurnStatus("Wait for the model connection to finish changing.",true);return false;}
     if (assistantPaused) {
         showTurnStatus("Resume the assistant before sending.", true);
         return false;
@@ -411,6 +450,10 @@ function submitTextTurn(turn) {
     if (window.studyChanging?.()) {showTurnStatus("Wait for the Study setting to finish saving.");return false;}
     turn.studyMode = window.studyForThisTurn?.();
     turn.threadId ??= activeThreadId;
+    turn.geminiContextConsent=geminiContextForThread(turn.threadId);
+    if(window.personalProvider?.contextFiles===true && turn.attachments?.length && !turn.geminiContextConsent){
+        showTurnStatus("Select Share recent chat + selected file excerpts before sending files.",true);return false;
+    }
     turn.project ??= window.draftProject;
     if (turn.projectId === undefined) turn.projectId = window.draftProjectId || null;
     turn.work ??= !turn.studyMode && !turn.planOnly && !["dot", "__temp__"].includes(turn.threadId) &&
@@ -487,11 +530,13 @@ async function sendChatMessage(turn) {
             const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(TEXT_REPLY_TIMEOUT)]);
             if (turn.providerRevision !== textProviderRevision())
                 throw new Error("Model connection changed. Retry using the selected model.");
+            if(turn.geminiContextConsent && !geminiContextForThread(turn.threadId))
+                throw new Error("Provider sharing consent or current chat changed. Review and send again.");
             const openRouter=window.personalProvider?.provider==="openrouter";
             const pilotProvider=window.personalProvider?.provider;
             const pilotName=({deepseek:"DeepSeek",anthropic:"Claude",groq:"Groq","openai-typed":"OpenAI","gemini-typed":"Google Gemini","openrouter-free-key":"OpenRouter free",agentrouter:"AgentRouter"})[pilotProvider];
             const textOnly=openRouter||Boolean(pilotName);
-            if(textOnly && (turn.attachments?.length || turn.reuseAttachmentsFrom || turn.editMessageId || turn.studyMode || turn.planOnly))
+            if(textOnly && ((turn.attachments?.length && !(window.personalProvider?.contextFiles===true && turn.geminiContextConsent)) || turn.reuseAttachmentsFrom || turn.editMessageId || turn.studyMode || turn.planOnly))
                 throw new Error((pilotName?pilotName+" pilot":"OpenRouter free")+" sends only the current typed message. Disconnect for files, editing, Study or Plan.");
             const payload = {
                 message: turn.message,
@@ -501,6 +546,7 @@ async function sendChatMessage(turn) {
                 groqCurrentTurn: pilotProvider==="groq" ? true : undefined,
                 openAITextCurrentTurn: pilotProvider==="openai-typed" ? true : undefined,
                 geminiTextCurrentTurn: pilotProvider==="gemini-typed" ? true : undefined,
+                typedContextConsent: window.personalProvider?.contextFiles===true && turn.geminiContextConsent ? true : undefined,
                 openRouterFreeKeyCurrentTurn: pilotProvider==="openrouter-free-key" ? true : undefined,
                 agentRouterCurrentTurn: pilotProvider==="agentrouter" ? true : undefined,
                 attachments: turn.attachments,
@@ -1104,7 +1150,8 @@ function sendVoiceReply(message, voice, signal, current, onProgress) {
             signal,
         });
         if (!response.ok) {
-            throw new Error((await response.json()).error || "Could not start the voice reply.");
+            const body=await response.json().catch(()=>({}));
+            throw Object.assign(new Error(body.error || "Could not start the voice reply."),{status:response.status});
         }
         const reader = response.body.pipeThrough(new TextDecoderStream()).getReader();
         let buffer = "";
@@ -2324,6 +2371,55 @@ function setAttachmentMenu(open) {
     }
 }
 
+// Explicit direct CSV/TSV/JSON/XLSX conversion, independent of chat inference.
+window.openTableConverter=()=> {
+    if (!(window.account?.hostedOwnerRouterKey===true || window.account?.publicLocalTableTools===true ||
+        (!window.account?.referenceCatalog && window.account?.localTextBYOK===true))) return;
+        setAttachmentMenu(false);
+        const dlg=document.createElement("dialog");
+        dlg.className="settings-dialog";
+        dlg.setAttribute("aria-label","Convert table file");
+        const title=document.createElement("h2");
+        title.textContent="Convert table file";
+        const note=document.createElement("p");
+        note.textContent="Select one CSV, TSV, JSON record array or single-sheet XLSX (up to 2 MiB). This sends the selected file to your workspace server for conversion, not to any AI provider. Formula cells and external workbook links are unsupported.";
+        const file=document.createElement("input");
+        file.type="file"; file.accept=".csv,.tsv,.json,.xlsx"; file.setAttribute("aria-label","Choose table file");
+        const target=document.createElement("select");
+        target.setAttribute("aria-label","Output format");
+        for(const [value,label] of [["xlsx","Excel (.xlsx)"],["csv","CSV"],["tsv","TSV"],["json","JSON records"],["summary","Summary (.json)"]]){
+            const option=document.createElement("option");option.value=value;option.textContent=label;target.append(option);
+        }
+        const status=document.createElement("p");status.setAttribute("role","status");
+        const approve=document.createElement("button");approve.type="button";approve.textContent="Convert and download";
+        const close=document.createElement("button");close.type="button";close.textContent="Close";
+        const abort=new AbortController();
+        close.addEventListener("click",()=>dlg.close());
+        dlg.addEventListener("close",()=>{abort.abort();dlg.remove();attach.focus();},{once:true});
+        approve.addEventListener("click",async()=>{
+            const selected=file.files?.[0], source=selected?.name.split(".").pop().toLowerCase(), dest=target.value;
+            if(!selected || !["xlsx","csv","tsv","json"].includes(source) || selected.size<1 || selected.size>2*1024*1024 || source===dest){
+                status.textContent="Choose one valid file up to 2 MiB and a different output.";return;
+            }
+            approve.disabled=file.disabled=target.disabled=true;status.textContent="Converting…";
+            try{
+                const response=await workspaceFetch("/api/table/convert",{method:"POST",body:selected,signal:abort.signal,headers:{
+                    "Content-Type":"application/octet-stream","X-Oxygen-Table-Consent":"1",
+                    "X-Oxygen-Table-Source":source,"X-Oxygen-Table-Target":dest}});
+                if(!response.ok){let payload={};try{payload=await response.json();}catch{}throw new Error(payload.error || "Conversion unavailable.");}
+                const data=await response.blob();
+                if(!data.size || data.size>2*1024*1024 || abort.signal.aborted)throw new Error("No valid conversion output.");
+                const url=URL.createObjectURL(data),link=document.createElement("a");
+                link.href=url;link.download=dest==="summary"?"table-summary.json":"converted-table."+dest;
+                link.hidden=true;dlg.append(link);link.click();link.remove();
+                setTimeout(()=>URL.revokeObjectURL(url),30000);
+                status.textContent="Download started.";
+            }catch(exc){if(!abort.signal.aborted)status.textContent=exc.message || "Conversion unavailable.";}
+            finally{approve.disabled=file.disabled=target.disabled=false;}
+        });
+        dlg.append(title,note,file,target,status,approve,close);document.body.append(dlg);dlg.showModal();file.focus();
+};
+
 attach.addEventListener("click", () => setAttachmentMenu(attachmentMenu.hidden));
 attachFiles.addEventListener("click", () => {
     setAttachmentMenu(false);
@@ -2491,10 +2587,16 @@ form.addEventListener("submit", async (event) => {
     const openRouter=window.personalProvider?.provider==="openrouter";
     const pilotName=({deepseek:"DeepSeek",anthropic:"Claude",groq:"Groq","openai-typed":"OpenAI","gemini-typed":"Google Gemini","openrouter-free-key":"OpenRouter free",agentrouter:"AgentRouter"})[window.personalProvider?.provider];
     const textOnly=openRouter||Boolean(pilotName);
-    if(textOnly && (activeReplyQuote || files.length || window.planForThisTurn?.() === true)){
-        showTurnStatus((pilotName?pilotName+" pilot":"OpenRouter free")+" sends only your current typed text. Remove the quote/files or turn off Plan, or disconnect this provider.",true);
+    const geminiContext=geminiContextForThread(activeThreadId);
+    const providerAtUpload=textProviderRevision();
+    if(geminiContext && files.some(file=>!/\.(txt|md|markdown|csv|tsv|json|log|pdf|docx|xlsx|pptx)$/i.test(file.name))){
+        showTurnStatus("Document context supports readable text, PDF, Word, Excel and PowerPoint files only.",true);return;
+    }
+    if(textOnly && (activeReplyQuote || (files.length && !geminiContext) || window.planForThisTurn?.() === true)){
+        showTurnStatus((pilotName?pilotName+" pilot":"OpenRouter free")+" sends only your current typed text. Enable supported file sharing, remove the quote/files or turn off Plan.",true);
         return;
     }
+    if(geminiContext && !rawMessage){showTurnStatus("Enter a question about the selected document.",true);return;}
     if ((!rawMessage && !files.length) || send.disabled || composing) {
         return;
     }
@@ -2518,6 +2620,9 @@ form.addEventListener("submit", async (event) => {
         const attachments = files.length ? await loadAttachments(files) : [];
         if (epoch !== threadEpoch || generation !== assistantGeneration || assistantPaused) {
             return;
+        }
+        if(providerAtUpload!==textProviderRevision() || geminiContext!==geminiContextForThread(activeThreadId)){
+            showTurnStatus("Model connection or sharing consent changed. Review and send again.",true);return;
         }
         if (submitTextTurn({id: crypto.randomUUID(), message, attachments, files, planOnly})) {
             window.clearPlanSelection?.();
@@ -3240,6 +3345,19 @@ async function start() {
         modelStatus.textContent = "Could not check the model. Make sure the app is running, then reload.";
         showTurnStatus("No model available. Choose a model or configure a provider in the composer.", true);
     }
+    // One-tab, short-lived guest draft handoff. Do not expose the draft in an
+    // existing conversation or automatically send it to any provider.
+    try{
+        const key="chattpg.guest-draft.v1",raw=sessionStorage.getItem(key);
+        sessionStorage.removeItem(key);
+        if(raw && window.account?.referenceCatalog===true && activeThreadId==="__draft__" && !input.value && !workspaceSessionBlocked){
+            const value=JSON.parse(raw),age=Date.now()-value.issuedAt;
+            if(typeof value.text==="string" && value.text.length<=500 && age>=0 && age<=300000 &&
+                window.confirm("Restore your unsent draft from this tab? It will not be sent until you press Send.")){
+                input.value=value.text;input.dispatchEvent(new Event("input",{bubbles:true}));resizeComposer();
+            }
+        }
+    }catch{}
     if(status.status === "fulfilled") {
         await window.consumeConnectorIntent?.();
         void window.maybeShowHostedDemoNotice?.(status.value);

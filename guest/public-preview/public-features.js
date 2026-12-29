@@ -3,6 +3,7 @@
 // Disabled by default: when window.OXYGEN_GUEST_ADAPTERS is unset, no external requests
 // are made and every unavailable capability keeps its honest preview/login-required state.
 (() => {
+  if(document.body?.dataset.guestSigninRequired==="1")return;
   const MAX_FILE_BYTES = 2 * 1024 * 1024;
   const ALLOWED_FILE_EXT = /\.(txt|md|csv|json|pdf)$/i;
   const ALLOWED_IMAGE_MIME = new Set(["image/png", "image/jpeg", "image/webp"]);

@@ -450,4 +450,30 @@ class VerifiedTypedUI(unittest.TestCase):
                 self.assertEqual(len(seen),before+2)
                 page.evaluate("window.openProvider()");d.get_by_text("Disconnect",exact=True).click();expect(d).to_have_count(0)
                 self.assertNotIn("personal",self.a.get("/api/status").json())
+            # The broad reviewed native gate alone retains the existing menu.
+            # Both explicit public-personal flags add the seventh provider to
+            # a verified non-owner account; no provider traffic is triggered.
+            baseline=len(seen)
+            flags={"OXYGEN_UNIFIED_ENTRY":"pilot","BOT_ORIGIN":self.accounts.origin,
+                   "OXYGEN_HOSTED_VERIFIED_TEXT_BYOK":"1","OXYGEN_HOSTED_VERIFIED_TEXT_BYOK_REVIEWED":"1",
+                   "OXYGEN_HOSTED_PUBLIC_PERSONAL_BYOK":"1","OXYGEN_HOSTED_PUBLIC_PERSONAL_BYOK_REVIEWED":"1"}
+            # Production loads reviewed flags on service startup. Reconstruct
+            # that exact gate in this fixture rather than pretending an env edit
+            # changes the already-created server object during a page reload.
+            with patch.dict(os.environ,flags),patch.object(self.server,"hosted_verified_text_api",providers.HostedVerifiedTextAPI.from_env(flags)):
+                page.reload()
+                page.wait_for_function("()=>window.account?.hostedPublicPersonalBYOK===true && !window.account.hostedOwnerRouterKey && !input.disabled")
+                page.locator("#composer-model-pill").click()
+                page.get_by_role("button",name="Model & API settings",exact=True).click()
+                d=page.get_by_role("dialog",name="Model & API")
+                expect(page.locator("#full-settings-view")).to_be_visible()
+                picker=d.get_by_role("combobox")
+                expect(picker).to_be_visible()
+                self.assertEqual(picker.locator("option").evaluate_all("xs=>xs.map(x=>x.value)"),["openai-typed","gemini-typed","deepseek","anthropic","groq","openrouter-free-key","agentrouter"])
+                picker.select_option("agentrouter")
+                expect(d.get_by_role("checkbox")).to_have_count(2)
+                expect(d).to_contain_text("cannot independently verify the balance or daily allowance")
+                d.get_by_role("button",name="Close",exact=True).click()
+                expect(d).to_have_count(0)
+                self.assertEqual(len(seen),baseline)
             browser.close()

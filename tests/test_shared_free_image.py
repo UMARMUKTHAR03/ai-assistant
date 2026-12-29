@@ -157,6 +157,42 @@ class PilotTests(unittest.TestCase):
             self.assertEqual(self.a.post(ROUTE+'generate',json=data).status_code,409)
             call.assert_called_once()
 
+    def test_reviewed_owner_image_with_current_chat_revision(self):
+        from backend.providers import HostedPersonalAPI
+        self.configure(guest=False)
+        self.env['OXYGEN_SHARED_FREE_IMAGE_TEST_EMAILS']='first@example.org'
+        self.install()
+        self.server.hosted_personal_api=HostedPersonalAPI(self.accounts.origin,"first@example.org,other@example.org")
+        def connect(client):
+            with patch("backend.providers.discover",return_value=("gpt-fixture",)):
+                r=client.post('/api/provider',json=dict(action="discover",provider="openai",key="synthetic-fixture-key",activeRevision="",consent=True))
+                self.assertEqual(r.status_code,200,r.text)
+                r=client.post('/api/provider',json=dict(action="connect",activeRevision="",revision=r.json()["pending"]["revision"],model="gpt-fixture",search="off",speech="",consent=True))
+                self.assertEqual(r.status_code,200,r.text)
+                return r.json()["personal"]["revision"]
+        revision=connect(self.a)
+        other_revision=connect(self.b)
+        headers={"X-Oxygen-Provider":revision}
+        self.pilot.public_demo_enabled=True
+        self.assertEqual(self.b.post(ROUTE+'status',headers={"X-Oxygen-Provider":other_revision}).status_code,403)
+        self.assertEqual(self.a.post(ROUTE+'status').status_code,403)
+        self.assertEqual(self.a.post(ROUTE+'status',headers={"X-Oxygen-Provider":other_revision}).status_code,403)
+        with patch.object(self.pilot.transport,'generate',return_value=raster()) as call:
+            self.assertEqual(self.a.post(ROUTE+'status',headers=headers).status_code,200)
+            snapshot=self.a.post('/api/demo/status',headers=headers)
+            self.assertEqual(snapshot.status_code,200,snapshot.text)
+            self.assertEqual(snapshot.json()["scope"],"owner")
+            self.assertEqual(set(snapshot.json()["features"]),{"images"})
+            self.assertEqual(self.a.post(ROUTE+'generate',headers=headers,json=self.request(consent=False)).status_code,400)
+            call.assert_not_called()
+            r=self.a.post(ROUTE+'generate',headers=headers,json=self.request())
+            self.assertEqual(r.status_code,200,r.text[:100])
+            self.assertEqual(r.content,raster())
+            call.assert_called_once()
+        self.assertEqual(self.a.post('/api/provider',json={"action":"disconnect","activeRevision":revision}).status_code,200)
+        self.assertEqual(self.a.post(ROUTE+'status',headers=headers).status_code,403)
+        self.assertEqual(self.a.post(ROUTE+'status').status_code,200)
+
     def test_guest_and_owner_one_durable_ledger_and_restart(self):
         self.configure()
         with patch.object(self.pilot.transport,'generate',return_value=raster()) as call:
@@ -186,7 +222,9 @@ class PilotTests(unittest.TestCase):
             call.assert_called_once()
         self.age(90000); self.install()
         with patch.object(self.pilot.transport,'generate') as call:
-            self.assertEqual(self.a.post(ROUTE+'status').status_code,503)
+            status=self.a.post(ROUTE+'status')
+            self.assertEqual(status.status_code,503)
+            self.assertEqual(status.json()['reason'],'pending-review')
             self.assertEqual(self.b.post('/v1/images',json={'prompt':'fixture'}).status_code,503)
             self.assertEqual(self.b.post(ROUTE+'generate',json=self.request()).status_code,503)
             call.assert_not_called()

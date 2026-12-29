@@ -18,7 +18,7 @@ function imageComposer(panel) {
   const status = document.createElement("p"); status.id = "image-status"; status.className = "status"; status.setAttribute("role","status"); status.hidden = true;
   const unified=!!document.body.dataset.guestAuth;
   const note = textNode("p",unified
-    ? "Guest image generation is unavailable here. Your description and photo stay in this tab; signing in does not submit them."
+    ? "Sign in to try the free demo. Nothing is uploaded or generated in this preview."
     : "Preview only. Your description and reference photo stay in this tab. Image generation and editing are not connected. Continue to see the demo sign-in screen.");
   note.id = "image-help"; note.className = "panel-note";
   field.setAttribute("aria-describedby",note.id);

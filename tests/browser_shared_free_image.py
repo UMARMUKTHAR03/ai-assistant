@@ -30,12 +30,14 @@ def exercise(page,width,height,touch):
     wide=io.BytesIO();Image.new("RGB",(1025,1)).save(wide,"PNG")
     bad_pngs={"wrong-magic":b"not a PNG", "too-wide":wide.getvalue(), "too-large":b"0"*(3*1024*1024+1)}
     status_mode=[404]
+    selected_revision=[None]
     generate_mode=["success"]
     def route(req):
         method=req.request.method
         assert method=="POST"
         path=req.request.url.split(PREFIX)[-1]
         assert req.request.headers.get("x-oxygen-workspace-context")
+        assert req.request.headers.get("x-oxygen-provider")==selected_revision[0]
         body=req.request.post_data
         shared.append((path,json.loads(body) if body else None))
         if path=="status":
@@ -138,6 +140,25 @@ def exercise(page,width,height,touch):
         assert len(payload["requestId"])==32 and all(c in "0123456789abcdef" for c in payload["requestId"])
         assert payload["prompt"]=="A small blue landscape"
     assert not page.evaluate("""async()=> (await request('/api/workspace',{method:'POST',headers:{'Content-Type':'application/json'},body:'{"action":"list"}'})).files.length""")
+
+    # The explicit image tool has an independent reviewed owner gate. The
+    # frontend must send only the current chat revision, never its credential.
+    selected_revision[0]="fixture-current-revision"
+    page.evaluate("window.personalProvider={provider:'gemini',revision:'fixture-current-revision'}")
+    prepare();run_image()
+    expect(picture).to_be_visible()
+    close()
+    prepare()
+    page.evaluate("()=>{window.holdPilot=true;window.releasePilot=null;}")
+    run_image();page.wait_for_function("()=>typeof window.releasePilot==='function'")
+    before=len(page.evaluate("window.pilotCreated"))
+    page.evaluate("window.personalProvider={provider:'gemini',revision:'fixture-new-revision'}")
+    expect(dialog).to_have_count(0)
+    page.evaluate("window.releasePilot()")
+    page.wait_for_timeout(200)
+    assert len(page.evaluate("window.pilotCreated"))==before
+    page.evaluate("()=>{window.personalProvider=null;window.holdPilot=false;}")
+    selected_revision[0]=None
 
     for method in ("Stop","Close"):
         prepare()

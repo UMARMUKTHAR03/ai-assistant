@@ -10,7 +10,7 @@ import re
 import shutil
 import socket
 import sqlite3
-from backend import storage, personal_audio
+from backend import storage, personal_audio, gemini_context
 import wave
 from contextlib import closing
 from datetime import datetime, timezone
@@ -44,7 +44,8 @@ from backend.model import (
     DEFAULT_MODEL, HybridRouterAdapter, MockAdapter, ModelError, OllamaAdapter,
     ReplyCancelled, VoiceTurnCancelled, detect_auto_memory,
 )
-from backend.research import find_sources, research_unavailable, topic_for, search_browser_web, browser_search_provider
+from backend.research import find_sources, research_unavailable, topic_for, search_browser_web, browser_search_provider, current_topic, automatic_source_allowed
+from backend import source_budget
 from backend.scheduler import DotScheduler
 from backend.tts_engine import synthesize_speech, tts_capabilities
 from backend.transcribe import (
@@ -245,7 +246,8 @@ class Chat:
                 if not self.state.online_research(db):
                     raise AssistantUnavailable("Online research is disabled.")
             topic = topic_for(prompt) or ("deep" if kind == "research" else "search")
-            articles = find_sources(topic, prompt, config=self.state.get_config())
+            with source_budget.source_account(self.database):
+                articles = find_sources(topic, prompt, config=self.state.get_config())
             if not articles:
                 raise AssistantUnavailable("No verified sources available.")
         sources = [{k:v for k,v in a.items() if k!="detail"} for a in articles]
@@ -573,12 +575,19 @@ class Chat:
 
     def turn(self, content, attachments=(), *, voice=(None, None), progress=None, disconnected=None,
              request_id=None, generation=None, timing=None, reuse_attachments_from=None,
-             edit_message_id=None, thread_id="dot", resolved_thread=None, temporary_context=None, personalized=False, personal=None, visual_frame=None, draft_project="General", draft_project_id=None, study_mode=None, plan_only=False, personal_current=None, personal_voice=False, personal_voice_context=()):
+             edit_message_id=None, thread_id="dot", resolved_thread=None, temporary_context=None, personalized=False, personal=None, visual_frame=None, draft_project="General", draft_project_id=None, study_mode=None, plan_only=False, personal_current=None, personal_voice=False, personal_voice_context=(), gemini_context_consent=False):
         attachments = list(attachments)
         current_text_only=bool(personal and (personal.provider=="openrouter" or personal.provider in providers.TEXT_PILOTS))
+        context_enabled=bool(gemini_context_consent is True and personal and personal.provider in gemini_context.SUPPORTED_PROVIDERS and personal_current)
+        context_action=detect_file_action(content) if context_enabled else None
+        if gemini_context_consent and not context_enabled:
+            raise AssistantUnavailable(gemini_context.NOTICE)
+        if context_enabled and (thread_id in ("dot","__temp__") or voice[0] is not None or context_action and (
+                context_action not in gemini_context.DOCUMENT_ACTIONS or not gemini_context.DIRECT_DOCUMENT.search(content))):
+            raise AssistantUnavailable("Use an ordinary chat for personal-provider context and supported PDF, DOCX, XLSX or PPTX document creation.")
         text_provider = providers.text_pilot_name(personal.provider)+" pilot" if personal and personal.provider in providers.TEXT_PILOTS else "OpenRouter free"
-        if current_text_only and (attachments or reuse_attachments_from is not None or edit_message_id is not None or
-                (voice[0] is not None and not personal_voice) or visual_frame or plan_only or study_mode is True or detect_file_action(content)):
+        if current_text_only and ((attachments and not context_enabled) or reuse_attachments_from is not None or edit_message_id is not None or
+                (voice[0] is not None and not personal_voice) or visual_frame or plan_only or study_mode is True or (detect_file_action(content) and not context_enabled)):
             raise AssistantUnavailable(text_provider+" is for a new typed text message only, without files, voice, Study or Plan.")
         is_draft = (thread_id == "__draft__")
         if is_draft:
@@ -607,10 +616,17 @@ class Chat:
             try:
                 if progress:
                     progress({"searching": True, "searchActivity": "lookup"})
-                if cfg.get("search_provider", "builtin") != "builtin" and cfg.get("search_api_key"):
-                    result = find_sources(topic_name, content, config=cfg)
-                else:
-                    result = find_sources(topic_name, content)
+                with source_budget.source_account(self.database):
+                    if selected_current:
+                        verify_personal_session()
+                        if cancelled(): raise ReplyCancelled
+                        result = find_sources(topic_name, content, fixed_only=True)
+                        verify_personal_session()
+                        if cancelled(): raise ReplyCancelled
+                    elif cfg.get("search_provider", "builtin") != "builtin" and cfg.get("search_api_key"):
+                        result = find_sources(topic_name, content, config=cfg)
+                    else:
+                        result = find_sources(topic_name, content)
                 return result
             finally:
                 if lookup_id is not None:
@@ -634,11 +650,22 @@ class Chat:
                 "SELECT 1 FROM call_ends WHERE session = ?", (voice_session,)
             ).fetchone()):
                 raise VoiceTurnCancelled
+            if personal_voice and not personal_audio.call_thread_allowed(connection,thread_id,voice_session):
+                raise VoiceTurnCancelled
 
         reminder = not personal_voice and voice_session and re.match(r"^(?:hey (?:dot|oxygen)[, ]+)?(?:please )?remind me\b", content, re.I)
         topic = None if current_text_only or plan_only or reminder or visual_frame or (voice_session is None and detect_file_action(content)) else topic_for(content)
+        # Strict typed BYOK can answer supported public current questions
+        # directly, using existing separate Online research consent, never
+        # a provider web/tool call or a private context envelope.
+        selected_current = bool(current_text_only and personal_current and not context_action and
+            not attachments and not voice_session and not visual_frame and not plan_only and not reminder and
+            not detect_file_action(content) and current_topic(content))
+        if selected_current:
+            context_enabled = False
+            topic = current_topic(content)
         # Personal web tools have their own, explicit per-session consent.
-        personal_search = bool(not plan_only and personal and personal.search != "off" and
+        personal_search = bool(not selected_current and not plan_only and personal and personal.search != "off" and automatic_source_allowed(content) and
                                (topic or personal.search == "always"))
         if personal_search:
             topic = None
@@ -716,6 +743,9 @@ class Chat:
                     voice_session=voice_session,
                     thread_id=context_thread,
                 )
+                if context_enabled:
+                    gemini_context.validate_files(connection,attachments,thread_id)
+                    context=gemini_context.context_rows(connection,thread_id,context_after)
                 if current_text_only:
                     if studying:
                         raise AssistantUnavailable("Turn off Study to send a current text message with "+text_provider+".")
@@ -742,7 +772,7 @@ class Chat:
                     # Study mode uses the selected conversational model, not implicit file/online actions.
                     topic = None
                     personal_search = False
-                research_enabled = self.state.online_research(connection) and not personal
+                research_enabled = self.state.online_research(connection) and (not personal or selected_current) and os.getenv("CHATTPG_OFFLINE_RESEARCH")!="1"
             try:
                 browser_source = self.browser.evidence(content) if not (current_text_only or studying or plan_only) and voice_session is None and thread_id != "__temp__" else None
             except (ValueError, OSError) as exc:
@@ -763,9 +793,49 @@ class Chat:
                                                      personal_search and not browser_source, cfg.get("reasoning"),
                                                      prefs.get("autoEffort", True), allow_typed_voice=personal_voice, typed_voice_context=personal_voice_context)
             generated_blobs = []
+            if context_enabled:
+                # Use existing current-message-only Gemini transport, with
+                # the separately consented, bounded current chat envelope.
+                verify_personal_session()
+                if cancelled():raise ReplyCancelled
+                with self.state.lock, closing(storage.connect(self.database)) as connection:
+                    if context != gemini_context.context_rows(connection,thread_id,context_after):
+                        raise ReplyCancelled
+                    gemini_context.validate_files(connection,attachments,thread_id)
+                prompt=gemini_context.envelope(gemini_context.draft_document(context_action,content) if context_action else content,context,attachments,personal.key)
+                # Recheck consented sources before dispatch and during the
+                # bounded stream; lock/trash/history deletion cancels instead
+                # of using a stale private snapshot. Already dispatched bytes
+                # cannot be recalled. Limit repeated DB work on tiny chunks.
+                source_checked=-1.0
+                source_live=True
+                def context_cancelled():
+                    nonlocal source_checked,source_live
+                    if cancelled():return True
+                    if perf_counter()-source_checked>=.25:
+                        try:
+                            with closing(storage.connect(self.database)) as db:
+                                source_live=context==gemini_context.context_rows(db,thread_id,context_after)
+                                gemini_context.validate_files(db,attachments,thread_id)
+                        except (ModelError,sqlite3.Error):
+                            source_live=False
+                        source_checked=perf_counter()
+                    return not source_live
+                model_started=perf_counter()
+                answer=adapter.reply([{"role":"user","content":prompt}],cancelled=context_cancelled)
+                verify_personal_session()
+                if cancelled():raise ReplyCancelled
+                if context_action:
+                    output=gemini_context.artifact(context_action,answer)
+                    generated_blobs=[output]
+                    answer="Created **"+output[0]+"**."
+                if timing is not None:timing["model"]=(perf_counter()-model_started)*1000
+                # Don't expose generated files or text until the guarded commit.
             if file_action is not None and thread_id == "__temp__":
                 raise AssistantUnavailable("Use a saved chat to generate files.")
-            if file_action is not None:
+            if context_enabled:
+                pass
+            elif file_action is not None:
                 model_started = perf_counter()
                 try:
                     answer, generated_blobs = self._run_file_action(
@@ -788,6 +858,18 @@ class Chat:
                 except ValueError as exc:
                     raise AssistantUnavailable("Unable to read this frame. Stop sharing and try again.") from exc
                 answer = guide["answer"]
+            elif selected_current:
+                # Read-only source excerpts, exact scores/forecast data and
+                # source metadata; no model dispatch, even if unavailable.
+                if not articles:
+                    answer = research_unavailable(content, enabled=research_enabled)
+                elif topic in ("weather","sports-score"):
+                    answer = articles[0]["detail"]
+                else:
+                    answer = "\n\n".join(f"{item['title']} [{i}]\n{item['detail']}" for i,item in enumerate(articles[:3],1))
+            elif (topic == "sports-score" and articles and articles[0].get("publisher") == "SportScore"):
+                # The score is a factual feed record, never generated by a model.
+                answer = articles[0]["detail"]
             elif (topic in ("weather", "currency") and articles and
                   articles[0].get("publisher") in ("Open-Meteo", "Frankfurter · ECB")):
                 answer = articles[0]["detail"]
@@ -835,6 +917,12 @@ class Chat:
                         {"role": "assistant", "content": answer, "sources": sources, "files": [], "createdAt": now_ts},
                     ]
                 connection.execute("BEGIN IMMEDIATE")
+                if personal_voice and not personal_audio.call_thread_allowed(connection,thread_id,voice_session):
+                    raise VoiceTurnCancelled
+                if context_enabled:
+                    if context != gemini_context.context_rows(connection,thread_id,context_after):
+                        raise ReplyCancelled
+                    gemini_context.validate_files(connection,attachments,thread_id)
                 if is_draft:
                     try: draft_project = projects.require(connection, draft_project, draft_project_id)
                     except ValueError as exc: raise AssistantUnavailable(str(exc)) from exc
@@ -915,7 +1003,7 @@ class Chat:
                     if lookup_id is not None:
                         tod_lookup_activity.link_answer(connection, lookup_id)
                 self.state.touch_conversation(connection, thread_id, fallback_title=content)
-                if not personal_voice and not plan_only and prefs.get("memory", True) and cfg.get("auto_memory", "1") == "1":
+                if not personal_voice and not plan_only and not context_enabled and prefs.get("memory", True) and cfg.get("auto_memory", "1") == "1":
                     existing = self.state._memories(connection)
                     if candidate := detect_auto_memory(content, existing):
                         now = datetime.now(timezone.utc).isoformat()
@@ -1005,7 +1093,7 @@ class Handler(BaseHTTPRequestHandler):
         /api/avatar-image /api/calls /api/memory /api/skydive /api/workspace
         /api/shared-free-text /api/shared-free-text/status /api/shared-free-text/cancel /api/transcribe
         /api/transcribe/preview /api/slack /api/tts /api/call-end /api/attachments
-        /api/reactions /api/messages/version /api/chat /v1/text /v1/mic
+        /api/reactions /api/messages/version /api/chat /api/image/convert /v1/text /v1/mic
         /v1/mic/preview /v1/mic-draft /v1/files /v1/images /v1/search /v1/research
         /auth/register /auth/login /auth/logout /auth/password /auth/logout-others
         /auth/firebase/login /auth/firebase/session /auth/firebase/verification-email
@@ -1091,6 +1179,7 @@ class Handler(BaseHTTPRequestHandler):
         hosted_owner = getattr(self,"hosted_personal_keys",False) is True
         verified_text = getattr(self,"hosted_verified_text_byok",False) is True
         owner_router = getattr(self,"hosted_owner_router_key",False) is True
+        public_personal = getattr(self,"hosted_public_personal_byok",False) is True
         hosted = hosted_owner or verified_text or owner_router
         local_text = providers.local_text_byok_enabled(self.server) and not hosted
         if not self._allows_personal_keys() and not hosted:
@@ -1123,15 +1212,40 @@ class Handler(BaseHTTPRequestHandler):
                 return self._json(429, {"error": "Wait a minute before changing connections again."})
             verified_project=getattr(getattr(getattr(self.server,"oxygen_unified",None),"signup_exchange",None),"project",None) if verified_text or owner_router else None
             verified_email=(getattr(self,"hosted_verified_text_email",None) if verified_text else getattr(self,"hosted_owner_router_email",None))
-            current=(lambda:(not (verified_text or owner_router) or bool(verified_project and storage.production_ready())) and
-                         accounts.session_current(self.session_id,self.owner,verified_project,verified_email)) if local_text or verified_text or owner_router else None
-            result = accounts.providers.change(self.session_id, self.owner, data, hosted=hosted_owner,local_text=local_text,verified_text=verified_text,owner_router=owner_router,current=current,
+            verified_api=getattr(self.server,"hosted_verified_text_api",None)
+            def current_grant():
+                if not (verified_text or owner_router):return True
+                if not (verified_project and storage.production_ready()):return False
+                if verified_text and not owner_router:
+                    live=getattr(self.server,"hosted_verified_text_api",None)
+                    if live is not verified_api or not live or not live.authorized(self,getattr(self.server,"oxygen_unified",None)):return False
+                    if public_personal and not live.public_personal:return False
+                return True
+            current=(lambda:current_grant() and accounts.session_current(self.session_id,self.owner,verified_project,verified_email)) if local_text or verified_text or owner_router else None
+            result = accounts.providers.change(self.session_id, self.owner, data, hosted=hosted_owner,local_text=local_text,verified_text=verified_text,owner_router=owner_router,public_personal=public_personal,current=current,
                                                    allow_deepseek=getattr(self,"hosted_deepseek",False),
                                                    allow_anthropic=getattr(self,"hosted_anthropic",False),
                                                    allow_groq=getattr(self,"hosted_groq",False))
             if current is not None and not current():
                 accounts.providers.revoke(self.session_id)
                 return self._json(403,{"error":"The sign-in expired. Reopen API settings."})
+            auto=data.get("action")=="auto-speech" or data.get("action")=="connect" and data.get("autoSpeech") is True
+            if auto or data.get("action")=="select-model":
+                source=accounts.providers.get(self.session_id,self.owner)
+                if not source or result.get("personal",{}).get("revision")!=source.revision:
+                    return self._json(409,{"error":"API connection changed. Refresh settings."})
+                def source_current():
+                    return bool(current and current() and accounts.providers.get(self.session_id,self.owner) is source
+                                and not self._client_disconnected())
+                if auto:
+                    if personal_audio.authorize(self) and accounts.allow("audio-provider:"+self.owner,6):
+                        result["speechSetup"]=accounts.providers.audio.auto_setup(self.session_id,self.owner,source,source_current)
+                    else:
+                        result["speechSetup"]={slot:"unavailable" if slot in personal_audio.auto_slots(source.provider) else "not-supported" for slot in ("stt","tts")}
+                if not source_current():
+                    if current is not None and not current():accounts.providers.revoke(self.session_id)
+                    return self._json(409,{"error":"API connection changed. Refresh settings."})
+                result["personalSpeech"]=personal_audio.public(self)
         except (ValueError, ModelError, RecursionError, OSError) as exc:
             message = str(exc) if isinstance(exc, ModelError) or type(exc) is ValueError else "Invalid connection request."
             return self._json(400, {"error": message})
@@ -1477,7 +1591,7 @@ class Handler(BaseHTTPRequestHandler):
                 self.close_connection=True
                 return self._json(404,{"error":"Shared free images unavailable."})
             return images.handle(self)
-        if self.path in ("/api/shared-tod-call/start", "/api/shared-tod-call/turn", "/api/shared-tod-call/local-speech", "/api/shared-tod-call/cancel", "/api/shared-tod-call/end"):
+        if self.path in ("/api/shared-tod-call/start", "/api/shared-tod-call/turn", "/api/shared-tod-call/local-speech", "/api/shared-tod-call/cloud-speech", "/api/shared-tod-call/cancel", "/api/shared-tod-call/end"):
             pilot=getattr(self.server,"shared_tod_call",None)
             if pilot is None:
                 self.close_connection=True
@@ -1543,6 +1657,12 @@ class Handler(BaseHTTPRequestHandler):
         if self.path == "/api/call-end":
             self._record_call_end()
             return
+        if self.path == "/api/image/convert":
+            from backend.local_image_http import handle
+            return handle(self)
+        if self.path == "/api/table/convert":
+            from backend.local_table_http import handle
+            return handle(self)
         if self.path == "/api/attachments":
             self._extract_attachment()
             return
@@ -1601,17 +1721,30 @@ class Handler(BaseHTTPRequestHandler):
             return self._json(400,{"error":providers.text_pilot_only(pilot_provider)})
         if "personalVoice" in payload:
             if (payload.get("personalVoice") is not True or not pilot_provider or "voice" not in payload
-                    or payload.get("threadId")!="dot" or payload.get("frame") is not None
+                    or not isinstance(payload.get("threadId"),str) or payload.get("frame") is not None
                     or payload.get("attachments") or payload.get("reuseAttachmentsFrom") is not None
                     or payload.get("editMessageId") is not None or payload.get("studyMode") is True
                     or payload.get("planOnly") is True or not message or len(message.encode("utf-8"))>deepseek_byok.MAX_INPUT_BYTES):
                 return self._json(400,{"error":"Invalid own-key voice turn."})
             own_generation=self.chat.state.generation
             try:
+                # No draft, temporary, project, locked or foreign conversation.
+                # Existing normal-call startup creates the saved General chat
+                # before its first utterance, so the exact UUID is available.
+                voice_thread=payload["threadId"] if payload["threadId"]=="dot" else call_uuid(payload["threadId"])
+                if voice_thread!=payload["threadId"] or not isinstance(payload["voice"],dict):raise ValueError
+                voice_session=call_uuid(payload["voice"].get("session"))
+                with self.chat.state.lock, closing(storage.connect(self.chat.database)) as db:
+                    if not personal_audio.call_thread_allowed(db,voice_thread,voice_session):
+                        return self._json(409,{"error":"This call does not belong to an active ordinary conversation."})
                 stt=personal_audio.check_slot(self,"stt");tts=personal_audio.check_slot(self,"tts")
                 if not stt or not tts or not personal_audio.authorize(self):raise personal_audio.AudioError(403)
+            except ValueError:
+                return self._json(400,{"error":"Own-key voice requires TOD or an active ordinary saved chat."})
             except personal_audio.AudioError as exc:
                 return self._json(exc.status,{"error":str(exc)})
+            except sqlite3.Error:
+                return self._json(409,{"error":"Could not confirm the selected conversation."})
             # Capture exact connections for the lifetime of the spoken turn:
             # a key switch or sign-out must cancel, never fall back.
             personal=self.personal
@@ -1619,10 +1752,16 @@ class Handler(BaseHTTPRequestHandler):
                 return bool(self.chat.state.generation==own_generation and personal_audio.current(self)
                     and self.server.accounts.providers.get(self.session_id,self.owner) is personal
                     and personal_audio.get(self,"stt") is stt and personal_audio.get(self,"tts") is tts and not self._client_disconnected())
+        context_marker="typedContextConsent" if "typedContextConsent" in payload else "geminiContextConsent"
+        context_consent=payload.get(context_marker,False)
+        if context_marker in payload and (context_consent is not True or pilot_provider not in gemini_context.SUPPORTED_PROVIDERS
+                or ("geminiContextConsent" in payload and (pilot_provider!="gemini-typed" or "typedContextConsent" in payload))
+                or not self._gemini_context_allowed() or "voice" in payload or payload.get("personalVoice") is not None):
+            return self._json(400,{"error":gemini_context.NOTICE})
         if pilot_provider:
             if ((supplied!={pilot_provider} and own_voice_current is None) or not message
                     or len(message.encode("utf-8"))>deepseek_byok.MAX_INPUT_BYTES or ("voice" in payload and own_voice_current is None)
-                    or payload.get("frame") is not None or payload.get("attachments")
+                    or payload.get("frame") is not None or (payload.get("attachments") and not context_consent)
                     or payload.get("reuseAttachmentsFrom") is not None or payload.get("editMessageId") is not None
                     or payload.get("studyMode") is True or payload.get("planOnly") is True):
                 return self._json(400,{"error":providers.text_pilot_only(pilot_provider)+" Use up to 8,000 UTF-8 bytes."})
@@ -1671,7 +1810,7 @@ class Handler(BaseHTTPRequestHandler):
                 try:
                     if not own_voice_current():raise personal_audio.AudioError(409)
                     audio_store=self.server.accounts.providers.audio
-                    context_item,recent=audio_store.begin_turn(self.session_id,self.owner,*voice,(personal.revision,stt.revision,tts.revision,own_generation))
+                    context_item,recent=audio_store.begin_turn(self.session_id,self.owner,*voice,(personal.revision,stt.revision,tts.revision,own_generation),thread=voice_thread)
                     connection_current=own_voice_current
                     own_voice_current=lambda:connection_current() and audio_store.turn_current(self.session_id,self.owner,context_item,voice[1])
                 except personal_audio.AudioError as exc:return self._json(exc.status,{"error":str(exc)})
@@ -1714,10 +1853,22 @@ class Handler(BaseHTTPRequestHandler):
                 self.temp_history.append({"role": entry["role"], "content": entry["content"][:20000]})
         self._typed_reply(message, attachments, request_id, generation, stream=stream, reuse_from=reuse_from,
                           edit_message_id=edit_message_id, thread_id=thread_id,
-                          study_mode=study_mode, plan_only=plan_only, personalized=payload.get("personalized") is True, draft_project=payload.get("draftProject", "General"), draft_project_id=payload.get("draftProjectId"))
+                          study_mode=study_mode, plan_only=plan_only, personalized=payload.get("personalized") is True, draft_project=payload.get("draftProject", "General"), draft_project_id=payload.get("draftProjectId"), gemini_context_consent=context_consent)
+
+    def _gemini_context_allowed(self):
+        # Independent operator-reviewed gate for broad verified personal keys.
+        # A shared demo never meets this condition. The existing exact owner
+        # and native local eligibility remain unchanged.
+        provider=getattr(getattr(self,"personal",None),"provider",None)
+        reviewed=(os.getenv("CHATTPG_PUBLIC_GEMINI_CONTEXT_REVIEWED")=="1" if provider=="gemini-typed" else
+                  os.getenv("CHATTPG_PUBLIC_TYPED_CONTEXT_REVIEWED")=="1")
+        return bool(provider in gemini_context.SUPPORTED_PROVIDERS and
+            (getattr(self,"hosted_owner_router_key",False) or providers.local_text_byok_enabled(self.server)
+            or (getattr(self,"hosted_public_personal_byok",False)
+                and getattr(getattr(self.server,"hosted_verified_text_api",None),"public_personal",False) is True and reviewed)))
 
     def _typed_reply(self, message, attachments, request_id, generation, *, stream=False, reuse_from=None,
-                     edit_message_id=None, thread_id="dot", personalized=False, draft_project="General", draft_project_id=None, study_mode=None, plan_only=False):
+                     edit_message_id=None, thread_id="dot", personalized=False, draft_project="General", draft_project_id=None, study_mode=None, plan_only=False, gemini_context_consent=False):
         started = perf_counter()
         timing = {}
         resolved_thread = {"id": thread_id}
@@ -1729,6 +1880,7 @@ class Handler(BaseHTTPRequestHandler):
         unified=getattr(self.server,"oxygen_unified",None)
         identity=getattr(unified,"signup_exchange",None) or getattr(unified,"exchange",None)
         verified_project=getattr(identity,"project",None) if verified_text else None
+        verified_api=getattr(self.server,"hosted_verified_text_api",None)
         oauth_project=getattr(identity,"project",None) if oauth_router else None
         oauth_email=getattr(self,"oauth_email",None) if oauth_router else None
         checked_at=-1.0
@@ -1736,7 +1888,13 @@ class Handler(BaseHTTPRequestHandler):
         def disconnected(force=False):
             nonlocal checked_at,session_alive
             if guarded_personal:
-                if typed_personal and verified_text and not (verified_project and storage.production_ready()):return True
+                if gemini_context_consent and not self._gemini_context_allowed():return True
+                if typed_personal and verified_text:
+                    if not (verified_project and storage.production_ready()):return True
+                    if not getattr(self,"hosted_owner_router_key",False):
+                        live=getattr(self.server,"hosted_verified_text_api",None)
+                        if live is not verified_api or not live or not live.authorized(self,unified):return True
+                        if self.personal.provider=="agentrouter" and not live.public_personal:return True
                 if oauth_router:
                     oauth=getattr(self.server,"hosted_oauth",None)
                     if not oauth_project or not oauth or not oauth.authorized("openrouter",oauth_email):return True
@@ -1786,7 +1944,7 @@ class Handler(BaseHTTPRequestHandler):
                         timing=timing, progress=send, disconnected=disconnected,
                         reuse_attachments_from=reuse_from, edit_message_id=edit_message_id,
                         thread_id=thread_id, resolved_thread=resolved_thread, temporary_context=self.temp_history,
-                        personalized=personalized, personal=self.personal, draft_project=draft_project, draft_project_id=draft_project_id, study_mode=study_mode, plan_only=plan_only, personal_current=personal_current,
+                        personalized=personalized, personal=self.personal, draft_project=draft_project, draft_project_id=draft_project_id, study_mode=study_mode, plan_only=plan_only, personal_current=personal_current, gemini_context_consent=gemini_context_consent,
                     )
                 except ReplyCancelled:
                     if not self._client_disconnected():
@@ -1815,7 +1973,7 @@ class Handler(BaseHTTPRequestHandler):
                                           timing=timing, disconnected=disconnected,
                                           reuse_attachments_from=reuse_from, edit_message_id=edit_message_id,
                                           thread_id=thread_id, resolved_thread=resolved_thread, temporary_context=self.temp_history,
-                                          personalized=personalized, personal=self.personal, draft_project=draft_project, draft_project_id=draft_project_id, study_mode=study_mode, plan_only=plan_only,personal_current=personal_current)
+                                          personalized=personalized, personal=self.personal, draft_project=draft_project, draft_project_id=draft_project_id, study_mode=study_mode, plan_only=plan_only,personal_current=personal_current,gemini_context_consent=gemini_context_consent)
             except ReplyCancelled:
                 if not self._client_disconnected():
                     self._json(HTTPStatus.CONFLICT, {"error": "This send was interrupted. Retry when ready."})
@@ -1844,8 +2002,16 @@ class Handler(BaseHTTPRequestHandler):
     def _voice_reply(self, message, voice, *, thread_id="dot", frame=None, personal_voice_current=None, personal_voice_item=None, personal_voice_context=()):
         pair=None
         def send(event):
-            if personal_voice_current is not None and not personal_voice_current():
-                raise VoiceTurnCancelled
+            if personal_voice_current is not None:
+                if not personal_voice_current():raise VoiceTurnCancelled
+                # Typed own-provider voice already waits for the completed
+                # response. Never publish partial text from a chat that changes
+                # permissions before the commit-time conversation guard.
+                if "fragment" in event:event={k:v for k,v in event.items() if k!="fragment"}
+                if "reply" in event:
+                    with self.chat.state.lock, closing(storage.connect(self.chat.database)) as db:
+                        if not personal_audio.call_thread_allowed(db,thread_id,voice[0]):raise VoiceTurnCancelled
+                if not event:return
             self.wfile.write((json.dumps(event) + "\n").encode("utf-8"))
 
         try:
@@ -1952,11 +2118,13 @@ class Handler(BaseHTTPRequestHandler):
                 if pilot is None:
                     raise PermissionError("Shared call unavailable.")
                 verified_shared_turns = pilot.verify_history(self, data)
+            if verified_shared_turns is None and not personal_audio.end_thread_matches(
+                    self,call_uuid(data.get("session")),str(data.get("threadId") or "dot")[:64]):
+                raise ValueError("Call conversation changed.")
             calls = self.chat.state.record_call_end(data, verified_shared_turns=verified_shared_turns)
             # Retire ephemeral own-call context for this exact authenticated
             # session only after the validated text/duration record commits.
             if verified_shared_turns is None and getattr(self, "audio_enabled", False):
-                from backend import personal_audio
                 personal_audio.end_call(self, data["session"])
         except PermissionError:
             self._json(HTTPStatus.FORBIDDEN, {"error": "Shared call history is unavailable for this sign-in."})

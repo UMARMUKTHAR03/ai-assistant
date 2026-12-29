@@ -51,13 +51,16 @@ class ImageBudget:
                 ticket TEXT PRIMARY KEY, at INTEGER NOT NULL, peer TEXT NOT NULL,
                 owner TEXT, request TEXT UNIQUE, pending INTEGER NOT NULL)''')
 
-    def available(self):
+    def readiness(self):
         try:
-            if not storage.production_ready(): return False
+            if not storage.production_ready(): return "storage-unavailable"
             with closing(storage.connect(self.path)) as db:
-                return db.execute(f'SELECT 1 FROM {TABLE} WHERE pending != 0 LIMIT 1').fetchone() is None
+                return "pending-review" if db.execute(f'SELECT 1 FROM {TABLE} WHERE pending != 0 LIMIT 1').fetchone() else "ready"
         except Exception:
-            return False
+            return "storage-unavailable"
+
+    def available(self):
+        return self.readiness()=="ready"
 
     def reserve(self, peer, *, owner=None, request=None):
         if not storage.production_ready(): raise ImageFailure(503)
@@ -283,7 +286,7 @@ class SharedFreeImage:
         except (AttributeError,ValueError,ImportError,sqlite3.Error):return None
 
     def permitted(self,h):
-        return SharedFreeText._authorize(self,h)
+        return SharedFreeText._authorize(self,h,separately_reviewed_images=True,owner_image_with_personal=True)
 
     def available(self):
         return (self.api.state.images_quota is self.budget
@@ -319,18 +322,21 @@ class SharedFreeImage:
         from guest_images import image_prompt
         from guest_features import GuestFeatureError
         h.close_connection=True
-        def reply(status,retry_after=None):
+        def reply(status,retry_after=None,reason=None):
             return h._json(status,{'error':{
                 400:'Invalid image request or missing consent.',403:'Shared free images unavailable for this sign-in.',
                 409:'Image generation stopped, changed or already reserved.',429:'Shared free image limit reached. Try again later.',
                 503:'Shared free images unavailable. No automatic fallback.'}[status],
-                **({'retryAfter':retry_after} if status==429 and retry_after else {})})
+                **({'retryAfter':retry_after} if status==429 and retry_after else {}),
+                **({'reason':reason} if reason else {})})
         email=self.permitted(h)
         if not email:return reply(403)
         op=h.path.rsplit('/',1)[-1]
         if op=='status':
             if h.headers.get_all('Content-Length') not in (None,['0']) or h.headers.get_all('Transfer-Encoding') or h.headers.get_all('Content-Encoding'):return reply(400)
-            if not self.available() or not self.budget.available():return reply(503)
+            if not self.available():return reply(503,reason="configuration-unavailable")
+            readiness=self.budget.readiness()
+            if readiness!="ready":return reply(503,reason=readiness)
             return h._json(200,{'available':True,'provider':'Cloudflare Workers AI','model':'FLUX.1 schnell','promptOnly':True,'persistent':False})
         try:
             val=SharedFreeText._read(h)

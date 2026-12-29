@@ -59,6 +59,8 @@ jobs:
           python -m tests.browser_space_create_reference
           python -m tests.browser_space_recent
           python -m tests.browser_workspace_pdf_preview
+          python -m tests.browser_local_image_conversion
+          python -m tests.browser_table_actions
           python -m tests.browser_native_profile
           python -m tests.browser_settings_refine
           python -m tests.browser_settings_reference_geometry
@@ -112,6 +114,7 @@ jobs:
           python -m tests.browser_shared_voice_review
           python -m tests.browser_shared_tod_call
           python -m tests.browser_personal_voice_call
+          python -m tests.browser_hosted_voice_reliability
           python -m tests.browser_skydive_armed_actions
           python -m tests.browser_skydive_real_ocr
           python -m tests.browser_skydive_companion_flow
@@ -170,6 +173,7 @@ jobs:
           python -m tests.browser_guest_visual_destinations
           python -m tests.browser_guest_audit_ui
           python -m tests.browser_guest_research_preview
+          python -m tests.browser_guest_preview_only
           python -m tests.browser_guest_chat
           python -m tests.browser_guest_mic
           python -m tests.browser_guest_search
@@ -181,6 +185,7 @@ jobs:
           python -m tests.browser_hosted_owner_provider
           python -m tests.browser_failed_provider_switch
           python -m tests.browser_local_extra_byok
+          python -m tests.browser_gemini_context_files
           python -m tests.browser_local_ollama_profile
       - name: Verify workspace and guest plugin directory mapping
         run: |

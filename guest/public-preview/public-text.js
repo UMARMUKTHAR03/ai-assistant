@@ -58,6 +58,7 @@ function renderGuestReply(target, raw) {
  return plain.join("\n");
 }
 (() => {
+  if(document.body?.dataset.guestSigninRequired==="1")return;
  const url="https://oxygen-public-text-api.onrender.com/v1/text";
  const fallback=displaySample, clear=clearGuestChat;
  const mic=document.body.dataset.publicMicMode;

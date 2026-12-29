@@ -127,6 +127,21 @@ class TargetTests(unittest.TestCase):
         self.t=Target(101,111,222,NOTEPAD_NOTE)
         self.r=Revision(self.t,(0,0,350,150),15,0,b"fixture")
         self.img=Mock(size=(350,150));self.e.frame=Mock(return_value=(self.r,self.img))
+    def test_physical_notepad_launch_fixed_system_path_no_shell_or_remote_protocol(self):
+        from tempfile import TemporaryDirectory
+        from unittest.mock import patch
+        with TemporaryDirectory() as tmp:
+            system=Path(tmp)/"System32";system.mkdir();exe=system/"notepad.exe";exe.write_bytes(b"fixture")
+            self.e.a=Mock();self.e.a.GetSystemDirectory.return_value=str(system)
+            with patch("subprocess.Popen") as launch:
+                self.e.open_notepad(lambda:True)
+                launch.assert_called_once_with([str(exe.resolve())],cwd=str(system.resolve()),shell=False,close_fds=True)
+                launch.reset_mock()
+                with self.assertRaises(p.Refused):self.e.open_notepad(lambda:False)
+                exe.unlink();other=Path(tmp)/"other.exe";other.write_bytes(b"fixture");exe.symlink_to(other)
+                with self.assertRaises(p.Refused):self.e.open_notepad(lambda:True)
+                launch.assert_not_called()
+        with self.assertRaises(p.Refused):p.validate("launch","notepad")
     def op(self,kind,value):return p.Proposal(1,kind,value,123)
     def test_revoked_changed_and_selected_text_no_input(self):
         for revision,guard in [(self.r,False),(Revision(self.t,(0,0,350,150),14,0,b"different"),True)]:

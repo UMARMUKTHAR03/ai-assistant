@@ -21,7 +21,7 @@ from backend import deepseek_byok as ds, personal_audio as audio
 from tests.browser_assistant_controls import ready
 from tests.browser_workspace_boot_navigation import TLSFixtureServer,Quiet,ROOT
 from tests.test_deepseek_byok import stream
-from tests.browser_unified_picker import linked_picker,agentrouter_picker
+from tests.browser_unified_picker import linked_picker,agentrouter_picker,auto_voice_picker
 
 def run():
     with TemporaryDirectory() as tmp,sync_playwright() as pw:
@@ -146,6 +146,9 @@ def run():
                 with patch.object(audio,"_fetch",side_effect=mock_voice):
                     linked_picker(p,voice_key)
                 assert gemini_seen==["GET"] and audio_seen==["GET","GET"]
+                with patch.object(audio,"_fetch",side_effect=mock_voice):
+                    auto_voice_picker(p,voice_key,server.accounts)
+                assert gemini_seen==["GET","GET"] and audio_seen==["GET","GET","GET","GET"]
                 agentrouter_picker(p,agentrouter_key,agentrouter_seen,server.accounts)
                 other,q,_=context(browser,"other","0"*31+"2")
                 q.goto(origin);ready(q,"window.account && !input.disabled")

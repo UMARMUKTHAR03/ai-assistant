@@ -106,10 +106,11 @@ def run():
                     content=page.locator("#full-settings-content")
                     expect(content.get_by_role("heading",name=label,exact=True)).to_be_visible()
                     if key=="archived":expect(content).to_contain_text("No archived chats")
+                    elif key=="provider":expect(content.get_by_role("dialog",name="Model & API")).to_be_visible()
                     else:expect(content.locator(".settings-row").first).to_be_visible()
                     assert content.evaluate("e=>e.scrollWidth<=e.clientWidth+1"),key
                     checked.append(key)
-                assert len(checked)==17,checked
+                assert len(checked)==28 and "provider" in checked,checked
                 page.screenshot(path=str(out/f"signed-web-{w}-settings.png"),animations="disabled")
                 print(json.dumps({"viewport":[w,h],"controls":controls,"settings":checked,"recentOrder":order}),flush=True)
                 ctx.close()

@@ -43,14 +43,14 @@ function guestHelp(panel, baseCards) {
   topics[1] = ["Preview settings","Change your appearance or interface language, or clear guest chat. System uses ChatTPG’s light appearance.","previewSettings"];
   topics[2] = ["Preview data","See what stays in this tab and what is sent for processing.","previewData"];
   if ($("public-mic") || $("mic-inline")) topics.push([
-    "Mic and dictation","If dictation is available, it turns a recording into editable text. Review it before sending a Chat message."
+    "Mic and dictation",document.body.dataset.guestSigninRequired==="1"?"Sign in to try dictation. No microphone capture begins before sign-in.":"If dictation is available, it turns a recording into editable text. Review it before sending a Chat message."
   ]);
   if (!document.body.dataset.guestAuth) topics.push(["Web search",document.body.dataset.guestSearch==="tavily-basic"?"Choose Web search, then send only your query to Tavily. Review the linked source before relying on its excerpt.":"Web search is not available in this preview. Choosing it in the composer does not look anything up."]);
   if (document.body.dataset.guestAuth) {
     topics.push(...unifiedGuestTools(),["Account settings","Sign in to your ChatTPG account. Browsing the plugin directory does not connect a service.","login"]);
   }
   if(document.body.dataset.guestAuth){
-    topics[0]=["Chat","Ask a question. Shift + Enter starts a new line.","home"];
+    topics[0]=["Chat",document.body.dataset.guestSigninRequired==="1"?"Type a draft and press Send to sign in. No message is sent before sign-in.":"Ask a question. Shift + Enter starts a new line.","home"];
     topics[1]=["Settings","Change appearance, language or clear this tab’s chat.","previewSettings"];
     topics[2]=["Privacy","See what stays in this tab and what is sent.","privacy"];
   }
@@ -85,6 +85,12 @@ function guestHelp(panel, baseCards) {
 // advertise live providers merely because the corresponding controls exist.
 function unifiedGuestTools() {
   const flags=document.body.dataset;
+  if(flags.guestSigninRequired==="1")return [
+    ["Web search","Sign in to try web search. No lookup runs before sign-in."],
+    ["Images","Sign in to use image tools. No image is submitted in this preview."],
+    ["Files","Sign in to attach files. No file is selected or uploaded in this preview."],
+    ["Deep research","Sign in to use workspace research. No sources are requested in this preview."]
+  ];
   return [
     ["Web search",flags.guestSearch==="tavily-basic" ? "Choose Web search and press Send to send only your query to Tavily. Results are excerpts, not verified facts." : "Web search is off. No web lookup runs."],
     ["Images",flags.guestImages==="cloudflare-free" ? "Generate sends the description to Cloudflare Workers AI. Your chat history and photos are not included." : "Image generation is off. No image request is sent."],
@@ -93,14 +99,31 @@ function unifiedGuestTools() {
   ];
 }
 function guestVoicePrivacyText(){
+  if(document.body.dataset.guestSigninRequired==="1")return "Sign in to try voice. No microphone capture or audio upload occurs before sign-in.";
   return "Voice opens without recording. Tap to talk starts the microphone in the visible dialog. After speech and a pause, or when you choose Finish & reply, the recording goes to Groq for transcription and the text with up to two recent voice turns goes for a reply. Listening can resume after a reply while Voice stays active. Mute, End or closing the dialog stops listening. Voice pauses after four completed turns or five minutes; earlier submissions cannot be recalled.";
 }
 function unifiedGuestPanel(key) {
   if (!document.body.dataset.guestAuth) return null;
+  if(document.body.dataset.guestSigninRequired==="1"){
+    if(key==="privacy")return {title:"Guest privacy",intro:"Before sign-in you can explore the layout; no AI provider receives your content.",cards:[
+      ["Drafts","Text stays in this browser tab. A short unsent draft may be restored after you sign in, only if you choose. Nothing is sent automatically."],
+      ["Mic and files","No microphone capture, photo selection or file upload starts before sign-in."],
+      ["Browser preferences","Appearance and interface language stay in this browser."],
+      ["Sign-in","The real ChatTPG login or QR handoff is separate from AI requests.","login"],
+      ["Independent project","ChatTPG is independent, not an OpenAI service.","previewData"]
+    ]};
+    if(key==="data-use")return {title:"How ChatTPG uses guest data",intro:"Before sign-in this is a preview only.",cards:[
+      ["Guest text","Pressing Send opens sign-in; your text is not sent to a model."],
+      ["Mic and voice","No capture or provider request before sign-in."],
+      ["Files and tools","No upload, search, image generation or external tool request before sign-in."],
+      ["Sign-in","Firebase Auth and ChatTPG QR handle only the account flow."],
+      ["Browser preferences","Appearance and language are stored locally in this browser."]
+    ]};
+  }
   if (key==="help") return {...panels.help,intro:"Browse help for ChatTPG. These topics are local guidance, not live support."};
   if (key==="images") return {...panels.images,intro:"Start with an image description."};
   if (key==="plans") return {title:"Plans and pricing",intro:"ChatTPG is free to use here. It does not sell subscriptions or take payments.",cards:[
-    ["Guest access","Chat without an account. Usage limits apply.","home"],
+    ["Guest access",document.body.dataset.guestSigninRequired==="1"?"Explore the preview. Sign in to try the limited free demo. Usage limits apply.":"Chat without an account. Usage limits apply.","home"],
     ["ChatTPG account","Sign in to keep and revisit conversations in your workspace.","login"],
     ["Available tools","Browse what is actually available here and how it works.","previewHelp"]
   ]};

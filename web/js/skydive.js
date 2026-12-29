@@ -1,4 +1,4 @@
-// Fixed public destinations require a bounded browser authorization. Other actions remain reviewed; model output is display-only.
+// Fixed public destinations require a bounded browser authorization and one dedicated tab. Other actions remain reviewed; model output is display-only.
 (() => {
     const { VisualSource, icon } = window.oxygenVisual;
     const $ = (s) => document.querySelector(s);
@@ -32,7 +32,11 @@
     // The launcher is the compact composer. Advanced source selection is a
     // separate, explicitly opened tool (attachment menu or settings), never
     // a second button on the composer.
-    quickTools.append(hideButton);
+    quickTools.append(prefButton("Allow browser actions",event=>{
+        if(!event.isTrusted || host.hidden || source.mode || activeCall || pendingCallSetup || capture || recording || speechWork || document.hidden) return;
+        if(browserArmed()){ result.textContent="Browser access is already enabled. Speak or type one fixed command, or Stop."; return; }
+        armBrowser(null);
+    },"sky-arm"),hideButton);
     const minimize = button("Minimize Skydive", ":−", () => collapse(true));
     const stop = prefButton(
         "Stop",
@@ -160,7 +164,14 @@
         returnFocus,
         escapeTime = 0, mediaEpoch = 0,
         browserArm = null, browserArmTimer = null, sharedSpeechConsent = null, personalSpeechConsent = null, submitGesture = null;
-    const DIRECT_BROWSER_MS = 180_000;
+    const DIRECT_BROWSER_MS = 180_000, DIRECT_BROWSER_MAX = 5;
+    const DIRECT_SITES = new Map([
+        ["open youtube",["YouTube","https://www.youtube.com/"]],
+        ["open google",["Google","https://www.google.com/"]],
+        ["open wikipedia",["Wikipedia","https://www.wikipedia.org/"]],
+        ["open github",["GitHub","https://github.com/"]],
+    ]);
+    const MANAGED_SITES = new Set(["https://www.google.com/","https://www.wikipedia.org/","https://github.com/"]);
     const sharedSpeechPath = "/api/shared-free-voice/";
     const sharedSpeechLanguages = new Set(["auto","ar","en","es","fr","hi","ja","ta","te","zh"]);
     const typedOnlyChat = () => ["deepseek","anthropic","groq","openai-typed","gemini-typed","openrouter-free-key","agentrouter"].includes(window.personalProvider?.provider);
@@ -175,15 +186,65 @@
     const sameScope = scope => scope && !workspaceSessionBlocked && window.account &&
         window.account === scope.account && workspaceSessionContext === scope.context &&
         window.account.sessionContext === scope.context && Boolean(scope.context);
-    const browserArmed = () => Boolean(sameScope(browserArm) && browserArm.expires > performance.now() &&
-        !document.hidden && !host.hidden && !source.mode && !activeCall && !pendingCallSetup &&
+    function liveDedicatedTab(arm) {
+        try { return Boolean(arm?.tab && !arm.tab.closed); } catch { return false; }
+    }
+    const browserArmed = (initial = false) => Boolean(sameScope(browserArm) && browserArm.expires > performance.now() &&
+        browserArm.remaining > 0 && liveDedicatedTab(browserArm) && (!document.hidden || initial && browserArm.initial) &&
+        !host.hidden && !source.mode && !activeCall && !pendingCallSetup &&
         !assistantPaused && !capture && !window.sharedVoiceBusy?.());
     function disarmBrowser() {
         clearTimeout(browserArmTimer);
         browserArmTimer = null;
+        const old = browserArm;
         browserArm = null;
+        // Close only our unused blank preparation tab; never close an external page already opened for the user.
+        if(old && !old.navigated && liveDedicatedTab(old)) { try { old.tab.close(); } catch {} }
         submitGesture = null;
         readyBadge.textContent = "Ready";
+        host.removeAttribute("data-browser-armed");
+    }
+    function reserveBrowserTab() {
+        let tab;
+        try {
+            // This runs only in a trusted local approval click, before any await.
+            // Sever the reverse opener before external navigation, and send no referrer.
+            tab = window.open("about:blank", "_blank");
+            if(!tab || tab.closed) return null;
+            tab.opener = null;
+            if(tab.opener !== null) throw Error();
+            const doc = tab.document;
+            const meta = doc.createElement("meta"); meta.name="referrer"; meta.content="no-referrer"; doc.head.append(meta);
+            doc.title="Sky Dive · dedicated browser tab";
+            doc.body.textContent="This is your dedicated Sky Dive browser tab. Return to ChatTPG to speak or type an approved public-site command. You can close this tab anytime.";
+            return tab;
+        } catch { try { tab?.close(); } catch {} return null; }
+    }
+    function armBrowser(command, current = () => true) {
+        if(!current() || !sameScope(scopedAccount()) || document.hidden || host.hidden || source.mode || activeCall || pendingCallSetup || capture || recording || speechWork || assistantPaused) return;
+        if(!window.confirm("Allow Sky Dive to open only YouTube, Google, Wikipedia or GitHub in one dedicated browser tab for up to 3 minutes (at most 5 commands, if your browser permits tab reuse)? Your ChatTPG tab stays open. Return here to speak or type; Stop ends access. Other apps, tabs and consequential requests still need review.")) return;
+        if(!current() || !sameScope(scopedAccount())) return;
+        disarmBrowser();
+        const tab = reserveBrowserTab();
+        if(!tab){
+            if(command) reviewCommand(command, field.value, false, "Browser blocked the dedicated tab. Nothing opened. Use the reviewed new-tab link.");
+            else result.textContent="Browser blocked the dedicated tab. Nothing opened. Type a fixed command to review its new-tab link.";
+            return;
+        }
+        const armed = browserArm = {...scopedAccount(),tab,expires:performance.now()+DIRECT_BROWSER_MS,remaining:DIRECT_BROWSER_MAX,initial:Boolean(command),navigated:false};
+        host.dataset.browserArmed="true";
+        browserArmTimer=setTimeout(()=>{
+            if(browserArm!==armed)return;
+            disarmBrowser();
+            if(!host.hidden && !recording && !speechWork && !active)result.textContent="Browser access expired. Nothing else will open until you allow access again.";
+        },DIRECT_BROWSER_MS);
+        reviewedCommand=null;
+        readyBadge.textContent="Browser armed";
+        if(command){
+            const draft=field.value,epoch=mediaEpoch,controller=active=new AbortController();
+            result.textContent="Checking your sign-in before opening the approved site…";
+            void directBrowser(command,armed,controller,()=>active===controller && !controller.signal.aborted && field.value===draft && epoch===mediaEpoch,true).finally(()=>{armed.initial=false;if(active===controller)active=null;});
+        }else result.textContent="Browser access enabled. Return to this ChatTPG tab and speak or type a fixed command. Stop ends access.";
     }
     const source = new VisualSource((reason) => {
         if (source.mode) {
@@ -365,7 +426,7 @@
             );
         const compact = host.classList.contains("mini");
         field.setAttribute("aria-label", compact ? "Control computer" : "Ask Skydive");
-        if (compact) field.setAttribute("aria-description", "Type a request and press Enter. Fixed public sites can open directly after enabling limited browser actions. Focus this field or hover over it for Stop and hide composer.");
+        if (compact) field.setAttribute("aria-description", "Type a request and press Enter. Fixed public sites can open directly after enabling limited browser actions. Allow browser access once; Stop is always visible above this composer.");
         else field.removeAttribute("aria-description");
         field.placeholder = compact ? "Control computer" : photo
             ? "Ask about this frame"
@@ -515,7 +576,7 @@
             prefRow("Model & API", prefButton("Open", () => {
                 d.close();
                 close(false);
-                window.openProvider();
+                window.openProviderSettings();
             }), "Ends this session. Existing account provider rules determine available models; there is no separate Sky Dive model."),
             prefRow("Clear current task", clearTask, "Stops this session's capture and clears its draft, reviewed action and temporary frame context. Does not delete saved chats, files or account memory."),
             prefRow("Mouse speed", "Not available", "Sky Dive does not control the system pointer from the web. The optional Windows companion requires local approval."),
@@ -843,6 +904,9 @@
             result.textContent = "Sign in and open Skydive to record an action.";
             return;
         }
+        if(window.providerMutationBusy?.()){
+            result.textContent="Wait for the model connection to finish changing.";return;
+        }
         if(window.personalProvider?.provider==="agentrouter"){
             result.textContent="AgentRouter supports typed text only. Choose a voice-capable chat provider for spoken Sky Dive commands. Typed local browser actions are still available.";return;
         }
@@ -946,7 +1010,7 @@
             /\b(model|api|gemini|openai)\b/i,
             "Model & API",
             "#composer-model-pill",
-            () => window.openProvider(),
+            () => window.openProviderSettings(),
         ],
         [
             /\b(settings|preferences)\b/i,
@@ -991,14 +1055,8 @@
     ]);
     function fixedCommand(question) {
         const exact = question.normalize("NFC").trim().toLowerCase().replace(/[.!?]$/u, "");
-        const directSites = new Map([
-            ["open youtube",["YouTube","https://www.youtube.com/"]],
-            ["open google",["Google","https://www.google.com/"]],
-            ["open wikipedia",["Wikipedia","https://www.wikipedia.org/"]],
-            ["open github",["GitHub","https://github.com/"]],
-        ]);
         const site = tamilYouTube.has(exact) || ["ஓபன் யூடியூப்","ஓபன் யூட்யூப்"].includes(exact) ?
-            directSites.get("open youtube") : directSites.get(exact);
+            DIRECT_SITES.get("open youtube") : DIRECT_SITES.get(exact);
         if (site) return {title:"Open "+site[0]+" in your browser",url:site[1],direct:true};
         const search=/^search youtube for (.{1,200})$/iu.exec(question);
         if (search && !/[\p{C}]/u.test(search[1]) && search[1].trim()) {
@@ -1013,7 +1071,7 @@
     function documentCommand(question) {
         const prefix = /^document: (.+)$/iu.exec(question);
         const draft = prefix ? prefix[1] : question;
-        const direct = /^(?:click |type(?:[: ]|$)|insert(?:[: ]|$)|scroll )/iu.test(question);
+        const direct = /^(?:click |type(?:[: ]|$)|insert(?:[: ]|$)|scroll |open notepad(?:[.!?]?$| and ))/iu.test(question);
         if (!(prefix || direct || !actions.some(([pattern]) => pattern.test(question))) ||
             !window.chatTPGDocumentCompanion.isDocumentRequest(draft)) return null;
         return {
@@ -1022,29 +1080,39 @@
             done: "Request transferred as a draft. Pair, preview and request local review in the Windows companion."
         };
     }
-    async function directBrowser(command, authorization, controller, current) {
-        if (!command.direct || authorization !== browserArm || !browserArmed() || !current()) return;
+    async function directBrowser(command, authorization, controller, current, initial = false) {
+        if (!command.direct || authorization !== browserArm || !browserArmed(initial) || !current()) return;
+        if (![...DIRECT_SITES.values()].some(site=>site[1]===command.url)) return;
         let data;
         try {
             data = await boundedDictationRequest("/api/session",{method:"GET",cache:"no-store",
                 credentials:"same-origin",redirect:"error"},5000,controller.signal,"Browser session could not be confirmed.");
         } catch { data = null; }
-        if (!current() || authorization !== browserArm || !browserArmed()) return;
-        if (data?.ok !== true) { result.textContent = "Browser session could not be confirmed. Nothing opened."; return; }
-        if (!["https://www.youtube.com/","https://www.google.com/","https://www.wikipedia.org/","https://github.com/"].includes(command.url)) return;
-        disarmBrowser();
-        cancel();
-        source.stop();
-        result.textContent = "Opening "+command.url+" in this tab. Use Back to return to ChatTPG.";
-        location.assign(command.url);
+        if (!current() || authorization !== browserArm) return;
+        if (!browserArmed(initial) || data?.ok !== true) {
+            disarmBrowser();
+            reviewCommand(command,field.value,false,"Browser access or sign-in could not be confirmed. Nothing opened.");return;
+        }
+        try {
+            authorization.tab.location.replace(command.url);
+            authorization.navigated=true;
+            authorization.remaining--;
+        } catch {
+            disarmBrowser();
+            reviewCommand(command,field.value,false,"The dedicated tab is unavailable. Nothing opened by Sky Dive. Use the reviewed link.");return;
+        }
+        field.value="";
+        reviewedCommand=null;
+        result.textContent="Navigation requested in your dedicated tab: "+command.url+". Check that tab; site loading is not verified here. Return to ChatTPG for the next command or Stop. Your browser may require a new reviewed tab.";
+        if(!authorization.remaining)disarmBrowser();
     }
-    function reviewCommand(command,question,spoken = false) {
+    function reviewCommand(command,question,spoken = false,notice = "") {
         lastAction=null;
         const proposed=reviewedCommand={command,question,account:window.account,draft:field.value};
         const current=()=>reviewedCommand===proposed && !workspaceSessionBlocked && window.account &&
             window.account===proposed.account && field.value===proposed.draft &&
             !document.hidden && !host.hidden && !activeCall && !source.mode;
-        result.textContent="Review action: "+command.title+"."+(spoken?" Check the editable words before confirming.":"");
+        result.textContent=(notice?notice+" ":"")+"Review action: "+command.title+"."+(spoken?" Check the editable words before confirming.":"");
         if (command.url) {
             result.append(node("p",command.url));
             const open=node("a","Open in your browser (new tab)","sky-external-action");
@@ -1061,20 +1129,12 @@
             if (command.direct) {
                 result.append(prefButton("Enable direct browser actions",event=>{
                     if (!current() || !event.isTrusted) return;
-                    if (!window.confirm("Enable Sky Dive to open fixed public sites (YouTube, Google, Wikipedia, GitHub) in this tab for up to 3 minutes, until the first navigation, or until Stop? Other actions still require review. Use your browser’s Back button to return. No control of other apps or tabs.")) return;
-                    if (!current()) return;
-                    disarmBrowser();
-                    const armed = browserArm = {...scopedAccount(),expires:performance.now()+DIRECT_BROWSER_MS};
-                    browserArmTimer = setTimeout(()=>{
-                        if (browserArm !== armed) return;
-                        disarmBrowser();
-                        if (!host.hidden && !recording && !speechWork && !active)
-                            result.textContent = "Direct browser authorization expired. Enable again to open a fixed site.";
-                    },DIRECT_BROWSER_MS);
-                    reviewedCommand = null;
-                    readyBadge.textContent = "Browser armed";
-                    result.textContent = "Direct browser actions enabled for up to 3 minutes. Repeat the instruction or speak it. Stop and hide to end.";
-                    field.focus({preventScroll:true});
+                    armBrowser(command,current);
+                }));
+                if(MANAGED_SITES.has(command.url))result.append(prefButton("Open in TOD browser",event=>{
+                    if(!current() || !event.isTrusted)return;
+                    cancel();disarmBrowser();
+                    void window.openSkydiveManagedBrowser?.(command.url);
                 }));
             }
         } else {
@@ -1114,6 +1174,10 @@
             return;
         }
         if(fixed){reviewCommand(fixed,question);return;}
+        // Do not convert a negative, quoted or multi-action instruction into a generic settings action.
+        if (/^[\s'"“‘]|\b(?:do not|don['’]t|never|not to|without|instead of)\b|[;\r\n]/iu.test(question) || /^(?:open|search|launch|start)\b.*\b(?:and|then)\b/iu.test(question) && !documentCommand(question)) {
+            lastAction=null;field.value=question;show("No action taken. Use one clear positive command.");return;
+        }
         // Explicitly unsupported external/application requests must not fall
         // through to the older generic Chat search or Settings matches.
         if (/^(?:open|search) youtube\b/i.test(question) ||
@@ -1335,7 +1399,18 @@
     window.addEventListener("threadchange", () => { if (!host.hidden || $("#sky-open").dataset.composer) close(); });
     window.addEventListener("pagehide", close);
     document.addEventListener("visibilitychange", () => {
-        if(document.hidden && !host.hidden) reset("Paused. Screen, camera and microphone are off. If the browser switched tabs, reopen Sky Dive and choose this tab or a local image.");
+        if(!document.hidden || host.hidden)return;
+        // An explicitly approved dedicated tab may take foreground focus.
+        // Never retain capture, speech work, review or native pairing in a hidden app.
+        // An already approved initial fixed-site navigation can finish its short sign-in check.
+        if(sameScope(browserArm) && browserArm.expires>performance.now() && liveDedicatedTab(browserArm) && !recording && !speechWork && !source.mode && (browserArm.initial || !active)) {
+            sharedSpeechConsent=personalSpeechConsent=null;
+            window.chatTPGDocumentCompanion?.stop();
+            reviewedCommand=lastAction=null;
+            if(!browserArm.initial)cancel();
+            return;
+        }
+        reset("Paused. Screen, camera and microphone are off. If the browser switched tabs, reopen Sky Dive and choose this tab or a local image.");
     });
     function syncLauncherShortcut() {
         const key = {Space:"Control+Space", ShiftSpace:"Control+Shift+Space", KeyJ:"Control+Shift+J"}[window.prefs?.skyKey];

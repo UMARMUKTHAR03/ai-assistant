@@ -241,6 +241,29 @@ def run():
             expect(d.get_by_role("status").first).to_contain_text("Awaiting your local review")
             d.get_by_role("button",name="Stop & disconnect").click()
             expect(d).to_have_count(0)
+            # Compound spoken Notepad request becomes only a reviewed native
+            # launch instruction + literal insert draft; the web cannot launch.
+            speak_fixture("Open Notepad and type Hello world")
+            before=page.evaluate("companionFixture.posts.length")
+            sendSky.click()
+            expect(result).to_contain_text("Review Windows document request: Open Notepad and type Hello world")
+            result.get_by_role("button",name="Do it").click()
+            d=page.get_by_role("dialog",name="Windows document companion")
+            expect(d).to_contain_text("Open installed Notepad to approve the actual launch")
+            typed=d.get_by_label("Type one request",exact=True)
+            expect(typed).to_be_hidden()
+            assert page.evaluate("companionFixture.posts.length")==before
+            d.get_by_role("button",name="Connect Windows companion").click()
+            page.evaluate("companionFixture.receive({paired:'a'.repeat(43),product:'Notepad'})")
+            expect(typed).to_have_value("Type: Hello world")
+            expect(d.get_by_role("button",name="Request local review")).to_be_disabled()
+            d.get_by_role("button",name="Preview typed request").click()
+            assert page.evaluate("companionFixture.posts.length")==before
+            d.get_by_role("button",name="Request local review").click()
+            assert page.evaluate("companionFixture.posts.at(-1)")=={"key":"a"*43,"seq":1,"kind":"insert","value":"Hello world"}
+            expect(d.get_by_role("status").first).to_contain_text("Awaiting your local review")
+            d.get_by_role("button",name="Stop & disconnect").click()
+            expect(d).to_have_count(0)
             # Real existing XLSX creation, only after separate editor Create.
             submit("Create Excel sheet")
             expect(result).to_contain_text("ChatTPG spreadsheet editor")

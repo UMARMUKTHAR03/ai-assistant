@@ -3,6 +3,8 @@ import contextlib
 import hashlib
 import io
 import os
+import shutil
+import subprocess
 import tempfile
 import unittest
 from pathlib import Path
@@ -40,6 +42,9 @@ class LocalFirstRun(unittest.TestCase):
         self.assertIn('BOT_ORIGIN: ${BOT_ORIGIN:-http://127.0.0.1:3000}', compose)
         self.assertIn('OXYGEN_LOCAL_TEXT_BYOK: ${OXYGEN_LOCAL_TEXT_BYOK:-1}', compose)
         self.assertIn('OXYGEN_LOCAL_AUDIO_BYOK: ${OXYGEN_LOCAL_AUDIO_BYOK:-1}', compose)
+        self.assertIn('CHATTPG_COMPOSE_NO_DOWNLOADS: "${CHATTPG_COMPOSE_NO_DOWNLOADS:-0}"', compose)
+        self.assertIn('ollama show "$$model"', compose)
+        self.assertIn('ollama pull "$$model"', compose)
         env = {"BOT_HOSTED": "1", "BOT_ORIGIN": "http://127.0.0.1:3000",
                "OXYGEN_LOCAL_TEXT_BYOK": "1", "OXYGEN_LOCAL_AUDIO_BYOK": "1"}
         self.assertTrue(local_personal_keys_allowed("0.0.0.0", env))
@@ -76,6 +81,102 @@ class LocalFirstRun(unittest.TestCase):
             with self.assertRaisesRegex(RuntimeError,'verified local'): first.verify_chat_model(12345,'qwen3:4b',24*first.GIB)
         with patch.object(first,'ollama_json',return_value=good):
             with self.assertRaisesRegex(RuntimeError,'memory'): first.verify_chat_model(12345,'qwen3:4b',4*first.GIB)
+
+    def test_installed_offline_model_selection(self):
+        tags={'models': [
+            {'name':'qwen3:8b','size':5*first.GIB},
+            {'name':'qwen3:4b','size':2*first.GIB},
+            {'name':'qwen3:1.7b','size':first.GIB},
+            {'name':'qwen3:1.7b-cloud','size':100},
+        ]}
+        with patch.object(first,'ollama_json',side_effect=[tags,
+                  {'capabilities':['completion'],'details':{'remote_host':'provider.invalid'}},
+                  {'capabilities':['completion']}]) as request:
+            self.assertEqual(first.select_installed_chat_model(12345,24*first.GIB),'qwen3:4b')
+            self.assertEqual(request.call_args_list[-1].args,(12345,'/api/show',{'model':'qwen3:4b'}))
+        with patch.object(first,'ollama_json',side_effect=[{'models':[]}]) as request:
+            with self.assertRaisesRegex(RuntimeError,'No installed'):
+                first.select_installed_chat_model(12345,24*first.GIB)
+            request.assert_called_once_with(12345,'/api/tags')
+
+    def test_no_downloads_ready_start_uses_installed_model(self):
+        report={'model':'qwen3:14b','python_supported':True,'ollama_installed':True,
+                'native_platform':True,'project_disk_ok':False}
+        child=Mock(); child.poll.return_value=None
+        with contextlib.ExitStack() as s:
+            s.enter_context(patch.dict(os.environ,{'RENDER':'','OXYGEN_UNIFIED_ENTRY':''}))
+            s.enter_context(patch.object(first,'plan',return_value=report))
+            s.enter_context(patch.object(first,'require_free_port'))
+            s.enter_context(patch.object(first,'dependencies_prepared',return_value=True))
+            s.enter_context(patch.object(first,'verify_whisper',return_value=True))
+            s.enter_context(patch.object(first.shutil,'disk_usage',return_value=Mock(free=first.GIB)))
+            consent=s.enter_context(patch.object(first,'ask_setup',side_effect=AssertionError('no download consent')))
+            s.enter_context(patch.object(first,'free_port',return_value=45678))
+            deps=s.enter_context(patch.object(first,'prepare_dependencies',side_effect=AssertionError('no install')))
+            whisper=s.enter_context(patch.object(first,'prepare_whisper',side_effect=AssertionError('no whisper download')))
+            s.enter_context(patch.object(first,'dependency_python',return_value=Path('/fixture/python')))
+            check=s.enter_context(patch.object(first,'check_dependencies'))
+            s.enter_context(patch.object(first.shutil,'which',return_value='/fixture/ollama'))
+            popen=s.enter_context(patch.object(first.subprocess,'Popen',return_value=child))
+            s.enter_context(patch.object(first,'wait_for_ollama'))
+            s.enter_context(patch.object(first,'available_ram_bytes',return_value=8*first.GIB))
+            chosen=s.enter_context(patch.object(first,'select_installed_chat_model',return_value='qwen3:1.7b'))
+            verified=s.enter_context(patch.object(first,'verify_chat_model'))
+            speech=s.enter_context(patch.object(first,'preflight_speech'))
+            run=s.enter_context(patch.object(first,'checked_run'))
+            s.enter_context(contextlib.redirect_stdout(io.StringIO()))
+            self.assertEqual(first.main(['--no-downloads','--yes']),0)
+        consent.assert_not_called(); deps.assert_not_called(); whisper.assert_not_called()
+        check.assert_called_once()
+        chosen.assert_called_once_with(45678,8*first.GIB)
+        verified.assert_called_once_with(45678,'qwen3:1.7b',8*first.GIB)
+        self.assertEqual(speech.call_args.args[1],'qwen3:1.7b')
+        self.assertEqual(popen.call_args.kwargs['env']['OLLAMA_NO_CLOUD'],'1')
+        run.assert_called_once()
+        self.assertIn('qwen3:1.7b',run.call_args.args[0])
+        self.assertNotIn('pull',run.call_args.args[0])
+        self.assertEqual(run.call_args.kwargs['env']['BOT_MODELS'],'qwen3:1.7b')
+        self.assertEqual(run.call_args.kwargs['env']['CHATTPG_OFFLINE_RESEARCH'],'1')
+        child.terminate.assert_called_once()
+
+    def test_no_downloads_missing_prerequisites_never_starts(self):
+        report={'model':None,'python_supported':True,'ollama_installed':True,
+                'native_platform':True,'project_disk_ok':False}
+        with patch.dict(os.environ,{'RENDER':'','OXYGEN_UNIFIED_ENTRY':''}), \
+                patch.object(first,'plan',return_value=report), \
+                patch.object(first,'dependencies_prepared',return_value=False), \
+                patch.object(first,'prepare_dependencies') as deps, \
+                patch.object(first,'prepare_whisper') as whisper, \
+                patch.object(first.subprocess,'Popen') as start, \
+                contextlib.redirect_stdout(io.StringIO()):
+            with self.assertRaisesRegex(RuntimeError,'nothing downloaded'):
+                first.main(['--offline-ready','--yes'])
+        deps.assert_not_called(); whisper.assert_not_called(); start.assert_not_called()
+
+    @unittest.skipUnless(os.name=='posix','Compose shell fixture uses POSIX sh')
+    def test_compose_pull_script_skip_and_fail_closed(self):
+        root=Path(__file__).resolve().parents[1]
+        # Extract the exact Compose pull service block script, and perform only
+        # Compose's documented dollar escaping. No Docker/model/provider calls.
+        text=(root/'compose.yaml').read_text(encoding='utf-8')
+        script=text.split('    command:\n      - |\n',1)[1].split('\nvolumes:',1)[0]
+        script='\n'.join(line[8:] for line in script.splitlines()).replace('$$','$')
+        with tempfile.TemporaryDirectory() as directory:
+            fixture=Path(directory)/'ollama'; log=Path(directory)/'calls'
+            fixture.write_text('#!/bin/sh\nprintf "%s %s\\n" "$1" "$2" >> "$FIXTURE_LOG"\n'
+                               'if [ "$1" = "show" ]; then [ "$2" = "$INSTALLED" ]; exit $?; fi\n'
+                               '[ "$1" = "pull" ]\n',encoding='utf-8')
+            fixture.chmod(0o700)
+            env=dict(PATH=directory,FIXTURE_LOG=str(log),INSTALLED='qwen3:1.7b',CHATTPG_COMPOSE_NO_DOWNLOADS='1')
+            result=subprocess.run(['/bin/sh','-ec',script],env=env,capture_output=True,text=True,timeout=5)
+            self.assertNotEqual(result.returncode,0)
+            self.assertIn('nothing downloaded',result.stderr)
+            self.assertEqual(log.read_text().splitlines(),['show qwen3:1.7b','show qwen3:0.6b'])
+            log.unlink()
+            env['CHATTPG_COMPOSE_NO_DOWNLOADS']='0'
+            result=subprocess.run(['/bin/sh','-ec',script],env=env,capture_output=True,text=True,timeout=5)
+            self.assertEqual(result.returncode,0,result.stderr)
+            self.assertEqual(log.read_text().splitlines(),['show qwen3:1.7b','show qwen3:0.6b','pull qwen3:0.6b'])
 
     def test_fresh_start_entrypoint(self):
         report={'model':'qwen3:4b','python_supported':True,'ollama_installed':True,'native_platform':True,'project_disk_ok':True}

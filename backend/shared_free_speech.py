@@ -50,7 +50,11 @@ class SpeechBudget:
                 id INTEGER PRIMARY KEY, at INTEGER NOT NULL, feature TEXT NOT NULL,
                 units INTEGER NOT NULL, owner TEXT, request TEXT UNIQUE)''')
 
-    def reserve(self, feature, units, *, owner=None, request=None):
+            db.execute('''CREATE TABLE IF NOT EXISTS oxygen_public_voice_demo_reservations_v1 (
+                id INTEGER PRIMARY KEY, at INTEGER NOT NULL, feature TEXT NOT NULL,
+                units INTEGER NOT NULL, owner TEXT NOT NULL, request TEXT UNIQUE NOT NULL)''')
+
+    def reserve(self, feature, units, *, owner=None, request=None, public_demo=False):
         if not storage.production_ready(): raise SpeechFailure(503)
         if type(units) is not int or not ((feature == 'stt' and 10 <= units <= 60) or (feature == 'tts' and 129 <= units <= 328)):
             raise SpeechFailure(400)
@@ -58,6 +62,7 @@ class SpeechBudget:
             (not isinstance(owner,str) or not re.fullmatch('[0-9a-f]{32}',owner) or
              not isinstance(request,str) or not re.fullmatch('[0-9a-f]{32}',request))):
             raise SpeechFailure(400)
+        if type(public_demo) is not bool or public_demo and owner is None:raise SpeechFailure(400)
         try:
             oid = _id('voice-owner',owner) if owner else None
             rid = _id('voice-request',owner+':'+request) if owner else None
@@ -77,6 +82,18 @@ class SpeechBudget:
                 if owner and any(over(seconds,cap,lambda r:r[3]==oid) for seconds,cap in ((86400,6),(3600,2),(60,2))): raise SpeechFailure(429)
                 windows=((3600,480),(86400,1200)) if feature=='stt' else ((60,600),(86400,1800))
                 if any(over(seconds,cap,same,lambda r:r[2],units) for seconds,cap in windows): raise SpeechFailure(429)
+                if public_demo:
+                    db.execute('DELETE FROM oxygen_public_voice_demo_reservations_v1 WHERE at < ?', (now-86400,))
+                    public=db.execute('SELECT at,feature,units,owner,request FROM oxygen_public_voice_demo_reservations_v1 ORDER BY at LIMIT 9').fetchall()
+                    if len(public)>8 or any(type(r[0]) is not int or r[0]>now or type(r[2]) is not int or r[2]<=0 or r[1] not in ('stt','tts') for r in public):raise ValueError
+                    if any(r[4]==rid for r in public):raise SpeechFailure(409)
+                    def pov(seconds,cap,match=lambda r:True,measure=lambda r:1,new=1):
+                        return sum(measure(r) for r in public if r[0]>=now-seconds and match(r))+new>cap
+                    if pov(86400,8) or pov(60,2) or pov(86400,6 if feature=='stt' else 2,same):raise SpeechFailure(429)
+                    if pov(86400,4,lambda r:r[3]==oid) or pov(3600,2,lambda r:r[3]==oid):raise SpeechFailure(429)
+                    if pov(86400,180 if feature=='stt' else 600,same,lambda r:r[2],units):raise SpeechFailure(429)
+                    if feature=='stt' and (pov(86400,90,lambda r:r[3]==oid and same(r),lambda r:r[2],units)):raise SpeechFailure(429)
+                    db.execute('INSERT INTO oxygen_public_voice_demo_reservations_v1(at,feature,units,owner,request) VALUES(?,?,?,?,?)',(now,feature,units,oid,rid))
                 db.execute('INSERT INTO oxygen_shared_voice_reservations_v1(at,feature,units,owner,request) VALUES(?,?,?,?,?)',(now,feature,units,oid,rid))
         except SpeechFailure: raise
         except Exception: raise SpeechFailure(503) from None
@@ -205,6 +222,7 @@ class SharedFreeSpeech:
     def __init__(self,api,text_pilot,budget,transport):
         self.api,self.text_pilot,self.budget,self.transport=api,text_pilot,budget,transport
         self.running={}; self.lock=Lock()
+        self.public_demo_enabled=False
     @classmethod
     def from_env(cls,env,unified,accounts,text_pilot):
         if not unified or env.get('OXYGEN_SHARED_FREE_SPEECH_PILOT')!='1':return None
@@ -216,9 +234,18 @@ class SharedFreeSpeech:
             if not (mic and text_pilot and accounts and storage.production_ready() and
                     all(env.get(k)=='1' for k in ('OXYGEN_GROQ_FREE_PLAN_REVIEWED','OXYGEN_GROQ_NO_SPEND_CONFIRMED','OXYGEN_GROQ_SPEECH_LIMITS_REVIEWED'))):return None
             pilot=cls(api,text_pilot,SpeechBudget(accounts.db),SpeechTransport(env.get('OXYGEN_PUBLIC_GROQ_KEY','')))
+            pilot.public_demo_enabled=bool(getattr(text_pilot,"public_demo_enabled",False) and all(env.get(k)=='1' for k in
+                ('OXYGEN_PUBLIC_GROQ_SPEECH_DEMO','OXYGEN_PUBLIC_GROQ_SPEECH_DEMO_REVIEWED','OXYGEN_PUBLIC_GROQ_SPEECH_KEY_DEDICATED')))
             api.state.mic=(*mic[:3],pilot.guest_stt)
             return pilot
         except (AttributeError,ValueError,sqlite3.Error):return None
+    def eligible(self,h):
+        email=self.text_pilot._authorize(h)
+        if email:return email
+        general=getattr(h.server,'general_free_text',None)
+        if self.public_demo_enabled and general and general.owner_pilot is self.text_pilot:
+            return general._authorize(h)
+        return None
     def guest_stt(self,pcm,preview,language='auto'):
         from public_mic import SpeechQuotaError
         try:
@@ -256,10 +283,11 @@ class SharedFreeSpeech:
     def handle(self,h):
         from server import unique_pairs
         h.close_connection=True
-        email=self.text_pilot._authorize(h)
+        email=self.eligible(h)
         rid=h.headers.get_all('X-Shared-Voice-Request',[])
         def reply(status):return h._json(status,{'error':{400:'Invalid speech request or missing consent.',403:'Shared speech unavailable for this sign-in.',409:'Shared speech stopped, changed or already reserved.',429:'Shared speech limit reached. Try again later.',503:'Shared speech unavailable. No automatic fallback.'}[status],**({'retryAfter':60} if status==429 else {})})
         if not email:return reply(403)
+        public_demo=email not in self.text_pilot.owner_budgets
         op=h.path.rsplit('/',1)[-1]
         # A chosen personal speech route must not silently fall back to shared.
         from backend import personal_audio
@@ -271,7 +299,7 @@ class SharedFreeSpeech:
                     h.headers.get_all('Transfer-Encoding') or h.headers.get_all('Content-Encoding') or
                     rid or h.headers.get_all('X-Shared-Voice-Consent')):return reply(400)
             if not storage.production_ready() or self.api.state.quota is not self.text_pilot.budget:return reply(503)
-            return h._json(200,{'available':True,'transcription':True,'reviewedText':True,'ttsLanguages':['en','ar']})
+            return h._json(200,{'available':True,'transcription':True,'reviewedText':True,'ttsLanguages':['en','ar'],**({'scope':'verified-demo','maxAudioSeconds':60,'publicCallGroqTTS':bool(getattr(getattr(h.server,'shared_tod_call',None),'public_groq_tts_enabled',False))} if public_demo else {})})
         if len(rid)!=1 or not re.fullmatch('[0-9a-f]{32}',rid[0]):return reply(400)
         key=(h.session_id,rid[0])
         if op=='cancel':
@@ -282,11 +310,12 @@ class SharedFreeSpeech:
             if entry:entry[1].interrupt()
             return h._json(200,{'stopped':bool(entry)})
         if op not in ('transcribe','tts') or h.headers.get_all('X-Shared-Voice-Consent')!=['1']:return reply(400)
+        if public_demo and not h.server.accounts.allow('public-shared-speech:'+h.owner,8):return reply(429)
         # The same sign-in can choose an own-key speech provider from another
         # tab while this request is reading, reserving or waiting on transport.
         # Recheck before dispatch and on every transport/publication check.
         slot="stt" if op=="transcribe" else "tts"
-        turn=Turn(lambda: h._client_disconnected() or self.text_pilot._authorize(h)!=email
+        turn=Turn(lambda: h._client_disconnected() or self.eligible(h)!=email
                   or personal_audio.get(h,slot) is not None)
         with self.lock:
             if key in self.running or any(row[0]==h.owner for row in self.running.values()):return reply(409)
@@ -306,12 +335,12 @@ class SharedFreeSpeech:
                 if signal['peak']<MIN_SIGNAL_PEAK:
                     self.publish(key,h.owner,turn)
                     return h._json(200,{'outcome':'no-signal','text':''})
-                turn.check(); self.budget.reserve('stt',units,owner=h.owner,request=rid[0]); turn.check()
+                turn.check(); self.budget.reserve('stt',units,owner=h.owner,request=rid[0],public_demo=public_demo); turn.check()
                 text=self.transport.stt(pcm,language[0],turn)
                 self.publish(key,h.owner,turn)
                 return h._json(200,{'outcome':'transcript' if text else 'no-speech','text':text,'model':STT_MODEL})
             value=json.loads(self.read(h,'application/json',4096),object_pairs_hook=unique_pairs)
-            text,lang,units=tts_input(value); turn.check();self.budget.reserve('tts',units,owner=h.owner,request=rid[0]);turn.check()
+            text,lang,units=tts_input(value); turn.check();self.budget.reserve('tts',units,owner=h.owner,request=rid[0],public_demo=public_demo);turn.check()
             result=self.transport.tts(text,lang,turn)
             self.publish(key,h.owner,turn)
             return h._send(200,result,'audio/wav')

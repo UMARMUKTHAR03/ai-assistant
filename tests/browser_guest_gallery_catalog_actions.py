@@ -33,6 +33,7 @@ if (navigator.mediaDevices) navigator.mediaDevices.getUserMedia=()=>{
                     if key in guest.assets:
                         mime,body=guest.assets[key]
                         return route.fulfill(body=body,content_type=mime)
+                if u.netloc=='oxygen.test' and u.path=='/auth/firebase/config':return route.fulfill(json={'enabled':True,'expectedOrigin':'https://oxygen.test'})
                 unexpected.append((route.request.method,u.netloc,u.path));route.abort()
             ctx.route('**/*',serve);p=ctx.new_page();p.set_default_timeout(12000);p.set_default_navigation_timeout(30000)
             p.on('pageerror',lambda err:errors.append(str(err)))
@@ -42,9 +43,9 @@ if (navigator.mediaDevices) navigator.mediaDevices.getUserMedia=()=>{
             expect(voice).to_have_attribute('aria-label','Start Voice')
             expect(p.locator('#guest-voice-note')).to_have_count(0)
             voice.click()
-            info=p.locator('#guest-voice')
-            expect(info).to_be_visible();expect(info).to_contain_text('Tap to talk')
-            expect(info).to_contain_text('Groq');expect(info.locator('a[href*="login"]')).to_have_count(0)
+            info=p.locator('#info.guest-auth-chooser')
+            expect(info).to_be_visible();expect(info.locator('#dialog-description')).to_contain_text('Sign in to try the free demo')
+            expect(p.locator('#guest-voice')).to_have_count(0)
             assert p.evaluate("voiceIntroMicRequests") == 0
             p.keyboard.press('Escape')
             expect(info).to_be_hidden();expect(voice).to_be_focused()
@@ -56,7 +57,7 @@ if (navigator.mediaDevices) navigator.mediaDevices.getUserMedia=()=>{
             expect(prompt).to_have_value('Keep local draft')
             p.goto(app+'#?panel=images')
             field=p.locator('#image-description'); undo=p.locator('.image-example-undo')
-            expect(p.locator('#image-help')).to_contain_text('signing in does not submit them')
+            expect(p.locator('#image-help')).to_contain_text('Nothing is uploaded or generated')
             expect(p.locator('#image-send')).to_have_attribute('aria-label','Continue to sign in')
             expect(p.locator('#image-aspect-ratio')).to_be_hidden();expect(p.locator('#image-dictate')).to_be_hidden()
             assert abs(field.bounding_box()['height']-24)<=1

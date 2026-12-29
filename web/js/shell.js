@@ -1136,6 +1136,13 @@
     projectFileTool.id = "project-files-tool";
     projectFileTool.hidden = true;
     tool("Create image", "Use the configured image tools", "edit", null, createImage);
+    if(window.account?.hostedOwnerRouterKey===true||window.account?.publicLocalImageTools===true||
+        (!window.account?.referenceCatalog&&window.account?.localTextBYOK===true))
+        tool("Convert image", "Resize or change PNG, JPEG or WebP", "images",()=>window.openImageConverter?.());
+    if(window.account?.hostedOwnerRouterKey===true || window.account?.publicLocalTableTools===true ||
+        (!window.account?.referenceCatalog && window.account?.localTextBYOK===true))
+        tool("Convert table file", "CSV, TSV, JSON or Excel", "space",()=>window.openTableConverter?.());
+
     const canCapture = typeof navigator.mediaDevices?.getDisplayMedia === "function";
     const captureTool = tool("Capture a tab or window", canCapture ? "Choose what to share" : "Not available in this browser", "sidebar", async () => {
         if (!navigator.mediaDevices?.getDisplayMedia) throw Error("Screen sharing is unavailable in this browser.");
@@ -1274,6 +1281,21 @@
         // near the keyboard or a bottom-pinned conversation, flip above.
         // Other menus keep their existing compact placement.
         const isAttachment = menu === attachmentMenu;
+        if(menu.classList.contains("compact-model-menu")){
+            const a=$("#composer-model-pill").getBoundingClientRect();
+            const left=vv?.offsetLeft??0,width=vv?.width??innerWidth;
+            const w=Math.max(0,Math.min(288,width-16));
+            const x=Math.max(left+8,Math.min(a.left,left+width-w-8));
+            const roomAbove=Math.max(0,a.top-top-10),roomBelow=Math.max(0,top+height-a.bottom-10);
+            const down=roomBelow>=roomAbove;
+            menu.classList.toggle("below",down);
+            menu.style.position="absolute";menu.style.left=(x-r.left)+"px";menu.style.right="auto";menu.style.width=w+"px";
+            menu.style.top=down?(a.bottom-r.top+6)+"px":"auto";
+            menu.style.bottom=down?"auto":(r.bottom-a.top+6)+"px";
+            menu.style.maxHeight=Math.max(0,Math.min(320,down?roomBelow:roomAbove))+"px";
+            return;
+        }
+        if(!isAttachment){for(const name of ["position","left","right","width","top","bottom"])menu.style[name]="";}
         const homeBelow = isAttachment && document.body.classList.contains("is-empty-home") && below >= 150;
         const down = homeBelow || below >= above;
         menu.classList.toggle("below", down);
@@ -1327,9 +1349,11 @@
     pill.setAttribute("aria-controls",models.id);
     pill.setAttribute("aria-expanded","false");
     let ownerTextCheck = null;
+    let modelMenuEpoch=0;
     const closeModelMenu = restore => {
         ownerTextCheck?.abort();
         ownerTextCheck = null;
+        ++modelMenuEpoch;
         const wasOpen = !models.hidden;
         models.hidden = true;
         pill.setAttribute("aria-expanded","false");
@@ -1343,7 +1367,9 @@
         label.dataset.effort = modelStatus.personal ? id : effort;
         label.dataset.id = id || "";
         label.textContent = document.body.classList.contains("work-home") && id ? id : label.dataset.effort;
-        pill.title = [modelStatus.provider || config.provider, id || modelStatus.message].filter(Boolean).join(" · ") || "Select AI model";
+        const provider=window.providerDisplayName?.(modelStatus.provider || config.provider)||modelStatus.provider||config.provider;
+        pill.title = [provider, id || modelStatus.message].filter(Boolean).join(" · ") || "Select AI model";
+        pill.setAttribute("aria-label",modelStatus.personal?"Choose "+provider+" model: "+id:"Choose AI model");
     };
     const configure = async data => {
         closeModelMenu(true);
@@ -1353,16 +1379,62 @@
         syncLockState();
         showTurnStatus(chatReady ? "" : value.modelStatus?.message || "Model is unavailable.", !chatReady);
     };
+    const changeProvider=()=>{closeModelMenu(false);window.openProviderSettings({changeProvider:true});};
     const openModels = async () => {
         if (!models.hidden) {closeModelMenu(true);return;}
         models.hidden = false;
+        const epoch=++modelMenuEpoch;
+        const stillOpen=()=>epoch===modelMenuEpoch&&!models.hidden;
         pill.setAttribute("aria-expanded","true");
+        models.setAttribute("aria-label","Choose model");
+        models.classList.toggle("compact-model-menu",Boolean(window.personalProvider));
         fitTools(models);
         models.replaceChildren(make("small","Checking models…"));
         try {
-            const value = await request("/api/settings");
+            const value = await request("/api/settings",{cache:"no-store"});
+            if(!stillOpen())return;
             const {config, modelStatus: status} = value;
+            const personal=status.personal;
+            // Do not adopt another tab's revision or silently route to the host.
+            if((personal?.revision||"")!==(window.personalProvider?.revision||"")){
+                models.replaceChildren(make("small","Connection changed in another tab. Refresh the workspace."),
+                    button("Refresh workspace",()=>location.reload()),button("Change provider",changeProvider));
+                fitTools(models);return;
+            }
             showModel(value);
+            models.classList.toggle("compact-model-menu",Boolean(personal));
+            if(personal){
+                const heading=make("strong",window.providerDisplayName?.(personal.provider)||personal.provider,"compact-provider-heading");
+                const list=make("div",null,"compact-model-options");
+                const direct=window.canSelectConnectedModel?.(personal)===true;
+                const statusLine=make("small","");statusLine.setAttribute("role","status");
+                statusLine.hidden=true;
+                for(const id of direct?(personal.models||[]):[personal.model].filter(Boolean)){
+                    const opt=button("",async()=>{
+                        if(!stillOpen())return;
+                        if(id===personal.model){closeModelMenu(true);return;}
+                        // Explicit model choice, same authorized key and consent.
+                        const controls=[...models.querySelectorAll("button")];
+                        controls.forEach(control=>control.disabled=true);statusLine.hidden=false;statusLine.textContent="Switching model…";
+                        try{
+                            await window.selectConnectedModel(id,personal.revision);
+                            if(stillOpen())closeModelMenu(true);
+                        }catch(error){
+                            if(stillOpen()){statusLine.textContent=error.message;controls.forEach(control=>control.disabled=false);opt.focus({preventScroll:true});}
+                            else showTurnStatus(error.message,true);
+                        }
+                    },"model-choice-row");
+                    opt.append(make("span",id));
+                    if(id===personal.model){opt.append(icon("check"));opt.setAttribute("aria-current","true");}
+                    list.append(opt);
+                }
+                if(!list.children.length)list.append(make("small","No compatible model catalog."));
+                const subtitle=!direct?"Manage connection in Settings":personal.contextFiles?"Context/files optional · same authorized key":window.providerIsTextOnly?.(personal.provider)?"Typed chat only · same authorized key":"Same authorized key";
+                const capability=make("small",subtitle,"compact-model-capability");
+                models.replaceChildren(heading,list,capability,statusLine,
+                    button(direct?"Change provider":"Model & API settings",direct?changeProvider:()=>{closeModelMenu(false);window.openProviderSettings();},"compact-provider-settings"));
+                fitTools(models);return;
+            }
             const levels = ["fast","medium","high"];
             const names = ["Instant","Medium","High"];
             if (status.capabilities?.includes("thinking")) {
@@ -1433,8 +1505,9 @@
                 }).catch(()=>{});
             }
             fitTools(models);
-        } catch (error) {models.replaceChildren(make("small",error.message));}
-        models.append(button("Model & API settings", () => {closeModelMenu(false); window.openProvider();}));
+        } catch (error) {if(!stillOpen())return;models.replaceChildren(make("small",error.message));}
+        models.append(button("Model & API settings", () => {closeModelMenu(false); window.openProviderSettings();}));
+        fitTools(models);
     };
     pill.addEventListener("click", openModels);
     $("#settings-dialog").addEventListener("close", async () => {
@@ -1768,6 +1841,7 @@
         const draft = activeThreadId === "__draft__";
         const temporary = activeThreadId === "__temp__";
         const dot = activeThreadId === "dot";
+        document.body.classList.toggle("tod-model-picker",dot);
         const isHome = document.body.classList.contains("is-empty-home");
         const separate = Boolean(window.prefs?.classicTabs || window.prefs?.workspace === "Work");
         if (!separate) {

@@ -19,6 +19,19 @@ VERSION="audio-byok-v1"
 # that same provider. Never forward an OAuth, OpenRouter or other provider key.
 LINK_PROVIDERS={"openai":"openai","openai-typed":"openai","gemini":"gemini","gemini-typed":"gemini","groq":"groq"}
 
+# Only models with documented free-tier availability. The user's explicit
+# free account consent is required; catalog GET does not verify billing or quota.
+# Groq TTS English only as default; never imply Tamil support or select Arabic
+# without an explicit voice override.
+AUTO_SPEECH={
+    "gemini": {"stt": ("gemini-transcribe-1",), "tts": ("gemini-3.8-flash-lite-tts","gemini-3.8-flash-tts")},
+    "groq": {"stt": ("whisper-large-v3-turbo","whisper-large-v3"), "tts": ("canopylabs/orpheus-v1-english",)}
+}
+AUTO_VOICE={"gemini":"Charon","groq":"austin"}
+
+def auto_slots(provider):
+    return list(AUTO_SPEECH.get(LINK_PROVIDERS.get(provider),{}))
+
 def linkable_slots(provider):
     mapped=LINK_PROVIDERS.get(provider)
     return [slot for slot,allowed in (("stt",STT),("tts",TTS)) if mapped in allowed]
@@ -59,12 +72,28 @@ def _json(kind,raw):
         return v
     except Exception:raise AudioError() from None
 
+# Public account traffic must not fan out into unlimited model discovery.
+# These slots are shared by all manual/automatic speech catalogs, separate
+# from the two existing bounded live audio inference dispatch slots.
+CATALOG_SLOTS=BoundedSemaphore(2)
+
 def catalog(slot,provider,key,check):
+    if not CATALOG_SLOTS.acquire(False):raise AudioError(429)
+    deadline=monotonic()+35
+    def bounded_check():
+        if monotonic()>=deadline:raise AudioError()
+        return check()
+    try:return _catalog(slot,provider,key,bounded_check)
+    finally:CATALOG_SLOTS.release()
+
+def _catalog(slot,provider,key,check):
     allowed=STT if slot=="stt" else TTS if slot=="tts" else {}
     if type(provider) is not str or provider not in allowed or type(key) is not str or not re.fullmatch(r"[!-~]{12,512}",key):raise AudioError(400)
     ids=set();params={"pageSize":"100"} if provider=="gemini" else {};seen=set()
     for _ in range(8):
+        if not check():raise AudioError(409)
         data=_json(*_fetch("GET",provider,key,"/models",check,limit=1024*1024,params=params))
+        if not check():raise AudioError(409)
         try:
             rows=data["models"] if provider=="gemini" else data["data"]
             if not isinstance(rows,list) or len(rows)>5000:raise ValueError
@@ -97,6 +126,7 @@ class CallContext:
     call:str
     revisions:tuple
     deadline:float
+    thread:str="dot"
     recent:list=field(default_factory=list,repr=False)
     seen:set=field(default_factory=set,repr=False)
     active:str=""
@@ -122,16 +152,24 @@ class AudioConnections:
                 if index[1]==owner and (len(item.revisions)!=4 or item.revisions[-1]<generation):
                     self._drop_call(index)
 
-    def begin_turn(self,session,owner,call,turn,revisions):
+    def thread_matches(self,session,owner,call,thread):
+        with self.lock:
+            item=self.calls.get((session,owner))
+            return not item or item.call!=call or item.thread==thread
+
+    def begin_turn(self,session,owner,call,turn,revisions,thread="dot"):
         index=(session,owner)
         with self.lock:
             item=self.calls.get(index)
+            # A current call UUID is bound to one exact conversation. Even a
+            # stale or idle call cannot carry its bounded context into another.
+            if item and item.call==call and item.thread!=thread:raise AudioError(409)
             if item and (item.call!=call or item.revisions!=revisions or item.deadline<=monotonic()):
                 if item.active:raise AudioError(409)
                 self._drop_call(index);item=None
             if not item:
                 if len(self.calls)>=64:raise AudioError(429)
-                item=CallContext(call,revisions,monotonic()+600)
+                item=CallContext(call,revisions,monotonic()+600,thread=thread)
                 def expiry():
                     with self.lock:
                         if self.calls.get(index) is item:self._drop_call(index)
@@ -179,6 +217,67 @@ class AudioConnections:
                 if (index[0]==session if others_for is None else index[1]==others_for and index[0]!=session):self._drop_call(index)
             for idx,row in list(self.entries.items()):
                 if (idx[0]==session if others_for is None else row[0]==others_for and idx[0]!=session):self._remove(idx)
+    def auto_setup(self,session,owner,source,current):
+        """Explicit one-click speech setup; no inference or microphone activity.
+
+        Never replace an independent override or pending manual choice. CAS
+        against both speech slots and the exact active chat connection; don't
+        hold the speech lock while checking the parent connection.
+        """
+        provider=LINK_PROVIDERS.get(source.provider)
+        defaults=AUTO_SPEECH.get(provider,{})
+        result={slot:"not-supported" for slot in ("stt","tts")}
+        deadline=monotonic()+35
+        for slot,preferred in defaults.items():
+            if not current():
+                result[slot]="changed";continue
+            a,p=(session,slot,False),(session,slot,True)
+            with self.lock:
+                active,pending=self.entries.get(a),self.entries.get(p)
+                if active:
+                    result[slot]=("already-connected" if active[0]==owner and active[1].linked_credential==source.credential_id else "kept-override")
+                    continue
+                if pending:
+                    result[slot]="kept-override";continue
+                # A real pending marker makes disconnect/discard or a manual
+                # discovery invalidate an in-flight automatic catalog setup.
+                marker=SpeechConnection(slot,provider,source.key,linked_credential=source.credential_id)
+                try:self._save(p,owner,marker,300)
+                except AudioError:
+                    result[slot]="unavailable";continue
+                pending=self.entries[p]
+            def still_current():
+                if monotonic()>=deadline or not current():return False
+                with self.lock:
+                    return self.entries.get(a) is active and self.entries.get(p) is pending
+            try:
+                if not still_current():
+                    result[slot]="changed";continue
+                models=catalog(slot,provider,source.key,still_current)
+                model=next((m for m in preferred if m in models),None)
+                if not model:
+                    result[slot]="unavailable";continue
+                if not still_current():
+                    result[slot]="changed";continue
+                conn=SpeechConnection(slot,provider,source.key,models,model,
+                    AUTO_VOICE[provider] if slot=="tts" else "",linked_credential=source.credential_id)
+                with self.lock:
+                    if self.entries.get(a) is not active or self.entries.get(p) is not pending:
+                        result[slot]="changed";continue
+                    self._save(a,owner,conn,21600)
+                    self._remove(p,marker.revision)
+                if not current():
+                    # Delete ONLY this just-created connection, not a later
+                    # manually changed override or existing other slot.
+                    with self.lock:self._remove(a,conn.revision)
+                    result[slot]="changed";continue
+                result[slot]="connected"
+            except AudioError:
+                result[slot]="unavailable" if current() and still_current() else "changed"
+            finally:
+                with self.lock:self._remove(p,marker.revision)
+        return result
+
     def change(self,session,owner,data,current,*,source=None,source_current=None):
         if not current():raise AudioError(403)
         if type(data) is not dict:raise AudioError(400)
@@ -246,6 +345,10 @@ class AudioConnections:
 def current(h):
     if not getattr(h,"audio_enabled",False):return False
     if getattr(h.server,"oxygen_unified",None):
+        broad=getattr(h,"hosted_verified_text_byok",False)
+        if broad and not (getattr(h,"hosted_personal_keys",False) or getattr(h,"hosted_owner_router_key",False)):
+            live=getattr(h.server,"hosted_verified_text_api",None)
+            if not live or not live.authorized(h,h.server.oxygen_unified):return False
         return bool(storage.production_ready() and (h.hosted_verified_text_byok or h.hosted_personal_keys or (getattr(h,"hosted_owner_router_key",False)
             and getattr(h.server.accounts.providers.get(h.session_id,h.owner),"provider",None)!="openrouter"))
             and h.server.accounts.session_current(h.session_id,h.owner,h.server.oxygen_unified.signup_exchange.project,h.audio_verified_email))
@@ -343,6 +446,24 @@ def speak(h,conn,text):
         if not check():raise AudioError(409)
         return "audio/wav",result,conn.provider
     finally:gate.release()
+
+def call_thread_allowed(db,thread,call):
+    """Own-key voice is only TOD or an active ordinary saved chat of this owner.
+
+    A persisted call UUID cannot be replayed into another conversation, even
+    after its in-memory context expired or the service restarted.
+    """
+    if thread=="dot":
+        valid=db.execute("SELECT 1 FROM conversations WHERE id='dot' AND mode='dot' AND locked=0 AND archived=0").fetchone()
+    else:
+        valid=db.execute("""SELECT 1 FROM conversations WHERE id=? AND mode='chat'
+                            AND space='General' AND locked=0 AND archived=0 AND study=0""",(thread,)).fetchone()
+    return bool(valid and not db.execute("SELECT 1 FROM messages WHERE voice_session=? AND thread_id<>? LIMIT 1",(call,thread)).fetchone()
+                and not db.execute("SELECT 1 FROM call_ends WHERE session=? AND thread_id<>? LIMIT 1",(call,thread)).fetchone())
+
+def end_thread_matches(h,call,thread):
+    a=_store(h)
+    return not a or not getattr(h,"session_id",None) or not getattr(h,"owner",None) or a.thread_matches(h.session_id,h.owner,call,thread)
 
 def end_call(h,call):
     a=_store(h)

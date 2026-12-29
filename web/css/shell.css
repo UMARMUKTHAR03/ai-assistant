@@ -789,3 +789,15 @@ body.sidebar-collapsed .sidebar-lower-scroll {scrollbar-gutter:auto;width:100%}
   body:not(.sidebar-collapsed) #sidebar .sidebar-lower-scroll {gap:.15rem;margin-block-start:calc(-.15rem + 1px)}
   body:not(.sidebar-collapsed) #sidebar .recents-header {margin-top:.1rem;padding-block:0}
 }
+
+/* Personal API model selections are a compact, anchored menu, not settings. */
+.model-select.compact-model-menu {padding:.45rem;border:1px solid var(--border);border-radius:.85rem;text-align:start;box-sizing:border-box}
+.model-select.compact-model-menu .compact-provider-heading {display:block;padding:.35rem .65rem .25rem;font-size:.83rem}
+.model-select.compact-model-menu .compact-model-options {display:grid;gap:.1rem}
+.model-select.compact-model-menu .model-choice-row {text-align:start;justify-content:space-between;min-height:34px;padding:.4rem .6rem}
+.model-select.compact-model-menu .compact-model-capability {display:block;font-size:.75rem;padding:.35rem .65rem;text-align:start}
+.model-select.compact-model-menu .compact-provider-settings {border-top:1px solid var(--line);border-radius:.35rem;text-align:start;justify-content:start;font-weight:600}
+body.tod-model-picker:not(.call-active) .composer-stack:not(:has(#dictation-bar:not([hidden]))) #composer-model-pill:not([hidden]) {display:inline-flex;align-items:center;min-height:36px}
+@media(pointer:coarse) {
+    .model-select.compact-model-menu .model-choice-row,body.tod-model-picker:not(.call-active) #composer-model-pill:not([hidden]) {min-height:44px}
+}

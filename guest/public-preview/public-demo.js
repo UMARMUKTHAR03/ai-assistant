@@ -1,4 +1,5 @@
 "use strict";
+if(document.body?.dataset.guestSigninRequired!=="1"){
 // No API, model, saved account, or microphone integration in this static build.
 panels.plans.cards=[
   ["Guest access","Explore the layout and try the chat controls. No account is required.","home"],
@@ -17,3 +18,5 @@ displaySample = ({search,article}) => {
   controls();
   say(message);
 };
+
+}

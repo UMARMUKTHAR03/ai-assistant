@@ -661,6 +661,9 @@ class AssistantState:
                                       assistant=pending.get("assistant",""),started=datetime.now(timezone.utc).isoformat()))
         with self.lock, closing(storage.connect(self.database)) as connection, connection:
             self.check_generation(generation)
+            if connection.execute("SELECT 1 FROM messages WHERE voice_session=? AND thread_id<>? LIMIT 1",(session,thread_id)).fetchone() or connection.execute(
+                    "SELECT 1 FROM call_ends WHERE session=? AND thread_id<>? LIMIT 1",(session,thread_id)).fetchone():
+                raise ValueError("Call conversation changed.")
             if verified_shared_turns is not None:
                 # Only the authenticated shared TOD receipt verifier supplies
                 # these bounded pairs. Never submit them to a recap model or

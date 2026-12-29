@@ -24,6 +24,12 @@ class UnifiedEntry:
             raise ValueError("Set the exact HTTPS ChatTPG origin.")
         self.host, self.origin, self.guest, self.exchange = parsed.netloc, origin, guest, exchange
         self.guest_api, self.pages = guest_api, pages
+        if guest_api is not None:
+            guest_api.preview_only = True
+            # The older workspace dictation bridge reserved the anonymous
+            # guest pool without current owner/public subset checks. Only the
+            # reviewed authenticated speech routes may now use that pool.
+            guest_api.workspace_dictation = False
         self.verification_mail = verification_mail
         self.signup_exchange = signup_exchange
         self.qr = qr

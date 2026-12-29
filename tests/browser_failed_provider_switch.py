@@ -106,7 +106,18 @@ def run_case(pw, hosted):
         def open_settings(page):
             page.locator("#composer-model-pill").click()
             page.get_by_role("button",name="Model & API settings",exact=True).click()
+            expect(page.locator("#full-settings-view")).to_be_visible()
+            expect(page.locator('[data-settings-cat="provider"]')).to_have_attribute("aria-current","page")
             return page.get_by_role("dialog",name="Model & API")
+        def model_menu(page):
+            page.locator("#composer-model-pill").click()
+            menu=page.locator("#configured-model-menu")
+            expect(menu.locator(".compact-model-options")).to_be_visible()
+            expect(menu.get_by_label("Response effort")).to_have_count(0)
+            expect(menu.get_by_text("Quick replies",exact=True)).to_have_count(0)
+            expect(menu.get_by_role("button",name="Change provider",exact=True)).to_be_visible()
+            assert menu.evaluate("el=>{const r=el.getBoundingClientRect();return r.width<=289&&r.left>=-1&&r.right<=innerWidth+1}")
+            return menu
         try:
             with patch("backend.storage.production_ready",return_value=True), patch.object(ds,"_client",side_effect=lambda:httpx.Client(transport=httpx.MockTransport(upstream),follow_redirects=False,trust_env=False)):
                 browser = pw.chromium.launch(executable_path=os.getenv("OXYGEN_TEST_CHROMIUM"),args=["--disable-background-networking"])
@@ -140,14 +151,12 @@ def run_case(pw, hosted):
                 original_id = failed.get_attribute("data-pending-turn")
                 assert calls == [("catalog",None),(first,"Hello fixture.")],calls
 
-                # The previous implementation fails this assertion: dialog is
-                # blocked by pendingTextTurns.size, even though reply failed.
-                d = open_settings(p)
-                expect(d.get_by_role("button",name="Save changes")).to_be_visible(timeout=3000)
-                d.get_by_role("combobox").first.select_option(second)
-                d.get_by_role("checkbox").check()
-                d.get_by_role("button",name="Save changes").click()
-                expect(d).to_have_count(0)
+                # Failed text no longer blocks the compact same-key switch.
+                menu=model_menu(p)
+                expect(menu.get_by_role("button",name=first,exact=True)).to_have_attribute("aria-current","true")
+                menu.get_by_role("button",name=second,exact=True).click()
+                expect(menu).to_be_hidden()
+                expect(p.locator("dialog[open]")).to_have_count(0)
                 ready(p,f"window.personalProvider?.model==='{second}'")
                 assert p.evaluate("window.personalProvider.revision") != first_revision
                 expect(failed).to_have_attribute("data-pending-turn",original_id)
@@ -158,9 +167,10 @@ def run_case(pw, hosted):
                 # the stale provider key/revision from the failed request.
                 failed.get_by_role("button",name="Retry with "+second,exact=True).click()
                 assert entered.wait(5)
-                d = open_settings(p)
-                expect(d).to_contain_text("Finish your call, recording or reply before switching models.")
-                d.get_by_role("button",name="Close").click()
+                menu=model_menu(p)
+                menu.get_by_role("button",name=first,exact=True).click()
+                expect(menu).to_contain_text("Finish your call, recording or reply before switching models.")
+                p.locator("#composer-model-pill").click();expect(menu).to_be_hidden()
                 release.set()
                 ready(p,"document.body.innerText.includes('Switched reply') && !pendingTextTurns.size")
                 assert calls == [("catalog",None),(first,"Hello fixture."),(second,"Hello fixture.")],calls
@@ -175,11 +185,9 @@ def run_case(pw, hosted):
                 stopped = p.locator("[data-pending-turn]")
                 expect(stopped.locator(".turn-status")).to_have_text("Stopped.")
                 release.set()
-                d = open_settings(p)
-                d.get_by_role("combobox").first.select_option(first)
-                d.get_by_role("checkbox").check()
-                d.get_by_role("button",name="Save changes").click()
-                expect(d).to_have_count(0)
+                menu=model_menu(p)
+                menu.get_by_role("button",name=first,exact=True).click()
+                expect(menu).to_be_hidden()
                 ready(p,f"window.personalProvider?.model==='{first}'")
                 expect(stopped.get_by_role("button",name="Retry with "+first,exact=True)).to_be_visible()
                 assert calls == [("catalog",None),(first,"Hello fixture."),(second,"Hello fixture."),(second,"Stopped fixture.")],calls
@@ -194,10 +202,26 @@ def run_case(pw, hosted):
                         pendingCallSetup={}; return providerWorkBusy();
                     } finally { capture=oldCapture; activeCall=oldCall; pendingCallSetup=oldPending; }
                 }""")
+                # Same anchored list in TOD, and Change provider opens the
+                # central Settings page without needing a new chat or key.
+                p.locator("#dot-mode-btn").click()
+                ready(p,"activeThreadId==='dot'")
+                p.set_viewport_size({"width":390,"height":844})
+                expect(p.locator("#composer-model-pill")).to_be_visible()
+                menu=model_menu(p)
+                expect(menu.get_by_role("button",name=first,exact=True)).to_have_attribute("aria-current","true")
+                menu.get_by_role("button",name="Change provider",exact=True).click()
+                expect(p.locator("#full-settings-view")).to_be_visible()
+                d=p.get_by_role("dialog",name="Model & API")
+                expect(d.get_by_placeholder("Paste your API key")).to_be_visible()
+                assert d.evaluate("el=>el.closest('#full-settings-view')!==null")
+                expect(p.locator("#full-settings-back")).to_be_visible()
+                p.locator("#full-settings-back").click()
+                expect(d).to_have_count(0)
                 assert not outside and not errors,(outside,errors)
                 ctx.close()
                 browser.close()
-                print(f"PASS {'hosted owner HTTPS' if hosted else 'local'} failed/stopped cards remain, no switch replay, explicit retry uses revised model, live mic/call/reply remains blocked",flush=True)
+                print(f"PASS {'hosted owner HTTPS' if hosted else 'local'} central Settings, compact chat/TOD switch preserves failed/stopped cards, explicit retry uses revised model, active work blocks switch",flush=True)
         finally:
             release.set()
             server.shutdown()

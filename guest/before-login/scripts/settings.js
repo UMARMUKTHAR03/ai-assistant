@@ -134,7 +134,7 @@ function guestSettings(panel) {
     return block;
   }
   const general = section("guest-settings-general","General","sidebar-settings");
-  const dictationInfo = $("mic-inline")
+  const dictationInfo = document.body.dataset.guestSigninRequired==="1" ? "Sign in to try dictation. No microphone is accessed in this preview." : $("mic-inline")
     ? "Dictation detects the spoken language automatically unless you choose one here. This does not change the interface language."
     : "Dictation preferences do not change the interface. This preview does not use your microphone.";
   general.append(
@@ -167,8 +167,8 @@ function guestSettings(panel) {
   data.append(textNode("h3",uiText("Guest chat")),textNode("p",uiText(document.body.dataset.guestAuth ? "Clear messages from this tab without changing your saved preferences or account." : "Clear sample messages from this tab. The preview never writes them to an account.")),action,status);
   const about = document.createElement("div");
   about.className = "settings-note";
-  const publicText = !!$("composer")?.classList.contains("public-guest-composer");
-  const publicMic = !!$("public-mic") && ["final","draft"].includes(document.body.dataset.publicMicMode);
+  const publicText = !document.body.dataset.guestSigninRequired && !!$("composer")?.classList.contains("public-guest-composer");
+  const publicMic = !document.body.dataset.guestSigninRequired && !!$("public-mic") && ["final","draft"].includes(document.body.dataset.publicMicMode);
   let processing = "This preview does not send chats to a model or use them for training. There is no training switch here.";
   if (publicText || publicMic) {
     const details = [];

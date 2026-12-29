@@ -18,14 +18,20 @@
     feedback.toggleAttribute("data-timeout",timeout);feedback.textContent=message;
   };
   const entryClick=event=>{
-    if(ready||fallback||event.defaultPrevented||event.button!==0||event.ctrlKey||event.shiftKey||event.metaKey||event.altKey)return;
-    const link=event.target.closest?.(selector);
+    if(ready||event.defaultPrevented)return;
+    const feature=!!document.body?.dataset.guestSigninRequired && (
+      event.type==="submit" && event.target.matches?.("#composer,.image-composer") ? event.submitter||event.target :
+      event.type==="click" ? event.target.closest?.("#send,#dictate,#voice,#starter,#attach,#search-mode,#tools-menu button,#image-tools button,#image-send,#image-dictate") :
+      Array.from((event.dataTransfer||event.clipboardData)?.files||[]).length ? event.target : null);
+    if(!feature&&(fallback||event.button!==0||event.ctrlKey||event.shiftKey||event.metaKey||event.altKey))return;
+    const link=feature?document.querySelector("#demo-account-actions a[href='/auth/firebase/login']:not([hidden]), #demo-sidebar-account a.pill[href='/auth/firebase/login']:not([hidden])"):event.target.closest?.(selector);
+    if(feature){event.preventDefault();event.stopImmediatePropagation();if(fallback){location.assign("/auth/firebase/login");return;}}
     if(!link||link.hidden||link.closest("[hidden],[inert]")||!document.body?.dataset.guestAuth)return;
     let target;
     try{target=new URL(link.href,location.origin);}catch{return;}
     if(target.origin!==location.origin||target.pathname!=="/auth/firebase/login"||target.search||!["","#signup"].includes(target.hash))return;
     event.preventDefault();clearPending();clearFeedback();cancelled=false;
-    pending={link,signup:target.hash==="#signup"||link.hasAttribute("data-signup-gate")};
+    pending={link,signup:!feature&&(target.hash==="#signup"||link.hasAttribute("data-signup-gate")),feature:feature||null};
     link.setAttribute("aria-busy","true");link.setAttribute("data-auth-pending","");
     announce("Opening sign-in…");
     // A broken/blocked guest script must not trap the user. After a bounded
@@ -35,7 +41,7 @@
         announce("Sign-in is still loading. Select the account button again to open the secure sign-in page.",true);}
     },12000);
   };
-  document.addEventListener("click",entryClick,true);
+  for(const kind of ["click","submit","drop","paste"])document.addEventListener(kind,entryClick,true);
   const cancelQueued=event=>{
     if(!ready&&pending&&event.isTrusted&&event.key==="Escape"&&!event.defaultPrevented){
       event.preventDefault();clearPending();cancelled=true;fallback=false;
@@ -49,7 +55,7 @@
   window.chatTPGGuestAuthStartup=Object.freeze({
     take:()=>{
       const choice=clearPending();clearFeedback();ready=true;fallback=false;
-      document.removeEventListener("click",entryClick,true);
+      for(const kind of ["click","submit","drop","paste"])document.removeEventListener(kind,entryClick,true);
       document.removeEventListener("keydown",cancelQueued,true);
       window.removeEventListener("hashchange",abandon);
       window.removeEventListener("pagehide",abandon);
