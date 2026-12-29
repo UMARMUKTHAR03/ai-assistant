@@ -17,10 +17,11 @@ from backend.model import MockAdapter
 from backend.providers import HostedPersonalAPI
 from backend.transcribe import TestTranscriptionAdapter,TranscriptionJobs
 from backend.unified_entry import UnifiedEntry
-from backend import deepseek_byok as ds
+from backend import deepseek_byok as ds, personal_audio as audio
 from tests.browser_assistant_controls import ready
 from tests.browser_workspace_boot_navigation import TLSFixtureServer,Quiet,ROOT
 from tests.test_deepseek_byok import stream
+from tests.browser_unified_picker import linked_picker,agentrouter_picker
 
 def run():
     with TemporaryDirectory() as tmp,sync_playwright() as pw:
@@ -40,17 +41,39 @@ def run():
         with sqlite3.connect(server.accounts.db) as db:
             db.execute("CREATE TABLE oxygen_verified_workspace_session (digest TEXT PRIMARY KEY,project TEXT NOT NULL,uid TEXT NOT NULL,issued INTEGER NOT NULL,qr_until INTEGER NOT NULL)")
         Thread(target=server.serve_forever,daemon=True).start()
-        key="synthetic-ui-hosted-router-key";seen=[];outside=[];errors=[]
+        key="synthetic-ui-hosted-router-key";voice_key="synthetic-ui-linked-gemini-key";seen=[];outside=[];errors=[];gemini_seen=[];audio_seen=[]
+        def mock_voice(method,provider,secret,path,check,**kwargs):
+            assert (method,provider,secret,path)==("GET","gemini",voice_key,"/models") and check()
+            audio_seen.append("GET")
+            return "application/json",json.dumps({"models":[{"name":"models/gemini-transcribe-1"},{"name":"models/gemini-3.8-flash-tts"}]}).encode()
+        agentrouter_key="synthetic-ui-agentrouter-key";agentrouter_seen=[]
         def upstream(req):
+            if req.url.host=="agentrouter.org":
+                assert req.headers["authorization"]=="Bearer "+agentrouter_key and agentrouter_key not in str(req.url)
+                agentrouter_seen.append((req.method,req.url.path))
+                if req.method=="GET":
+                    assert req.url.path=="/v1/models"
+                    value={"object":"list","data":[{"id":"claude-agentrouter-fixture","object":"model"}]}
+                else:
+                    assert req.method=="POST" and req.url.path=="/v1/chat/completions"
+                    assert json.loads(req.content)=={"model":"claude-agentrouter-fixture","messages":[{"role":"user","content":"One manually authorized AgentRouter message"}],"stream":False,"max_tokens":1024}
+                    value={"model":"claude-agentrouter-fixture","choices":[{"index":0,"finish_reason":"stop","message":{"role":"assistant","content":"AgentRouter fixture reply"}}]}
+                return stream(json.dumps(value).encode(),content_type="application/json")
+            if req.url.host=="generativelanguage.googleapis.com":
+                assert req.method=="GET" and req.url.path.endswith("/models") and req.headers["x-goog-api-key"]==voice_key and voice_key not in str(req.url)
+                gemini_seen.append("GET")
+                return stream(json.dumps({"models":[{"name":"models/gemini-3.5-flash-lite","supportedGenerationMethods":["generateContent"],"inputTokenLimit":32768,"outputTokenLimit":8192}]}).encode(),content_type="application/json")
             assert req.url.host=="openrouter.ai" and req.headers["authorization"]=="Bearer "+key and key not in str(req.url)
             seen.append((req.method,req.url.path))
-            if req.url.path=="/api/v1/key":value={"data":{"free_model_daily_requests":{"limit":10,"remaining":9,"used":1}}}
+            if req.url.path=="/api/v1/key":value={"data":{"is_free_tier":True,"is_management_key":False,"is_provisioning_key":False,"organization_id":None,"free_model_daily_requests":{"limit":10,"remaining":9,"used":1}}}
+            elif req.url.path=="/api/v1/credits":value={"data":{"total_credits":0,"total_usage":0}}
             elif req.url.path=="/api/v1/models":value={"data":[{"id":"openrouter/free"},{"id":"vendor/paid","pricing":{"prompt":"1","completion":"1"}}]}
             else:
                 assert req.url.path=="/api/v1/chat/completions"
                 data=json.loads(req.content)
                 assert data["model"]=="openrouter/free" and data["messages"]==[{"role":"user","content":"Owner manual key message"}]
                 assert data["provider"]=={"allow_fallbacks":False,"max_price":{"prompt":0,"completion":0,"request":0}}
+                assert data["plugins"]==[{"id":"web","enabled":False}]
                 value={"choices":[{"finish_reason":"stop","message":{"content":"Owner manual router reply"}}],"usage":{"cost":0}}
             return stream(json.dumps(value).encode(),content_type="application/json")
         def context(browser,name,owner):
@@ -82,21 +105,48 @@ def run():
                 p.evaluate("window.openProvider()")
                 expect(d.get_by_placeholder("Paste your API key")).to_be_visible()
                 choose=d.get_by_role("combobox")
-                assert choose.locator("option").evaluate_all("xs=>xs.map(x=>x.value)")==["gemini-typed","openrouter-free-key"]
-                expect(d.get_by_role("button",name="Separate speech API keys")).to_be_visible()
+                assert choose.locator("option").evaluate_all("xs=>xs.map(x=>x.value)")==["openai-typed","gemini-typed","deepseek","anthropic","groq","openrouter-free-key","agentrouter"]
+                expect(d.get_by_role("button",name="Voice settings")).to_be_visible()
+                # The same dialog is used for both sections. Returning to
+                # chat does not close the modal or wipe a user's key draft.
+                for size in ((320,568),(390,844),(1363,936)):
+                    p.set_viewport_size({"width":size[0],"height":size[1]})
+                    assert d.evaluate("el=>el.scrollWidth <= el.clientWidth + 1"),size
+                    ck=d.get_by_role("checkbox")
+                    assert ck.evaluate("el=>el.getBoundingClientRect().width < 24")
+                same_dialog=d.element_handle()
+                with p.expect_response(lambda r: r.url==origin+"/api/mic" and r.request.method=="GET") as voice_settings:
+                    d.get_by_role("button",name="Voice settings").click()
+                assert voice_settings.value.ok
+                expect(d.get_by_text("Mic & dictation",exact=True).first).to_be_visible()
+                assert d.element_handle().evaluate("(el,other)=>el===other",same_dialog)
+                d.get_by_role("button",name="Chat & model").click()
+                expect(d.get_by_placeholder("Paste your API key")).to_be_visible()
                 choose.select_option("openrouter-free-key");d.get_by_placeholder("Paste your API key").fill(key)
                 d.get_by_role("button",name="Get models").click();assert not seen
                 d.get_by_role("checkbox").check();d.get_by_role("button",name="Get models").click()
+                expect(d.get_by_role("button",name="Connect",exact=True)).to_be_visible()
+                # Pending catalog stays live when the user inspects voice
+                # settings; no second dialog or automatic discard.
+                d.get_by_role("button",name="Voice settings").click()
+                expect(d.get_by_text("Mic & dictation",exact=True).first).to_be_visible()
+                d.get_by_role("button",name="Chat & model").click()
                 expect(d.get_by_role("button",name="Connect",exact=True)).to_be_visible()
                 assert d.get_by_role("combobox").first.locator("option").evaluate_all("xs=>xs.map(x=>x.value)")==["openrouter/free"]
                 d.get_by_role("checkbox").check();d.get_by_role("button",name="Connect",exact=True).click();expect(d).to_have_count(0)
                 ready(p,"window.personalProvider?.provider==='openrouter-free-key' && !input.disabled")
                 p.locator("#message").fill("Owner manual key message");p.locator("#send").click()
                 ready(p,"document.body.innerText.includes('Owner manual router reply') && !pendingTextTurns.size")
-                assert seen==[("GET","/api/v1/key"),("GET","/api/v1/models"),("POST","/api/v1/chat/completions")]
+                assert seen==[("GET","/api/v1/key"),("GET","/api/v1/models"),("GET","/api/v1/key"),("GET","/api/v1/credits"),("POST","/api/v1/chat/completions")]
                 p.evaluate("window.openProvider()");d.get_by_role("button",name="Check free quota").click()
                 expect(d.get_by_role("status")).to_contain_text("9 of 10 daily free requests remaining")
-                d.get_by_role("button",name="Close",exact=True).click()
+                d.get_by_role("button",name="Disconnect",exact=True).click()
+                expect(d).to_have_count(0)
+                ready(p,"!window.personalProvider")
+                with patch.object(audio,"_fetch",side_effect=mock_voice):
+                    linked_picker(p,voice_key)
+                assert gemini_seen==["GET"] and audio_seen==["GET","GET"]
+                agentrouter_picker(p,agentrouter_key,agentrouter_seen,server.accounts)
                 other,q,_=context(browser,"other","0"*31+"2")
                 q.goto(origin);ready(q,"window.account && !input.disabled")
                 assert not q.evaluate("window.account.hostedOwnerRouterKey || window.account.personalAudioBYOK")
@@ -110,9 +160,9 @@ def run():
                 p.evaluate("window.openProvider()")
                 expect(p.get_by_role("dialog",name="Model & API")).to_be_visible()
                 assert p.get_by_placeholder("Paste your API key").count()==0
-                assert len(seen)==4 and not outside and not errors,(seen,outside,errors)
+                assert len(seen)==6 and not outside and not errors,(seen,outside,errors)
                 ctx.close();browser.close()
-                print("PASS hosted native owner OAuth conflict/disconnect, own-key choices/consent, free catalog + selected typed request and quota, other account and registry revocation blocked; synthetic upstream only",flush=True)
+                print("PASS hosted native owner OAuth conflict/disconnect, own-key choices/consent, free price preflight + selected typed request and quota, responsive unified picker, linked mic and speech without duplicate keys, AgentRouter attested manual typed-only mode, other account and registry revocation blocked; synthetic upstream only",flush=True)
         finally:server.shutdown();server.server_close()
 
 if __name__=="__main__":run()

@@ -13,6 +13,22 @@ EXCLUDED=re.compile(r"embedding|audio|speech|voice|whisper|nano[-_]?banana|omni|
 MAX_PAGES=5
 PAGE_SIZE=100
 MAX_CURSOR=512
+# Google documents these retired IDs as transparently redirected or unavailable.
+# Do not offer a selection that can silently change its model or price:
+# https://ai.google.dev/gemini-api/docs/deprecations
+# https://ai.google.dev/gemini-api/docs/models/gemini-3.5-flash
+RETIRED_GEMINI=frozenset((
+    "gemini-2.0-flash","gemini-2.0-flash-001","gemini-2.0-flash-lite",
+    "gemini-2.0-flash-lite-001","gemini-2.5-flash","gemini-2.5-pro",
+    "gemini-3.5-flash","gemini-4-argon",
+))
+# Only documented model-specific settings, not speculative defaults for new IDs.
+# https://ai.google.dev/gemini-api/docs/generate-content/thinking
+GEMINI_MINIMAL=frozenset(("gemini-3.1-flash-lite","gemini-3.5-flash-lite",
+    "gemini-3.6-flash","gemini-3-flash-preview","gemini-helium"))
+GEMINI_LOW=frozenset(("gemini-3.8-flash","gemini-3.1-pro-preview",
+    "gemini-3-pro-preview","gemini-4-hydrogen","gemini-4-neon","gemini-4-carbon"))
+GEMINI_IDLE_SECONDS=15
 
 
 class DirectTextError(ModelError):
@@ -23,7 +39,7 @@ def _id(provider,value):
     if not isinstance(value,str) or not re.fullmatch(r"[A-Za-z0-9._-]{2,128}",value) or EXCLUDED.search(value):return False
     if provider=="openai-typed":return bool(re.match(r"^(?:gpt-4o(?:[.\-]|$)|gpt-[4-9](?:[.\-]|$)|o[134](?:[.\-]|$))",value))
     return provider=="gemini-typed" and bool(re.fullmatch(
-        r"gemini-(?:[2-9](?:\.[0-9]+)?-(?:flash(?:-lite)?|pro|ultra|neon|carbon|hydrogen|helium)(?:[.-][a-z0-9]+)*|(?:flash(?:-lite)?|pro)-latest)",value))
+        r"gemini-(?:[2-9](?:\.[0-9]+)?-(?:flash(?:-lite)?|pro|ultra|neon|carbon|hydrogen|helium)(?:[.-][a-z0-9]+)*|(?:flash(?:-lite)?|pro)-latest|helium)",value))
 
 
 def _headers(provider,key):
@@ -33,6 +49,40 @@ def _headers(provider,key):
 
 def _error(provider):
     return NAMES[provider]+" did not return a complete supported response. No other provider was used."
+
+
+def _gemini_error(message):
+    # Only fixed, application-authored descriptions. Never provider bodies,
+    # prompt content, headers, IDs, or exception strings.
+    return DirectTextError("Google Gemini "+message+" No other provider was used.")
+
+
+def _gemini_status(status):
+    if status==400:
+        raise _gemini_error("rejected this request (HTTP 400). Choose a supported model and check its access.")
+    if status==404:
+        raise _gemini_error("model is unavailable for this API key (HTTP 404). Refresh the model list and select an available model.")
+    if status in (401,403):
+        raise _gemini_error("authorization failed. Check the key, model access and free-tier eligibility.")
+    if status==429:
+        raise _gemini_error("usage limit reached. Check your provider quota.")
+    if status in (500,502,503,504):
+        raise _gemini_error("is temporarily unavailable. Check provider status before retrying.")
+    if status!=200:
+        raise ValueError
+
+
+def _gemini_generation_config(model):
+    config={"maxOutputTokens":bounds.MAX_TOKENS,"candidateCount":1,"responseModalities":["TEXT"]}
+    # Thought and visible output tokens share the cap. Favor the documented
+    # lowest reasoning effort for short text responses without raising the cap.
+    if model in GEMINI_MINIMAL:
+        config["thinkingConfig"]={"thinkingLevel":"MINIMAL","includeThoughts":False}
+    elif model in GEMINI_LOW:
+        config["thinkingConfig"]={"thinkingLevel":"LOW","includeThoughts":False}
+    elif model=="gemini-2.5-flash-lite":
+        config["thinkingConfig"]={"thinkingBudget":0,"includeThoughts":False}
+    return config
 
 
 def _json(raw):
@@ -79,7 +129,7 @@ def discover(provider,key,cancelled=None):
                         if not isinstance(name,str) or not name.startswith("models/"):continue
                         mid=name[7:]
                         methods=row.get("supportedGenerationMethods")
-                        if (not _id(provider,mid) or key in mid or not isinstance(methods,list) or "generateContent" not in methods
+                        if (not _id(provider,mid) or mid in RETIRED_GEMINI or key in mid or not isinstance(methods,list) or "generateContent" not in methods
                                 or type(row.get("inputTokenLimit")) is not int or row["inputTokenLimit"]<8192
                                 or type(row.get("outputTokenLimit")) is not int or row["outputTokenLimit"]<bounds.MAX_TOKENS):continue
                     ids.add(mid)
@@ -129,31 +179,59 @@ def _openai(events,answer,key):
 
 def _gemini(events,answer,key):
     stopped=False
+    # These are documented response-only metadata; keep none of it. A chunk
+    # with an unknown shape, a tool, media, or a blocked prompt fails closed.
+    metadata_fields=frozenset(("candidates","usageMetadata","modelVersion",
+        "responseId","modelStatus","promptFeedback","serviceTier"))
     for name,raw in events:
         if name not in (None,"message") or key.encode() in raw:raise ValueError
         event=_json(raw)
         candidates=event.get("candidates")
-        if "error" in event or event.get("promptFeedback",{}).get("blockReason"):raise ValueError
-        if candidates in (None,[]): # optional usage/metadata only
-            if "usageMetadata" in event:continue
+        if "error" in event:raise ValueError
+        feedback=event.get("promptFeedback")
+        status=event.get("modelStatus")
+        if feedback is not None and not isinstance(feedback,dict) or status is not None and not isinstance(status,dict):raise ValueError
+        if feedback and feedback.get("blockReason"):
+            raise _gemini_error("blocked this request. No reply was saved.")
+        if status and status.get("modelStage")=="RETIRED":
+            raise _gemini_error("reported the selected model is retired. Refresh the model list.")
+        if candidates in (None,[]):
+            # APIs may send metadata separately before/after candidate chunks.
+            # Require some documented metadata, not an arbitrary empty event.
+            if set(event)<=metadata_fields and set(event)-{"candidates"}:continue
             raise ValueError
         if stopped or not isinstance(candidates,list) or len(candidates)!=1:raise ValueError
-        c=candidates[0];content=c.get("content",{});reason=c.get("finishReason")
-        if type(c.get("index",0)) is not int or c.get("index",0)!=0 or reason not in (None,"STOP") or content.get("role") not in (None,"model"):raise ValueError
+        c=candidates[0];content=c.get("content");reason=c.get("finishReason")
+        if content is None:content={}
+        if not isinstance(content,dict):raise ValueError
+        if type(c.get("index",0)) is not int or c.get("index",0)!=0 or content.get("role") not in (None,"model"):raise ValueError
+        if reason in ("MAX_TOKENS","CONTINUATION"):
+            raise _gemini_error("reached the response limit before completing. Try a shorter prompt or a lower-effort supported model.")
+        if reason in ("SAFETY","RECITATION","LANGUAGE","BLOCKLIST","PROHIBITED_CONTENT","SPII","ESCALATION","PUP_LIMITED_DISABLED"):
+            raise _gemini_error("stopped this response under its content or account policy. No partial reply was saved.")
+        if reason not in (None,"","STOP"):raise ValueError
         parts=content.get("parts",[])
         if not isinstance(parts,list) or len(parts)>128:raise ValueError
         for part in parts:
-            if type(part) is not dict or any(k not in ("text","thought","thoughtSignature") for k in part):raise ValueError
+            if type(part) is not dict or any(k not in ("text","thought","thoughtSignature","partMetadata") for k in part):raise ValueError
             text=part.get("text","")
-            if not isinstance(text,str) or "thought" in part and type(part["thought"]) is not bool:raise ValueError
+            if (not isinstance(text,str) or "thought" in part and type(part["thought"]) is not bool
+                    or "thoughtSignature" in part and not isinstance(part["thoughtSignature"],str)
+                    or "partMetadata" in part and not isinstance(part["partMetadata"],dict)):raise ValueError
             if part.get("thought") is True:continue
+            # Neither opaque reasoning signatures nor other metadata reach UI.
             answer.append(text)
         stopped=reason=="STOP"
-    if not stopped:raise ValueError
+    if not stopped:
+        raise _gemini_error("ended the connection before completing its reply. No partial reply was saved.")
+    if not "".join(answer.parts).strip():
+        raise _gemini_error("completed without visible text. Select a compatible text model.")
 
 
 def reply(conn,message,cancelled=None):
     provider=conn.provider
+    if provider=="gemini-typed" and conn.model in RETIRED_GEMINI:
+        raise _gemini_error("model is retired. Refresh the model list and select an available model; it was not silently replaced.")
     if provider not in NAMES or not _id(provider,conn.model) or conn.model not in conn.models or conn.search!="off" or conn.speech or not isinstance(message,str) or not message.strip() or len(message.encode("utf-8"))>bounds.MAX_INPUT_BYTES:
         raise ModelError("Send only a current typed message of at most 8,000 UTF-8 bytes.")
     headers=_headers(provider,conn.key)
@@ -166,12 +244,17 @@ def reply(conn,message,cancelled=None):
         params={}
     else:
         url=BASE[provider]+"/models/"+conn.model+":streamGenerateContent"
-        body={"contents":[{"role":"user","parts":[{"text":message}]}],"generationConfig":{"maxOutputTokens":bounds.MAX_TOKENS,"candidateCount":1,"responseModalities":["TEXT"]}}
+        body={"contents":[{"role":"user","parts":[{"text":message}]}],"generationConfig":_gemini_generation_config(conn.model)}
         params={"alt":"sse"}
     try:
         bounds._check(deadline,cancelled)
         answer=framing._Answer()
-        with bounds._client() as client,client.stream("POST",url,params=params,headers=headers,json=body) as response:
+        # A modest bounded idle window accommodates documented first-token
+        # reasoning latency. The existing deadline, raw byte and concurrency
+        # limits remain enforced; this is never retried automatically.
+        extra={} if openai else {"timeout":httpx.Timeout(GEMINI_IDLE_SECONDS,connect=5)}
+        with bounds._client() as client,client.stream("POST",url,params=params,headers=headers,json=body,**extra) as response:
+            if not openai:_gemini_status(response.status_code)
             if response.status_code in (401,403):raise DirectTextError(NAMES[provider]+" authorization failed. Check the key and model access.")
             if response.status_code==429:raise DirectTextError(NAMES[provider]+" usage limit reached. Retry later or disconnect.")
             if response.status_code!=200 or response.headers.get("Content-Type","").split(";",1)[0].strip().lower()!="text/event-stream":raise ValueError
@@ -180,6 +263,9 @@ def reply(conn,message,cancelled=None):
         bounds._check(deadline,cancelled)
         return answer.result(conn.key)
     except (ReplyCancelled,DirectTextError):raise
+    except httpx.TimeoutException:
+        if not openai:raise _gemini_error("did not respond within the time limit. Check provider availability before retrying.") from None
+        raise ModelError(_error(provider)) from None
     except (ModelError,httpx.HTTPError,ValueError,TypeError,KeyError,AttributeError,UnicodeError,RecursionError):
         raise ModelError(_error(provider)) from None
     finally:bounds.SLOTS.release()

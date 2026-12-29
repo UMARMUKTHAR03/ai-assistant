@@ -1578,6 +1578,9 @@ callOpen.addEventListener("click", async () => {
         return;
     }
     const selectedProvider=selectedCallProvider();
+    if(selectedProvider.name==="agentrouter" && !activeCall){
+        showTurnStatus("AgentRouter supports typed text only. Choose a voice-capable chat provider before calling.",true);return;
+    }
     const personalVoice=eligiblePersonalVoice(selectedProvider);
     if (typedCallProviders.has(selectedProvider.name) && !activeCall && !personalVoice) {
         showTurnStatus("Choose both speech-to-text and text-to-speech providers in Settings to use your selected API in a TOD call.",true);

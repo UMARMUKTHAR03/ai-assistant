@@ -64,6 +64,90 @@ class VerifiedTypedTransport(unittest.TestCase):
             with patch.object(bounds,"_client",side_effect=lambda:self.client(lambda _:stream(b'{}',content_type="application/json"))):
                 with self.assertRaises(ModelError):providers.discover(provider,KEY)
 
+    def test_retired_gemini_ids_filtered_without_silent_substitution(self):
+        # Dec 2026 Google aliases can change model/price; catalog is not proof
+        # of access. Do not advertise retired IDs or synthesize replacements.
+        current=("gemini-3.5-flash-lite","gemini-3.6-flash","gemini-helium")
+        retired=("gemini-2.5-flash","gemini-3.5-flash")
+        def row(mid):
+            return {"name":"models/"+mid,"supportedGenerationMethods":["generateContent"],
+                    "inputTokenLimit":32768,"outputTokenLimit":65536}
+        response={"models":[row(x) for x in (*retired,*current,"gemini-nano-banana-3")]}
+        with patch.object(bounds,"_client",side_effect=lambda:self.client(lambda _:stream(json.dumps(response).encode(),content_type="application/json"))):
+            self.assertEqual(og.discover("gemini-typed",KEY),current)
+        with patch.object(bounds,"_client") as upstream:
+            for mid in retired:
+                stale=providers.Connection("gemini-typed",KEY,(mid,),model=mid,search="off")
+                with self.assertRaisesRegex(ModelError,"model is retired"):og.reply(stale,"hello")
+            upstream.assert_not_called()
+
+    def test_current_gemini_metadata_and_reasoning_bounds(self):
+        # Documented SSE envelopes, split answer, hidden thoughts, opaque
+        # signatures, and separate provider metadata. Nothing but final text.
+        for mid,thinking in (
+                ("gemini-3.5-flash-lite",{"thinkingLevel":"MINIMAL","includeThoughts":False}),
+                ("gemini-3.6-flash",{"thinkingLevel":"MINIMAL","includeThoughts":False}),
+                ("gemini-3.8-flash",{"thinkingLevel":"LOW","includeThoughts":False}),
+                ("gemini-helium",{"thinkingLevel":"MINIMAL","includeThoughts":False}),
+                ("gemini-2.5-flash-lite",{"thinkingBudget":0,"includeThoughts":False})):
+            conn=providers.Connection("gemini-typed",KEY,(mid,),model=mid,search="off")
+            chunks=(sse({"modelVersion":mid,"responseId":"fixture-response"})
+                    +gemini_text("hidden fixture thought",thought=True)
+                    +sse({"candidates":[{"index":0,"content":{"role":"model","parts":[{"text":"Hello ","partMetadata":{"fixture":"discard"},"thoughtSignature":"opaque-fixture"}]},"finishReason":""}]})
+                    +gemini_text("Umar")
+                    +sse({"candidates":[{"index":0,"finishReason":"STOP"}],"usageMetadata":{"candidatesTokenCount":2}})
+                    +sse({"usageMetadata":{"totalTokenCount":5},"modelVersion":mid}))
+            seen=[]
+            def handler(req):
+                seen.append(req)
+                self.assertEqual(req.method,"POST")
+                self.assertEqual(str(req.url).split("?")[0],GEMINI_URL+"/models/"+mid+":streamGenerateContent")
+                self.assertEqual(req.url.params["alt"],"sse")
+                self.assertEqual(req.headers["x-goog-api-key"],KEY)
+                self.assertNotIn(KEY,str(req.url))
+                self.assertEqual(json.loads(req.content),{"contents":[{"role":"user","parts":[{"text":"hello"}]}],
+                    "generationConfig":{"maxOutputTokens":1024,"candidateCount":1,"responseModalities":["TEXT"],"thinkingConfig":thinking}})
+                self.assertEqual(req.extensions["timeout"]["read"],og.GEMINI_IDLE_SECONDS)
+                return stream(chunks)
+            with self.subTest(mid=mid),patch.object(bounds,"_client",side_effect=lambda:self.client(handler)):
+                self.assertEqual(og.reply(conn,"hello"),"Hello Umar")
+                self.assertEqual(len(seen),1)
+        # Unknown API-returned IDs don't get guessed thinking parameters.
+        config=og._gemini_generation_config("gemini-3.8-flash-new-fixture")
+        self.assertNotIn("thinkingConfig",config)
+
+    def test_gemini_distinct_safe_failures_no_retry_or_partial(self):
+        mid="gemini-3.5-flash-lite"
+        conn=providers.Connection("gemini-typed",KEY,(mid,),model=mid,search="off")
+        poison=KEY+" should never be in an error"
+        incomplete=gemini_text("Partial not published")
+        rows=[
+            (400,b"", "HTTP 400"),
+            (404,b"", "HTTP 404"),
+            (403,b"", "free-tier eligibility"),
+            (429,b"", "quota"),
+            (503,b"", "temporarily unavailable"),
+            (200,incomplete+gemini_text("more","MAX_TOKENS"),"response limit"),
+            (200,incomplete+gemini_text("more","CONTINUATION"),"response limit"),
+            (200,incomplete+gemini_text("more","SAFETY"),"content or account policy"),
+            (200,sse({"promptFeedback":{"blockReason":"SAFETY"}}),"blocked this request"),
+            (200,sse({"modelStatus":{"modelStage":"RETIRED"}}),"selected model is retired"),
+            (200,incomplete,"before completing"),
+            (200,gemini_text("", "STOP"),"without visible text"),
+            (200,sse({"candidates":[{"content":{"parts":[{"inlineData":{"data":"not-text"}}]},"finishReason":"STOP"}]}),"complete supported response"),
+            (200,gemini_text(KEY[:10])+gemini_text(KEY[10:],"STOP"),"complete supported response"),
+        ]
+        for status,raw,reason in rows:
+            with self.subTest(status=status,reason=reason),patch.object(bounds,"_client",side_effect=lambda:self.client(lambda _:stream(raw if status==200 else poison.encode(),status))) as upstream:
+                with self.assertRaisesRegex(ModelError,reason) as e:og.reply(conn,"hello")
+                self.assertNotIn(KEY,str(e.exception));self.assertNotIn("Partial not published",str(e.exception))
+                self.assertIn("No other provider was used",str(e.exception));upstream.assert_called_once()
+        def timeout(req):
+            raise httpx.ReadTimeout(poison,request=req)
+        with patch.object(bounds,"_client",side_effect=lambda:self.client(timeout)) as upstream:
+            with self.assertRaisesRegex(ModelError,"time limit") as e:og.reply(conn,"hello")
+            self.assertNotIn(KEY,str(e.exception));upstream.assert_called_once()
+
     def test_reflection_split_chunks_tools_incomplete_cancel_and_no_retry(self):
         for provider in OG:
             model,_,_,_,good,_=OG[provider]
@@ -150,6 +234,59 @@ class VerifiedTypedHTTP(unittest.TestCase):
             self.assertEqual(r.status_code,200,r.text);self.assertNotIn(KEY,r.text);self.assertNotIn("Hidden fixture reasoning",r.text);self.assertEqual(len(seen),2)
             self.assertEqual(self.a.post("/api/provider",json={"action":"disconnect","activeRevision":rev}).status_code,200)
             self.assertEqual(self.a.post("/api/chat",headers=headers,json={"message":"Stale",marker:True}).status_code,409)
+        self.assertNotIn(KEY,repr(self.accounts.providers.entries))
+        for path in self.root.rglob("*"):
+            if path.is_file():self.assertNotIn(KEY.encode(),path.read_bytes())
+
+    def test_owner_gemini_catalog_connect_real_adapter_error_and_reply(self):
+        # Reproduce the user's actual owner-only hosted route. Upstream wires
+        # are synthetic; every request uses the real HTTP application handler.
+        from backend.hosted_oauth import HostedOAuth
+        self.configure()
+        self.server.hosted_verified_text_api=None
+        self.server.hosted_personal_api=providers.HostedPersonalAPI(self.accounts.origin,"first@example.org")
+        self.server.hosted_oauth=HostedOAuth(self.accounts.origin,openrouter=True,
+                                           openrouter_test_emails="first@example.org,other@example.org")
+        self.assertIn('"hostedOwnerRouterKey": true',self.a.get("/account.js").text)
+        self.assertIn('"hostedOwnerRouterKey": false',self.b.get("/account.js").text)
+        mid="gemini-3.5-flash-lite"
+        model_row={"name":"models/"+mid,"supportedGenerationMethods":["generateContent"],
+                    "inputTokenLimit":32768,"outputTokenLimit":65536}
+        seen=[]
+        def handler(req):
+            self.assertEqual(req.headers["x-goog-api-key"],KEY)
+            self.assertNotIn(KEY,str(req.url))
+            seen.append(req.method)
+            if req.method=="GET":
+                self.assertEqual(str(req.url).split("?")[0],GEMINI_URL+"/models")
+                catalog={"models":[model_row,{**model_row,"name":"models/gemini-2.5-flash"},
+                                   {**model_row,"name":"models/gemini-3.5-flash"}]}
+                return stream(json.dumps(catalog).encode(),content_type="application/json")
+            self.assertEqual(str(req.url).split("?")[0],GEMINI_URL+"/models/"+mid+":streamGenerateContent")
+            self.assertEqual(json.loads(req.content)["contents"],[{"role":"user","parts":[{"text":"hello"}]}])
+            if seen.count("POST")==1:
+                return stream(json.dumps({"error":{"code":404,"message":KEY}}).encode(),404,content_type="application/json")
+            return stream(sse({"modelVersion":mid})+gemini_text("Owner hello","STOP"))
+        with patch.object(bounds,"_client",side_effect=lambda:httpx.Client(transport=httpx.MockTransport(handler),follow_redirects=False,trust_env=False)):
+            r=self.b.post("/api/provider",json=self.req("gemini-typed"))
+            self.assertEqual(r.status_code,403);self.assertEqual(seen,[])
+            r=self.a.post("/api/provider",json=self.req("gemini-typed"))
+            self.assertEqual(r.status_code,200,r.text)
+            pending=r.json()["pending"]
+            self.assertEqual(pending["models"],[mid])
+            r=self.a.post("/api/provider",json={"action":"connect","activeRevision":"","revision":pending["revision"],"model":mid,"search":"off","speech":"","consent":True})
+            self.assertEqual(r.status_code,200,r.text)
+            headers={"X-Oxygen-Provider":r.json()["personal"]["revision"]}
+            payload={"message":"hello","geminiTextCurrentTurn":True,"requestId":str(uuid4())}
+            err=self.a.post("/api/chat",headers=headers,json=payload)
+            self.assertEqual(seen,["GET","POST"])
+            self.assertIn("HTTP 404",err.text);self.assertNotIn(KEY,err.text)
+            self.assertIn("No other provider was used",err.text)
+            self.assertNotIn("Owner hello",self.a.get("/api/history").text)
+            # Only this explicitly user-initiated second request may call upstream.
+            reply=self.a.post("/api/chat",headers=headers,json={**payload,"requestId":str(uuid4())})
+            self.assertEqual(reply.status_code,200,reply.text);self.assertIn("Owner hello",reply.text)
+            self.assertNotIn(KEY,reply.text);self.assertEqual(seen,["GET","POST","POST"])
         self.assertNotIn(KEY,repr(self.accounts.providers.entries))
         for path in self.root.rglob("*"):
             if path.is_file():self.assertNotIn(KEY.encode(),path.read_bytes())

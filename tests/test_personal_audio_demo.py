@@ -99,17 +99,18 @@ class Router(unittest.TestCase):
         def response(value):return httpx.Response(200,stream=httpx.ByteStream(json.dumps(value).encode()),headers={"content-type":"application/json"})
         def handler(req):
             calls.append(req.url.path);self.assertEqual(req.headers["authorization"],"Bearer "+KEY)
-            if req.url.path.endswith("/key"):return response({"data":{"free_model_daily_requests":{"remaining":5,"limit":10,"used":5}}})
+            if req.url.path.endswith("/key"):return response({"data":{"is_free_tier":True,"is_management_key":False,"is_provisioning_key":False,"organization_id":None,"free_model_daily_requests":{"remaining":5,"limit":10,"used":5}}})
+            if req.url.path.endswith("/credits"):return response({"data":{"total_credits":0,"total_usage":0}})
             if req.url.path.endswith("/models"):return response({"data":[{"id":"openrouter/free"},{"id":"vendor/model:free","pricing":{"prompt":"0","completion":"0"}},{"id":"vendor/paid:free","pricing":{"prompt":"0.01","completion":"0"}}]})
             body=json.loads(req.content);self.assertEqual(body["provider"],{"allow_fallbacks":False,"max_price":{"prompt":0,"completion":0,"request":0}})
-            self.assertEqual(body["messages"],[{"role":"user","content":"Hello"}])
+            self.assertEqual(body["messages"],[{"role":"user","content":"Hello"}]);self.assertEqual(body["plugins"],[{"id":"web","enabled":False}])
             return response({"choices":[{"finish_reason":"stop","message":{"content":"Reply"}}],"usage":{"cost":0}})
         with patch.object(deepseek_byok,"_client",side_effect=lambda:httpx.Client(transport=httpx.MockTransport(handler),follow_redirects=False,trust_env=False)):
             models=router.discover(KEY);self.assertEqual(models,("openrouter/free","vendor/model:free"))
             conn=providers.Connection("openrouter-free-key",KEY,models,model=models[0],search="off")
             self.assertEqual(router.reply(conn,"Hello"),"Reply")
             self.assertEqual(router.usage(conn),{"quotaKnown":True,"limit":10,"remaining":5,"used":5,"usageDashboard":"https://openrouter.ai/activity"})
-        self.assertEqual(calls,["/api/v1/key","/api/v1/models","/api/v1/chat/completions","/api/v1/key"])
+        self.assertEqual(calls,["/api/v1/key","/api/v1/models","/api/v1/key","/api/v1/credits","/api/v1/chat/completions","/api/v1/key"])
 from tests.test_verified_typed_byok import VerifiedTypedHTTP
 from tests.test_shared_free_text import SharedFreeTests,ROUTE
 from backend.shared_free_text import SharedFreeText

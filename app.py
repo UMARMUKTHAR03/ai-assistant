@@ -811,7 +811,7 @@ class Chat:
                     options["articles"] = articles
                 if progress is not None:
                     options.update(progress=progress, cancelled=cancelled, voice_call=(voice_session is not None))
-                elif request_id is not None or (personal and personal.provider in providers.TEXT_PILOTS):
+                elif request_id is not None or (personal and (personal.provider in providers.TEXT_PILOTS or personal.provider=="openrouter")):
                     options["cancelled"] = cancelled
                 model_started = perf_counter()
                 try:
@@ -1591,12 +1591,14 @@ class Handler(BaseHTTPRequestHandler):
         except (AttributeError, RecursionError, ValueError):
             self._json(HTTPStatus.BAD_REQUEST, {"error": "Enter a message to send."})
             return
-        pilot_markers={"deepseek":"deepSeekCurrentTurn","anthropic":"anthropicCurrentTurn","groq":"groqCurrentTurn","openai-typed":"openAITextCurrentTurn","gemini-typed":"geminiTextCurrentTurn","openrouter-free-key":"openRouterFreeKeyCurrentTurn"}
+        pilot_markers={"deepseek":"deepSeekCurrentTurn","anthropic":"anthropicCurrentTurn","groq":"groqCurrentTurn","openai-typed":"openAITextCurrentTurn","gemini-typed":"geminiTextCurrentTurn","openrouter-free-key":"openRouterFreeKeyCurrentTurn","agentrouter":"agentRouterCurrentTurn"}
         pilot_provider=self.personal.provider if self.personal and self.personal.provider in providers.TEXT_PILOTS else None
         supplied={name for name,marker in pilot_markers.items() if payload.get(marker) is True}
         if supplied and supplied!={pilot_provider}:
             return self._json(409,{"error":"Personal text pilot connection changed. Reconnect before sending."})
         own_voice_current=None
+        if pilot_provider=="agentrouter" and ("personalVoice" in payload or "voice" in payload):
+            return self._json(400,{"error":providers.text_pilot_only(pilot_provider)})
         if "personalVoice" in payload:
             if (payload.get("personalVoice") is not True or not pilot_provider or "voice" not in payload
                     or payload.get("threadId")!="dot" or payload.get("frame") is not None
@@ -1721,14 +1723,23 @@ class Handler(BaseHTTPRequestHandler):
         resolved_thread = {"id": thread_id}
         label = "stream" if stream else "reply"
         typed_personal=bool(self.personal and self.personal.provider in providers.TEXT_PILOTS)
-        verified_text=bool(getattr(self,"hosted_verified_text_byok",False) or typed_personal and self.personal.provider in ("openrouter-free-key","gemini-typed") and getattr(self,"hosted_owner_router_key",False))
-        verified_project=getattr(getattr(getattr(self.server,"oxygen_unified",None),"signup_exchange",None),"project",None) if verified_text else None
+        oauth_router=bool(self.personal and self.personal.provider=="openrouter")
+        guarded_personal=typed_personal or oauth_router
+        verified_text=bool(getattr(self,"hosted_verified_text_byok",False) or typed_personal and getattr(self,"hosted_owner_router_key",False))
+        unified=getattr(self.server,"oxygen_unified",None)
+        identity=getattr(unified,"signup_exchange",None) or getattr(unified,"exchange",None)
+        verified_project=getattr(identity,"project",None) if verified_text else None
+        oauth_project=getattr(identity,"project",None) if oauth_router else None
+        oauth_email=getattr(self,"oauth_email",None) if oauth_router else None
         checked_at=-1.0
         session_alive=False
         def disconnected(force=False):
             nonlocal checked_at,session_alive
-            if typed_personal:
-                if verified_text and not (verified_project and storage.production_ready()):return True
+            if guarded_personal:
+                if typed_personal and verified_text and not (verified_project and storage.production_ready()):return True
+                if oauth_router:
+                    oauth=getattr(self.server,"hosted_oauth",None)
+                    if not oauth_project or not oauth or not oauth.authorized("openrouter",oauth_email):return True
                 accounts=getattr(self.server,"accounts",None)
                 if not accounts or accounts.providers.get(self.session_id,self.owner) is not self.personal:
                     return True
@@ -1736,16 +1747,26 @@ class Handler(BaseHTTPRequestHandler):
                 # Bounded provider streams can contain many tiny chunks. Keep
                 # repeated registry reads bounded; dispatch/commit/publication
                 # always bypass this cache.
-                if force or now-checked_at>=.25:
-                    session_alive=accounts.session_current(self.session_id,self.owner,verified_project,getattr(self,"hosted_verified_text_email",None) or getattr(self,"hosted_owner_router_email",None))
+                if force or oauth_router or now-checked_at>=.25:
+                    if oauth_router:
+                        session_alive=accounts.oauth_session_current(self.session_id,self.owner,oauth_project,oauth_email)
+                        # OAuth-only extended native sessions must preserve
+                        # their exact durable registry as well; never rely on
+                        # unrelated owner/BYOK feature flags. OAuth replies
+                        # are bounded nonstream JSON, so check before every
+                        # dispatch/read rather than caching a stale grant.
+                        if session_alive and getattr(self,"extended_native_session",False):
+                            session_alive=storage.production_ready() and accounts.session_current(self.session_id,self.owner,oauth_project,oauth_email)
+                    else:
+                        session_alive=accounts.session_current(self.session_id,self.owner,verified_project,getattr(self,"hosted_verified_text_email",None) or getattr(self,"hosted_owner_router_email",None))
                     checked_at=now
                 if not session_alive:return True
             return self._client_disconnected()
-        personal_current=(lambda:not disconnected(True)) if typed_personal else None
+        personal_current=(lambda:not disconnected(True)) if guarded_personal else None
         self.log_message("Text send %s started", label)
         if stream:
             def send(event):
-                if typed_personal and ("fragment" in event or "messages" in event) and disconnected(True):
+                if guarded_personal and ("fragment" in event or "messages" in event) and disconnected(True):
                     if "fragment" in event:raise ReplyCancelled
                     event={"error":"Stopped."}
                 self.wfile.write((json.dumps(event) + "\n").encode("utf-8"))
@@ -1810,7 +1831,7 @@ class Handler(BaseHTTPRequestHandler):
                     out["temporary"] = True
                 if thread_id == "__draft__":
                     out["conversations"] = self.chat.state.list_conversations()
-                if typed_personal and disconnected(True):
+                if guarded_personal and disconnected(True):
                     self._json(HTTPStatus.CONFLICT,{"error":"This send was interrupted. Sign in to continue."})
                 else:
                     self._json(HTTPStatus.OK, out)

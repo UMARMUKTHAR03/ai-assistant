@@ -13,7 +13,7 @@ import httpx
 from backend.model import (DELIBERATE, ModelError, ReplyCancelled, VoiceTurnCancelled, prepare_prompt,
                            provider_error, vision_inputs)
 from backend.transcribe import TranscriptionError
-from backend import deepseek_byok, extra_text_byok, verified_og_text, openrouter_free_byok, storage
+from backend import deepseek_byok, extra_text_byok, verified_og_text, openrouter_free_byok, agentrouter_byok, storage
 
 OPENAI = "https://api.openai.com/v1"
 GEMINI = "https://generativelanguage.googleapis.com/v1beta"
@@ -22,7 +22,7 @@ OPENROUTER_FREE = "openrouter/free"
 VOICES = ("alloy", "ash", "coral", "echo", "fable", "nova", "onyx", "sage", "shimmer")
 MAX_SESSION = 6 * 60 * 60
 UNVERIFIED = "I couldn't verify this with a live source. Try a more specific question or a different model."
-TEXT_PILOTS = frozenset(("deepseek","anthropic","groq","openrouter-free-key",*verified_og_text.NAMES))
+TEXT_PILOTS = frozenset(("deepseek","anthropic","groq","openrouter-free-key","agentrouter",*verified_og_text.NAMES))
 
 def local_text_byok_enabled(server):
     # The additional local text connections cannot be activated by a browser,
@@ -33,10 +33,10 @@ def local_text_byok_enabled(server):
 
 
 def text_pilot_name(provider):
-    return ("OpenRouter free" if provider=="openrouter-free-key" else "DeepSeek" if provider=="deepseek" else verified_og_text.NAMES[provider] if provider in verified_og_text.NAMES else extra_text_byok.provider_name(provider))
+    return ("AgentRouter" if provider=="agentrouter" else "OpenRouter free" if provider=="openrouter-free-key" else "DeepSeek" if provider=="deepseek" else verified_og_text.NAMES[provider] if provider in verified_og_text.NAMES else extra_text_byok.provider_name(provider))
 
 def text_pilot_only(provider):
-    return ("OpenRouter free supports current typed text only; no paid fallback." if provider=="openrouter-free-key" else deepseek_byok.TEXT_ONLY if provider=="deepseek" else text_pilot_name(provider)+" supports only the current typed text message. Disconnect for files, voice, Sky Dive, tools, Study or Plan." if provider in verified_og_text.NAMES else extra_text_byok.text_only(provider))
+    return (agentrouter_byok.TEXT_ONLY if provider=="agentrouter" else "OpenRouter free supports current typed text only; no paid fallback." if provider=="openrouter-free-key" else deepseek_byok.TEXT_ONLY if provider=="deepseek" else text_pilot_name(provider)+" supports only the current typed text message. Disconnect for files, voice, Sky Dive, tools, Study or Plan." if provider in verified_og_text.NAMES else extra_text_byok.text_only(provider))
 
 
 def api_headers(provider, key):
@@ -58,6 +58,8 @@ def supports_chat(provider, model):
 def discover(provider, key, cancelled=None):
     if not isinstance(provider,str):
         raise ValueError("Choose a supported provider.")
+    if provider == "agentrouter":
+        return agentrouter_byok.discover(key,cancelled)
     if provider == "openrouter-free-key":
         return openrouter_free_byok.discover(key,cancelled)
     if provider == "deepseek":
@@ -103,14 +105,21 @@ class Connection:
     search: str = "auto"
     speech: str = ""
     revision: str = field(default_factory=lambda: secrets.token_hex(12))
+    # Different from a model-selection revision: stable across model updates,
+    # replaced by any newly discovered credential. Never serialized to clients.
+    credential_id: str = field(default_factory=lambda: secrets.token_hex(16), repr=False)
+    free_credit_only: bool = False
 
     def public(self):
+        from backend.personal_audio import linkable_slots
         return {"provider": self.provider, "model": self.model, "models": self.models,
-                "search": self.search, "speech": self.speech, "revision": self.revision}
+                "search": self.search, "speech": self.speech, "revision": self.revision,
+                "linkedSpeechSlots": linkable_slots(self.provider),
+                **({"generationAvailable":self.free_credit_only,"freeCreditOnly":self.free_credit_only} if self.provider=="agentrouter" else {})}
 
     def status(self, reasoning):
-        return {"ready": True, "provider": self.provider, "model": self.model, "reasoning": reasoning,
-                "installedOllamaModels": [], "message": "Personal API connection", "personal": self.public()}
+        return {"ready": self.provider!="agentrouter" or self.free_credit_only, "provider": self.provider, "model": self.model, "reasoning": reasoning,
+                "installedOllamaModels": [], "message": "AgentRouter: personal promotional-credit attestation; balance not independently verified." if self.provider=="agentrouter" else "Personal API connection", "personal": self.public()}
 
 
 class HostedPersonalAPI:
@@ -194,11 +203,14 @@ class SessionConnections:
             row = self.entries.get((session, False))
             return row[1] if row and (owner is None or row[0] == owner) else None
 
-    def _remove(self, index, revision=None):
+    def _remove(self, index, revision=None, *, keep_linked=False):
         row = self.entries.get(index)
         if row and (not revision or row[1].revision == revision):
             self.entries.pop(index)[2].cancel()
-            if index[1] is False:self.audio.clear_call(index[0],row[0])
+            if index[1] is False:
+                self.audio.clear_call(index[0],row[0])
+                if not keep_linked and isinstance(row[1],Connection):
+                    self.audio.invalidate_linked(index[0],row[0],row[1].credential_id)
 
     def revoke(self, session, others_for=None):
         self.audio.revoke(session,others_for=others_for)
@@ -216,7 +228,10 @@ class SessionConnections:
             with self.lock:
                 self._remove(index, conn.revision)
 
-        self._remove(index)
+        prior = self.entries.get(index)
+        keep_linked = bool(not pending and prior and prior[0] == owner and isinstance(prior[1],Connection)
+                           and isinstance(conn,Connection) and prior[1].credential_id == conn.credential_id)
+        self._remove(index, keep_linked=keep_linked)
         timer = Timer(ttl if ttl is not None else (300 if pending else MAX_SESSION), expire)
         timer.daemon = True
         self.entries[index] = owner, conn, timer
@@ -270,11 +285,12 @@ class SessionConnections:
                 raise ValueError("The sign-in expired. Reopen API settings.")
         check_current()
         strict = bool(hosted or local_text or verified_text or owner_router)
-        pilot_allowed={"deepseek":bool(local_text or verified_text or hosted and allow_deepseek is True),
-                       "anthropic":bool(local_text or verified_text or hosted and allow_anthropic is True),
-                       "groq":bool(local_text or verified_text or hosted and allow_groq is True),
+        pilot_allowed={"deepseek":bool(local_text or verified_text or owner_router or hosted and allow_deepseek is True),
+                       "anthropic":bool(local_text or verified_text or owner_router or hosted and allow_anthropic is True),
+                       "groq":bool(local_text or verified_text or owner_router or hosted and allow_groq is True),
                        "openrouter-free-key":bool(local_text or verified_text or owner_router),
-                       **{p:bool(verified_text or owner_router and p=="gemini-typed") for p in verified_og_text.NAMES}}
+                       "agentrouter":bool(local_text or owner_router),
+                       **{p:bool(local_text or verified_text or owner_router) for p in verified_og_text.NAMES}}
         if strict:
             allowed = {
                 "discover": {"action","activeRevision","provider","key","consent"},
@@ -283,18 +299,23 @@ class SessionConnections:
                 "disconnect": {"action","activeRevision"},
                 "discard": {"action","revision"},
             }
-            if not isinstance(action,str) or action not in allowed or set(data) != allowed[action]:
+            if not isinstance(action,str) or action not in allowed or (set(data) != allowed[action] and not (action in ("discover","connect","update") and set(data)==allowed[action]|{"freeCreditOnly"})):
                 raise ValueError("Invalid connection request.")
             if action in ("discover","connect","update") and data.get("consent") is not True:
                 raise ValueError("Explicit provider and billing consent is required.")
         if action == "discover":
             provider, key = data.get("provider"), data.get("key")
-            if owner_router and not (hosted or verified_text or local_text) and provider not in ("openrouter-free-key","gemini-typed"):
-                raise ValueError("This owner login supports the manual OpenRouter free-key or typed Gemini connection only.")
+            if owner_router and not (hosted or verified_text or local_text) and (not isinstance(provider,str) or provider not in TEXT_PILOTS):
+                raise ValueError("This owner login supports the direct typed provider connections only.")
             if verified_text and not hosted and (not isinstance(provider,str) or provider not in TEXT_PILOTS):
                 raise ValueError("This verified-account connection supports typed text only.")
             if isinstance(provider,str) and provider in TEXT_PILOTS and not pilot_allowed[provider]:
                 raise ValueError(text_pilot_name(provider)+" pilot is unavailable for this sign-in.")
+            if provider=="agentrouter":
+                if data.get("freeCreditOnly") is not True:
+                    raise ValueError(agentrouter_byok.ATTESTATION)
+            elif "freeCreditOnly" in data:
+                raise ValueError("Invalid connection request.")
             marker = _Discovery()
             with self.lock:
                 if strict: self._check_hosted(session, owner, data)
@@ -318,8 +339,8 @@ class SessionConnections:
                 # reading and never start another page after marker/session
                 # revoke. Keep the existing advanced owner interface unchanged.
                 models=(discover(provider,key,cancelled) if isinstance(provider,str) and provider in TEXT_PILOTS
-                        and (local_text or verified_text or owner_router and provider in ("openrouter-free-key","gemini-typed")) else discover(provider,key))
-                conn = Connection(provider, key, models, search="off" if strict else "auto")
+                        and (local_text or verified_text or owner_router) else discover(provider,key))
+                conn = Connection(provider, key, models, search="off" if strict else "auto", free_credit_only=provider=="agentrouter")
                 check_current()
                 with self.lock:
                     row = self.entries.get((session, True))
@@ -353,10 +374,15 @@ class SessionConnections:
             if not row or row[0] != owner or not isinstance(row[1], Connection) or row[1].revision != data.get("revision"):
                 raise ValueError("The connection expired or changed. Reopen API settings.")
             conn = row[1]
-            if owner_router and not (hosted or verified_text or local_text) and conn.provider not in ("openrouter-free-key","gemini-typed"):
-                raise ValueError("This owner login supports the manual OpenRouter free-key or typed Gemini connection only.")
+            if owner_router and not (hosted or verified_text or local_text) and conn.provider not in TEXT_PILOTS:
+                raise ValueError("This owner login supports the direct typed provider connections only.")
             if verified_text and not hosted and conn.provider not in TEXT_PILOTS:
                 raise ValueError("This verified-account connection supports typed text only.")
+            if conn.provider=="agentrouter":
+                if not conn.free_credit_only or data.get("freeCreditOnly") is not True:
+                    raise ValueError(agentrouter_byok.ATTESTATION)
+            elif "freeCreditOnly" in data:
+                raise ValueError("Invalid connection request.")
             model, search, speech = data.get("model"), data.get("search"), data.get("speech", "")
             if conn.provider in TEXT_PILOTS and (not pilot_allowed[conn.provider] or search!="off" or speech):
                 raise ValueError(text_pilot_name(conn.provider)+" pilot supports text only, without search or provider audio.")
@@ -430,8 +456,9 @@ def payload(conn, prompt, images, search, budget):
         # No system/history/evidence/attachment fields can reach this endpoint.
         return OPENROUTER + "/chat/completions", {
             "model": OPENROUTER_FREE, "messages": [dict(prompt[0])],
-            "stream": True, "max_tokens": min(budget,4096),
-            "provider": {"allow_fallbacks": False, "max_price": {"prompt": 0, "completion": 0, "request": 0}}
+            "stream": False, "max_tokens": min(budget,deepseek_byok.MAX_TOKENS),
+            "provider": {"allow_fallbacks": False, "max_price": {"prompt": 0, "completion": 0, "request": 0}},
+            "plugins": [{"id":"web","enabled":False}]
         }
     system = prompt[0]["content"]
     if conn.provider == "openai":
@@ -465,6 +492,14 @@ class PersonalAdapter:
 
     def reply(self, messages, *, instructions="", memory=(), articles=(), progress=None, cancelled=None, voice_call=False, frame=None):
         effort = self.effort
+        if self.conn.provider=="agentrouter":
+            if voice_call or frame is not None or self.search or not messages or messages[-1].get("role")!="user" or messages[-1].get("attachments") or messages[-1].get("images"):
+                raise ModelError(agentrouter_byok.TEXT_ONLY)
+            started=perf_counter()
+            answer=agentrouter_byok.reply(self.conn,messages[-1].get("content"),cancelled)
+            if cancelled and cancelled():raise ReplyCancelled
+            if progress:progress({"effort":"fast","fragment":answer,"modelCompleteMs":round((perf_counter()-started)*1000)})
+            return answer
         if self.conn.provider in TEXT_PILOTS:
             if ((voice_call and not self.allow_typed_voice) or frame is not None or self.search or not messages
                     or messages[-1].get("role")!="user" or messages[-1].get("attachments")
@@ -496,11 +531,16 @@ class PersonalAdapter:
                     or messages[-1].get("role")!="user" or messages[-1].get("attachments")
                     or messages[-1].get("images") or not isinstance(messages[-1].get("content"),str)):
                 raise ModelError("OpenRouter free supports only the current typed text message.")
-            # Defense in depth: never run prepare_prompt, vision_inputs or use
-            # supplied instructions, memory, history, sources for OpenRouter.
-            prompt=[{"role":"user","content":messages[-1]["content"]}]
-            images=[]
-            effort="fast"
+            # Both OAuth and manually entered OpenRouter keys must use the
+            # same free-only bounded transport: account/add-on preflight,
+            # exact current text, no fallback, confirmed zero cost. Never
+            # stream an unverified partial result or use private history.
+            started=perf_counter()
+            answer=openrouter_free_byok.reply(self.conn,messages[-1]["content"],cancelled)
+            if cancelled and cancelled():raise ReplyCancelled
+            if not isinstance(answer,str) or self.conn.key in answer:raise ModelError("OpenRouter free did not return a complete reply.")
+            if progress:progress({"effort":"fast","fragment":answer,"modelCompleteMs":round((perf_counter()-started)*1000)})
+            return answer
         else:
             if not voice_call:
                 question = messages[-1]["content"]

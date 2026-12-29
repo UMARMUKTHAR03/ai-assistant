@@ -2295,7 +2295,7 @@ async function renderFullSettings(cat = activeSettingsCat) {
             } else disclose("Available reasoning levels","The selected model does not report configurable reasoning levels. ChatTPG does not show unsupported model controls.","Depends on the selected model.");
             disclose("Persistent mode","There is no separate persistent-mode setting. Ordinary saved chats use your account history; Temporary chat and owner-only current-message preview have separate storage rules.","No separate control.");
             row("AI provider",link(window.account ? "Model & API" : "Configure",window.openProvider),modelStatus.model);
-            if(window.account?.personalAudioBYOK)row("Speech API keys",link("Configure",window.openAudioProviders),"Separate own keys and supported models for transcription and AI speech.");
+            if(window.account?.personalAudioBYOK)row("Voice settings",link("Configure",window.openAudioProviders),"Use your connected key or a different supported voice provider.");
 
             group("App shortcuts");
             row("ChatTPG app",link("Installation",window.openInstall),"Open ChatTPG in its own window.");

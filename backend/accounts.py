@@ -11,7 +11,7 @@ import sqlite3
 from backend import storage
 from backend.local_images import loopback_origin
 import threading
-from backend.providers import local_text_byok_enabled, SessionConnections, TEXT_PILOTS, text_pilot_name
+from backend.providers import local_text_byok_enabled, SessionConnections, TEXT_PILOTS, text_pilot_name, text_pilot_only
 import time
 from urllib.parse import urlsplit
 
@@ -124,6 +124,19 @@ class Accounts:
         except Exception:
             return False
 
+    def oauth_session_current(self, session, owner, project, email):
+        # Older OAuth native logins need the same session/native-registry
+        # boundary as initial OAuth authorization. Do not grant by email alone.
+        if not isinstance(project,str) or not project or not isinstance(email,str):return False
+        try:
+            with closing(storage.connect(self.db)) as db:
+                row=db.execute("""SELECT a.email FROM accounts a JOIN sessions s ON s.owner=a.id
+                    JOIN oxygen_firebase_native_identity i ON i.owner=a.id AND i.project=?
+                    WHERE s.digest=? AND a.id=? AND s.expires>? AND length(a.salt)=0""",
+                    (project,session,owner,time.time())).fetchone()
+                return bool(row and isinstance(row[0],str) and row[0].casefold()==email.casefold())
+        except Exception:return False
+
     def revoke_session_connections(self, server, session, others_for=None):
         """Invalidate in-flight provider exchanges and installed local keys together."""
         general=getattr(server,"general_free_text",None)
@@ -221,7 +234,8 @@ class Accounts:
         # unexpired server session and matching workspace-context gate above.
         # A provider outage returns 503, never falsely tells the user to log in.
         from backend.signup_provisioning import VERIFIED_SESSION_PREFIX
-        if token.startswith(VERIFIED_SESSION_PREFIX):
+        h.extended_native_session=token.startswith(VERIFIED_SESSION_PREFIX)
+        if h.extended_native_session:
             from backend.firebase_native import FirebaseExchangeDenied, FirebaseExchangeUnavailable
             validator = getattr(unified, "signup_exchange", None)
             try:
@@ -282,7 +296,7 @@ class Accounts:
             if project and self.session_current(digest(token),uid,project,email):
                 h.hosted_verified_text_byok=True
                 h.hosted_verified_text_email=email
-        # A narrower manual-key option for the exact native owner pilot,
+        # A direct typed manual-key option for the exact native owner pilot,
         # including OAuth-eligible accounts. An active OAuth connection must
         # be explicitly disconnected; never replace it implicitly.
         h.hosted_owner_router_key=False
@@ -300,11 +314,13 @@ class Accounts:
                                                   getattr(self.providers.get(digest(token),uid),"provider",None)!="openrouter"),
                                                   getattr(h.server,"local_personal_keys",False) is True)
         h.audio_verified_email = email if h.audio_enabled and unified else None
-        allowed_text={"deepseek":h.hosted_deepseek or h.local_text_byok or h.hosted_verified_text_byok,
-                      "anthropic":h.hosted_anthropic or h.local_text_byok or h.hosted_verified_text_byok,
-                      "groq":h.hosted_groq or h.local_text_byok or h.hosted_verified_text_byok,
-                      "openai-typed":h.hosted_verified_text_byok,"gemini-typed":h.hosted_verified_text_byok or h.hosted_owner_router_key,
-                      "openrouter-free-key":h.local_text_byok or h.hosted_verified_text_byok or h.hosted_owner_router_key}
+        allowed_text={"deepseek":h.hosted_deepseek or h.local_text_byok or h.hosted_verified_text_byok or h.hosted_owner_router_key,
+                      "anthropic":h.hosted_anthropic or h.local_text_byok or h.hosted_verified_text_byok or h.hosted_owner_router_key,
+                      "groq":h.hosted_groq or h.local_text_byok or h.hosted_verified_text_byok or h.hosted_owner_router_key,
+                      "openai-typed":h.hosted_verified_text_byok or h.hosted_owner_router_key or h.local_text_byok,
+                      "gemini-typed":h.hosted_verified_text_byok or h.hosted_owner_router_key or h.local_text_byok,
+                      "openrouter-free-key":h.local_text_byok or h.hosted_verified_text_byok or h.hosted_owner_router_key,
+                      "agentrouter":h.local_text_byok or h.hosted_owner_router_key}
         if path in ("/auth/password", "/auth/logout-others") and h.command == "POST":
             if not self.allow("security:" + uid, 6):
                 return h._json(429, {"error": "Try again in a minute."})
@@ -349,7 +365,7 @@ class Accounts:
             if h.personal and ((h.hosted_personal_keys and (context is None or h.headers.get_all("Origin") != [pilot.origin]
                         or h.headers.get_all("Sec-Fetch-Site") not in (None,["same-origin"]))) or
                     (h.local_text_byok and (context is None or not loopback_origin(origins[0]) or fetch_sites not in ([],["same-origin"]))) or
-                    (h.hosted_owner_router_key and h.personal.provider in ("openrouter-free-key","gemini-typed") and
+                    (h.hosted_owner_router_key and h.personal.provider in TEXT_PILOTS and
                         (context is None or origins!=[pilot.origin] or fetch_sites not in ([],["same-origin"]))) or
                     (h.hosted_verified_text_byok and h.personal.provider in TEXT_PILOTS and
                         (context is None or origins!=[verified_text.origin] or fetch_sites not in ([],["same-origin"])))):
@@ -363,6 +379,10 @@ class Accounts:
             if path in ("/api/chat","/api/skydive","/api/tts","/api/transcribe","/api/transcribe/preview") and h.headers.get_all("X-Oxygen-Provider") != [h.personal.revision]:
                 h.close_connection=True
                 h._json(409,{"error":"API connection changed or expired. Refresh before sending."})
+                return False
+            if h.personal.provider=="agentrouter" and path in ("/api/skydive","/api/tts","/api/transcribe","/api/transcribe/preview"):
+                h.close_connection=True
+                h._json(403,{"error":text_pilot_only(h.personal.provider)})
                 return False
             # Independent explicit audio slot does not grant voice-chat access to a typed provider.
             own_audio = (path=="/api/tts" and personal_audio.get(h,"tts") or

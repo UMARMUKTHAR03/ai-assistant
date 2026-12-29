@@ -1,0 +1,134 @@
+"""Reusable actual browser journey for one-key mic and speech configuration."""
+from playwright.sync_api import expect
+from tests.browser_assistant_controls import ready
+
+def linked_picker(page,key):
+    ready(page,"!window.personalProvider && window.account?.personalAudioBYOK && !input.disabled")
+    # Enter by the same composer model selector the user opens.
+    page.locator("#composer-model-pill").click()
+    page.get_by_role("button",name="Model & API settings",exact=True).click()
+    d=page.get_by_role("dialog",name="Model & API")
+    expect(d.get_by_placeholder("Paste your API key")).to_be_visible()
+    d.get_by_role("combobox").select_option("gemini-typed")
+    d.get_by_placeholder("Paste your API key").fill(key)
+    d.get_by_role("checkbox").check()
+    d.get_by_role("button",name="Get models",exact=True).click()
+    expect(d.get_by_label("Google Gemini model")).to_have_value("gemini-3.5-flash-lite")
+    same_dialog=d.element_handle()
+    d.get_by_role("checkbox").check()
+    d.get_by_role("button",name="Connect & set up voice",exact=True).click()
+    expect(d.get_by_role("button",name="Use connected key",exact=True)).to_be_visible()
+    assert d.element_handle().evaluate("(el,other)=>el===other",same_dialog)
+    expect(d.get_by_label("Voice feature")).to_have_value("stt")
+    assert d.get_by_role("button",name="Voice settings").get_attribute("aria-pressed")=="true"
+    assert d.get_by_placeholder("Paste your own restricted key").is_hidden()
+    calls=[]
+    def capture(req):
+        if req.url.endswith("/api/provider/audio") and req.method=="POST":
+            data=req.post_data_json
+            calls.append((data.get("action"),data.get("slot"),sorted(data)))
+    page.on("request",capture)
+    # No speech provider request until the user grants explicit consent.
+    d.get_by_role("button",name="Use connected key",exact=True).click()
+    assert not calls
+    d.get_by_role("checkbox").check()
+    d.get_by_role("button",name="Use connected key",exact=True).click()
+    expect(d.get_by_label("Choose supported model")).to_have_value("gemini-transcribe-1")
+    d.get_by_role("checkbox").check();d.get_by_role("button",name="Connect",exact=True).click()
+    # The requested mic + call workflow advances to spoken replies without
+    # closing the picker or asking for the same credential again.
+    expect(d.get_by_label("Voice feature")).to_have_value("tts")
+    assert d.get_by_placeholder("Paste your own restricted key").is_hidden()
+    d.get_by_role("checkbox").check();d.get_by_role("button",name="Use connected key",exact=True).click()
+    expect(d.get_by_label("Choose supported model")).to_have_value("gemini-3.8-flash-tts")
+    d.get_by_label("Voice",exact=True).select_option("Charon")
+    d.get_by_role("checkbox").check();d.get_by_role("button",name="Connect",exact=True).click()
+    ready(page,"window.personalSpeech?.stt?.linked && window.personalSpeech?.tts?.linked")
+    expect(d.get_by_text("Connected",exact=True)).to_have_count(2)
+    assert calls and [(action,slot) for action,slot,_ in calls]==[("discover-linked","stt"),("connect","stt"),("discover-linked","tts"),("connect","tts")],calls
+    assert all("key" not in shape for _,_,shape in calls)
+    page.remove_listener("request",capture)
+    assert not page.evaluate("k => [localStorage,sessionStorage].some(s=>JSON.stringify(s).includes(k))",key)
+    assert key not in d.inner_text()
+    d.get_by_role("button",name="Chat & model").click()
+    expect(d.get_by_role("button",name="Disconnect",exact=True)).to_be_visible()
+    d.get_by_role("button",name="Disconnect",exact=True).click()
+    expect(d).to_have_count(0)
+    ready(page,"!window.personalProvider && !window.personalSpeech?.stt && !window.personalSpeech?.tts")
+
+def agentrouter_picker(page,key,seen,accounts):
+    """Actual composer picker and manual one-shot text with synthetic gateway."""
+    # This is an independent provider journey after the preceding test's six
+    # allowed mutations. Reset just its elapsed-equivalent rate bucket, never
+    # bypass the actual limiter or account/session/owner checks.
+    with accounts.lock:
+        provider_buckets=[name for name in accounts.buckets if name.startswith("provider:")]
+        assert len(provider_buckets)==1,provider_buckets
+        accounts.buckets.pop(provider_buckets[0])
+    ready(page,"!window.personalProvider && !input.disabled")
+    page.locator("#composer-model-pill").click()
+    page.get_by_role("button",name="Model & API settings",exact=True).click()
+    d=page.get_by_role("dialog",name="Model & API")
+    expect(d.get_by_placeholder("Paste your API key")).to_be_visible()
+    keyfield=d.get_by_placeholder("Paste your API key")
+    keyfield.fill("synthetic-unrelated-provider-key")
+    chooser=d.get_by_role("combobox")
+    chooser.select_option("agentrouter")
+    # The previous provider's key cannot be accidentally forwarded.
+    expect(keyfield).to_have_value("")
+    expect(d).to_contain_text("cannot independently verify the balance or daily allowance")
+    expect(d.get_by_role("checkbox")).to_have_count(2)
+    keyfield.fill(key);d.get_by_role("checkbox").first.check()
+    d.get_by_role("button",name="Get models",exact=True).click()
+    expect(keyfield).to_have_value(key);assert not seen
+    d.get_by_role("checkbox").last.check()
+    d.get_by_role("button",name="Get models",exact=True).click()
+    expect(d.get_by_label("AgentRouter model",exact=True)).to_have_value("claude-agentrouter-fixture")
+    assert seen==[("GET","/v1/models")],seen
+    expect(d.get_by_label("Web search")).to_be_disabled()
+    expect(d.get_by_role("button",name="Connect & set up voice")).to_have_count(0)
+    expect(d).to_contain_text("Free credits are account-attested")
+    d.get_by_role("checkbox").first.check()
+    d.get_by_role("button",name="Connect",exact=True).click()
+    expect(d).to_be_visible()
+    assert not page.evaluate("Boolean(window.personalProvider)")
+    d.get_by_role("checkbox").last.check()
+    with page.expect_response(lambda r:r.url.endswith("/api/provider") and r.request.method=="POST") as saved, page.expect_response(lambda r:r.url.endswith("/api/mic") and r.request.method=="GET") as mic_refresh:
+        d.get_by_role("button",name="Connect",exact=True).click()
+    assert saved.value.ok and mic_refresh.value.ok
+    expect(d).to_have_count(0)
+    ready(page,"window.personalProvider?.provider==='agentrouter' && window.personalProvider.generationAvailable && !input.disabled")
+    assert seen==[("GET","/v1/models")],seen
+    page.locator("#message").fill("One manually authorized AgentRouter message")
+    page.locator("#send").click()
+    ready(page,"document.body.innerText.includes('AgentRouter fixture reply') && !pendingTextTurns.size")
+    assert seen==[("GET","/v1/models"),("POST","/v1/chat/completions")],seen
+    assert not page.evaluate("k => [localStorage,sessionStorage].some(s=>JSON.stringify(s).includes(k))",key)
+    # Existing active selection requires new explicit attestation for changes.
+    page.evaluate("window.openProvider()")
+    expect(d.get_by_role("button",name="Save changes",exact=True)).to_be_visible()
+    assert d.get_by_role("checkbox").count()==2
+    d.get_by_role("checkbox").first.check()
+    d.get_by_role("button",name="Save changes",exact=True).click()
+    expect(d).to_be_visible()
+    assert key not in d.inner_text()
+    d.get_by_role("checkbox").last.check()
+    with page.expect_response(lambda r:r.url.endswith("/api/provider") and r.request.method=="POST") as saved, page.expect_response(lambda r:r.url.endswith("/api/mic") and r.request.method=="GET") as mic_refresh:
+        d.get_by_role("button",name="Save changes",exact=True).click()
+    assert saved.value.ok and mic_refresh.value.ok
+    expect(d).to_have_count(0)
+    assert seen==[("GET","/v1/models"),("POST","/v1/chat/completions")],seen
+    page.evaluate("window.openProvider()")
+    if page.evaluate("Boolean(window.account?.personalAudioBYOK)"):
+        with page.expect_response(lambda r:r.url.endswith("/api/mic") and r.request.method=="GET") as voice_status:
+            d.get_by_role("button",name="Voice settings").click()
+        assert voice_status.value.ok
+        expect(d).to_contain_text("No speech request can use AgentRouter")
+        expect(d.get_by_placeholder("Paste your own restricted key")).to_have_count(0)
+        d.get_by_role("button",name="Chat & model").click()
+    with page.expect_response(lambda r:r.url.endswith("/api/provider") and r.request.method=="POST") as saved, page.expect_response(lambda r:r.url.endswith("/api/mic") and r.request.method=="GET") as mic_refresh:
+        d.get_by_role("button",name="Disconnect",exact=True).click()
+    assert saved.value.ok and mic_refresh.value.ok
+    expect(d).to_have_count(0)
+    ready(page,"!window.personalProvider && !input.disabled")
+    assert seen==[("GET","/v1/models"),("POST","/v1/chat/completions")],seen

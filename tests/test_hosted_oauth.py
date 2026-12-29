@@ -278,7 +278,9 @@ class OAuthFixture(unittest.TestCase):
         self.assertEqual(self.stub.post.call_count,1)
 
     def test_openrouter_session_free_route_and_raw_key_rejection(self):
-        from unittest.mock import patch, MagicMock
+        from unittest.mock import patch
+        import httpx, json
+        from backend import deepseek_byok as bounds
         from backend.providers import OPENROUTER_FREE
         self.configured()
         self.manager.openrouter = True
@@ -320,14 +322,21 @@ class OAuthFixture(unittest.TestCase):
               "temporaryContext":[{"role":"user","content":"PRIVATE_TEMP_HISTORY"}],"personalized":True}
         self.assertEqual(self.a.post("/api/chat",json=chat).status_code,409)
         self.assertEqual(self.a.post("/api/chat",json={"threadId":"__temp__","message":"Hello"},headers=headers).status_code,400)
-        stream=MagicMock()
-        response=stream.return_value.__enter__.return_value
-        response.status_code=200
-        response.iter_lines.return_value=[
-            'data: {"choices":[{"delta":{"content":"Free fixture reply"},"finish_reason":null}]}',
-            'data: {"choices":[{"delta":{},"finish_reason":"stop"}]}',
-            'data: [DONE]']
-        with patch("backend.providers.httpx.stream",stream), \
+        seen=[]; bodies=[]
+        meta={"is_free_tier":True,"is_management_key":False,"is_provisioning_key":False,"organization_id":None}
+        credits={"total_credits":0,"total_usage":0}
+        def upstream(req):
+            seen.append(req.url.path)
+            self.assertEqual(req.headers["authorization"],"Bearer synthetic-router-key")
+            self.assertNotIn("synthetic-router-key",str(req.url))
+            if req.url.path=="/api/v1/key":data={"data":meta}
+            elif req.url.path=="/api/v1/credits":data={"data":credits}
+            else:
+                self.assertEqual(str(req.url),"https://openrouter.ai/api/v1/chat/completions")
+                bodies.append(json.loads(req.content))
+                data={"choices":[{"finish_reason":"stop","message":{"content":"Free fixture reply"}}],"usage":{"cost":0,"is_byok":False}}
+            return httpx.Response(200,stream=httpx.ByteStream(json.dumps(data).encode()),headers={"content-type":"application/json"})
+        with patch.object(bounds,"_client",side_effect=lambda:httpx.Client(transport=httpx.MockTransport(upstream),trust_env=False,follow_redirects=False)), \
              patch.object(workspace.browser,"evidence",side_effect=AssertionError("Private evidence read")), \
              patch.object(workspace.state,"relevant_memories",side_effect=AssertionError("Private memory read")), \
              patch("backend.providers.prepare_prompt",side_effect=AssertionError("History prompt constructed")), \
@@ -336,27 +345,64 @@ class OAuthFixture(unittest.TestCase):
                 result=self.a.post("/api/chat",json=request,headers=headers)
                 self.assertEqual(result.status_code,200,result.text)
                 self.assertIn("Free fixture reply",result.text)
-                url=stream.call_args.args[1]; body=stream.call_args.kwargs["json"]
-                self.assertEqual(url,"https://openrouter.ai/api/v1/chat/completions")
+                body=bodies[-1]
                 self.assertEqual(body["model"],OPENROUTER_FREE)
                 self.assertEqual(body["messages"],[{"role":"user","content":request["message"]}])
                 self.assertNotIn("PRIVATE_",str(body))
                 self.assertEqual(body["provider"]["max_price"],{"prompt":0,"completion":0,"request":0})
                 self.assertFalse(body["provider"]["allow_fallbacks"])
                 self.assertNotIn("models",body); self.assertNotIn("tools",body)
-            count=stream.call_count
+                self.assertEqual(body["plugins"],[{"id":"web","enabled":False}])
+            self.assertEqual(seen,["/api/v1/key","/api/v1/credits","/api/v1/chat/completions"]*2)
+            # A credit-bearing account must be refused before sending text.
+            credits["total_credits"]=1
+            denied=self.a.post("/api/chat",json=chat,headers=headers)
+            self.assertEqual(denied.status_code,502,denied.text);self.assertIn("No generation was sent",denied.text)
+            self.assertEqual(seen[-2:],["/api/v1/key","/api/v1/credits"]);self.assertEqual(len(bodies),2)
+            count=len(seen)
             for bad in ({"attachments":[{"name":"secret.txt","content":"private"}]},
                         {"reuseAttachmentsFrom":1},{"editMessageId":1},{"planOnly":True},{"studyMode":True},
                         {"voice":{"session":"fixture","turn":"fixture"}},{"frame":"fake"}):
                 self.assertEqual(self.a.post("/api/chat",json={**chat,**bad},headers=headers).status_code,400)
             self.assertEqual(self.a.post("/api/skydive",headers=headers,json={}).status_code,400)
-            self.assertEqual(stream.call_count,count)
+            self.assertEqual(len(seen),count)
         self.b.post("/provider-auth/openrouter/disconnect",json={}).raise_for_status()
         self.assertEqual(self.a.get("/api/status").json()["personal"]["model"],OPENROUTER_FREE)
         self.a.post("/provider-auth/openrouter/disconnect",json={}).raise_for_status()
         self.assertNotIn("personal",self.a.get("/api/status").json())
         self.assertEqual(self.a.post("/api/chat",json=chat,headers=headers).status_code,409)
         self.assertNotIn(b"synthetic-router-key",(self.root/"accounts.sqlite3").read_bytes())
+
+    def test_extended_oauth_only_registry_revoked_during_preflight_never_sends(self):
+        import httpx, json, time
+        from unittest.mock import patch
+        from backend.accounts import digest
+        from backend import deepseek_byok as bounds
+        self.configured();self.manager.openrouter=True
+        token=self.a.cookies.get("bot_session");extended="v2."+token;session=digest(extended)
+        project=self.server.oxygen_unified.signup_exchange.project
+        self.server.oxygen_unified.signup_exchange.extended_sessions=True
+        self.server.oxygen_unified.signup_exchange.verify_workspace_session=lambda *_:None
+        with sqlite3.connect(self.accounts.db) as db:
+            owner,=db.execute("SELECT id FROM accounts WHERE email=?",("demo-first@example.org",)).fetchone()
+            db.execute("UPDATE sessions SET digest=? WHERE digest=?",(session,digest(token)))
+            db.execute("CREATE TABLE oxygen_verified_workspace_session (digest TEXT PRIMARY KEY,project TEXT NOT NULL,uid TEXT NOT NULL,issued INTEGER NOT NULL,qr_until INTEGER NOT NULL)")
+            db.execute("INSERT INTO oxygen_verified_workspace_session VALUES(?,?,?,?,?)",(session,project,"demo-first",int(time.time())-1,0))
+        self.a.cookies.clear();self.a.headers.update({"Cookie":"bot_session="+extended,"X-Oxygen-Workspace-Context":workspace_context(extended)})
+        conn=self.accounts.providers.connect_authorized_openrouter(session,owner,"synthetic-router-key")
+        seen=[]
+        def upstream(req):
+            seen.append(req.url.path)
+            self.assertEqual(req.url.path,"/api/v1/key")
+            with sqlite3.connect(self.accounts.db) as db:db.execute("DELETE FROM oxygen_verified_workspace_session WHERE digest=?",(session,))
+            data={"data":{"is_free_tier":True,"is_management_key":False,"is_provisioning_key":False,"organization_id":None}}
+            return httpx.Response(200,stream=httpx.ByteStream(json.dumps(data).encode()),headers={"content-type":"application/json"})
+        with patch("backend.storage.production_ready",return_value=True),patch.object(bounds,"_client",side_effect=lambda:httpx.Client(transport=httpx.MockTransport(upstream),trust_env=False,follow_redirects=False)):
+            account=self.a.get("/account.js").text
+            self.assertIn('"openRouterOAuth": true',account);self.assertIn('"hostedOwnerRouterKey": false',account);self.assertIn('"hostedVerifiedTextBYOK": false',account)
+            r=self.a.post("/api/chat",headers={"X-Oxygen-Provider":conn.revision},json={"threadId":"__temp__","message":"Do not send this after revocation","openRouterCurrentTurn":True})
+            self.assertEqual(r.status_code,409,r.text)
+            self.assertEqual(seen,["/api/v1/key"])
 
     def test_openrouter_late_exchange_cannot_install_key_after_cancel(self):
         import threading

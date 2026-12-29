@@ -110,6 +110,33 @@ function activeSendingTurn() {
     return null;
 }
 
+// A failed/stopped card is local retry history, not active work. Keep it
+// visible when the user changes models. In-flight and queued sends, recordings
+// and calls still prevent a provider mutation.
+function providerWorkBusy() {
+    return Boolean(activeCall || capture || pendingCallSetup ||
+        window.sharedVoiceBusy?.() || window.skydiveMicActive?.() ||
+        [...pendingTextTurns.values()].some(turn =>
+            turn.state === "queued" || turn.state === "sending"));
+}
+
+function textProviderRevision() {
+    return window.personalProvider?.revision || "";
+}
+
+function pendingTextRetryLabel(turn) {
+    return (turn.providerRevision || "") === textProviderRevision()
+        ? "Retry" : "Retry with " + (window.personalProvider?.model || "host model");
+}
+
+function refreshPendingTextRetryLabels() {
+    for (const row of messageList.querySelectorAll("[data-pending-turn]")) {
+        const turn = pendingTextTurns.get(row.dataset.pendingTurn);
+        const retry = row.querySelector("[data-provider-retry]");
+        if (turn && retry) retry.textContent = pendingTextRetryLabel(turn);
+    }
+}
+
 function syncSendButton() {
     window.syncVoiceButton?.();
     window.syncStudyMode?.();
@@ -391,6 +418,10 @@ function submitTextTurn(turn) {
          /^(deep research|search online|create |generate |build |make |write a )/i.test(turn.message));
     if (turn.work) window.recordWork(turn, "Queued");
     const previous = turn.state;
+    // Bind each explicitly submitted attempt to the provider selected now,
+    // including a retry after a model switch. Never silently reroute a queued
+    // attempt if the selected connection changes before dispatch.
+    turn.providerRevision = textProviderRevision();
     turn.state = "queued";
     turn.error = "";
     turn.streamingText = "";
@@ -454,9 +485,11 @@ async function sendChatMessage(turn) {
     try {
         const data = await queueReply(async () => {
             const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(TEXT_REPLY_TIMEOUT)]);
+            if (turn.providerRevision !== textProviderRevision())
+                throw new Error("Model connection changed. Retry using the selected model.");
             const openRouter=window.personalProvider?.provider==="openrouter";
             const pilotProvider=window.personalProvider?.provider;
-            const pilotName=({deepseek:"DeepSeek",anthropic:"Claude",groq:"Groq","openai-typed":"OpenAI","gemini-typed":"Google Gemini","openrouter-free-key":"OpenRouter free"})[pilotProvider];
+            const pilotName=({deepseek:"DeepSeek",anthropic:"Claude",groq:"Groq","openai-typed":"OpenAI","gemini-typed":"Google Gemini","openrouter-free-key":"OpenRouter free",agentrouter:"AgentRouter"})[pilotProvider];
             const textOnly=openRouter||Boolean(pilotName);
             if(textOnly && (turn.attachments?.length || turn.reuseAttachmentsFrom || turn.editMessageId || turn.studyMode || turn.planOnly))
                 throw new Error((pilotName?pilotName+" pilot":"OpenRouter free")+" sends only the current typed message. Disconnect for files, editing, Study or Plan.");
@@ -469,6 +502,7 @@ async function sendChatMessage(turn) {
                 openAITextCurrentTurn: pilotProvider==="openai-typed" ? true : undefined,
                 geminiTextCurrentTurn: pilotProvider==="gemini-typed" ? true : undefined,
                 openRouterFreeKeyCurrentTurn: pilotProvider==="openrouter-free-key" ? true : undefined,
+                agentRouterCurrentTurn: pilotProvider==="agentrouter" ? true : undefined,
                 attachments: turn.attachments,
                 requestId: turn.id,
                 generation,
@@ -1928,7 +1962,8 @@ function pendingMessage(turn) {
         actions.className = "reply-actions";
         const retry = document.createElement("button");
         retry.type = "button";
-        retry.textContent = "Retry";
+        retry.dataset.providerRetry = "";
+        retry.textContent = pendingTextRetryLabel(turn);
         retry.addEventListener("click", () => {
             if (activeSendingTurn() || readingFiles) {
                 showTurnStatus("Wait for the current turn or press Stop first.");
@@ -2454,7 +2489,7 @@ form.addEventListener("submit", async (event) => {
     const rawMessage = input.value.trim();
     const files = [...selectedFiles];
     const openRouter=window.personalProvider?.provider==="openrouter";
-    const pilotName=({deepseek:"DeepSeek",anthropic:"Claude",groq:"Groq","openai-typed":"OpenAI","gemini-typed":"Google Gemini","openrouter-free-key":"OpenRouter free"})[window.personalProvider?.provider];
+    const pilotName=({deepseek:"DeepSeek",anthropic:"Claude",groq:"Groq","openai-typed":"OpenAI","gemini-typed":"Google Gemini","openrouter-free-key":"OpenRouter free",agentrouter:"AgentRouter"})[window.personalProvider?.provider];
     const textOnly=openRouter||Boolean(pilotName);
     if(textOnly && (activeReplyQuote || files.length || window.planForThisTurn?.() === true)){
         showTurnStatus((pilotName?pilotName+" pilot":"OpenRouter free")+" sends only your current typed text. Remove the quote/files or turn off Plan, or disconnect this provider.",true);

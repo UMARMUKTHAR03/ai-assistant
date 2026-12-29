@@ -29,6 +29,30 @@ class LocalFirstRun(unittest.TestCase):
         self.assertNotIn('DONT_READ',str(env))
         for key in ('OXYGEN_UNIFIED_ENTRY','HTTPS_PROXY','PYTHONPATH','TRANSCRIPTION_API_KEY'): self.assertNotIn(key,env)
 
+    def test_compose_local_provider_ui_enabled_only_on_loopback(self):
+        from app import local_personal_keys_allowed
+        from backend.personal_audio import enabled
+        root = Path(__file__).resolve().parents[1]
+        compose = (root / "compose.yaml").read_text(encoding="utf8")
+        # Docker Compose config validation runs in the CI shard; check the
+        # exact loopback-published service and its default/opt-out expressions.
+        self.assertIn('ports: ["127.0.0.1:3000:3000"]', compose)
+        self.assertIn('BOT_ORIGIN: ${BOT_ORIGIN:-http://127.0.0.1:3000}', compose)
+        self.assertIn('OXYGEN_LOCAL_TEXT_BYOK: ${OXYGEN_LOCAL_TEXT_BYOK:-1}', compose)
+        self.assertIn('OXYGEN_LOCAL_AUDIO_BYOK: ${OXYGEN_LOCAL_AUDIO_BYOK:-1}', compose)
+        env = {"BOT_HOSTED": "1", "BOT_ORIGIN": "http://127.0.0.1:3000",
+               "OXYGEN_LOCAL_TEXT_BYOK": "1", "OXYGEN_LOCAL_AUDIO_BYOK": "1"}
+        self.assertTrue(local_personal_keys_allowed("0.0.0.0", env))
+        for override in ({"RENDER": "true"}, {"OXYGEN_UNIFIED_ENTRY": "pilot"},
+                         {"BOT_ORIGIN": "https://example.invalid"}):
+            self.assertFalse(local_personal_keys_allowed("0.0.0.0", {**env, **override}))
+        with patch.dict(os.environ, env, clear=True):
+            self.assertTrue(enabled(None, False, False, True))
+            self.assertFalse(enabled(None, False, False, False))
+            self.assertFalse(enabled(None, True, False, True))
+        with patch.dict(os.environ, {**env, "OXYGEN_LOCAL_AUDIO_BYOK": "0"}, clear=True):
+            self.assertFalse(enabled(None, False, False, True))
+
     def test_whisper_integrity(self):
         data=b'fixture-whisper'
         class Fixture(io.BytesIO):

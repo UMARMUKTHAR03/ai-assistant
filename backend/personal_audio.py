@@ -15,6 +15,14 @@ TTS={"groq":{"canopylabs/orpheus-v1-english":("austin","daniel","troy","autumn",
              "canopylabs/orpheus-arabic-saudi":("abdullah","fahad","sultan","lulwa","noura","aisha")},
      "gemini":{"gemini-3.8-flash-tts":("Puck","Charon","Kore","Zephyr"),"gemini-3.8-flash-lite-tts":("Puck","Charon","Kore","Zephyr")}}
 VERSION="audio-byok-v1"
+# A direct provider credential may be reused only by a documented adapter for
+# that same provider. Never forward an OAuth, OpenRouter or other provider key.
+LINK_PROVIDERS={"openai":"openai","openai-typed":"openai","gemini":"gemini","gemini-typed":"gemini","groq":"groq"}
+
+def linkable_slots(provider):
+    mapped=LINK_PROVIDERS.get(provider)
+    return [slot for slot,allowed in (("stt",STT),("tts",TTS)) if mapped in allowed]
+
 class AudioError(Exception):
     def __init__(self,status=503):
         self.status=status
@@ -76,10 +84,13 @@ def catalog(slot,provider,key,check):
 class SpeechConnection:
     slot:str;provider:str;key:str=field(repr=False);models:tuple=();model:str="";voice:str=""
     revision:str=field(default_factory=lambda:secrets.token_hex(16))
+    # An inherited key is scoped to the original chat credential, not its
+    # selected model. A separately supplied speech key is independent.
+    linked_credential:str=field(default="",repr=False)
     def public(self):
         return {"provider":self.provider,"model":self.model,"models":list(self.models),"revision":self.revision,
             "preview":self.slot=="stt","voice":self.voice,"voices":{m:list(TTS[self.provider][m]) for m in self.models} if self.slot=="tts" else {},
-            "usageDashboard":DASH[self.provider],"quotaKnown":False}
+            "usageDashboard":DASH[self.provider],"quotaKnown":False,"linked":bool(self.linked_credential)}
 
 @dataclass
 class CallContext:
@@ -144,6 +155,11 @@ class AudioConnections:
         if row and (rev is None or row[1].revision==rev):
             self.entries.pop(index)[2].cancel()
             if index[2] is False:self._drop_call((index[0],row[0]))
+    def invalidate_linked(self,session,owner,credential):
+        with self.lock:
+            for index,row in list(self.entries.items()):
+                if index[0]==session and row[0]==owner and row[1].linked_credential==credential:
+                    self._remove(index)
     def _save(self,index,owner,conn,ttl):
         if index not in self.entries and len(self.entries)>=256:raise AudioError(429)
         self._remove(index)
@@ -163,15 +179,23 @@ class AudioConnections:
                 if (index[0]==session if others_for is None else index[1]==others_for and index[0]!=session):self._drop_call(index)
             for idx,row in list(self.entries.items()):
                 if (idx[0]==session if others_for is None else row[0]==others_for and idx[0]!=session):self._remove(idx)
-    def change(self,session,owner,data,current):
+    def change(self,session,owner,data,current,*,source=None,source_current=None):
         if not current():raise AudioError(403)
         if type(data) is not dict:raise AudioError(400)
         action,slot=data.get("action"),data.get("slot")
         shape={"discover":{"action","slot","activeRevision","provider","key","consent","version"},
+            "discover-linked":{"action","slot","activeRevision","chatRevision","consent","version"},
             "connect":{"action","slot","activeRevision","revision","model","voice","consent","version"},
             "disconnect":{"action","slot","activeRevision"},"discard":{"action","slot","revision"}}
         if slot not in ("stt","tts") or type(action) is not str or action not in shape or set(data)!=shape[action]:raise AudioError(400)
         a,p=(session,slot,False),(session,slot,True)
+        linked=action=="discover-linked"
+        discovering=action in ("discover","discover-linked")
+        credential=getattr(source,"credential_id",None) if source else None
+        def source_live():
+            # Do not take the parent-store lock while holding the audio lock.
+            return bool(credential and source_current and source_current())
+        if linked and (not source_live() or data["chatRevision"]!=source.revision):raise AudioError(409)
         with self.lock:
             row=self.entries.get(a)
             if row and row[0]!=owner:raise AudioError(403)
@@ -186,19 +210,23 @@ class AudioConnections:
                     pending=self.entries.get(p)
                     if not pending or pending[0]!=owner or pending[1].revision!=data["revision"]:raise AudioError(409)
                     conn=pending[1];model,voice=data["model"],data["voice"]
+                    if conn.linked_credential and conn.linked_credential!=credential:raise AudioError(409)
                     if type(model) is not str or type(voice) is not str or model not in conn.models or (voice not in TTS[conn.provider][model] if slot=="tts" else voice!=""):raise AudioError(400)
                     self._save(a,owner,replace(conn,model=model,voice=voice,revision=secrets.token_hex(16)),21600);self._remove(p);self._drop_call((session,owner))
                 else:
-                    provider,key=data["provider"],data["key"];allowed=STT if slot=="stt" else TTS
+                    allowed=STT if slot=="stt" else TTS
+                    provider,key=(LINK_PROVIDERS.get(source.provider),source.key) if linked else (data["provider"],data["key"])
                     if type(provider) is not str or provider not in allowed or type(key) is not str or not re.fullmatch(r"[!-~]{12,512}",key):raise AudioError(400)
-                    marker=SpeechConnection(slot,provider,key);self._save(p,owner,marker,300)
-        if action!="discover":
+                    marker=SpeechConnection(slot,provider,key,linked_credential=credential if linked else "");self._save(p,owner,marker,300)
+        if not discovering:
+            if action=="connect" and conn.linked_credential and not source_live():
+                self.invalidate_linked(session,owner,conn.linked_credential);raise AudioError(409)
             if not current():self.revoke(session);raise AudioError(409)
             return {"personalSpeech":self.public(session,owner)}
         def still_current():
             with self.lock:
                 entry=self.entries.get(p);good=entry and entry[0]==owner and entry[1] is marker
-            return bool(good and current())
+            return bool(good and current() and (not linked or source_live()))
         try:
             models=catalog(slot,provider,key,still_current)
             if not still_current():raise AudioError(409)
@@ -208,6 +236,8 @@ class AudioConnections:
                 if not row or row[1] is not marker or data["activeRevision"]!=(active[1].revision if active else ""):raise AudioError(409)
                 self._save(p,owner,pending,300)
             if not current():self.revoke(session);raise AudioError(409)
+            if linked and not source_live():
+                self.invalidate_linked(session,owner,credential);raise AudioError(409)
             return {"pending":pending.public(),"slot":slot}
         except Exception:
             with self.lock:self._remove(p,marker.revision)
@@ -237,11 +267,13 @@ def _store(h):return getattr(getattr(getattr(h.server,"accounts",None),"provider
 def get(h,slot):
     if not getattr(h,"audio_enabled",False):return None
     a=_store(h)
-    return a.get(h.session_id,h.owner,slot) if a and getattr(h,"audio_enabled",False) else None
+    conn=a.get(h.session_id,h.owner,slot) if a and getattr(h,"audio_enabled",False) else None
+    if conn and conn.linked_credential:
+        parent=h.server.accounts.providers.get(h.session_id,h.owner)
+        if not parent or parent.credential_id!=conn.linked_credential:return None
+    return conn
 def public(h):
-    if not getattr(h,"audio_enabled",False):return {"stt":None,"tts":None}
-    a=_store(h)
-    return a.public(h.session_id,h.owner) if a and getattr(h,"audio_enabled",False) else {"stt":None,"tts":None}
+    return {slot:conn.public() if (conn:=get(h,slot)) else None for slot in ("stt","tts")}
 def check_slot(h,slot):
     conn=get(h,slot);headers=h.headers.get_all("X-Oxygen-Audio-"+slot.upper())
     if conn:
@@ -254,7 +286,11 @@ def handle(h):
     try:
         data=h._read_strict_provider_body()
         if data.get("action") not in ("disconnect","discard") and not h.server.accounts.allow("audio-provider:"+h.owner,6):raise AudioError(429)
-        result=_store(h).change(h.session_id,h.owner,data,lambda:current(h))
+        source=getattr(h,"personal",None)
+        def source_current():
+            conn=h.server.accounts.providers.get(h.session_id,h.owner)
+            return bool(source and conn and conn.credential_id==source.credential_id)
+        result=_store(h).change(h.session_id,h.owner,data,lambda:current(h),source=source,source_current=source_current)
         if not current(h):raise AudioError(409)
         return h._json(200,result)
     except AudioError as exc:return h._json(exc.status,{"error":str(exc)})

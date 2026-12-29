@@ -122,3 +122,45 @@ body:not(.chat-thread-mode):not(.call-active) .chat-header {background:var(--cha
   body:not(.chat-thread-mode) .header-actions {gap:8px}
   body:not(.chat-thread-mode) .header-actions :is(#call-open,#profile-open,summary) {width:36px;height:36px}
 }
+
+/* A single, content-sized provider panel on local and hosted workspaces.
+   Checkboxes are inline rather than being styled as full-width inputs. */
+.api-panel.api-unified {
+    width:min(32rem,calc(100vw - 1.5rem));max-width:calc(100vw - 1.5rem);
+    max-height:calc(100dvh - 1.5rem);box-sizing:border-box;padding:clamp(.9rem,4vw,1.5rem);
+    overflow-x:hidden;overscroll-behavior:contain;
+}
+.api-unified h2 {margin:0 0 1rem}
+.api-unified .api-tabs {display:flex;gap:.35rem;background:var(--subtle);padding:.25rem;border-radius:.8rem;margin:0 0 1rem}
+.api-unified .api-tabs button {flex:1;min-width:0;margin:0;border-radius:.65rem;padding:.6rem .4rem;white-space:normal}
+.api-unified .api-tabs button[aria-pressed="true"] {background:var(--surface);color:var(--ink);box-shadow:0 1px 3px #0002;font-weight:650}
+.api-unified .api-section[hidden] {display:none}
+.api-unified .api-fields {display:grid;gap:.7rem;min-width:0}
+.api-unified .api-fields > * {min-width:0;max-width:100%}
+.api-unified .api-fields p,.api-unified .api-fields small {margin:0}
+.api-unified .api-step {font-weight:650;color:var(--ink);font-size:.9rem}
+.api-unified .api-provider-name {font-size:.95rem;font-weight:650;color:var(--ink);overflow-wrap:anywhere}
+.api-unified .api-fields label {display:block;margin:0;min-width:0;text-align:start}
+.api-unified .api-fields :is(input:not([type="checkbox"]),select) {
+    box-sizing:border-box;min-width:0;width:100%;max-width:100%;margin:.35rem 0 0;
+    min-height:2.75rem;border-radius:.7rem;padding:.6rem .7rem;
+}
+.api-unified .api-fields label.api-consent {
+    display:grid;grid-template-columns:1.2rem minmax(0,1fr);gap:.65rem;align-items:start;
+    font-size:.85rem;font-weight:400;line-height:1.45;color:var(--ink);
+}
+.api-unified .api-consent input[type="checkbox"] {
+    display:block;box-sizing:border-box;width:1.1rem;height:1.1rem;min-height:0;min-width:0;
+    margin:.15rem 0 0;padding:0;accent-color:var(--ink);
+}
+.api-unified .api-actions {display:flex;flex-wrap:wrap;gap:.5rem;align-items:center}
+.api-unified .api-actions button {flex:1 1 auto;max-width:none;margin:0;white-space:normal;overflow-wrap:anywhere;border-radius:.75rem;padding:.55rem .75rem}
+.api-unified .api-actions button.primary {flex:1 1 100%;width:100%;border-radius:.75rem}
+.api-unified .api-details {border-top:1px solid var(--line);padding:.5rem 0 0;font-size:.85rem;min-width:0}
+.api-unified .api-details summary {cursor:pointer;padding:.4rem 0;font-weight:550}
+.api-unified .api-details[open] > :not(summary) {margin:.5rem 0}
+.api-unified .api-status:empty {display:none}
+.api-unified .api-status {margin:.8rem 0 0;color:var(--muted);overflow-wrap:anywhere}
+.api-unified .api-overview {display:grid;gap:.4rem;padding:.7rem;border:1px solid var(--line);border-radius:.7rem;font-size:.86rem}
+.api-unified .api-overview > div {display:flex;justify-content:space-between;align-items:baseline;gap:.5rem}
+.api-unified .api-overview strong {text-align:end;font-size:.8rem;font-weight:550;color:var(--muted)}

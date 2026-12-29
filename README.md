@@ -10,7 +10,7 @@ ChatTPG (formerly Oxygen) is an independent, responsive AI workspace, not an Ope
 - **Chat and voice:** streamed replies, contextual history, editable dictation, calls and transcripts.
 - **Research and documents:** source links, evidence briefs, image or file inputs, projects, and Space for uploaded and generated files.
 - **TOD and Skydive:** reminders, scheduled tasks, scoped browser assistance, and explicitly selected screen or camera frames.
-- **Local-first option:** Ollama and Whisper on your own machine, or a personal OpenAI / Google Gemini API key in the local workspace.
+- **Local-first option:** Ollama and Whisper on your own machine, or a [personal provider API key](docs/UNIFIED_PROVIDER_KEYS.md) in the enabled local workspace.
 - **Responsive design:** desktop and compact mobile-web layouts with keyboard, touch and accessible navigation. ChatTPG is a website, not the native ChatGPT iOS/Android app. See the [mobile web behavior and platform boundaries](docs/MOBILE_WEB.md).
 
 | Choose this | What you need | Who processes the request? |
@@ -18,9 +18,9 @@ ChatTPG (formerly Oxygen) is an independent, responsive AI workspace, not an Ope
 | **[Hosted guest](https://bot-assistant-umarmukthar03.onrender.com/)** | A browser. Some actions require sign-in; enabled services and quotas vary. | ChatTPG's server and the provider for the selected tool. No operator key is distributed to visitors. |
 | **[Your own deployed server](docs/DEPLOYMENT.md#provider-hosting)** | Operate an independent HTTPS ChatTPG instance and configure your own model key privately as the operator. | Your server and configured provider; each service uses its own quota and billing. |
 | **[Local workspace](docs/LOCAL_RUNTIME.md)** | Docker Compose or the Python setup below; a first download of the models. | Ollama handles chat and Whisper handles dictation on your computer. There is no cloud per-message quota for local inference. |
-| **Local workspace + your API key** | A local account and your own supported OpenAI or Google Gemini key. | Your local server forwards selected data to **your** provider. That provider's usage limits and charges apply. |
+| **Local workspace + your API key** | A local account and your own supported provider key. | Your local server forwards selected data to **your** provider. That provider's usage limits and charges apply. |
 
-The shared hosted demo does not accept pasted visitor API keys. Your own server uses private operator environment settings; local personal connections are scoped to your login and device. The source also provides an experimental, default-off [official OpenRouter authorization](docs/CONNECTORS.md#experimental-openrouter-free-text-chat-default-off) for explicitly allowlisted verified test accounts, constrained to free text chat and short-lived session credentials. It is not a way to use a ChatGPT Plus subscription or paste an existing key.
+The shared hosted demo does not accept pasted visitor API keys. The separately allowlisted verified-owner pilot and enabled local workspace support the same [personal provider key setup](docs/UNIFIED_PROVIDER_KEYS.md), scoped to a sign-in session. The source also provides an experimental, default-off [official OpenRouter authorization](docs/CONNECTORS.md#experimental-openrouter-free-text-chat-default-off) for explicitly allowlisted verified test accounts, constrained to free text chat and short-lived session credentials. A ChatGPT Plus subscription does not establish API entitlement.
 
 ### What to try
 

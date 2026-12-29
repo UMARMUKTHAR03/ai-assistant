@@ -163,7 +163,7 @@
     const DIRECT_BROWSER_MS = 180_000;
     const sharedSpeechPath = "/api/shared-free-voice/";
     const sharedSpeechLanguages = new Set(["auto","ar","en","es","fr","hi","ja","ta","te","zh"]);
-    const typedOnlyChat = () => ["deepseek","anthropic","groq","openai-typed","gemini-typed","openrouter-free-key"].includes(window.personalProvider?.provider);
+    const typedOnlyChat = () => ["deepseek","anthropic","groq","openai-typed","gemini-typed","openrouter-free-key","agentrouter"].includes(window.personalProvider?.provider);
     const personalSkySTT = () => {
         const stt = window.personalSpeech?.stt;
         return stt && typeof stt.revision === "string" && stt.revision && typeof stt.provider === "string" &&
@@ -842,6 +842,9 @@
             (oneAction && (!window.account || !workspaceSessionContext || window.account.sessionContext !== workspaceSessionContext))) {
             result.textContent = "Sign in and open Skydive to record an action.";
             return;
+        }
+        if(window.personalProvider?.provider==="agentrouter"){
+            result.textContent="AgentRouter supports typed text only. Choose a voice-capable chat provider for spoken Sky Dive commands. Typed local browser actions are still available.";return;
         }
         const personalSTT = personalSkySTT();
         const sharedSpeech = sharedSkyAvailable() && oneAction;

@@ -721,6 +721,9 @@ function holdOwnerRecording(session) {
 }
 
 async function startMic() {
+    if(window.personalProvider?.provider==="agentrouter" && !capture){
+        showTurnStatus("AgentRouter supports typed text only. Choose a voice-capable chat provider before dictating.",true);return;
+    }
     if (!personalSTT() && ["deepseek","anthropic","groq","openai-typed","gemini-typed","openrouter-free-key"].includes(window.personalProvider?.provider) && !capture) {
         showTurnStatus("Personal API pilot supports typed text only. Disconnect for dictation.",true);
         return;
