@@ -109,6 +109,8 @@ def run_case(pw, hosted):
             expect(page.locator("#full-settings-view")).to_be_visible()
             expect(page.locator('[data-settings-cat="provider"]')).to_have_attribute("aria-current","page")
             return page.get_by_role("dialog",name="Model & API")
+        def model_choice(menu,model):
+            return menu.get_by_role("button",name=model+(" Free tier available" if hosted else ""),exact=True)
         def model_menu(page):
             page.locator("#composer-model-pill").click()
             menu=page.locator("#configured-model-menu")
@@ -136,7 +138,9 @@ def run_case(pw, hosted):
                 d.get_by_label("Provider",exact=True).select_option(provider)
                 d.get_by_label("Choose model",exact=True).fill(first)
                 d.get_by_placeholder("Paste your API key").fill(key)
-                expect(d).to_contain_text("Connect verifies your key")
+                expect(d.locator("#provider-catalog-note")).to_have_text(
+                    "Published model suggestions. Connect checks the models listed for your key.")
+                assert not calls  # Published suggestions are not a key or generation check.
                 expect(d.get_by_role("checkbox")).to_have_count(0)
                 with p.expect_response(lambda r:r.url==origin+"/api/provider" and r.request.method=="POST" and r.request.post_data_json.get("action")=="connect",timeout=20000) as connected:
                     d.get_by_role("button",name="Connect",exact=True).click()
@@ -155,12 +159,12 @@ def run_case(pw, hosted):
 
                 # Failed text no longer blocks the compact same-key switch.
                 menu=model_menu(p)
-                expect(menu.get_by_role("button",name=first,exact=True)).to_have_attribute("aria-current","true")
+                expect(model_choice(menu,first)).to_have_attribute("aria-current","true")
                 # A successful same-key switch is asynchronous. Wait for
                 # the exact select-model response, rather than assuming the
                 # menu closes inside a fixed short UI timeout under CI load.
                 with p.expect_response(lambda r:r.url==origin+"/api/provider" and r.request.method=="POST" and r.request.post_data_json.get("action")=="select-model",timeout=20000) as switched:
-                    menu.get_by_role("button",name=second,exact=True).click()
+                    model_choice(menu,second).click()
                 assert switched.value.status==200
                 ready(p,f"window.personalProvider?.model==='{second}'")
                 expect(menu).to_be_hidden()
@@ -177,7 +181,7 @@ def run_case(pw, hosted):
                 failed.get_by_role("button",name="Retry with "+second,exact=True).click()
                 assert entered.wait(5)
                 menu=model_menu(p)
-                menu.get_by_role("button",name=first,exact=True).click()
+                model_choice(menu,first).click()
                 expect(menu).to_contain_text("Finish your call, recording or reply before switching models.")
                 p.locator("#composer-model-pill").click();expect(menu).to_be_hidden()
                 release.set()
@@ -199,7 +203,7 @@ def run_case(pw, hosted):
                 # the exact select-model response, rather than assuming the
                 # menu closes inside a fixed short UI timeout under CI load.
                 with p.expect_response(lambda r:r.url==origin+"/api/provider" and r.request.method=="POST" and r.request.post_data_json.get("action")=="select-model",timeout=20000) as switched:
-                    menu.get_by_role("button",name=first,exact=True).click()
+                    model_choice(menu,first).click()
                 assert switched.value.status==200
                 ready(p,f"window.personalProvider?.model==='{first}'")
                 expect(menu).to_be_hidden()
@@ -225,7 +229,7 @@ def run_case(pw, hosted):
                 p.set_viewport_size({"width":390,"height":844})
                 expect(p.locator("#composer-model-pill")).to_be_visible()
                 menu=model_menu(p)
-                expect(menu.get_by_role("button",name=first,exact=True)).to_have_attribute("aria-current","true")
+                expect(model_choice(menu,first)).to_have_attribute("aria-current","true")
                 menu.get_by_role("button",name="Change provider",exact=True).click()
                 expect(p.locator("#full-settings-view")).to_be_visible()
                 d=p.get_by_role("dialog",name="Model & API")
