@@ -15,7 +15,7 @@ sys.path.insert(0, str(ROOT))
 from backend.guest_static import GuestStatic
 
 HOST = "https://oxygen.test"
-APP = HOST + "/oxygen-app/"
+APP = HOST + "/chattpg/"
 LOGIN = HOST + "/auth/firebase/login"
 FLAGS = {"OXYGEN_GUEST_SEARCH": "tavily-basic", "OXYGEN_GUEST_RESEARCH": "brief",
          "OXYGEN_GUEST_RESEARCH_SYNTHESIS": "groq-snippets", "OXYGEN_GUEST_IMAGES": "cloudflare-free",
@@ -38,8 +38,8 @@ def fixture(guest, browser, touch, enabled):
             if url.path == "/auth/firebase/login" and not url.query and req.is_navigation_request():
                 auth.append(url.path)
                 return route.fulfill(content_type="text/html", body="<h1>Local login route fixture</h1>")
-            if url.path.startswith("/oxygen-app/") and not url.query:
-                key = url.path.removeprefix("/oxygen-app/") or "index.html"
+            if url.path.startswith("/chattpg/") and not url.query:
+                key = url.path.removeprefix("/chattpg/") or "index.html"
                 if key in guest.assets:
                     mime, payload = guest.assets[key]
                     return route.fulfill(content_type=mime, body=payload)
@@ -83,6 +83,28 @@ def fixture(guest, browser, touch, enabled):
     expect(p.locator("#demo-auth,#demo-email-form,[data-demo-method]")).to_have_count(0)
     assert "scripts/demo-auth.js" not in guest.assets and "scripts/chooser-preview.js" not in guest.assets
     assert "scripts/unified-guest-router.js" in guest.assets
+    # All seven primary navigation rows use the same independently drawn
+    # monochrome 24-unit outline system. Plugins represents modules, not a
+    # publisher identity; its collapsed rail reuses the exact same glyph.
+    sidebar=p.locator("#sidebar nav[aria-label='ChatTPG']")
+    if not sidebar.is_visible() or p.locator("#sidebar").evaluate("el=>el.inert"):
+        p.locator("#open-sidebar" if touch else "#rail-open").click()
+    expect(sidebar.locator(".nav-item > i > svg")).to_have_count(7)
+    for glyph in sidebar.locator(".nav-item > i > svg").all():
+        expect(glyph).to_have_attribute("viewBox","0 0 24 24")
+        expect(glyph).to_have_attribute("stroke","currentColor")
+        expect(glyph).to_have_attribute("aria-hidden","true")
+    modules=sidebar.locator('[data-panel="plugins"] i svg')
+    expect(modules.locator("rect")).to_have_count(3)
+    expect(modules.locator("path")).to_have_count(1)
+    assert modules.locator("img,use").count()==0
+    expect(sidebar.get_by_role("link",name="Plugins")).to_be_visible()
+    if not touch:
+        original=modules.inner_html()
+        p.locator("#close-sidebar").click()
+        rail=p.locator('#rail-shortcuts [aria-label="Plugins"] svg')
+        expect(rail).to_be_visible()
+        assert rail.inner_html()==original
     nav("plans")
     expect(p.locator("#panel")).to_contain_text("does not sell subscriptions or take payments")
     expect(p.locator("#panel")).not_to_contain_text("sign-in and tools are off")
@@ -287,9 +309,9 @@ def standalone(browser, dist):
     bad = []
     def respond(route):
         u = urlsplit(route.request.url)
-        leaf = u.path.removeprefix("/oxygen-app/") or "index.html"
+        leaf = u.path.removeprefix("/chattpg/") or "index.html"
         file = (dist/leaf).resolve()
-        if u.netloc == "oxygen.test" and u.path.startswith("/oxygen-app/") and file.is_relative_to(dist) and file.is_file():
+        if u.netloc == "oxygen.test" and u.path.startswith("/chattpg/") and file.is_relative_to(dist) and file.is_file():
             return route.fulfill(path=str(file), content_type=mimetypes.guess_type(file)[0] or "application/octet-stream")
         bad.append(route.request.url)
         route.abort()

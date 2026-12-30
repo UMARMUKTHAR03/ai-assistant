@@ -156,10 +156,10 @@ def run():
                     expect(l('#sidebar')).to_have_css('visibility','hidden')
                     assert l('#sidebar').bounding_box()['x']+l('#sidebar').bounding_box()['width']<=1
                     expect(l('#sidebar-toggle')).to_be_visible();shot('drawer-closed')
-                    # The mobile More page is separate from the desktop hover menu.
-                    if l('.phone-tabs').is_visible():
-                        l('.phone-tabs button[aria-label="More"]').tap();title('ChatTPG · More')
-                        l('.phone-more button[aria-label="Close More"]').tap();title('ChatTPG')
+                    # Retired mobile bottom bar cannot replace sidebar navigation.
+                    expect(l('.phone-tabs')).to_have_count(0)
+                    drawer();l('#sidebar-more-btn').tap();title('ChatTPG · More')
+                    p.keyboard.press("Escape");title('ChatTPG')
                 # A rejected history request does not falsely assert an empty TOD.
                 drawer();p.evaluate("window.releaseTodHistory=window.failTodHistory=null;sessionStorage.setItem('hold-tod','1')")
                 l('#dot-mode-btn').click();p.wait_for_function("() => typeof window.failTodHistory==='function'")

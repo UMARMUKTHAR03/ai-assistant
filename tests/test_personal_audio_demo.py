@@ -29,7 +29,7 @@ class Audio(unittest.TestCase):
         self.assertEqual(self.c.get(SESSION,OWNER,"stt").revision,stt["revision"])
         self.assertIsNone(self.c.get(SESSION,"b"*32,"stt"));self.assertIsNone(self.c.get("z",OWNER,"tts"))
         with self.assertRaises(audio.AudioError):self.c.change(SESSION,OWNER,{"action":"disconnect","slot":"stt","activeRevision":"stale"},lambda:True)
-        h=SimpleNamespace(audio_enabled=True,owner=OWNER,session_id=SESSION,headers=Message(),server=SimpleNamespace(accounts=SimpleNamespace(providers=SimpleNamespace(audio=self.c))))
+        h=SimpleNamespace(audio_enabled=True,owner=OWNER,session_id=SESSION,headers=Message(),server=SimpleNamespace(accounts=SimpleNamespace(providers=SimpleNamespace(audio=self.c,get=lambda session,owner:None))))
         with self.assertRaises(audio.AudioError):audio.check_slot(h,"stt")
         h.headers["X-Oxygen-Audio-STT"]=stt["revision"];self.c.revoke(SESSION)
         with self.assertRaises(audio.AudioError):audio.check_slot(h,"stt")
@@ -42,7 +42,7 @@ class Audio(unittest.TestCase):
             with self.assertRaises(audio.AudioError):audio.catalog("stt","groq",KEY,lambda:True)
     def test_selected_routes_no_fallback(self):
         self.connect(self.c,"stt","gemini","gemini-transcribe-1");self.connect(self.c,"tts","groq","canopylabs/orpheus-v1-english","troy")
-        h=SimpleNamespace(audio_enabled=True,owner=OWNER,session_id=SESSION,server=SimpleNamespace(oxygen_unified=None,accounts=SimpleNamespace(providers=SimpleNamespace(audio=self.c),session_current=lambda *_:True,allow=lambda *_:True)),_client_disconnected=lambda:False)
+        h=SimpleNamespace(audio_enabled=True,owner=OWNER,session_id=SESSION,server=SimpleNamespace(oxygen_unified=None,accounts=SimpleNamespace(providers=SimpleNamespace(audio=self.c,get=lambda session,owner:None),session_current=lambda *_:True,allow=lambda *_:True)),_client_disconnected=lambda:False)
         stt=self.c.get(SESSION,OWNER,"stt");tts=self.c.get(SESSION,OWNER,"tts")
         with patch.object(audio,"_fetch",return_value=("application/json",b'{"status":"completed","steps":[{"type":"model_output","content":[{"type":"text","text":"Hello"}]}]}')) as f:
             self.assertEqual(audio.transcribe(h,stt,wav(),"en"),"Hello")

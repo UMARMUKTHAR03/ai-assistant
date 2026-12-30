@@ -85,7 +85,7 @@ def run():
             if os.getenv("TOD_JOIN_SCREENSHOTS"):
                 p.set_viewport_size({"width":1918, "height":1078})
                 p.evaluate("applyTheme('dark')")
-            l("#tod-call-continue").uncheck()  # explicitly exercise foreground-only audio
+            p.evaluate("fx.backgroundChoice=false")  # explicitly exercise foreground-only audio
             l("#call-open").click()
             ready(p, "activeCall?.connected && !activeCall.background && activeCall.phase==='Listening'")
             card, dock = l("#call-panel"), l("#tod-center-call-dock")

@@ -5,7 +5,7 @@ from urllib.parse import urlsplit
 from playwright.sync_api import sync_playwright,expect
 from backend.guest_static import GuestStatic
 from tests.browser_auth_reset import ROOT,ORIGIN
-APP=ORIGIN+"/oxygen-app/"
+APP=ORIGIN+"/chattpg/"
 
 def run():
     guest=GuestStatic(ROOT/"public-preview-dist")
@@ -16,8 +16,8 @@ def run():
             denied=[]
             def route(r):
                 u=urlsplit(r.request.url)
-                if u.netloc=="oxygen.example" and u.path.startswith("/oxygen-app/") and r.request.method=="GET":
-                    key=u.path[len("/oxygen-app/"):] or "index.html"
+                if u.netloc=="oxygen.example" and u.path.startswith("/chattpg/") and r.request.method=="GET":
+                    key=u.path[len("/chattpg/"):] or "index.html"
                     if key in guest.assets:
                         mime,body=guest.assets[key];return r.fulfill(content_type=mime,body=body)
                 denied.append(u.path);return r.abort()

@@ -20,4 +20,4 @@ if (-not (Test-Path $model)) {
 }
 ollama pull qwen3:1.7b
 if ($LASTEXITCODE) { throw 'Start Ollama and retry setup.' }
-Write-Host 'Run .\scripts\windows\start.ps1 to start Oxygen.'
+Write-Host 'Run .\scripts\windows\start.ps1 to start ChatTPG.'

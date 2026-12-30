@@ -221,7 +221,8 @@ class Accounts:
             if path == "/" and h.command in ("GET", "HEAD"):
                 if unified:
                     h.send_response(303)
-                    h.send_header("Location", "/oxygen-app/")
+                    from backend.guest_static import PREFIX
+                    h.send_header("Location", PREFIX)
                     h.send_header("Cache-Control", "no-store")
                     h.send_header("Content-Length", "0")
                     h.end_headers()

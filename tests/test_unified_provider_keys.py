@@ -83,6 +83,69 @@ class LinkedStore(unittest.TestCase):
                 self.audio.change(SESSION,OWNER,linked("stt",chat.revision),lambda:True,source=chat,source_current=lambda:self.store.get(SESSION,OWNER) is chat)
         self.assertNotIn((SESSION,"stt",True),self.audio.entries)
 
+    def test_compact_unified_audio_never_activates_independent_key(self):
+        from types import SimpleNamespace
+        with patch.object(audio,"catalog",return_value=("whisper-large-v3",)):
+            initial=self.audio.change(SESSION,OWNER,{"action":"discover","slot":"stt","activeRevision":"","provider":"groq","key":OTHER,"consent":True,"version":audio.VERSION},lambda:True)["pending"]
+        self.audio.change(SESSION,OWNER,speech_selection(initial,"stt"),lambda:True)
+        independent=self.audio.get(SESSION,OWNER,"stt")
+        with patch.object(providers,"discover",return_value=("model-one","model-two")):
+            pending=self.store.change(SESSION,OWNER,discover("gemini-typed",SECRET),local_text=True,current=lambda:True)["pending"]
+        result=self.store.change(SESSION,OWNER,{**selection(pending),"unifiedSpeech":True,"autoSpeech":True},local_text=True,current=lambda:True)
+        self.assertTrue(result["personal"]["unifiedSpeech"])
+        chat=self.store.get(SESSION,OWNER)
+        fixture=SimpleNamespace(server=SimpleNamespace(accounts=SimpleNamespace(providers=self.store)),owner=OWNER,session_id=SESSION,audio_enabled=True,headers=SimpleNamespace(get_all=lambda *_:None))
+        self.assertIsNone(audio.get(fixture,"stt"))
+        with self.assertRaises(audio.AudioError):audio.check_slot(fixture,"stt")
+        self.assertIs(self.audio.get(SESSION,OWNER,"stt"),independent)
+        with patch.object(audio,"catalog",side_effect=lambda slot,*args:("gemini-transcribe-1",) if slot=="stt" else ("gemini-3.8-flash-tts",)) as lookup:
+            self.assertEqual(self.audio.auto_setup(SESSION,OWNER,chat,lambda:True),{"stt":"connected","tts":"connected"})
+            self.assertTrue(all(call.args[1:3]==("gemini",SECRET) for call in lookup.call_args_list))
+        self.assertIs(self.audio.get(SESSION,OWNER,"stt"),independent)
+        self.assertEqual(audio.get(fixture,"stt").key,SECRET)
+        self.assertEqual(audio.get(fixture,"tts").key,SECRET)
+        self.assertNotIn(OTHER,json.dumps(audio.public(fixture)))
+        switched=self.store.change(SESSION,OWNER,{"action":"select-model","activeRevision":chat.revision,"model":"model-two"},local_text=True,current=lambda:True)["personal"]
+        self.assertTrue(switched["unifiedSpeech"])
+        self.assertEqual(audio.get(fixture,"stt").key,SECRET)
+        self.store.change(SESSION,OWNER,{"action":"disconnect","activeRevision":switched["revision"]},local_text=True,current=lambda:True)
+        self.assertIs(self.audio.get(SESSION,OWNER,"stt"),independent)
+        self.assertFalse(any(idx[2]=="unified-active" for idx in self.audio.entries))
+
+    def test_compact_legacy_local_marker_only_strengthens_revision_gate(self):
+        # Legacy local OpenAI path accepts the compact marker, but cannot
+        # use it to grant new typed-pilot privileges or silently switch tabs.
+        with patch.object(providers,"discover",return_value=("gpt-4o-mini",)) as lookup:
+            pending=self.store.change(SESSION,OWNER,{**discover("openai",SECRET),"unifiedSpeech":True})["pending"]
+            result=self.store.change(SESSION,OWNER,{**selection(pending),"unifiedSpeech":True})
+            active=result["personal"]["revision"]
+            self.assertTrue(result["personal"]["unifiedSpeech"])
+            with self.assertRaises(ValueError):
+                self.store.change(SESSION,OWNER,{**discover("openai",OTHER),"unifiedSpeech":True})
+            with self.assertRaises(ValueError):
+                self.store.change(SESSION,OWNER,{**discover("deepseek",OTHER,active),"unifiedSpeech":True})
+            self.assertEqual(lookup.call_count,1)
+            with self.assertRaises(ValueError):
+                self.store.change(SESSION,OWNER,{"action":"disconnect","activeRevision":"stale","unifiedSpeech":True})
+            self.assertEqual(self.store.get(SESSION,OWNER).revision,active)
+            self.store.change(SESSION,OWNER,{"action":"disconnect","activeRevision":active,"unifiedSpeech":True})
+            self.assertIsNone(self.store.get(SESSION,OWNER))
+
+    def test_retained_catalog_uses_only_exact_saved_provider_key(self):
+        source,_=self.chat()
+        data={"action":"discover-retained","activeRevision":source.revision,"provider":source.provider,
+              "consent":True,"unifiedSpeech":True}
+        with patch.object(providers,"discover",return_value=("model-three",)) as lookup:
+            for bad in ({**data,"activeRevision":"stale"},{**data,"provider":"groq"},{**data,"key":OTHER},{**data,"consent":False}):
+                with self.assertRaises(ValueError):self.store.change(SESSION,OWNER,bad,local_text=True,current=lambda:True)
+            lookup.assert_not_called()
+            pending=self.store.change(SESSION,OWNER,data,local_text=True,current=lambda:True)["pending"]
+            self.assertEqual(lookup.call_args.args[:2],(source.provider,SECRET))
+        self.assertNotIn(SECRET,json.dumps(pending))
+        result=self.store.change(SESSION,OWNER,{**selection(pending,source.revision),"unifiedSpeech":True},local_text=True,current=lambda:True)
+        self.assertEqual(result["personal"]["model"],"model-three")
+        self.assertEqual(self.store.get(SESSION,OWNER).credential_id,source.credential_id)
+
     def test_expiry_clears_linked_pending_and_active(self):
         chat,_=self.chat();self.speech(chat)
         with patch.object(audio,"catalog",return_value=("gemini-3.8-flash-tts",)):

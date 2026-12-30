@@ -169,7 +169,7 @@ async function guestQRPoll(run){
     if(!result.ok||result.data?.state!=="pending"){
       guestQREnded(run,"This QR request ended. Get a new QR code to start again.");return;
     }
-    run.status.textContent="Waiting for explicit approval from your signed-in phone.";
+    run.status.textContent="Waiting for phone approval.";
     run.poll=setTimeout(()=>guestQRPoll(run),3000);
   }catch{
     if(guestQRActive(run))guestQREnded(run,"QR approval could not be confirmed. Check your connection; do not approve the old request.");
@@ -189,7 +189,7 @@ async function guestQRCreate(run) {
     run.grant=grant;run.expires=Date.now()+d.expiresIn*1000;
     const update=()=>{const remaining=Math.max(0,Math.ceil((run.expires-Date.now())/1000));run.timer.textContent=Math.floor(remaining/60)+":"+String(remaining%60).padStart(2,"0");};
     update();run.clock=setInterval(update,1000);run.picture.src=d.image;run.code.textContent=d.code;run.details.hidden=false;
-    run.status.textContent="Waiting for explicit approval from your signed-in phone.";
+    run.status.textContent="Waiting for phone approval.";
     run.poll=setTimeout(()=>guestQRPoll(run),3000);
   }catch{
     if(guestQRActive(run))guestQREnded(run,"Could not create a QR code. If already signed in on this browser, use a separate signed-out browser. Otherwise wait and try again.");
@@ -198,20 +198,23 @@ async function guestQRCreate(run) {
 function showGuestQR(signup){
   if(guestQR||!modal.open||!authChooserTrigger)return;
   ++chooserVersion;clearAuthMethod();clearAuthModalExtras();modal.classList.add("guest-qr-mode");
-  $("dialog-title").textContent="Sign in to ChatTPG with QR code";
+  $("dialog-title").textContent="Scan to sign in to ChatTPG";
   document.title="QR sign-in · ChatTPG";
+  // A QR approval signs in an existing verified account, regardless of
+  // which chooser opened it. Don't carry signup/demo copy into this step.
+  $("dialog-description").textContent="ChatTPG is independent, not an OpenAI service.";
   // Retain the visibly independent first-party identity above the QR panel.
   const actions=$("dialog-actions");actions.replaceChildren();
   const element=(tag,id,copy)=>{const e=document.createElement(tag);if(id)e.id=id;if(copy)e.textContent=copy;return e;};
-  const explanation=element("p","guest-qr-explanation","Scan with your phone. Check the ChatTPG account and comparison code on both devices, then explicitly approve only a request you started.");
+  const explanation=element("p","guest-qr-explanation","Scan with your phone. Match the ChatTPG account and code on both devices. Approve only a request you started.");
   const details=element("section","guest-qr-details");details.hidden=true;
   const picture=element("img","guest-qr-picture");picture.alt="ChatTPG QR code for approving this sign-in";picture.width=208;picture.height=208;
   const codeLine=element("p",null,"Comparison code: "),code=element("strong","guest-qr-code");codeLine.append(code);
   const timeLine=element("p",null,"Time left: "),timer=element("span","guest-qr-time");timer.setAttribute("role","timer");timer.setAttribute("aria-live","off");timeLine.append(timer);
-  details.append(picture,codeLine,timeLine);
+  const review=element("div","guest-qr-review");review.append(codeLine,timeLine);details.append(picture,review);
   const status=element("p","guest-qr-status");status.setAttribute("role","status");status.className="auth-method-status";
   const restart=element("button","guest-qr-restart","Get a new QR code");restart.type="button";restart.className="pill";restart.hidden=true;
-  const back=element("button","guest-qr-back","Cancel QR sign-in and go back");back.type="button";back.className="pill auth-method-back";
+  const back=element("button","guest-qr-back","Cancel QR sign-in");back.type="button";back.className="pill auth-method-back";
   const run={signup,details,picture,code,timer,status,restart,grant:null,busy:false,poll:null,clock:null,expires:0};
   guestQR=run;restart.onclick=()=>guestQRCreate(run);back.onclick=()=>leaveGuestQR(true);
   actions.append(explanation,details,status,restart,back);$("dialog-title").focus();void guestQRCreate(run);
@@ -281,14 +284,39 @@ async function paintMethods(signup){
   actions.replaceChildren();
   const status=document.createElement("p");status.className="auth-method-status";status.setAttribute("role","status");
   status.textContent="Checking available sign-in methods…";
+  // Availability feedback is a short, non-blocking top notice. Keep the
+  // existing live region and let genuine sign-in/validation errors stay inline.
+  let unavailableTimer=null,unavailableMessage="";
+  const stopUnavailable=()=>{
+    clearTimeout(unavailableTimer);unavailableTimer=null;unavailableMessage="";
+    status.removeAttribute("data-unavailable-toast");
+  };
+  const statusObserver=new MutationObserver(()=>{
+    if(unavailableMessage && status.textContent!==unavailableMessage)stopUnavailable();
+  });
+  statusObserver.observe(status,{childList:true,characterData:true,subtree:true});
+  const unavailableToast=method=>{
+    stopUnavailable();
+    unavailableMessage=(method==="apple"?"Apple sign-in":"Phone verification code sign-in")+
+      " — Service unavailable right now. Choose another sign-in method.";
+    status.textContent=unavailableMessage;status.dataset.unavailableToast="";
+    unavailableTimer=setTimeout(()=>{
+      if(status.textContent===unavailableMessage)status.textContent="";
+      stopUnavailable();
+    },5000);
+  };
   const methodLinks={},labels={google:"Continue with Google",apple:"Continue with Apple",phone:"Continue with phone",qr:"Continue with QR code",email:"Continue with email"};
   for(const [method,label] of Object.entries(labels)){
     const item=document.createElement("button");item.type="button";item.className="pill";item.dataset.authMethod=method;
     methodContent(item,method,label,false,true);
     item.setAttribute("aria-disabled","true");
     item.onclick=()=>{
+      if(item.dataset.unavailable==="true"&&(method==="apple"||method==="phone")){
+        unavailableToast(method);return;
+      }
+      stopUnavailable();
       status.textContent=item.dataset.unavailable==="true"
-        ? (method==="apple"?"Apple sign-in":method==="phone"?"Phone verification code sign-in":labels[method])+" — Service unavailable right now. Choose another sign-in method."
+        ? labels[method]+" — Service unavailable right now. Choose another sign-in method."
         : "Checking available sign-in methods…";
     };
     actions.append(item);methodLinks[method]=item;
@@ -417,6 +445,7 @@ const guestDraftKey="chattpg.guest-draft.v1";
 function gatePreviewFeature(trigger){
   if(document.body.dataset.guestSigninRequired!=="1")return false;
   if(modal.open&&authChooserTrigger)return true;
+  const restoreTrigger=trigger?.closest?.("#tools-menu")?$("more"):trigger;
   previewFeatureGate=true;setMenu(false);
   const text=prompt.value.trim();
   try{
@@ -425,7 +454,7 @@ function gatePreviewFeature(trigger){
       sessionStorage.setItem(guestDraftKey,JSON.stringify({text,issuedAt:Date.now()}));
   }catch{}
   const login=document.querySelector("#demo-account-actions a[href='/auth/firebase/login']:not([hidden]), #demo-sidebar-account a.pill[href='/auth/firebase/login']:not([hidden])");
-  if(login){login.click();if(modal.open&&trigger?.isConnected)authChooserTrigger=trigger;}
+  if(login){login.click();if(modal.open&&restoreTrigger?.isConnected)authChooserTrigger=restoreTrigger;}
   else location.assign("/auth/firebase/login");
   return true;
 }

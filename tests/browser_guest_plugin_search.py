@@ -14,7 +14,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 from backend.guest_static import GuestStatic
 
-APP = "https://oxygen.test/oxygen-app/"
+APP = "https://oxygen.test/chattpg/"
 TRELLO = "plugin_asdk_app_6a20b18a639081918c1b438f8381b27e"
 EARLY = "test-only-early-partial"
 TWIN = "test-only-duplicate-id-distinct"
@@ -46,8 +46,8 @@ def run():
 
             def route(r):
                 u = urlsplit(r.request.url)
-                if u.netloc == "oxygen.test" and r.request.method == "GET" and u.path.startswith("/oxygen-app/") and not u.query:
-                    key = u.path.removeprefix("/oxygen-app/") or "index.html"
+                if u.netloc == "oxygen.test" and r.request.method == "GET" and u.path.startswith("/chattpg/") and not u.query:
+                    key = u.path.removeprefix("/chattpg/") or "index.html"
                     if key in guest.assets:
                         mime, body = guest.assets[key]
                         return r.fulfill(content_type=mime, body=body)

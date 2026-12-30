@@ -42,10 +42,34 @@
     const create=menu?.querySelector('[data-dialog="create"]');
     const research=menu?.querySelector('[data-dialog="research"]');
     const signInFiles=menu?.querySelector('[data-dialog="files"]');
-    if (photo && files) photo.after(files);
-    if (create && document.body.dataset.guestImages==="cloudflare-free" && search) search.before(create);
+    const loginRequired=document.body.dataset.guestSigninRequired==="1";
+    if(loginRequired&&menu){
+      // The hosted signed-out composer is a single preview action list.
+      // Never show a second document picker or capability-dependent guest
+      // adapter in this menu: every action opens first-party sign-in.
+      if(files)files.hidden=true;
+      if(signInFiles)signInFiles.hidden=false;
+      menu.querySelector(".guest-tools-label")?.remove();
+      // The gated build skips public-features entirely. Privacy and data use
+      // already has a persistent footer link; omit its duplicate menu entry.
+      menu.querySelector("#public-data-use")?.remove();
+      if(label){label.dataset.oxygenText="Web search";label.textContent=uiText("Web search");}
+      if(search){
+        search.removeAttribute("role");search.removeAttribute("aria-checked");
+        search.querySelector(".web-search-indicator")?.setAttribute("hidden","");
+      }
+      for(const action of [photo,signInFiles,create,search,research]){
+        if(!action)continue;
+        action.setAttribute("aria-haspopup","dialog");
+        action.setAttribute("aria-controls","info");
+        menu.append(action);
+      }
+    }else{
+      if(photo&&files)photo.after(files);
+      if(create&&document.body.dataset.guestImages==="cloudflare-free"&&search)search.before(create);
+    }
     const addDescription=(row,description)=>{
-      if(document.body.dataset.guestSigninRequired==="1")description="Sign in to try the free demo";
+      if(loginRequired)description="Sign in to use this tool";
       if(!row)return;
       const title=row.querySelector("span[data-oxygen-text]");
       if(!title)return;
@@ -66,7 +90,7 @@
     addDescription(search,document.body.dataset.guestSearch==="tavily-basic"?"Search public web sources":"No live search in this build");
     addDescription(create,document.body.dataset.guestImages==="cloudflare-free"?"Generate from a description":"Sign in to create");
     const guestBrief=document.getElementById("guest-brief-open");
-    if(research&&guestBrief&&document.body.dataset.guestResearch==="brief"){
+    if(!loginRequired&&research&&guestBrief&&document.body.dataset.guestResearch==="brief"){
       menu.querySelector(".guest-tools-label")?.before(research);
       research.onclick=()=>{setMenu(false,true);guestBrief.click();};
       research.setAttribute("aria-haspopup","dialog");

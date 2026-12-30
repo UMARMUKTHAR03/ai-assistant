@@ -19,8 +19,8 @@
     --assistant: light-dark(#f2f4f7, #1c1f24);
     --user: light-dark(#0a84ff, #0272c4);
     --user-ink: #ffffff;
-    --call-ended-bg: light-dark(#e6f3f8, #063547);
-    --call-ended-border: light-dark(#b9dde9, #0d4b63);
+    --call-ended-bg: light-dark(#f0f0f3, #292a2e);
+    --call-ended-border: light-dark(#a9a9b0, #64666e);
     --error: light-dark(#b42318, #ff9d92);
     --call-card: light-dark(#f4f6f9, #15171b);
     --sky-top: light-dark(#cde5ff, #111f33);
@@ -68,8 +68,8 @@ html.workspace-session-required body { display: grid !important; place-items: ce
     --assistant: #18181b;
     --user: #0274c7;
     --user-ink: #ffffff;
-    --call-ended-bg: #053546;
-    --call-ended-border: #0a4a62;
+    --call-ended-bg: #202124;
+    --call-ended-border: #696b73;
     --error: #ff9d92;
     --call-card: #131315;
     --sky-top: #040b14;
@@ -1500,8 +1500,9 @@ body.chat-thread-mode .message.assistant {
     justify-self: end;
     width: fit-content;
     max-width: min(86%, 24rem);
-    padding: 0.7rem 0.95rem;
+    padding: 0.8rem 1rem;
     border: 1px solid var(--call-ended-border);
+    box-shadow:0 1px 3px #0002;
     border-radius: 1rem;
     background: var(--call-ended-bg);
     color: var(--ink);
@@ -1518,10 +1519,11 @@ body.chat-thread-mode .message.assistant {
     display: flex;
     align-items: center;
     gap: 0.4rem;
-    color: var(--accent-text);
+    color: var(--ink);
     font-weight: 600;
-    font-size: 0.82rem;
+    font-size: 0.88rem;
 }
+.call-ended-head time {color:var(--muted);font-weight:500}
 
 .call-ended-head .ui-icon {
     width: 0.9rem;

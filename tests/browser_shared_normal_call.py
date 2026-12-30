@@ -110,6 +110,30 @@ def run_case(browser,width,height):
                     expect(page.locator(control)).to_be_visible()
                     box=page.locator(control).bounding_box();assert box["width"]>=44 and box["height"]>=44,(control,box)
                     assert box["x"]>=0 and box["x"]+box["width"]<=width+1,(control,box,width)
+                # The explicit toolbar is separate from the call identity.
+                buttons=['#call-minimize','#call-cc','#live-transcript']
+                bounds=[page.locator(b).bounding_box() for b in buttons]
+                for i,a in enumerate(bounds):
+                    assert a and a["width"]>=44 and a["height"]>=44 and a["x"]>=0 and a["x"]+a["width"]<=width+1,(buttons[i],a)
+                    for b in bounds[i+1:]:
+                        assert max(a["x"],b["x"])>=min(a["x"]+a["width"],b["x"]+b["width"]) or max(a["y"],b["y"])>=min(a["y"]+a["height"],b["y"]+b["height"]),(a,b)
+                original=page.evaluate('({id:activeCall.id,start:activeCall.startedAt,opens:fx.micStarts})')
+                page.locator('#call-cc').click()
+                cc=page.locator('#call-cc').get_attribute('aria-pressed')
+                page.locator('#call-minimize').click()
+                expect(page.locator('#call-bar')).to_be_visible()
+                expect(page.locator('#call-panel')).to_be_hidden()
+                assert page.evaluate('({id:activeCall.id,start:activeCall.startedAt,opens:fx.micStarts})')==original
+                page.locator('#bar-mute').click();ready(page,'activeCall.muted && !activeCall.device')
+                page.locator('#bar-mute').click();ready(page,'!activeCall.muted && !!activeCall.device')
+                page.locator('#call-restore').click();expect(page.locator('#call-panel')).to_be_visible()
+                expect(page.locator('#call-cc')).to_have_attribute('aria-pressed',cc)
+                page.locator('#live-transcript').click();expect(page.locator('#transcript-pane')).to_be_visible()
+                if width<500:
+                    expect(page.locator('#call-bar')).to_be_visible()
+                    page.locator('#call-restore').click();expect(page.locator('#transcript-pane')).to_be_hidden()
+                else:page.locator('#transcript-close').click()
+                assert page.evaluate('activeCall.id')==original['id']
                 page.evaluate('fx.speakTurn()')
                 try:ready(page,'activeCall?.phase==="Listening" && activeCall.lines.length===2')
                 except AssertionError:

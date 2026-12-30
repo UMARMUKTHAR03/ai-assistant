@@ -192,7 +192,7 @@ class AudioConnections:
         row=self.entries.get(index)
         if row and (rev is None or row[1].revision==rev):
             self.entries.pop(index)[2].cancel()
-            if index[2] is False:self._drop_call((index[0],row[0]))
+            if index[2] is False or index[2]=="unified-active":self._drop_call((index[0],row[0]))
     def invalidate_linked(self,session,owner,credential):
         with self.lock:
             for index,row in list(self.entries.items()):
@@ -204,8 +204,15 @@ class AudioConnections:
         def expire():
             with self.lock:self._remove(index,conn.revision)
         timer=Timer(ttl,expire);timer.daemon=True;self.entries[index]=(owner,conn,timer);timer.start()
-    def get(self,session,owner,slot):
+    def get(self,session,owner,slot,*,credential=None):
         with self.lock:
+            if credential:
+                # Preserve independent older connections in their own slot;
+                # they cannot gain authority from a newly selected chat key.
+                for index in ((session,slot,"unified-active"),(session,slot,False)):
+                    row=self.entries.get(index)
+                    if row and row[0]==owner and row[1].linked_credential==credential:return row[1]
+                return None
             row=self.entries.get((session,slot,False))
             return row[1] if row and row[0]==owner else None
     def public(self,session,owner):
@@ -231,7 +238,8 @@ class AudioConnections:
         for slot,preferred in defaults.items():
             if not current():
                 result[slot]="changed";continue
-            a,p=(session,slot,False),(session,slot,True)
+            unified=bool(getattr(source,"unified_speech",False))
+            a,p=(session,slot,"unified-active" if unified else False),(session,slot,"unified-pending" if unified else True)
             with self.lock:
                 active,pending=self.entries.get(a),self.entries.get(p)
                 if active:
@@ -287,7 +295,12 @@ class AudioConnections:
             "connect":{"action","slot","activeRevision","revision","model","voice","consent","version"},
             "disconnect":{"action","slot","activeRevision"},"discard":{"action","slot","revision"}}
         if slot not in ("stt","tts") or type(action) is not str or action not in shape or set(data)!=shape[action]:raise AudioError(400)
-        a,p=(session,slot,False),(session,slot,True)
+        unified=bool(source and getattr(source,"unified_speech",False))
+        # Unified flow owns its matching linked slots; do not silently
+        # replace them with a separate provider or independent key.
+        if unified and action not in ("discard","disconnect"):
+            raise AudioError(403)
+        a,p=(session,slot,"unified-active" if unified else False),(session,slot,"unified-pending" if unified else True)
         linked=action=="discover-linked"
         discovering=action in ("discover","discover-linked")
         credential=getattr(source,"credential_id",None) if source else None
@@ -367,13 +380,17 @@ def authorize(h):
         and h.headers.get_all("X-Oxygen-Workspace-Context") is not None and h.headers.get_all("Sec-Fetch-Site") in (None,["same-origin"]) and current(h))
 
 def _store(h):return getattr(getattr(getattr(h.server,"accounts",None),"providers",None),"audio",None)
+def active_chat(h):
+    accounts=getattr(getattr(h,"server",None),"accounts",None)
+    return accounts.providers.get(h.session_id,h.owner) if accounts and getattr(h,"owner",None) and getattr(h,"session_id",None) else None
+
 def get(h,slot):
     if not getattr(h,"audio_enabled",False):return None
     a=_store(h)
-    conn=a.get(h.session_id,h.owner,slot) if a and getattr(h,"audio_enabled",False) else None
-    if conn and conn.linked_credential:
-        parent=h.server.accounts.providers.get(h.session_id,h.owner)
-        if not parent or parent.credential_id!=conn.linked_credential:return None
+    parent=active_chat(h)
+    credential=parent.credential_id if parent and getattr(parent,"unified_speech",False) else None
+    conn=a.get(h.session_id,h.owner,slot,credential=credential) if a else None
+    if conn and conn.linked_credential and (not parent or parent.credential_id!=conn.linked_credential):return None
     return conn
 def public(h):
     return {slot:conn.public() if (conn:=get(h,slot)) else None for slot in ("stt","tts")}
@@ -382,6 +399,9 @@ def check_slot(h,slot):
     if conn:
         if headers!=[conn.revision] or not authorize(h):raise AudioError(409)
     elif headers is not None:raise AudioError(409)
+    elif (parent:=active_chat(h)) and getattr(parent,"unified_speech",False):
+        # No host, shared, local or independently granted audio fallback.
+        raise AudioError(403)
     return conn
 def handle(h):
     h.close_connection=True
@@ -395,6 +415,7 @@ def handle(h):
             return bool(source and conn and conn.credential_id==source.credential_id)
         result=_store(h).change(h.session_id,h.owner,data,lambda:current(h),source=source,source_current=source_current)
         if not current(h):raise AudioError(409)
+        if "personalSpeech" in result:result["personalSpeech"]=public(h)
         return h._json(200,result)
     except AudioError as exc:return h._json(exc.status,{"error":str(exc)})
     except Exception:return h._json(400,{"error":str(AudioError(400))})

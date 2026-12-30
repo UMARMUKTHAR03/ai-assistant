@@ -158,6 +158,11 @@ def run():
                 act(loc("#bar-end"));ready(page,"activeCall===null")
                 expect(loc("#call-bar")).to_be_hidden()
                 expect(loc(".call-ended").last).to_be_visible(timeout=10000)
+                card=loc(".call-ended").last
+                for theme in ("light","dark","black"):
+                    page.evaluate("(name)=>applyTheme(name)", theme)
+                    visual=card.evaluate("""el=>({bg:getComputedStyle(el).backgroundColor,chat:getComputedStyle(document.querySelector('.chat')).backgroundColor,border:getComputedStyle(el).borderTopColor,heading:el.querySelector('.call-ended-head strong').textContent})""")
+                    assert visual["bg"]!=visual["chat"] and visual["border"]!=visual["bg"] and visual["heading"]=="Call ended",visual
                 proof("call-ended")
                 assert page.evaluate("fx.micStarts===3 && fx.micStops===3 && !input.disabled")
                 assert page.evaluate("document.documentElement.scrollWidth<=innerWidth")

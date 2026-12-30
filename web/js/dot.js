@@ -201,9 +201,9 @@
         const lines = [
             "BEGIN:VCALENDAR",
             "VERSION:2.0",
-            "PRODID:-//Oxygen//Dot//EN",
+            "PRODID:-//ChatTPG//TOD//EN",
             "BEGIN:VEVENT",
-            "UID:" + crypto.randomUUID() + "@oxygen.local",
+            "UID:" + crypto.randomUUID() + "@chattpg.local",
             "DTSTAMP:" + timestamp(new Date()),
             "DTSTART:" + timestamp(new Date(task.nextRunAt)),
             "DURATION:PT5M",
@@ -308,6 +308,9 @@
         checking = false;
     const ready = () =>
         !document.hidden &&
+        !workspaceSessionBlocked &&
+        !chatRootEl.hidden &&
+        !workspaceThreadHistoryBlocked() &&
         activeThreadId === "dot" &&
         !activeCall &&
         !activeSendingTurn() &&

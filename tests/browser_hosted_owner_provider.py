@@ -154,15 +154,16 @@ def run():
                     p.locator("#composer-model-pill").click();p.get_by_role("button",name="Model & API settings",exact=True).click()
                     expect(d.get_by_placeholder("Paste your API key")).to_be_visible()
                     expect(d.locator("summary").filter(has_text="Advanced voice settings")).to_have_count(0)
-                    d.get_by_role("combobox").select_option("gemini-typed")
+                    d.get_by_label("Provider",exact=True).select_option("gemini-typed")
                     expect(d.locator("summary").filter(has_text="Advanced voice settings")).to_have_count(0)
                     close_and_reload(p,d)
                     expect(p.locator("#composer-model-pill")).to_be_visible()
                 p.reload();ready(p,"window.account?.personalAudioBYOK && (document.querySelector('#message')?.disabled===false)")
                 p.locator("#composer-model-pill").click();p.get_by_role("button",name="Model & API settings",exact=True).click()
                 expect(d.get_by_placeholder("Paste your API key")).to_be_visible()
-                d.locator("summary").filter(has_text="More settings").click()
-                expect(d.locator("summary").filter(has_text="Advanced voice settings")).to_be_visible()
+                expect(d.locator("summary").filter(has_text="More settings")).to_have_count(0)
+                expect(d.locator("summary").filter(has_text="Advanced voice settings")).to_have_count(0)
+                expect(d.get_by_label("Model ID",exact=True)).to_be_visible()
                 # Reload while the Model & API settings are still explicitly
                 # open: the durable Settings URL must remain supported.
                 assert parse_qs(urlsplit(p.url).query)=={"view":["settings"],"section":["provider"]}
@@ -187,7 +188,12 @@ def run():
                                         (saved,"Provider return saved marker",(390,844),False)):
                     p.set_viewport_size({"width":size[0],"height":size[1]})
                     p.goto(origin+"/?thread="+thread+"&view=settings&section=provider")
-                    ready(p,"window.account?.personalAudioBYOK && (document.querySelector('#message')?.disabled===false)")
+                    # A full Settings route intentionally keeps the hidden
+                    # composer disabled; its selected-chat state is restored
+                    # only on Back/Close. Verify both gates independently.
+                    ready(p,"window.account?.personalAudioBYOK && workspaceStatusResolved && chatReady")
+                    expect(p.locator("#full-settings-view")).to_be_visible()
+                    expect(p.locator("#message")).to_be_disabled()
                     expect(d.get_by_placeholder("Paste your API key")).to_be_visible()
                     close_and_reload(p,d,thread,keyboard)
                     expect(p.locator("#conversation")).to_contain_text(marker)

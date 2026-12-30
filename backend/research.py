@@ -156,7 +156,7 @@ def research_unavailable(message, *, enabled, reason=None):
     return "I couldn't verify a relevant, dated public source for this question." + (" "+diagnostic.failure_text(reason) if reason else "")
 
 
-USER_AGENT = "DotAssistant/1.0 (+https://github.com/UMARMUKTHAR03/bot-assistant)"
+USER_AGENT = "DotAssistant/1.0 (+https://github.com/UMARMUKTHAR03/ai-assistant)"
 
 
 def _public_read(url):

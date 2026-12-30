@@ -12,6 +12,7 @@ from app import Chat, ThreadingHTTPServer
 from backend.accounts import Accounts
 from backend.model import MockAdapter
 from backend.transcribe import TestTranscriptionAdapter, TranscriptionJobs
+from tests.sidebar_entry import sidebar_action, search_action, sidebar_more
 from tests.browser_assistant_controls import MEDIA, Quiet, ready, reveal_sky_tools
 from tests.browser_browser_skydive_surface import fixture_image
 
@@ -142,7 +143,8 @@ def exercise(browser,origin):
         page.evaluate("fx.samples(new Float32Array(16000).fill(.12))")
     open_sky()
     stop=sky.get_by_role("button",name="Stop and hide composer",exact=True)
-    expect(stop).to_have_text("End")
+    expect(stop).to_have_text("")
+    expect(stop.locator("svg use")).to_have_attribute("href","#icon-close")
     expect(sky.locator(".sky-quick-tools button")).to_have_count(1)
     assert len(context.pages)==1 and not outside
     # Programmatic submissions still require an explicit trusted click.
@@ -266,12 +268,12 @@ def mobile(browser,origin):
     page=ctx.new_page();page.on("pageerror",lambda e:errors.append(str(e)))
     page.goto(origin,wait_until="domcontentloaded")
     ready(page,"window.account&&chatReady&&micConfig?.ready&&typeof window.openSkydive==='function'")
-    page.locator(".phone-tabs").get_by_role("button",name="More",exact=True).tap()
-    page.locator(".phone-grid").get_by_role("button",name="Skydive",exact=True).tap()
+    sidebar_action(page,"#sky-open")
     sky=page.locator("#skydive");field=sky.get_by_role("textbox",name="Control computer")
     end=sky.get_by_role("button",name="Stop and hide composer")
     result=sky.locator(".sky-result")
-    expect(end).to_have_text("End")
+    expect(end).to_have_text("")
+    expect(end.locator("svg use")).to_have_attribute("href","#icon-close")
     expect(sky.locator(".sky-quick-tools button")).to_have_count(1)
     assert end.bounding_box()["height"]>=44 and len(ctx.pages)==1
     field.fill("Open YouTube")
@@ -314,8 +316,7 @@ def cancelled_reservations(browser,origin,touch=False):
     page=ctx.new_page();page.goto(origin,wait_until="domcontentloaded")
     ready(page,"window.account&&chatReady&&micConfig?.ready&&typeof window.openSkydive==='function'")
     if touch:
-        page.locator(".phone-tabs").get_by_role("button",name="More",exact=True).tap()
-        page.locator(".phone-grid").get_by_role("button",name="Skydive",exact=True).tap()
+        sidebar_action(page,"#sky-open")
     else:page.locator("#sky-open").click()
     sky=page.locator("#skydive");field=sky.get_by_role("textbox",name="Control computer")
     end=sky.get_by_role("button",name="Stop and hide composer")
@@ -354,8 +355,7 @@ def cancelled_reservations(browser,origin,touch=False):
     assert not tab.is_closed() and not tab2.is_closed() and len(ctx.pages)==3
     # End also closes an outstanding untouched blank; no stale response can navigate.
     if touch:
-        page.locator(".phone-tabs").get_by_role("button",name="More",exact=True).tap()
-        page.locator(".phone-grid").get_by_role("button",name="Skydive",exact=True).tap()
+        sidebar_action(page,"#sky-open")
     else:page.locator("#sky-open").click()
     blank=pending("Open YouTube")
     if touch:end.tap()

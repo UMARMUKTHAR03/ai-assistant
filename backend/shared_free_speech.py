@@ -237,6 +237,11 @@ def tts_input(value):
     text=value['text']; lang=value['language']
     if not isinstance(text,str) or not isinstance(lang,str) or lang not in TTS_MODELS:raise SpeechFailure(400)
     text=text.strip()
+    # Common typographic punctuation in a generated English reply is not a
+    # language mismatch. Canonicalize only punctuation; never transliterate,
+    # strip foreign letters, or turn arbitrary markup into speech.
+    if lang=='en':
+        text=text.translate(str.maketrans({'‘':"'",'’':"'",'“':'"','”':'"','–':'-','—':'-','…':'...',' ':' '}))
     if not text or len(text)>200 or any(unicodedata.category(c).startswith('C') for c in text):raise SpeechFailure(400)
     raw=text.encode('utf-8')
     if len(raw)>200 or '[' in text or ']' in text:raise SpeechFailure(400)

@@ -39,195 +39,9 @@
         el.onclick = cb;
         return el;
     }
-    const actions = {
-        Space:["sidebar-space-stack","#e9af10",()=>openSpaceView("Suggested")],
-        Projects:["folder","#17a8ed",()=>window.openProjects()],
-        Images:["photo","#1e9df4",()=>openSpaceView("Images")],
-        Scheduled:["clock","#9956eb",()=>$("#more-tasks-btn").click()],
-        Codex:["code","#3074ff",()=>$("#more-coding-btn").click()],
-        Plugins:["sidebar-plugins-tiles","#10b99a",()=>sidebarPluginsBtn.click()],
-        Customize:["sliders","#9956eb",()=>showPreferences("personalization")],
-        Sites:["sidebar","#17a8ed",()=>openSpaceView("Sites")],
-        Memory:["bulb","#e09521",()=>$("#more-memory-btn").click()],
-        Slides:["slides","#f05948",()=>openSpaceView("Slides")],
-        Sheets:["space","#19ad6b",()=>openSpaceView("Sheets")],
-        Voice:["voice","#427ee5",()=>showPreferences("voice")],
-        Search:["search","#8b65e1",()=>window.searchChats()],
-        Skydive:["skydive","#3389eb",()=>window.openSkydive()],
-        Diagnostics:["gear","#5778f2",()=>$("#more-diagnostics-btn").click()],
-        "Model & API":["gear","#14a885",()=>window.openProviderSettings()],
-        Install:["sidebar","#5778f2",()=>window.openInstall()]
-    };
-    const toolLabel = name=>name==="Codex" ? "Coding workspace" : name;
-    const nav = node("nav","phone-tabs");
-    nav.setAttribute("aria-label","Main tabs");
-    const more = node("section","phone-more");
-    more.setAttribute("aria-label","More");
-    more.hidden = true;
-    const top = node("header","");
-    top.append(control("Close More","menu",()=>leave()),control("Settings","gear",()=>run(()=>showPreferences("general"))));
-    const grid = node("div","phone-grid");
-    const hint = node("p","phone-pin-hint","Touch and hold a tool to pin it.");
-    const finder = node("label","phone-finder");
-    const query = node("input","");
-    query.type = "search";
-    query.placeholder = "Search";
-    query.setAttribute("aria-label","Search tools");
-    finder.append(svg("search"),query);
-    more.append(top,grid,hint,finder);
-    const editTabs=node("button","phone-edit-tabs","Edit favorites");
-    editTabs.type="button"; editTabs.onclick=()=>void editFavorites(); top.append(editTabs);
-    document.body.append(more,nav);
-    const pinKey = "oxygen:tabs:"+(window.account?.storageKey || window.account?.email || "local");
-    const normalizePins = list => Array.isArray(list) ? [...new Set(list.filter(k=>typeof k==="string" && Object.hasOwn(actions,k)))].slice(0,2) : [];
-    let legacyPins=[];
-    try {legacyPins=normalizePins(JSON.parse(localStorage.getItem(pinKey)));} catch {}
-    let pinned=legacyPins, pinsBusy=false;
-    function syncPins() {
-        const off = window.prefs.compactMobileTabs === false;
-        const displaced = off && (nav.contains(document.activeElement) || more.contains(document.activeElement));
-        document.body.classList.toggle("compact-tabs-off",off);
-        nav.hidden = off;
-        if (off) {more.hidden=true;query.value="";}
-        if (displaced && phone.matches) $("#sidebar-toggle")?.focus({preventScroll:true});
-        pinned=window.prefs.mobileTabs===null ? legacyPins : normalizePins(window.prefs.mobileTabs);
-        renderTabs();
-    }
-    window.addEventListener("prefchange",syncPins);
-    window.prefsReady.then(syncPins);
-    async function changePins(list) {
-        await window.prefsReady;
-        if(pinsBusy)return false;
-        pinsBusy=true;
-        try {
-            await savePreferences({mobileTabs:normalizePins(list)});
-            try{localStorage.removeItem(pinKey);}catch{}
-            legacyPins=[];
-            return true;
-        }catch{return false;}finally{pinsBusy=false;}
-    }
-    async function pinMenu(name) {
-        await window.prefsReady;
-        const popup=prefDialog(toolLabel(name));
-        const option=(text,list)=>popup.append(prefButton(text,async()=>{if(await changePins(list))popup.close();}));
-        if(pinned.includes(name)) {
-            option("Unpin from tab bar",pinned.filter(k=>k!==name));
-            if(pinned.length===2)option("Move "+(pinned[0]===name?"later":"earlier"),[...pinned].reverse());
-        }else if(pinned.length<2)option("Pin to tab bar",[...pinned,name]);
-        else for(const old of pinned)option("Replace "+toolLabel(old),pinned.map(k=>k===old?name:k));
-    }
-    async function editFavorites(){
-        await window.prefsReady;
-        const popup=prefDialog("Edit favorites");
-        let draft=[...pinned];
-        const body=node("div","phone-favorites-editor");
-        const status=node("p","","Choose up to two shortcuts. Changes apply when saved.");status.setAttribute("role","status");
-        const saveBtn=prefButton("Save favorites",async()=>{
-            popup.querySelectorAll("button").forEach(b=>b.disabled=true);
-            if(await changePins(draft))popup.close();else popup.querySelectorAll("button").forEach(b=>b.disabled=false);
-        });
-        const cancel=prefButton("Cancel",()=>popup.close());
-        function draw(focusLabel){
-            body.replaceChildren();
-            if(!draft.length)body.append(node("p","","No favorites pinned."));
-            draft.forEach((name,i)=>{
-                const line=node("div","phone-favorite-row");line.append(node("strong","",toolLabel(name)));
-                const remove=prefButton("Unpin "+name,()=>{draft=draft.filter(k=>k!==name);draw("Pin "+name);});line.append(remove);
-                if(draft.length===2){const label="Move "+name+" "+(i===0?"later":"earlier");const move=prefButton(label,()=>{draft.reverse();draw("Move "+name+" "+(i===0?"earlier":"later"));});line.append(move);}
-                body.append(line);
-            });
-            const options=node("div","phone-favorites-options");
-            if(draft.length<2){
-                for(const name of Object.keys(actions))if(!draft.includes(name)) options.append(prefButton("Pin "+name,()=>{draft.push(name);draw("Unpin "+name);}));
-            }else options.append(node("p","","Both shortcut slots are filled. Unpin one to add another."));
-            body.append(options);
-            if(focusLabel){const target=[...body.querySelectorAll("button")].find(b=>b.textContent===focusLabel);(target||saveBtn).focus({preventScroll:true});}
-        }
-        popup.append(status,body,cancel,saveBtn);draw();
-    }
-    function longPress(el,name) {
-        let timer, suppress=false;
-        const cancel = () => clearTimeout(timer);
-        const menu = () => {
-            cancel();
-            if (!suppress) pinMenu(name);
-            suppress=true;
-        };
-        el.onpointerdown = e => {
-            suppress=false;
-            if (e.button===0) timer=setTimeout(menu,500);
-        };
-        el.onpointerup=el.onpointerleave=el.onpointercancel=cancel;
-        el.oncontextmenu=e=>{e.preventDefault();menu();};
-        el.addEventListener("click",e=>{
-            if (suppress && e.detail) {e.preventDefault();e.stopImmediatePropagation();}
-            suppress=false;
-        },true);
-    }
-    function leave() {
-        more.hidden=true;
-        query.value="";
-        renderTabs();
-    }
-    function run(cb) {
-        leave();
-        closeMobileSidebar();
-        closeSpaceView();
-        cb();
-    }
-    function tiles() {
-        grid.replaceChildren();
-        for (const [name,[icon,color,cb]] of Object.entries(actions)) {
-            if (!(name+" "+toolLabel(name)).toLowerCase().includes(query.value.trim().toLowerCase())) continue;
-            const tile=control(toolLabel(name),icon,()=>run(cb));
-            tile.prepend(node("span","",toolLabel(name)));
-            tile.style.setProperty("--tile",color);
-            longPress(tile,name);
-            grid.append(tile);
-        }
-        if (!grid.children.length) grid.append(node("p","","No tools found"));
-    }
-    query.oninput=tiles;
-    function toggleMore() {
-        closeMobileSidebar();
-        more.hidden=!more.hidden;
-        query.value="";
-        tiles();
-        renderTabs();
-    }
-    // A bottom-bar TOD entry, when enabled, is another launcher for the same
-    // call. Keep its small marker on that entry only and do not redraw tabs
-    // or change the selected workspace when a media callback arrives.
-    window.syncTodTabCallIndicator = () => {
-        const tab = nav.querySelector(".phone-tod-tab");
-        if (!tab) return;
-        const badge = tab.querySelector(".phone-tod-call");
-        const active = dotModeBtn.hasAttribute("data-active-call");
-        badge.hidden = !active;
-        if(active && dotModeBtn.dataset.callState)tab.dataset.callState=dotModeBtn.dataset.callState;
-        else delete tab.dataset.callState;
-        tab.setAttribute("aria-label",active ? dotModeBtn.getAttribute("aria-label") : assistantName);
-        tab.title = active ? dotModeBtn.title : assistantName;
-    };
-    function renderTabs() {
-        const home=control("Home","home",()=>run(()=>{if(activeThreadId==="dot") newChatBtn.click();}));
-        const dot=control(assistantName,"dot",()=>run(()=>dotModeBtn.click()));
-        dot.classList.add("phone-tod-tab");
-        const badge=document.createElement("span");badge.className="phone-tod-call";badge.hidden=true;
-        badge.setAttribute("aria-hidden","true");badge.append(svg("phone"));dot.append(badge);
-        const browse=control("More","more",toggleMore);
-        const selected=!more.hidden ? browse : activeThreadId==="dot" ? dot : home;
-        selected.setAttribute("aria-current","page");
-        nav.replaceChildren(home,dot);
-        for (const name of pinned) {
-            const [icon,,cb]=actions[name];
-            const tab=control(toolLabel(name),icon,()=>run(cb));
-            longPress(tab,name);
-            nav.append(tab);
-        }
-        nav.append(browse);
-        window.syncTodTabCallIndicator();
-    }
+    // Mobile uses the actual sidebar for every workspace destination.
+    // Legacy mobile favorites and compact-tabs preferences deliberately have
+    // no rendering path; saved values cannot reintroduce a bottom bar.
     const threadMore=control("Chat actions","settings",event=>{
         event.stopPropagation();
         const meta=threadListData.find(c=>c.id===activeThreadId);
@@ -259,9 +73,7 @@
         stack.classList.toggle("phone-expanded",expanded);
         const keyboardOpen=window.visualViewport && window.visualViewport.scale===1 &&
             innerHeight-window.visualViewport.height>120;
-        // Keep the saved chat's bottom navigation only while the keyboard
-        // and composer controls are inactive. Recompute padding after state
-        // changes, including desktop viewport and mobile keyboard rotation.
+        // Recompute composer geometry for keyboard and focus changes.
         const inComposer=document.activeElement===input || holdingExpandedTap || keyboardOpen ||
             !$("#dictation-bar").hidden || !$(".model-select").hidden || !$("#attachment-menu").hidden;
         const changed=document.body.classList.contains("phone-composer-engaged")!==Boolean(inComposer);
@@ -317,16 +129,12 @@
             tips.hidden=$("#home-suggestions").hidden;
         }
         syncInput();
-        renderTabs();
     };
     function adapt() {
-        leave();
         toggle.replaceChildren(svg(phone.matches ? "menu":"sidebar"));
         $("#profile-identity").setAttribute("aria-controls",phone.matches ? "mobile-profile" : "call-panel");
         window.syncShell();
     }
     phone.addEventListener("change",adapt);
-    window.addEventListener("threadchange",leave);
-    document.addEventListener("keydown",e=>{if(e.key==="Escape"&&!e.defaultPrevented&&!more.hidden&&!$("dialog[open]")) {e.preventDefault();leave();}});
     window.addEventListener("DOMContentLoaded",adapt);
 })();

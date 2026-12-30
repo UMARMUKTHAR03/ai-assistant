@@ -1451,3 +1451,37 @@ body[data-guest-auth] #sidebar .sidebar-account .pill:hover {
   #info.guest-auth-chooser:not(.guest-qr-mode) .auth-modal-links {gap:0 6px}
   #info.guest-auth-chooser:not(.guest-qr-mode) .auth-modal-footer {gap:0 8px;padding-block-start:0}
 }
+
+/* Unconfigured sign-in actions respond at the top rather than expanding the
+   chooser. The same polite live region remains available to screen readers. */
+#info.guest-auth-chooser .auth-method-status[data-unavailable-toast]:not(:empty) {
+  position:fixed;inset-block-start:max(10px,env(safe-area-inset-top));
+  inset-inline:0;inline-size:min(440px,calc(100vw - 20px));margin:0 auto;
+  padding:12px 14px;border:1px solid var(--line);border-radius:12px;
+  color:var(--fg);background:var(--bg);box-shadow:0 8px 26px #0003;
+  z-index:20;pointer-events:none;text-align:center;line-height:1.4;
+}
+
+/* QR is a dedicated ChatTPG approval surface, not another provider chooser.
+   Keep the entire challenge, comparison code, countdown and cancel visible. */
+#info.guest-auth-chooser.guest-qr-mode {
+  padding:20px clamp(16px,4vw,30px);width:min(420px,calc(100% - 24px));text-align:center;
+}
+#info.guest-qr-mode h2 {margin:0;padding-inline:30px;text-align:center;font-size:clamp(19px,4.5vw,23px)}
+#info.guest-qr-mode #dialog-description {margin:.5rem 0 .35rem;font-size:13px;line-height:1.4}
+#info.guest-qr-mode .dialog-actions {gap:6px}
+#info.guest-qr-mode #guest-qr-explanation {margin:0;line-height:1.4;text-align:center}
+#info.guest-qr-mode #guest-qr-review {
+  display:flex;flex-wrap:wrap;justify-content:center;align-items:baseline;gap:4px 16px
+}
+#info.guest-qr-mode #guest-qr-review p {color:var(--fg);font-size:13px}
+#info.guest-qr-mode #guest-qr-status {text-align:center}
+#info.guest-qr-mode #guest-qr-back {min-block-size:44px}
+@media(max-height:620px) {
+  #info.guest-qr-mode #guest-qr-picture {inline-size:min(184px,100%);margin:.2rem auto}
+}
+@media(max-width:360px) and (max-height:620px) {
+  #info.guest-auth-chooser.guest-qr-mode {padding:12px 16px 10px}
+  #info.guest-qr-mode .dialog-icon {display:none}
+  #info.guest-qr-mode h2 {font-size:19px;line-height:1.2;min-height:36px}
+}

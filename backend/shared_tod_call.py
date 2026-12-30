@@ -314,13 +314,18 @@ class SharedTODCall:
                 if len(raw)!=44+len(pcm) or int.from_bytes(raw[4:8],'little')!=len(raw)-8:raise SpeechFailure(400)
                 units=audio_units(pcm);lang=h.headers.get_all('X-Speech-Language',[])
                 if len(lang)!=1 or lang[0] not in LANGUAGES:raise SpeechFailure(400)
+                # The selected language-specific voice is bound to the
+                # authorized server call. Stale/mismatched supported client
+                # hints cannot redirect ASR to a different language. Device
+                # mode retains each explicitly chosen/automatic input code.
+                speech_language=s.reply_voice[5:] if s.reply_voice in ('groq-en','groq-ar') else lang[0]
                 if signal['peak']<MIN_SIGNAL_PEAK:
                     return publish_empty('no-signal')
                 check();self.speech.budget.reserve('stt',units,owner=h.owner,request=rid,public_demo=public_demo)
                 with self.lock:
                     if s.closed or s.active is not turn or turn.stopped.is_set():raise SpeechFailure(409)
                     s.count+=1
-                check();msg=self.speech.transport.stt(pcm,lang[0],turn);check()
+                check();msg=self.speech.transport.stt(pcm,speech_language,turn);check()
                 if not msg:return publish_empty('no-speech')
                 if not self._safe_text(msg):raise SpeechFailure(503)
                 with self.lock:context=list(s.context)

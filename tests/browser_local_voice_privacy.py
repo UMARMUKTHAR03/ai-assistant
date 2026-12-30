@@ -92,6 +92,29 @@ def run():
                   } finally{window.personalProvider=oldProvider;speakViaServerTts=oldServer}
                 }""")
                 assert result=={"yes":"","no":"Selected API voice is unavailable.","attempts":2,"played":0},result
+                # A unified own-key selection cannot read locally or use an
+                # independent/stale provider, even with an installed device
+                # voice and a server failure. Only linked matching slots allow
+                # provider playback and ordinary call eligibility.
+                result=page.evaluate("""async () => {
+                  const oldProvider=window.personalProvider,oldSpeech=window.personalSpeech,oldServer=speakViaServerTts;
+                  let attempts=0,initial=previewed.length;
+                  window.personalProvider={provider:'gemini-typed',revision:'chat',unifiedSpeech:true};
+                  speakViaServerTts=async()=>{attempts++;throw Object.assign(Error('unavailable'),{status:403})};
+                  const text='English fixture.', notices=[], eligible=[];
+                  try{
+                    const matching={provider:'gemini',linked:true,revision:'tts'};
+                    for(const tts of [null,{...matching,linked:false},{...matching,provider:'groq'},matching]){
+                      window.personalSpeech={stt:{...matching,revision:'stt'},tts};
+                      eligible.push(eligiblePersonalVoice(selectedCallProvider()));
+                      notices.push(await speakCallSentence(text,callVoice(text),new AbortController().signal,()=>{}));
+                    }
+                    return {attempts,played:previewed.length-initial,notices,eligible};
+                  }finally{window.personalProvider=oldProvider;window.personalSpeech=oldSpeech;speakViaServerTts=oldServer;}
+                }""")
+                assert result=={"attempts":1,"played":0,"eligible":[False,False,False,True],"notices":[
+                    "The selected model connection has no supported spoken-reply capability."]*3+
+                    ["Selected API voice connection changed or is unavailable. Reconnect before calling."]},result
                 # Stale preference cannot be re-confirmed; clear it manually.
                 page.evaluate("chooseVoice('voice')")
                 dlg=page.get_by_role("dialog",name="Chat voice",exact=True)

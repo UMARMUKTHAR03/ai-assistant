@@ -5,7 +5,7 @@ from urllib.parse import urlsplit
 from playwright.sync_api import sync_playwright,expect
 from tests.browser_auth_reset import FILES,ORIGIN,ROOT
 from backend.guest_static import GuestStatic
-APP=ORIGIN+"/oxygen-app/"
+APP=ORIGIN+"/chattpg/"
 LOGIN=ORIGIN+"/auth/firebase/login"
 BRIDGE="""export function createOxygenFirebaseBridge(){return {login:async()=>{},signup:async()=>{},googleLogin:async()=>{},cancelVerification:async()=>{},hasGoogleRedirect:()=>false,resetPassword:async()=>{}}}"""
 def border_ratio(loc):
@@ -27,8 +27,8 @@ def run(groups):
                 u=urlsplit(r.request.url)
                 if u.netloc!="oxygen.example" or r.request.method!="GET":
                     denied.append(u.path);return r.abort()
-                if u.path.startswith("/oxygen-app/"):
-                    key=u.path[len("/oxygen-app/"):] or "index.html"
+                if u.path.startswith("/chattpg/"):
+                    key=u.path[len("/chattpg/"):] or "index.html"
                     if key in guest.assets:
                         mime,body=guest.assets[key];return r.fulfill(body=body,content_type=mime)
                 if u.path=="/auth/firebase/config":return r.fulfill(json={"enabled":True,"expectedOrigin":ORIGIN,"signupEnabled":True,"googleEnabled":True,"qrEnabled":True})

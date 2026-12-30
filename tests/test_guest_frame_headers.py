@@ -22,7 +22,7 @@ class GuestFrameHeaders(unittest.TestCase):
         return handler.send_response.call_args.args[0], headers, handler.wfile.getvalue()
 
     def test_html_framing_headers_keep_body_and_head_behavior(self):
-        for path in ("/oxygen-app/", "/oxygen-app/index.html"):
+        for path in ("/chattpg/", "/chattpg/index.html"):
             for method in ("GET", "HEAD"):
                 with self.subTest(path=path, method=method):
                     status, headers, content = self.response(method, path)
@@ -34,8 +34,13 @@ class GuestFrameHeaders(unittest.TestCase):
 
     def test_fixed_redirect_assets_and_not_found_unchanged(self):
         cases = [
+            ("/chattpg", 308, b""),
             ("/oxygen-app", 308, b""),
+            ("/oxygen-app/", 308, b""),
+            ("/oxygen-app/index.html", 308, b""),
+            ("/chattpg/guest.js", 200, self.script),
             ("/oxygen-app/guest.js", 200, self.script),
+            ("/chattpg/missing.js", 404, b"Guest asset not found.\n"),
             ("/oxygen-app/missing.js", 404, b"Guest asset not found.\n"),
         ]
         for path, expected, body in cases:
@@ -48,4 +53,9 @@ class GuestFrameHeaders(unittest.TestCase):
                     self.assertEqual(headers["Content-Length"], str(len(body)))
                     self.assertEqual(content, body if method == "GET" else b"")
                     if status == 308:
-                        self.assertEqual(headers["Location"], "/oxygen-app/")
+                        self.assertEqual(headers["Location"], "/chattpg/")
+
+    def test_legacy_query_redirect_cannot_supply_destination_or_header(self):
+        status,headers,body=self.response("GET","/oxygen-app/?next=https://evil.test/%0D%0A")
+        self.assertEqual((status,headers["Location"],body),(308,"/chattpg/?next=https://evil.test/%0D%0A",b""))
+        self.assertTrue(headers["Location"].startswith("/chattpg/?"))

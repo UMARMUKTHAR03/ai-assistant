@@ -32,77 +32,78 @@ def run():
                     ready(p,"window.account?.localTextBYOK && !document.querySelector('#message').disabled")
                     p.evaluate("window.openProviderSettings()")
                     d=p.get_by_role('dialog',name='Model & API')
-                    key=d.get_by_placeholder('Paste your API key')
+                    key=d.get_by_label("API key",exact=True)
                     expect(key).to_be_visible();expect(d).to_contain_text("API key, not your account password.")
-                    d.get_by_text('More settings',exact=True).click()
-                    d.get_by_text('More connection options',exact=True).click()
-                    d.get_by_label('Provider',exact=True).select_option('deepseek');key.fill('synthetic-audit-only-key')
+                    expect(d.locator("summary")).to_have_count(0)
+                    expect(d.get_by_role("checkbox")).to_have_count(0)
+                    expect(d.get_by_role("button",name="Get models",exact=True)).to_have_count(0)
+                    provider=d.get_by_label('Provider',exact=True);model=d.get_by_label('Model ID',exact=True)
+                    provider.select_option('deepseek');model.fill('deepseek-chat');key.fill('synthetic-audit-only-key')
+                    # A script-driven click does not attest to key or microphone sharing.
+                    d.get_by_role('button',name='Connect',exact=True).evaluate("el=>el.click()")
+                    assert not p.evaluate("window.providerMutationBusy()")
+                    expect(key).to_have_value("synthetic-audit-only-key")
                     entered=Event();release=Event()
                     def discovery(*a,**kw):
                         entered.set()
                         if not release.wait(20):raise ValueError('fixture timeout')
-                        return ('deepseek-chat',)
+                        return ('deepseek-chat','deepseek-reasoner')
                     try:
+                        # Retire the route while authentic catalog validation
+                        # is still pending. No Connect request can follow.
                         with patch('backend.providers.discover',side_effect=discovery):
-                            d.get_by_role('button',name='Get models').click()
-                            expect(d.get_by_role('status')).to_contain_text('Getting your models')
+                            d.get_by_role('button',name='Connect',exact=True).click()
                             assert entered.wait(5)
-                            ctl=d.get_by_text('Extended OpenAI / Gemini tools',exact=True)
-                            assert ctl.evaluate("el=>Boolean(el.closest('[inert]'))")
-                            ctl.evaluate("el=>el.click()") # even explicit dispatch cannot overwrite this draft.
-                            expect(d.get_by_label('Provider',exact=True)).to_have_value('deepseek')
-                            assert d.locator('.api-fields').first.evaluate("e=>e.inert")
-                            release.set()
-                            expect(d.get_by_text('Models loaded',exact=True)).to_be_visible()
-                            expect(d.get_by_label("Model ID",exact=True)).to_be_focused()
-                            expect(d.get_by_role('button',name='Change provider: DeepSeek')).to_be_visible()
-                            d.get_by_role("button",name="Back",exact=True).click()
-                            expect(key).to_be_visible();expect(key).to_have_value("")
-                            expect(d.get_by_label('Provider',exact=True)).to_have_value('deepseek')
-                        # Retire the entire route while discovery is in flight.
-                        entered.clear();release.clear();key.fill('synthetic-second-key')
-                        with patch('backend.providers.discover',side_effect=discovery):
-                            d.get_by_role('button',name='Get models').click();assert entered.wait(5)
-                            p.locator('#full-settings-back').click()
-                            expect(d).to_have_count(0)
-                            release.set()
-                            ready(p,"!window.providerMutationBusy()")
-                            p.evaluate("window.openProviderSettings()")
-                            expect(d.get_by_placeholder('Paste your API key')).to_be_visible()
-                            expect(d.get_by_text('Models loaded',exact=True)).to_have_count(0)
-                            assert not p.evaluate("Boolean(window.personalProvider)")
-                        # Reverse direction: while a voice catalog is pending,
-                        # the main form must retain its typed key and be inert.
-                        key.fill('synthetic-unsent-chat-draft')
-                        d.get_by_text("More settings",exact=True).click()
-                        d.get_by_text("Advanced voice settings",exact=True).click()
-                        voice=d.locator('details:has(> summary:text-is("Advanced voice settings"))')
-                        voice_key=voice.get_by_placeholder("Paste your own restricted key")
-                        expect(voice_key).to_be_visible();voice_key.fill("synthetic-audio-key")
-                        voice.get_by_role("checkbox").check()
-                        entered.clear();release.clear()
-                        def audio_discover(*a,**kw):
-                            entered.set()
-                            if not release.wait(20):raise ValueError('fixture timeout')
-                            return "application/json",json.dumps({"models":[{"name":"models/gemini-transcribe-1"}]}).encode()
-                        with patch("backend.personal_audio._fetch",side_effect=audio_discover):
-                            voice.get_by_role("button",name="Get models",exact=True).click()
-                            assert entered.wait(5)
+                            assert provider.evaluate("el=>Boolean(el.closest('[inert]'))")
+                            assert model.evaluate("el=>Boolean(el.closest('[inert]'))")
                             assert key.evaluate("el=>Boolean(el.closest('[inert]'))")
-                            expect(key).to_have_value("synthetic-unsent-chat-draft")
-                            d.locator('.api-fields').first.get_by_text("Get models",exact=True).evaluate("el=>el.click()")
-                            expect(key).to_have_value("synthetic-unsent-chat-draft")
+                            p.locator('#full-settings-back').click();expect(d).to_have_count(0)
                             release.set()
-                            expect(voice.get_by_label("Choose supported model")).to_have_value("gemini-transcribe-1")
-                            expect(key).to_have_value("synthetic-unsent-chat-draft")
-                            voice.get_by_role("button",name="Back",exact=True).click()
-                        d.get_by_role("button",name="Close",exact=True).click()
-                        expect(d).to_have_count(0)
+                            ready(p,"!window.providerMutationBusy() && chatReady && workspaceStatusResolved")
+                            assert not p.evaluate("Boolean(window.personalProvider)")
+                            p.evaluate("window.openProviderSettings()")
+                            expect(key).to_be_visible()
+                            expect(key).to_have_value("")
+                        # Exact model mismatch fails closed, exposes only
+                        # authenticated candidate IDs, drops the pending key.
+                        provider.select_option('deepseek');model.fill('not-in-catalog');key.fill('synthetic-second-key')
+                        with patch('backend.providers.discover',return_value=('deepseek-chat','deepseek-reasoner')):
+                            d.get_by_role('button',name='Connect',exact=True).click()
+                            expect(d).to_contain_text("not available in this key’s supported catalog")
+                            expect(key).to_have_value("")
+                            expect(key).to_be_focused()
+                            assert not p.evaluate("Boolean(window.personalProvider)")
+                            assert d.locator("datalist option").evaluate_all("els=>els.map(e=>e.value)")==['deepseek-chat','deepseek-reasoner']
+                        model.fill('deepseek-chat');key.fill('synthetic-third-key')
+                        with patch('backend.providers.discover',return_value=('deepseek-chat','deepseek-reasoner')):
+                            d.get_by_role('button',name='Connect',exact=True).click()
+                            expect(d.get_by_text("Connected",exact=True)).to_be_visible()
+                            ready(p,"window.personalProvider?.unifiedSpeech && chatReady && !window.providerMutationBusy()")
+                        expect(key).to_have_value("")
+                        old=p.evaluate("window.personalProvider.revision")
+                        model.fill('deepseek-reasoner')
+                        with patch('backend.providers.discover',side_effect=AssertionError("same key must not rediscover")) as lookup:
+                            d.get_by_role('button',name='Connect',exact=True).click()
+                            ready(p,"window.personalProvider?.model==='deepseek-reasoner' && !window.providerMutationBusy()")
+                            lookup.assert_not_called()
+                        assert p.evaluate("window.personalProvider.revision")!=old
+                        with server.accounts.lock:
+                            for name in list(server.accounts.buckets):
+                                if name.startswith("provider:"):server.accounts.buckets.pop(name)
+                        model.fill("new-model-id")
+                        with patch('backend.providers.discover',return_value=('new-model-id',)) as lookup:
+                            d.get_by_role('button',name='Connect',exact=True).click()
+                            ready(p,"window.personalProvider?.model==='new-model-id' && !window.providerMutationBusy()")
+                            assert lookup.call_args.args[:2]==("deepseek","synthetic-third-key")
+                        assert p.evaluate("!window.personalSpeech?.stt && !window.personalSpeech?.tts")
+                        d.get_by_role('button',name='Disconnect',exact=True).click()
+                        expect(d.get_by_text("Disconnected.",exact=True)).to_be_visible()
+                        assert not p.evaluate("Boolean(window.personalProvider)")
                     finally:
                         release.set()
                     assert not blocked and not errors,(blocked,errors)
                     ctx.close()
-                    print(f"PASS {width}x{height}: secondary and primary forms locked, synthetic chat and voice catalogs mutually locked, correct result, focus restored, cancel/discard, retired response ignored",flush=True)
+                    print(f"PASS {width}x{height}: one-click exact model, lock/cancel, verified mismatch recovery, same-key model switch without rediscovery, disconnect",flush=True)
         finally:
             browser.close();server.shutdown();server.server_close()
 

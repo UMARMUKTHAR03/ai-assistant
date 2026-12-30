@@ -31,9 +31,9 @@
     // Normal mode: text, microphone and the one control that ends the task.
     // Browser scope is granted only at a concrete, trusted action, never by
     // a preparatory toolbar or blank-tab selection workflow.
-    const hideButton = prefButton("End", hideComposer, "sky-end");
-    hideButton.title="Stop and hide composer";
-    hideButton.setAttribute("aria-label","Stop and hide composer");
+    const hideButton = button("Stop and hide composer", "close", hideComposer);
+    hideButton.classList.add("sky-end");
+    hideButton.title="Close Sky Dive (stop and hide)";
     quickTools.append(hideButton);
     const minimize = button("Minimize Skydive", ":−", () => collapse(true));
     const stop = prefButton(
@@ -347,8 +347,8 @@
             getComputedStyle(element).visibility !== "hidden" && !element.closest("[inert]");
     }
     function fallbackFocus() {
-        const phoneMore = $(".phone-tabs [aria-label='More']");
-        return [phoneMore, $("#attach"), $("#sky-open"), $("#message")].find(visibleFocusTarget);
+        const mobileSidebar = matchMedia("(max-width:42rem)").matches ? $("#sidebar-toggle") : null;
+        return [mobileSidebar, $("#attach"), $("#sky-open"), $("#message")].find(visibleFocusTarget);
     }
     function close(restoreFocus = false) {
         const previous = returnFocus;
@@ -421,7 +421,7 @@
         if (first) {
             const focused = document.activeElement;
             returnFocus = focused?.closest("#attachment-menu") ? $("#attach") :
-                focused?.closest(".phone-more") ? $(".phone-tabs [aria-label='More']") :
+                matchMedia("(max-width:42rem)").matches && focused?.closest("#sidebar") ? $("#sidebar-toggle") :
                 visibleFocusTarget(focused) ? focused : fallbackFocus();
         }
         closeMobileSidebar();
@@ -463,7 +463,7 @@
             );
         const compact = host.classList.contains("mini");
         field.setAttribute("aria-label", compact ? "Control computer" : "Ask Skydive");
-        if (compact) field.setAttribute("aria-description", "Type a request or use the microphone. End stops Sky Dive.");
+        if (compact) field.setAttribute("aria-description", "Type a request or use the microphone. Close stops Sky Dive.");
         else field.removeAttribute("aria-description");
         field.placeholder = compact ? "Control computer" : photo
             ? "Ask about this frame"

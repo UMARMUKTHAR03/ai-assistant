@@ -47,6 +47,7 @@ class TODCallTests(unittest.TestCase):
                 self.assertEqual(self.a.post(ROUTE+'local-speech',headers=self.headers(sid,rid)).status_code,409)
             b=self.a.post(ROUTE+'turn',content=fixture.waveform(),headers=self.headers(sid));self.assertEqual(b.status_code,200,b.text)
             self.assertEqual(model.call_count,2)
+            self.assertEqual([c.args[1] for c in self.transport.stt.call_args_list],['ta','ta'])
             self.assertEqual(model.call_args_list[0].args[0][1:],[{'role':'user','content':first}])
             self.assertEqual(model.call_args_list[1].args[0][1:],[{'role':'user','content':first},{'role':'assistant','content':'First short reply'},{'role':'user','content':second}])
             # Existing shared speech/text owner hourly hard caps end a call
@@ -106,7 +107,7 @@ class TODCallTests(unittest.TestCase):
             data=response.json()
             spoken=self.a.post(ROUTE+'cloud-speech',headers=self.headers(sid,rid))
             self.assertEqual(spoken.status_code,200,spoken.text if spoken.status_code!=200 else '')
-            self.transport.stt.assert_called_once();model.assert_called_once();self.transport.tts.assert_called_once()
+            self.transport.stt.assert_called_once();self.assertEqual(self.transport.stt.call_args.args[1],'en');model.assert_called_once();self.transport.tts.assert_called_once()
         self.assertEqual(self.a.post(ROUTE+'end',headers=self.headers(sid)).status_code,200)
         record={'session':str(uuid.UUID(hex=sid)),'generation':0,'duration':12,'voice':1,'typed':0,
                 'threadId':thread,'completedVoiceTurns':[],'sharedTurns':[{'turn':rid,'transcript':data['transcript'],'reply':data['reply'],'receipt':data['receipt']}]}
@@ -118,6 +119,17 @@ class TODCallTests(unittest.TestCase):
         self.assertEqual(self.b.get('/api/calls/'+record['session']).json()['messages'],[])
         result=self.a.get('/api/calls/'+record['session']).json()['messages']
         self.assertEqual([m['content'] for m in result],['Recognized speech','Hello from the shared call'])
+
+    def test_arabic_voice_server_binds_asr_not_mismatched_supported_hint(self):
+        self.setup_call();self.pilot.owner_groq_tts_enabled=True
+        sid=uuid.uuid4().hex
+        self.assertEqual(self.a.post(ROUTE+'start',json={'session':sid,'consent':True,'replyVoice':'groq-ar'}).status_code,200)
+        rid=uuid.uuid4().hex;self.transport.stt.return_value='مرحبا'
+        with patch.object(self.api.state.provider,'complete',return_value={'reply':'مرحبا','model':MODEL}):
+            response=self.a.post(ROUTE+'turn',content=fixture.waveform(),headers={**self.headers(sid,rid),'X-Speech-Language':'en'})
+            self.assertEqual(response.status_code,200,response.text)
+            self.assertEqual(self.transport.stt.call_args.args[1],'ar')
+        self.assertEqual(self.a.post(ROUTE+'end',headers=self.headers(sid)).status_code,200)
 
     def test_reflected_text_key_fails_closed_before_context_output_or_readout(self):
         self.setup_call();sid,response=self.start();self.assertEqual(response.status_code,200)

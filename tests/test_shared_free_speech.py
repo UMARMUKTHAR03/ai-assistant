@@ -30,6 +30,7 @@ class SpeechBudgetTests(unittest.TestCase):
         self.assertEqual(audio_units(bytes(32000*60)),60)
         self.assertGreater(tts_input({'text':'Hello','language':'en'})[2],len('Hello'))
         self.assertEqual(tts_input({'text':'مرحبا','language':'ar'})[1],'ar')
+        self.assertEqual(tts_input({'text':'“Hello”—I’m ready…','language':'en'})[0], chr(34)+'Hello'+chr(34)+'-I'+chr(39)+'m ready...')
         for data in ({'text':'வணக்கம்','language':'en'},{'text':'வணக்கம்','language':'ta'},{'text':'[shout] Hi','language':'en'},{'text':'a'*201,'language':'en'}):
             with self.assertRaises(SpeechFailure):tts_input(data)
     def test_concurrency_replay_restart_and_failure(self):

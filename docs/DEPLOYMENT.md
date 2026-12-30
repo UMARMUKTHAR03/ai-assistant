@@ -1,5 +1,7 @@
 # Deployment and rollback
 
+The same hosted origin now uses the canonical public guest path `/chattpg/`. Earlier `/oxygen-app/` document links redirect on that origin; legacy versioned static asset paths still work. The existing auth and provider callback paths, cookie scope, Firebase project, durable databases, storage markers, and reviewed operator environment variable names remain unchanged compatibility contracts. No account, key, data or provider configuration migration is required.
+
 The canonical source repository is now [UMARMUKTHAR03/ai-assistant](https://github.com/UMARMUKTHAR03/ai-assistant). The existing [hosted web app](https://bot-assistant-umarmukthar03.onrender.com/) retains its original public URL. Existing local clones and data directories do not need to be renamed.
 
 ## Single persistent Linux server

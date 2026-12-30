@@ -11,6 +11,7 @@ from tempfile import TemporaryDirectory
 from threading import Thread
 from zipfile import ZipFile
 
+from tests.sidebar_entry import sidebar_action, search_action, sidebar_more
 from tests.browser_assistant_controls import reveal_sky_tools, open_sky_tools
 from playwright.sync_api import expect, sync_playwright
 from app import Chat, ThreadingHTTPServer
@@ -75,8 +76,7 @@ def exercise(browser, origin, width, height):
     p.evaluate("() => {" + FIXTURE + "}")
     go = (lambda control: control.tap()) if phone else (lambda control: control.click())
     if phone:
-        go(p.locator(".phone-tabs").get_by_role("button", name="More", exact=True))
-        go(p.locator(".phone-grid").get_by_role("button", name="Skydive", exact=True))
+        sidebar_action(p,"#sky-open")
     else:
         go(p.locator("#sky-open"))
     sky = p.locator("#skydive")

@@ -5,7 +5,7 @@ from playwright.sync_api import sync_playwright, expect
 from backend.guest_static import GuestStatic
 from tests.browser_auth_reset import FILES, ORIGIN, ROOT
 
-APP = ORIGIN + "/oxygen-app/"
+APP = ORIGIN + "/chattpg/"
 LOGIN = ORIGIN + "/auth/firebase/login"
 BRIDGE = """export function createOxygenFirebaseBridge() {
   return {
@@ -42,8 +42,8 @@ def run():
                 if r.request.method != "GET":
                     posts.append(u.path)
                     return r.abort()
-                if u.path.startswith("/oxygen-app/"):
-                    key = u.path[len("/oxygen-app/"):] or "index.html"
+                if u.path.startswith("/chattpg/"):
+                    key = u.path[len("/chattpg/"):] or "index.html"
                     if key in guest.assets:
                         mime, data = guest.assets[key]
                         return r.fulfill(content_type=mime, body=data, headers={"referrer-policy": "no-referrer"})

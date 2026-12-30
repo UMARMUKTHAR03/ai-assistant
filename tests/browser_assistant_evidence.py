@@ -9,6 +9,7 @@ import secrets
 import sqlite3
 
 from playwright.sync_api import expect, sync_playwright
+from tests.sidebar_entry import sidebar_action, sidebar_more
 from tests.browser_assistant_controls import reveal_sky_tools, open_sky_tools
 from tests.browser_assistant_controls import Quiet, ready
 from app import Chat, ThreadingHTTPServer
@@ -54,9 +55,7 @@ def exercise(browser, origin, server, phone):
     page.goto(origin,wait_until="domcontentloaded")
     ready(page,"window.account&&!document.querySelector('#message').disabled&&typeof window.openSkydive==='function'")
     if phone:
-        nav=page.locator(".phone-tabs")
-        go(nav.get_by_role("button",name="More",exact=True))
-        go(page.locator(".phone-grid").get_by_role("button",name="Skydive",exact=True))
+        sidebar_action(page,"#sky-open")
     else:
         go(page.locator("#attach"))
         go(page.locator("#attachment-menu").get_by_role("button",name="Skydive"))
@@ -93,7 +92,7 @@ def exercise(browser, origin, server, phone):
     page.evaluate("() => window.fixtureReject(new Error('stale fixture error'))")
     expect(sky.locator(".sky-result")).to_contain_text("Stopped.");expect(sky.locator("canvas")).to_have_count(0)
     go(sky.get_by_role("button",name="Close Skydive"))
-    if phone:go(nav.get_by_role("button",name="TOD",exact=True))
+    if phone:sidebar_action(page,"#dot-mode-btn")
     else:go(page.locator("#dot-mode-btn"))
     act=page.get_by_role("tab",name="Activity",exact=True)
     if not act.is_visible():go(page.locator("#profile-identity"))

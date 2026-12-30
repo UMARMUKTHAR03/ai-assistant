@@ -1,4 +1,4 @@
-"""Durable mobile-web favorite ordering in disposable accounts (not a native-app test)."""
+"""Retired bottom mobile tabs never reappear, even with legacy saved pins."""
 from functools import partial
 import os
 from pathlib import Path
@@ -7,6 +7,7 @@ from tempfile import TemporaryDirectory
 from threading import Thread
 from playwright.sync_api import expect,sync_playwright
 from tests.browser_workspace_entry import Quiet
+from tests.sidebar_entry import sidebar, sidebar_action, sidebar_more, search_action
 from app import Chat,ThreadingHTTPServer
 from backend.accounts import Accounts
 from backend.model import MockAdapter
@@ -21,7 +22,7 @@ def run():
         Thread(target=server.serve_forever,daemon=True).start()
         try:
             b=pw.chromium.launch(executable_path=os.getenv("OXYGEN_TEST_CHROMIUM"),args=["--disable-background-networking"])
-            for w,h in ((390,844),(320,568)):
+            for w,h in ((320,568),(390,844),(430,932)):
                 creds={"name":"Favorites fixture","email":f"favorites-{w}@example.test","password":secrets.token_urlsafe(20)}
                 def setup(register,who,legacy=False):
                     c=b.new_context(viewport={"width":w,"height":h},has_touch=True,is_mobile=True,locale="en-US",service_workers="block")
@@ -38,36 +39,38 @@ def run():
                     p.wait_for_function("() => (window.account && window.prefsReady && !document.querySelector('#message').disabled)")
                     p.evaluate("window.prefsReady")
                     return c,p,blocked
-                def tabs(p):
-                    return p.locator(".phone-tabs button").evaluate_all("(x)=>x.map(e=>e.getAttribute('aria-label'))")
-                def edit(p):
-                    if not p.locator(".phone-more").is_visible():p.locator(".phone-tabs").get_by_role("button",name="More").click()
-                    p.get_by_role("button",name="Edit favorites").click()
-                    dialog=p.get_by_role("dialog",name="Edit favorites");expect(dialog).to_be_visible();return dialog
-                c,p,blocked=setup(True,creds,True)
-                expect(p.locator(".phone-tabs").get_by_role("button",name="Projects",exact=True)).to_be_visible()
-                d=edit(p);d.get_by_role("button",name="Pin Images",exact=True).click();d.get_by_role("button",name="Save favorites").click();expect(d).to_have_count(0)
-                assert tabs(p)[2:4]==["Projects","Images"],tabs(p)
-                d=edit(p);d.get_by_role("button",name="Move Images earlier").click();d.get_by_role("button",name="Save favorites").click();expect(d).to_have_count(0)
-                assert tabs(p)[2:4]==["Images","Projects"],tabs(p)
-                d=edit(p);d.get_by_role("button",name="Unpin Images").click();d.get_by_role("button",name="Cancel",exact=True).click();expect(d).to_have_count(0)
-                assert tabs(p)[2:4]==["Images","Projects"],tabs(p)
-                # Reopen in a separate context, no copied storage; API owns the saved order.
-                c2,p2,blocked2=setup(False,creds)
-                expect(p2.locator(".phone-tabs").get_by_role("button",name="Images",exact=True)).to_be_visible()
-                assert tabs(p2)[2:4]==["Images","Projects"],tabs(p2)
-                # Destination works, not decorative icon.
-                p2.locator(".phone-tabs").get_by_role("button",name="Images",exact=True).click()
-                expect(p2.locator("#space-view")).to_be_visible()
-                expect(p2.locator("#space-view").get_by_label("Image source")).to_be_visible()
-                # Other owner has no pins.
+                def no_tabs(p):
+                    expect(p.locator(".phone-tabs,.phone-more,.phone-grid")).to_have_count(0)
+                    expect(p.get_by_role("navigation",name="Main tabs")).to_have_count(0)
+                    assert p.evaluate("document.documentElement.scrollWidth<=innerWidth")
+                c,p,blocked=setup(True,creds,True);no_tabs(p)
+                # Match the historical account-storage namespace exactly,
+                # even when storageKey differs from the legacy email key.
+                p.evaluate("""()=>localStorage.setItem('oxygen:tabs:'+(window.account.storageKey||window.account.email||'local'),JSON.stringify(['Projects','Images']))""")
+                box=p.locator("#composer").bounding_box()
+                assert box and box["x"]>=0 and box["x"]+box["width"]<=w+1 and box["y"]+box["height"]<=h+1,box
+                assert c.request.post(origin+"/api/settings",headers={"Origin":origin},data={
+                    "ui_prefs_patch":{"compactMobileTabs":True,"mobileTabs":["Projects","Images"]}}).ok
+                p.reload(wait_until="domcontentloaded")
+                p.wait_for_function("()=>window.account && !document.querySelector('#message').disabled")
+                p.evaluate("window.prefsReady");no_tabs(p)
+                # Preserve actual sidebar entry points, with no phantom tray.
+                sidebar_action(p,"#dot-mode-btn");expect(p.locator("#dot-intro")).to_be_visible();no_tabs(p)
+                sidebar_action(p,"#new-chat-btn");no_tabs(p)
+                sidebar_action(p,"#sky-open");expect(p.locator("#skydive")).to_be_visible();no_tabs(p)
+                p.locator("#skydive").get_by_role("button",name="Stop and hide composer").click()
+                sidebar_more(p,"Images");expect(p.locator("#space-view")).to_be_visible()
+                expect(p.locator("#space-view").get_by_label("Image source")).to_be_visible();no_tabs(p)
+                c2,p2,blocked2=setup(False,creds);no_tabs(p2)
+                sidebar_action(p2,"#sidebar-space-btn");expect(p2.locator("#space-view")).to_be_visible()
                 c3,p3,blocked3=setup(True,{"name":"Other","email":f"other-favorites-{w}@example.test","password":secrets.token_urlsafe(20)})
-                assert tabs(p3)[2:]==["More"],tabs(p3)
-                # Reject malformed preferences rather than persisting an arbitrary action name.
+                no_tabs(p3);sidebar(p3)
+                p3.locator("#account-menu-trigger").click();p3.locator("#account-menu-panel").get_by_role("button",name="Settings",exact=True).click()
+                expect(p3.get_by_role("switch",name="Compact mobile tabs")).to_have_count(0)
                 response=c2.request.post(origin+"/api/settings",headers={"Origin":origin},data={"ui_prefs":'{"mobileTabs":["unsupported", "Images"]}'})
                 assert response.status==400
                 assert not(blocked+blocked2+blocked3)
-                print(f"PASS {w}x{h}: legacy migration, explicit pin/order/cancel, same-owner reopen, isolated other owner, real Images shortcut",flush=True)
+                print(f"PASS {w}x{h}: legacy local pins and saved compact=true ignored; fresh/reopened/other owners, actual sidebar TOD/Space/Images/Sky Dive, no tray or preference",flush=True)
                 for ctx in (c,c2,c3):ctx.close()
             b.close()
         finally:server.shutdown();server.server_close()

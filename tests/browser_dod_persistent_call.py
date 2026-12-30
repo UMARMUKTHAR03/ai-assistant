@@ -91,8 +91,8 @@ def run():
                 page.evaluate("fx.grantLateMic()")
                 ready(page,"fx.latePermissionStops===1 && activeCall===null")
                 page.evaluate("() => {openMicrophone=fx.syntheticOpenMicrophone;}")
-                expect(loc("#tod-call-scope")).to_be_visible()
-                loc("#tod-call-continue").uncheck()
+                expect(loc("#tod-call-scope")).to_have_count(0)
+                page.evaluate("fx.backgroundChoice=false")
                 page.evaluate("fx.rejectCall=true")
                 act(loc("#call-open"))
                 ready(page, "activeCall?.phase==='Microphone unavailable'")
@@ -123,6 +123,14 @@ def run():
                 expect(loc("#call-panel #call-manual")).to_have_count(0)
                 expect(loc("#call-panel .call-controls button:visible")).to_have_count(2)
                 call_options(page,act)
+                # The caller explicitly declined continued audio at the
+                # Start prompt. A visible but synthetic More toggle cannot
+                # override that choice; navigation below must still pause.
+                expect(loc("#call-background")).to_be_visible()
+                expect(loc("#call-background")).to_have_attribute("aria-pressed","false")
+                page.evaluate("document.querySelector('#call-background').click()")
+                assert page.evaluate("!activeCall.background")
+                expect(loc("#call-background")).to_have_attribute("aria-pressed","false")
                 expect(loc("#dot-call-secondary-menu #call-manual")).to_be_visible()
                 expect(loc("#call-manual")).to_have_text("Transcribe current recording")
                 act(loc("#assistant-menu summary"))

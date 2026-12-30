@@ -13,6 +13,7 @@ from tempfile import TemporaryDirectory
 from pathlib import Path
 from secrets import token_urlsafe
 
+from tests.sidebar_entry import sidebar_action, search_action, sidebar_more
 from tests.browser_assistant_controls import reveal_sky_tools, open_sky_tools
 from playwright.sync_api import expect,sync_playwright
 from scripts.skydive_prepare_local_qa import prepare, LOCAL, QA_ID
@@ -357,8 +358,7 @@ def run():
             mp=mobile.new_page();mp.on("pageerror",lambda e:errors.append(str(e)))
             mp.goto(LOCAL,wait_until="domcontentloaded")
             mp.wait_for_function("()=>window.account && typeof window.openSkydive==='function'",timeout=30000)
-            mp.locator(".phone-tabs").get_by_role("button",name="More",exact=True).tap()
-            mp.locator(".phone-grid").get_by_role("button",name="Skydive",exact=True).tap()
+            sidebar_action(mp,"#sky-open")
             ms=mp.locator("#skydive")
             open_sky_tools(mp)
             ms.get_by_role("button",name="Windows companion",exact=True).tap()

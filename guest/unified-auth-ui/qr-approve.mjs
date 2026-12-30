@@ -34,7 +34,7 @@ const check=async()=>{
     if(typeof data.approval!=="string"||!Number.isInteger(data.expiresIn)||data.expiresIn<0||data.expiresIn>120)throw Error();
     if(!data.expiresIn){expired();return;}
     approval=data.approval;account.textContent=data.name;hint.textContent=data.accountHint||"";
-    state.textContent="You’re signed in on this phone. Check which account the laptop will open.";panel.hidden=false;
+    state.textContent="You’re signed in on this phone.";panel.hidden=false;
     expiryTimer=setTimeout(()=>{if(!busy&&!ended)expired();},data.expiresIn*1000);
   }catch{state.textContent="Could not check this QR request. Check your connection, then choose Check signed-in account.";again.hidden=false;}
   finally{busy=false;update();}

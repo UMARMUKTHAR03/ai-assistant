@@ -91,7 +91,7 @@ FIXTURE="""()=>{
 def exercise(browser,origin,viewport=(1363,936)):
     mobile=viewport[0]<500
     ctx=browser.new_context(viewport={'width':viewport[0],'height':viewport[1]},has_touch=mobile,service_workers='block');ctx.add_init_script(MEDIA)
-    events=[];errors=[];forbidden=[];history=[];consent=[False];limit=[False];owner_denied=[False];public_voice=[False]
+    events=[];errors=[];forbidden=[];history=[];consent=[False];limit=[False];owner_denied=[False];public_voice=[False];cloud_fail=[0]
     def route(r):
         url=r.request.url
         if not url.startswith(origin+'/'):
@@ -120,6 +120,7 @@ def exercise(browser,origin,viewport=(1363,936)):
                 if limit[0]:return r.fulfill(status=429,json={'error':'limit'})
                 return r.fulfill(json={'outcome':'reply','transcript':'Synthetic first speech','reply':'Hello friend' if public_voice[0] else 'வணக்கம்','remaining':2,'receipt':'a'*64})
             if op in ('local-speech','cloud-speech'):
+                if op=='cloud-speech' and cloud_fail[0]:return r.fulfill(status=cloud_fail[0],json={'error':'synthetic speech failure'})
                 assert not req.post_data_buffer and len(req.headers['x-shared-call-request'])==32
                 turn=next(h for op,h,_ in reversed(events[:-1]) if op=='turn')
                 assert all(req.headers[k]==turn[k] for k in ('x-shared-call-session','x-shared-call-request'))
@@ -285,15 +286,35 @@ def exercise(browser,origin,viewport=(1363,936)):
     replace_account();p.evaluate('fx.finishLocal()');ready(p,'!activeCall && workspaceSessionBlocked')
     assert p.evaluate('fx.plays')==before['plays'] and count('local-speech')==1
     # Explicit public Groq voice mode never attempts device/local playback.
-    reset_page();public_voice[0]=True;events.clear();p.evaluate("fx.deviceMode='success'")
+    reset_page();public_voice[0]=True;events.clear();p.evaluate("fx.deviceMode='success';window.prefs.speechLanguage='ar-SA'")
     start();expect(p.get_by_role('dialog',name='Choose spoken reply')).to_be_visible()
     assert not events and p.evaluate('fx.micStarts')==0
     act(p.get_by_role('button',name='Groq English'))
     ready(p,'activeCall?.sharedTOD && activeCall.phase==="Listening"')
     p.evaluate('fx.speakTurn()');ready(p,'activeCall?.phase==="Listening" && activeCall.lines.length===2')
     assert count('cloud-speech')==1 and count('local-speech')==0
+    assert [h['x-speech-language'] for op,h,_ in events if op=='turn']==['en']
     assert p.evaluate('fx.deviceAttempts===0 && fx.plays===1')
     finish()
+    # Audio quota failure must have an accurate reason, not a vague call
+    # error. The optional device-only readout is separately consented and
+    # never uses an additional provider or duplicate audio.
+    reset_page();events.clear();cloud_fail[0]=429;p.evaluate("fx.deviceMode='success'")
+    start();expect(p.get_by_role('dialog',name='Choose spoken reply')).to_be_visible()
+    act(p.get_by_role('button',name='Groq English'))
+    ready(p,'activeCall?.sharedTOD && activeCall.phase==="Listening"')
+    p.evaluate('fx.speakTurn()');ready(p,'!activeCall')
+    expect(p.locator('#turn-status')).to_contain_text('shared usage limit')
+    assert count('cloud-speech')==1 and count('local-speech')==0 and p.evaluate('fx.deviceAttempts===0')
+    reset_page();events.clear();p.evaluate("fx.deviceMode='success';callVoice=()=>({localService:true,lang:'en-US',voiceURI:'fixture-en'})")
+    start();dlg=p.get_by_role('dialog',name='Choose spoken reply')
+    expect(dlg).to_be_visible();dlg.get_by_role('checkbox').check()
+    act(p.get_by_role('button',name='Groq English'))
+    ready(p,'activeCall?.sharedTOD && activeCall.phase==="Listening"')
+    p.evaluate('fx.speakTurn()');ready(p,'activeCall?.phase==="Listening" && activeCall.lines.length===2')
+    assert count('cloud-speech')==1 and count('local-speech')==0
+    assert p.evaluate('fx.deviceStarts===1 && fx.plays===0')
+    finish();cloud_fail[0]=0
     # Choosing the device route is explicit; lack of device voice is surfaced
     # rather than silently dispatching Groq TTS or server-local synthesis.
     reset_page();events.clear();p.evaluate("fx.deviceMode='none'")

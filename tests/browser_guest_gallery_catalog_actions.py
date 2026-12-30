@@ -28,8 +28,8 @@ if (navigator.mediaDevices) navigator.mediaDevices.getUserMedia=()=>{
 };""")
             def serve(route):
                 u=urlsplit(route.request.url)
-                if u.netloc=='oxygen.test' and not u.query and route.request.method=='GET' and u.path.startswith('/oxygen-app/'):
-                    key=u.path.removeprefix('/oxygen-app/') or 'index.html'
+                if u.netloc=='oxygen.test' and not u.query and route.request.method=='GET' and u.path.startswith('/chattpg/'):
+                    key=u.path.removeprefix('/chattpg/') or 'index.html'
                     if key in guest.assets:
                         mime,body=guest.assets[key]
                         return route.fulfill(body=body,content_type=mime)
@@ -37,7 +37,7 @@ if (navigator.mediaDevices) navigator.mediaDevices.getUserMedia=()=>{
                 unexpected.append((route.request.method,u.netloc,u.path));route.abort()
             ctx.route('**/*',serve);p=ctx.new_page();p.set_default_timeout(12000);p.set_default_navigation_timeout(30000)
             p.on('pageerror',lambda err:errors.append(str(err)))
-            app='https://oxygen.test/oxygen-app/'
+            app='https://oxygen.test/chattpg/'
             p.goto(app)
             voice=p.locator('#voice');expect(voice).to_be_enabled()
             expect(voice).to_have_attribute('aria-label','Start Voice')

@@ -6,6 +6,7 @@ import secrets
 from tempfile import TemporaryDirectory
 from threading import Thread
 from playwright.sync_api import expect,sync_playwright
+from tests.sidebar_entry import sidebar_action, search_action, sidebar_more
 from tests.browser_assistant_controls import Quiet, MEDIA, ready
 from app import Chat,ThreadingHTTPServer
 from backend.accounts import Accounts
@@ -60,7 +61,7 @@ def run():
                 p.goto(origin,wait_until="domcontentloaded");ready(p,"window.account&&!document.querySelector('#message').disabled")
                 p.evaluate("() => {"+FIXTURE+"}")
                 l=p.locator
-                if touch:l(".phone-tabs").get_by_role("button",name="TOD",exact=True).tap()
+                if touch:sidebar_action(p,"#dot-mode-btn")
                 else:l("#dot-mode-btn").click()
                 def openpane():
                     l("#assistant-menu summary").click();l("#assistant-computer").click()

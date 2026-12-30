@@ -1,10 +1,11 @@
 """Visible Dot pause/resume surface on actual desktop and touch Chromium; no providers."""
+from tests.sidebar_entry import sidebar_action, search_action, sidebar_more
 from playwright.sync_api import expect
 from tests import browser_workspace_entry as entry
 
 def exercise(p,w,h,touch):
     p.wait_for_function("() => window.account && !document.querySelector('#message').disabled")
-    if touch:p.locator('.phone-tabs').get_by_role('button',name='TOD',exact=True).tap()
+    if touch:sidebar_action(p,"#dot-mode-btn")
     else:p.locator('#dot-mode-btn').click()
     expect(p.locator('#dot-intro')).to_be_visible()
     editor=p.locator('#message');editor.fill('Private unsent draft');editor.blur()

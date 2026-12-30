@@ -675,7 +675,7 @@ def _local_poster_png(prompt: str, caption: str = "") -> bytes:
     title_font = _load_ui_font(34)
     body_font = _load_ui_font(22)
     tag_font = _load_ui_font(16)
-    draw.text((92, 92), "OXYGEN / SLASH VISUAL STUDIO", fill=(102, 178, 255), font=tag_font)
+    draw.text((92, 92), "CHATTPG / SLASH VISUAL STUDIO", fill=(102, 178, 255), font=tag_font)
     title = re.sub(r"^(?:create|generate|draw|design|make|render|paint)\s+(?:an?\s+)?(?:image|picture|poster|diagram|illustration)\s*(?:of|for|about)?\s*", "", prompt.strip(), flags=re.I).strip() or prompt.strip()
     wrapped_title = textwrap.wrap(title[:120], width=36)[:3]
     y_cursor = 140
@@ -711,7 +711,7 @@ def build_generated_image(prompt: str, cfg: dict | None = None, *, summary: str 
             png = local_images.generate(prompt, cancelled=cancelled)
         except local_images.LocalImageError as exc:
             raise FileGenerationBlocked(str(exc)) from None
-        return "oxygen-local-image.png", "image/png", validated(png), "Generated on this computer with the local SD 1.5 image model."
+        return "chattpg-local-image.png", "image/png", validated(png), "Generated on this computer with the local SD 1.5 image model."
     clean_prompt = (prompt or "").strip()
     if not clean_prompt:
         raise FileGenerationError("Enter a visual description to generate an image.")

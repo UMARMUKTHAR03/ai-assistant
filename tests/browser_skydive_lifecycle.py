@@ -10,6 +10,7 @@ import secrets
 from tempfile import TemporaryDirectory
 from threading import Thread
 
+from tests.sidebar_entry import sidebar_action, search_action, sidebar_more
 from tests.browser_assistant_controls import reveal_sky_tools, open_sky_tools
 from playwright.sync_api import expect, sync_playwright
 
@@ -66,8 +67,7 @@ def exercise(browser, origin, width, height):
 
     def enter():
         if phone:
-            go(loc(".phone-tabs").get_by_role("button", name="More", exact=True))
-            go(loc(".phone-grid").get_by_role("button", name="Skydive", exact=True))
+            sidebar_action(page,"#sky-open")
         else:
             go(loc("#sky-open"))
         expect(sky).to_be_visible()
@@ -378,7 +378,7 @@ def exercise(browser, origin, width, height):
     go(close)
     expect(sky).to_be_hidden()
     if phone:
-        expect(loc(".phone-tabs").get_by_role("button", name="More", exact=True)).to_be_focused()
+        expect(loc("#sidebar-toggle")).to_be_focused()
     else:
         expect(loc("#sky-open")).to_be_focused()
         # Composer Plus is a distinct desktop entry and must have a reachable

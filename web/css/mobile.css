@@ -4,53 +4,27 @@
 #mobile-profile .call-identity {justify-content:center}
 #mobile-profile .profile-tabs {display:flex;flex-wrap:wrap}
 #mobile-profile .profile-tabs button {min-height:2.75rem}
-.phone-tabs,.phone-more,.phone-intro,#phone-voice {display:none}
+.phone-intro,#phone-voice {display:none}
 @media(max-width:42rem) {
-  body {--tabs-height:calc(3.85rem + env(safe-area-inset-bottom));--float:light-dark(#fff,#1d1d1e)}
+  body {--mobile-bottom-inset:env(safe-area-inset-bottom,0px);--float:light-dark(#fff,#1d1d1e)}
   .phone-action {
     display:flex;justify-content:center;align-items:center;padding:0;background:none;color:var(--ink);
     height:44px;min-width:44px;border-radius:2rem;touch-action:manipulation;
   }
   .phone-action .ui-icon {width:1.4rem;height:1.4rem;stroke-width:1.7}
   .phone-action:active {background:var(--subtle)}
-  body.compact-tabs-off {--tabs-height:env(safe-area-inset-bottom,0px)}
-  body:not(.compact-tabs-off):has(.chat:not([hidden])):not(.call-active,.transcript-open,.browser-open,.editing-draft):is(.is-empty-home,:not(.chat-thread-mode)) .phone-tabs,
-  body:not(.compact-tabs-off):has(.phone-more:not([hidden])) .phone-tabs {
-    display:flex;justify-content:space-around;align-items:center;position:fixed;bottom:0;left:0;right:0;z-index:15;
-    height:var(--tabs-height);padding:0 max(2vw,calc(50% - 15rem)) env(safe-area-inset-bottom);background:var(--chat-backdrop)
-  }
-  .phone-tabs .phone-action {width:clamp(3.35rem,16vw,4.6rem);height:2.6rem;color:var(--muted);user-select:none;-webkit-touch-callout:none}
-  .phone-tabs .phone-action[aria-current=page] {background:color-mix(in srgb,var(--ink) 9%,transparent);color:var(--ink)}
-  .phone-tabs [aria-current=page]:is([aria-label=Home],[aria-label=More]) svg {fill:currentColor}
-  .phone-more {
-    position:fixed;inset:0;z-index:14;background:var(--chat-backdrop);display:flex;flex-direction:column;
-    padding:max(env(safe-area-inset-top),.7rem) 1.2rem calc(var(--tabs-height) + .45rem);isolation:isolate
-  }
-  .phone-more header {display:flex;justify-content:space-between}
-  .phone-more header button,body.phone-home.is-empty-home :is(#sidebar-toggle,#phone-voice) {
+  body.phone-home.is-empty-home :is(#sidebar-toggle,#phone-voice) {
     background:var(--float);border:1px solid var(--border);box-shadow:0 3px 13px #0000000a;opacity:1;
     border-radius:50%;display:grid;place-items:center;color:var(--ink);padding:0
   }
   body.phone-home.is-empty-home .chat-header {padding:.6rem 1rem}
   body.phone-home.is-empty-home:not(.editing-draft) #temp-chat-btn,
   body.phone-home.is-empty-home.editing-draft #phone-voice {display:none}
-  .phone-more>p {text-align:center;color:var(--muted);font-size:.82rem;margin:1.1rem 0}
-  .phone-grid {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:1rem;overflow:auto;padding:.3rem .25rem 1rem;flex:1;align-content:start}
-  .phone-grid button {
-    align-items:start;justify-content:space-between;flex-direction:column;gap:.8rem;user-select:none;
-    height:clamp(6.5rem,14dvh,8rem);border:1px solid var(--border);border-radius:1.4rem;background:var(--float);
-    padding:1.15rem;font-size:1.05rem;font-weight:510;letter-spacing:-.025em;box-shadow:0 6px 18px #00000008;
-    -webkit-touch-callout:none
-  }
-  .phone-grid svg.ui-icon {width:1.7rem;height:1.7rem;color:var(--tile);fill:color-mix(in srgb,var(--tile) 22%,transparent);stroke-width:2.1}
-  .phone-finder {display:flex;align-items:center;justify-content:center;position:relative}
-  .phone-finder svg {position:absolute;left:1rem;color:var(--ink)}
-  .phone-finder input,.phone-home.is-empty-home .composer-stack {
+  .phone-home.is-empty-home .composer-stack {
     background:var(--float);color:var(--ink);box-shadow:0 5px 24px #0001,0 0 0 1px var(--border);border-radius:1.65rem
   }
-  .phone-finder input {width:100%;font-size:1rem; text-align:center; border:0; height:3rem; padding-inline:3rem}
   body:not(.chat-thread-mode,.call-active,.editing-draft) .composer-wrap,
-  body.is-empty-home:not(.editing-draft,.call-active) .composer-wrap {padding-bottom:calc(var(--tabs-height) + .45rem)}
+  body.is-empty-home:not(.editing-draft,.call-active) .composer-wrap {padding-bottom:calc(var(--mobile-bottom-inset) + .45rem)}
   body.is-empty-home:not(.work-home) .composer-wrap {top:auto;bottom:0;transform:none; padding-inline:1rem}
   body.phone-home.is-empty-home :is(#home-hero,#home-suggestions) {display:none}
   body.phone-home.is-empty-home:not(.editing-draft) .phone-intro {
@@ -74,7 +48,7 @@
   body.chat-thread-mode .composer-stack.phone-expanded .composer-right {grid-column:2/4;justify-content:end}
   .phone-expanded #composer-model-pill {margin-right:auto}
   body.chat-thread-mode .composer-stack.phone-expanded:has(#dictation-bar:not([hidden])) .composer-right {grid-column:3}
-  body:not(.chat-thread-mode) .conversation {padding-bottom:calc(var(--composer-pad) + var(--tabs-height))}
+  body:not(.chat-thread-mode) .conversation {padding-bottom:calc(var(--composer-pad) + var(--mobile-bottom-inset))}
   .phone-home .composer-wrap:has(.model-select:not([hidden])) .phone-intro {display:none}
   .temp-home #home-hero {position:fixed;top:40%;bottom:auto}
   body.work-home.is-empty-home .composer-wrap {padding-bottom:0}
@@ -83,9 +57,6 @@
   @media(max-height:32rem) {
     .phone-tips {display:none}
     .phone-home .phone-intro {top:38%}
-    .phone-more>p {display:none}
-    .phone-grid {gap:.6rem}
-    .phone-grid button {height:5rem;padding:.7rem;flex-direction:row;align-items:center}
   }
 }
 
@@ -111,14 +82,6 @@
   body.phone-home.is-empty-home #attachment-menu button {min-height:44px}
 }
 
-@media(max-width:42rem){
- .phone-more header .phone-edit-tabs{border-radius:1rem;min-width:44px;min-height:44px;width:auto;padding:.4rem .75rem;white-space:nowrap}
- .phone-favorites-editor{max-height:50dvh;overflow:auto}
- .phone-favorites-editor button{min-height:44px}
- .phone-favorite-row,.phone-favorites-options{display:flex;flex-wrap:wrap;align-items:center;gap:.45rem;margin:.4rem 0}
- .phone-favorite-row strong{flex-basis:100%}
-}
-
 /* Preserve model selection before the first prompt and show it beside Voice.
    44px interactive targets intentionally exceed the desktop-sized reference. */
 @media(max-width:42rem){
@@ -139,12 +102,6 @@
 .chat-contents-dialog .chat-contents-result {white-space:normal;text-align:start;overflow-wrap:anywhere}
 .chat-contents-dialog input {width:100%;padding:.65rem}
 @media (max-width:42rem){
-  .phone-more {padding-inline:max(.75rem,env(safe-area-inset-left)) max(.75rem,env(safe-area-inset-right))}
-  .phone-more header {margin-bottom:.65rem}
-  .phone-grid {gap:.65rem;align-content:start;padding:.2rem .15rem .5rem;min-height:0}
-  .phone-grid button {height:clamp(5.5rem,14dvh,7rem);border-radius:1.2rem;padding:.9rem;font-size:1rem}
-  .phone-more>p.phone-pin-hint {margin:.35rem 0 .7rem}
-  .phone-finder {flex:none}
   .phone-tips {border-top:0;padding-top:0;display:grid;gap:.35rem}
   .phone-tips button {border-radius:1.2rem;background:var(--float);border:1px solid var(--border);padding:.6rem .9rem;min-height:52px}
   body.chat-thread-mode .header-actions #phone-chat-more:not([hidden]) {display:grid;place-items:center;width:44px;height:44px;border-radius:50%;background:var(--float)}
@@ -174,15 +131,9 @@
 }
 
 @media(max-width:42rem) {
-  /* The native app keeps Home/Dot/More under a saved chat with its keyboard
-     closed. Match this resting state, but never overlay a focused composer,
-     media surface, or a user who turned compact tabs off. */
-  body:not(.compact-tabs-off,.call-active,.transcript-open,.browser-open,.phone-composer-engaged,.temp-home,.work-home):has(.chat:not([hidden])).chat-thread-mode:not(.is-empty-home) .phone-tabs {
-    display:flex;justify-content:space-around;align-items:center;position:fixed;bottom:0;left:0;right:0;z-index:15;
-    height:var(--tabs-height);padding:0 max(2vw,calc(50% - 15rem)) env(safe-area-inset-bottom);background:var(--chat-backdrop)
-  }
-  body:not(.compact-tabs-off,.call-active,.transcript-open,.browser-open,.phone-composer-engaged,.temp-home,.work-home):has(.chat:not([hidden])).chat-thread-mode:not(.is-empty-home) .composer-wrap {
-    padding-bottom:calc(var(--tabs-height) + .45rem)
+  /* Saved chats retain only the mobile-safe bottom inset with no tab tray. */
+  body:not(.call-active,.transcript-open,.browser-open,.phone-composer-engaged,.temp-home,.work-home):has(.chat:not([hidden])).chat-thread-mode:not(.is-empty-home) .composer-wrap {
+    padding-bottom:calc(var(--mobile-bottom-inset) + .45rem)
   }
 }
 
@@ -243,46 +194,36 @@
 @media(max-width:42rem){#tasks-dialog #tasks-add-btn{min-width:44px;min-height:44px}}
 
 
-/* Mobile-web reference: the hosted fresh default has no native-style bottom
-   navigation. Preserve the optional compact tab layout when explicitly chosen. */
+/* Sidebar-first mobile web layout for every account and legacy preference. */
 @media(max-width:42rem){
-  body.compact-tabs-off.phone-home.is-empty-home .chat-header {padding:8px}
-  body.compact-tabs-off.phone-home.is-empty-home #sidebar-toggle {
+  body.phone-home.is-empty-home .chat-header {padding:8px}
+  body.phone-home.is-empty-home #sidebar-toggle {
     background:transparent;border:0;box-shadow:none;border-radius:8px
   }
-  body.compact-tabs-off.phone-home.is-empty-home:not(.editing-draft) .phone-intro {
+  body.phone-home.is-empty-home:not(.editing-draft) .phone-intro {
     top:40%;inset-inline:16px
   }
-  body.compact-tabs-off .phone-intro h1 {font-size:24px;line-height:1.38;font-weight:510}
-  body.compact-tabs-off .phone-intro > p {display:none}
-  body.compact-tabs-off .phone-tips {margin-top:1.15rem}
-  body.compact-tabs-off .phone-tips .suggestion-choice {white-space:normal;overflow:visible;text-overflow:clip}
-  body.compact-tabs-off .phone-tips .suggestion-choice .ui-icon {color:var(--muted);fill:none}
+  body .phone-intro h1 {font-size:24px;line-height:1.38;font-weight:510}
+  body .phone-intro > p {display:none}
+  body .phone-tips {margin-top:1.15rem}
+  body .phone-tips .suggestion-choice {white-space:normal;overflow:visible;text-overflow:clip}
+  body .phone-tips .suggestion-choice .ui-icon {color:var(--muted);fill:none}
 }
 
 /* Web viewport measurements: keep larger tap controls, align the blank editor
    and composer baseline with the reference's two-row layout. */
 @media(max-width:42rem) and (min-height:35rem){
-  body.compact-tabs-off.phone-home.is-empty-home:not(.editing-draft) .phone-intro {top:42%}
-  body.compact-tabs-off.phone-home.is-empty-home:not(.editing-draft,.call-active) .composer-wrap {
+  body.phone-home.is-empty-home:not(.editing-draft) .phone-intro {top:42%}
+  body.phone-home.is-empty-home:not(.editing-draft,.call-active) .composer-wrap {
     padding-bottom:calc(env(safe-area-inset-bottom,0px) + 17px)
   }
-  body.compact-tabs-off.phone-home.is-empty-home .composer-stack:not(.phone-expanded):not(:has(#dictation-bar:not([hidden]))) {
+  body.phone-home.is-empty-home .composer-stack:not(.phone-expanded):not(:has(#dictation-bar:not([hidden]))) {
     min-height:116px;align-content:space-between;
   }
-  body.compact-tabs-off.phone-home.is-empty-home .composer-stack:not(.phone-expanded):not(:has(#dictation-bar:not([hidden]))) #message {
+  body.phone-home.is-empty-home .composer-stack:not(.phone-expanded):not(:has(#dictation-bar:not([hidden]))) #message {
     min-height:26px;line-height:24px;padding-block:1px;margin-inline:9px 17px;width:auto;justify-self:stretch
   }
-  body.compact-tabs-off.phone-home.is-empty-home #composer-model-pill:not([hidden]) {
+  body.phone-home.is-empty-home #composer-model-pill:not([hidden]) {
     min-width:min(82px,24vw);justify-content:center
   }
 }
-
-/* Only TOD's optional bottom tab signals a continuing active call. */
-.phone-tod-tab {position:relative}
-.phone-tod-tab .phone-tod-call {position:absolute;right:.4rem;top:.12rem;display:grid;place-items:center;color:light-dark(#117744,#52d98a);background:var(--surface);border-radius:50%;padding:.08rem;}
-.phone-tod-tab .phone-tod-call[hidden] {display:none!important}
-.phone-tod-tab .phone-tod-call .ui-icon {width:.85rem;height:.85rem;stroke-width:1.8}
-
-.phone-tod-tab:is([data-call-state="unavailable"],[data-call-state="connecting"]) .phone-tod-call {color:light-dark(#9b5600,#ffc069)}
-.phone-tod-tab:is([data-call-state="paused"],[data-call-state="muted"]) .phone-tod-call {color:var(--muted)}

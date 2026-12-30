@@ -7,7 +7,7 @@ from urllib.parse import urlsplit
 from playwright.sync_api import sync_playwright,expect
 from backend.guest_static import GuestStatic
 from tests.browser_auth_reset import FILES,ORIGIN,ROOT
-APP=ORIGIN+"/oxygen-app/"
+APP=ORIGIN+"/chattpg/"
 LOGIN=ORIGIN+"/auth/firebase/login"
 BRIDGE=r"""export function createOxygenFirebaseBridge(cfg){
  return {googleLogin:async()=>{window.modeLog.push("popup");throw Error("fixture popup")},
@@ -26,8 +26,8 @@ def run():
                 u=urlsplit(r.request.url)
                 if u.netloc!="oxygen.example" or r.request.method!="GET":
                     off.append(u.netloc);return r.abort()
-                if u.path.startswith("/oxygen-app/"):
-                    leaf=u.path[len("/oxygen-app/"):] or "index.html"
+                if u.path.startswith("/chattpg/"):
+                    leaf=u.path[len("/chattpg/"):] or "index.html"
                     if leaf in guest.assets:
                         mime,payload=guest.assets[leaf]
                         return r.fulfill(content_type=mime,body=payload,headers={"referrer-policy":"no-referrer"})

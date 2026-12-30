@@ -4,7 +4,7 @@ from urllib.parse import urlsplit
 from playwright.sync_api import sync_playwright,expect
 from backend.guest_static import GuestStatic
 from tests.browser_auth_reset import FILES,ORIGIN,ROOT
-APP=ORIGIN+"/oxygen-app/";LOGIN=ORIGIN+"/auth/firebase/login";PROVIDER=ORIGIN+"/fixture-provider-return"
+APP=ORIGIN+"/chattpg/";LOGIN=ORIGIN+"/auth/firebase/login";PROVIDER=ORIGIN+"/fixture-provider-return"
 BRIDGE=r"""export function createOxygenFirebaseBridge(cfg){
  return {googleLogin:async()=>{throw Error("fixture popup")},signup:async()=>{},
  cancelVerification:async()=>{},hasGoogleRedirect:()=>sessionStorage.getItem("qa:pending")!==null,
@@ -22,8 +22,8 @@ def run():
             def route(r):
                 u=urlsplit(r.request.url)
                 if u.netloc!="oxygen.example" or r.request.method!="GET":denied.append(u.path);return r.abort()
-                if u.path.startswith("/oxygen-app/"):
-                    key=u.path[len("/oxygen-app/"):] or "index.html"
+                if u.path.startswith("/chattpg/"):
+                    key=u.path[len("/chattpg/"):] or "index.html"
                     if key in guest.assets:
                         mime,body=guest.assets[key];return r.fulfill(content_type=mime,body=body,headers={"referrer-policy":"no-referrer"})
                 if u.path=="/fixture-provider-return":return r.fulfill(content_type="text/html",body="<h1>Local provider navigation fixture</h1>")

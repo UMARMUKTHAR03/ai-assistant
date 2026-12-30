@@ -17,7 +17,7 @@ jobs:
         with:
           provenance-name: backend-dependency-provenance
       - run: python -m unittest discover -s tests -v
-      - run: node --test tests/test_email_action_return.mjs tests/test_google_redirect_guard.mjs tests/test_drive_picker.mjs tests/test_skydive_bridge_extension.mjs
+      - run: node --test tests/test_email_action_return.mjs tests/test_google_redirect_guard.mjs tests/test_drive_picker.mjs tests/test_skydive_bridge_extension.mjs tests/test_unified_voice_guard.mjs
       - run: for script in web/js/*.js; do node --check "$script"; done
       - run: docker compose config -q
 
@@ -39,6 +39,7 @@ jobs:
         run: |
           python -m tests.browser_workspace_boot_navigation
           python -m tests.browser_workspace_refresh_routes
+          python -m tests.browser_workspace_full_route_latency
           python -m tests.browser_model_boot_order
           python -m tests.browser_workspace_draft_recovery
       - name: Verify signed-in dynamic titles and TOD history loading

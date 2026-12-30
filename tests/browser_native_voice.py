@@ -8,6 +8,7 @@ from threading import Thread
 
 from playwright.sync_api import expect, sync_playwright
 
+from tests.sidebar_entry import sidebar_action, search_action, sidebar_more
 from tests.browser_assistant_controls import Quiet, MEDIA, CONTROLS, ready
 from app import Chat, ThreadingHTTPServer
 from backend.accounts import Accounts
@@ -138,7 +139,7 @@ def exercise(page, mobile):
             pass  # Detached picker is rejected by some engines.
         assert page.evaluate("selectedFiles.length===0")
         # Dot tab / switch is a public action and the camera was not accessed.
-        act(loc(".phone-tabs").get_by_role("button",name="TOD",exact=True))
+        sidebar_action(page,"#dot-mode-btn")
         ready(page, "activeThreadId==='dot' && !input.disabled")
     # Reboot, deletion and pause reset the session generation without navigating away.
     # A pending file chooser must be invalidated even if the same thread is

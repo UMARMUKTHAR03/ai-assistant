@@ -70,7 +70,7 @@ class UnifiedEntryTest(unittest.TestCase):
             status, headers, body = req("GET", "/robots.txt", csrf=False, source=None)
             self.assertEqual(status, 200)
             self.assertEqual(headers["Content-Type"], "text/plain; charset=utf-8")
-            self.assertEqual(body, b"User-agent: *\nAllow: /$\nAllow: /oxygen-app$\nAllow: /oxygen-app/\nAllow: /sitemap.xml$\nDisallow: /\nSitemap: https://oxygen.test/sitemap.xml\n")
+            self.assertEqual(body, b"User-agent: *\nAllow: /$\nAllow: /chattpg$\nAllow: /chattpg/\nAllow: /oxygen-app$\nAllow: /oxygen-app/\nAllow: /sitemap.xml$\nDisallow: /\nSitemap: https://oxygen.test/sitemap.xml\n")
             self.assertIsNone(headers.get("Set-Cookie"))
             status, headers, head_body = req("HEAD", "/robots.txt", csrf=False, source=None)
             self.assertEqual((status, int(headers["Content-Length"]), head_body), (200, len(body), b""))
@@ -82,7 +82,7 @@ class UnifiedEntryTest(unittest.TestCase):
             self.assertIsNone(headers.get("Set-Cookie"))
             xml = ET.fromstring(sitemap)
             self.assertEqual([el.text for el in xml.findall(".//{http://www.sitemaps.org/schemas/sitemap/0.9}loc")],
-                             [origin+"/oxygen-app/"])
+                             [origin+"/chattpg/"])
             status, headers, content = req("HEAD", "/sitemap.xml", csrf=False, source=None)
             self.assertEqual((status, int(headers["Content-Length"]), content), (200,len(sitemap),b""))
             self.assertEqual(req("GET", "/sitemap.xml", headers={"Host":"other.test"}, csrf=False)[0],403)
@@ -93,24 +93,43 @@ class UnifiedEntryTest(unittest.TestCase):
                 self.assertEqual((status, headers["X-Robots-Tag"]), (200, "noindex, nofollow"))
                 self.assertEqual(req("GET", path+"?token=fixture", csrf=False)[0], 403)
             status, hdr, _ = req("GET", "/")
-            self.assertEqual((status, hdr["Location"]), (303, "/oxygen-app/"))
-            status, headers, body = req("GET", "/oxygen-app/")
+            self.assertEqual((status, hdr["Location"]), (303, "/chattpg/"))
+            status, headers, body = req("GET", "/chattpg/")
             self.assertEqual(status, 200)
             self.assertIsNone(headers.get("X-Robots-Tag"))
             self.assertIn(b"ChatTPG is an independent AI assistant project, not an OpenAI service.", body)
-            self.assertEqual(body.count(b'<link rel="canonical" href="https://oxygen.test/oxygen-app/">'),1)
+            self.assertEqual(body.count(b'<link rel="canonical" href="https://oxygen.test/chattpg/">'),1)
             self.assertEqual(headers["Cache-Control"], "no-store")
-            self.assertEqual(req("GET","/oxygen-app/index.html",csrf=False)[2].count(b'rel="canonical"'),1)
+            self.assertEqual(req("GET","/chattpg/index.html",csrf=False)[2].count(b'rel="canonical"'),1)
             asset = "scripts/core.js"
             version = guest.versions[asset]
             self.assertIn(("./"+asset+"?v="+version).encode(),body)
             for method in ("GET","HEAD"):
-                status, headers, content = req(method, "/oxygen-app/"+asset+"?v="+version, csrf=False)
+                status, headers, content = req(method, "/chattpg/"+asset+"?v="+version, csrf=False)
                 self.assertEqual((status,headers["Cache-Control"]), (200,"public, max-age=31536000, immutable"))
                 self.assertEqual(content,guest.assets[asset][1] if method=="GET" else b"")
             for query,expected in (("",200),("?anything=1",200),("?v=wrong",404),("?v="+version+"&unexpected=1",404)):
-                status, headers, _ = req("GET","/oxygen-app/"+asset+query,csrf=False)
+                status, headers, _ = req("GET","/chattpg/"+asset+query,csrf=False)
                 self.assertEqual((status,headers["Cache-Control"]),(expected,"no-store"))
+            # Legacy guest bookmarks move to the canonical path, while old
+            # versioned assets and current auth URLs remain intact.
+            for old_path in ("/oxygen-app", "/oxygen-app/", "/oxygen-app/index.html", "/chattpg"):
+                for method in ("GET","HEAD"):
+                    code,hdr,content=req(method,old_path,csrf=False)
+                    self.assertEqual((code,hdr["Location"],content),(308,"/chattpg/",b""))
+                    self.assertEqual(hdr["Cache-Control"],"no-store")
+            code,hdr,_=req("GET","/oxygen-app/?mode=preview",csrf=False)
+            self.assertEqual((code,hdr["Location"]),(308,"/chattpg/?mode=preview"))
+            for prefix in ("/chattpg/","/oxygen-app/"):
+                for method in ("GET","HEAD"):
+                    code,hdr,content=req(method,prefix+asset+"?v="+version,csrf=False)
+                    self.assertEqual((code,hdr["Cache-Control"],content),(200,"public, max-age=31536000, immutable",guest.assets[asset][1] if method=="GET" else b""))
+                    self.assertEqual(int(hdr["Content-Length"]),len(guest.assets[asset][1]))
+                code,hdr,_=req("GET",prefix+asset+"?v=stale",csrf=False)
+                self.assertEqual((code,hdr["Cache-Control"]),(404,"no-store"))
+                self.assertEqual(req("POST",prefix,{},csrf=False)[0],401)
+                self.assertEqual(req("GET",prefix+"missing.js",csrf=False)[0],404)
+                self.assertEqual(req("GET",prefix,headers={"Host":"wrong.test"},csrf=False)[0],403)
             self.assertEqual(req("GET", "/api/session")[0], 401)
             self.assertEqual(req("GET", "/account.js")[0], 401)
             self.assertEqual(req("GET", "/api/history")[0], 401)
@@ -151,3 +170,39 @@ class UnifiedEntryTest(unittest.TestCase):
             self.assertIs(accounts.workspace(owner), workspace)
             self.assertEqual(req("POST", "/auth/logout", {}, cookie=cookie)[0], 200)
             self.assertEqual(req("GET", "/", cookie=cookie)[0], 303)
+
+    def test_verification_mail_uses_independent_project_brand(self):
+        # Real payload construction, disposable account registry, no mail or
+        # Firebase network. The sender/recipient addresses and approved
+        # provider action link remain independently validated.
+        from types import SimpleNamespace
+        from backend.verification_mail import VerificationMail
+        from backend.firebase_native import FirebaseExchangeDenied
+        project="chattpg-fixture"
+        key="AIza"+"A"*35
+        now=123456
+        uid="fixture-user"
+        address="recipient@example.test"
+        claims={"aud":project,"iss":"https://securetoken.google.com/"+project,
+                "sub":uid,"email":address,"email_verified":False,
+                "firebase":{"sign_in_provider":"password"},"auth_time":now,"exp":now+300}
+        with tempfile.TemporaryDirectory() as tmp:
+            accounts=Accounts(Path(tmp),lambda p:Chat(p,MockAdapter()))
+            NativeFirebaseExchange.initialize(accounts.db)
+            payload=[]
+            mail=VerificationMail(db=accounts.db,project=project,public_key=key,
+              owner="",uid="",email="",sender="sender@example.test",reply_to="reply@example.test",
+              verify=lambda _:claims,get_user=lambda _:SimpleNamespace(uid=uid,email=address,email_verified=False,disabled=False),
+              generate=lambda _:f"https://{project}.firebaseapp.com/__/auth/action?mode=verifyEmail&apiKey={key}&oobCode=fixture",
+              deliver=payload.append,clock=lambda:now,allow_signup=True,fresh_signup_only=True)
+            mail.issue("fixture-token")
+            self.assertEqual(len(payload),1)
+            self.assertEqual(payload[0]["sender"],{"email":"sender@example.test","name":"ChatTPG"})
+            self.assertEqual(payload[0]["replyTo"],{"email":"reply@example.test","name":"ChatTPG"})
+            self.assertEqual(payload[0]["to"],[{"email":address,"contactPixelTrackingConsent":False}])
+            self.assertEqual(payload[0]["subject"],"Verify your ChatTPG email")
+            self.assertIn(f"https://{project}.web.app/auth-action.html#mode=verifyEmail&oobCode=fixture",payload[0]["textContent"])
+            self.assertNotIn("Oxygen",payload[0]["textContent"])
+            claims["email_verified"]=True
+            with self.assertRaises(FirebaseExchangeDenied):mail.issue("fixture-token")
+            self.assertEqual(len(payload),1)

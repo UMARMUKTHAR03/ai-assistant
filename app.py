@@ -680,7 +680,7 @@ class Chat:
             if personal_voice and not personal_audio.call_thread_allowed(connection,thread_id,voice_session):
                 raise VoiceTurnCancelled
 
-        reminder = not personal_voice and voice_session and re.match(r"^(?:hey (?:dot|oxygen)[, ]+)?(?:please )?remind me\b", content, re.I)
+        reminder = not personal_voice and voice_session and re.match(r"^(?:hey (?:tod|chattpg|dot|oxygen)[, ]+)?(?:please )?remind me\b", content, re.I)
         topic = None if current_text_only or plan_only or reminder or visual_frame or (voice_session is None and detect_file_action(content)) else topic_for(content)
         # Strict typed BYOK can answer supported public current questions
         # directly, using existing separate Online research consent, never
@@ -1201,12 +1201,13 @@ class Handler(BaseHTTPRequestHandler):
             ("/api/blobs/", "/api/blobs/{id}"),
             ("/auth/firebase/art/", "Auth artwork"),
             ("/oxygen-app/", "Guest workspace"),
+            ("/chattpg/", "Guest workspace"),
         ):
             if path.startswith(prefix):
                 return label
         if path in ("/api/provider","/api/provider/audio","/api/provider/usage"):
             return "Provider authorization"
-        if path == "/oxygen-app":
+        if path in ("/oxygen-app", "/chattpg"):
             return "Guest workspace"
         if path in self._LOG_ROUTES or path in STATIC_ROUTES or path in PLUGIN_REFERENCE_ASSETS:
             return path
@@ -1329,7 +1330,7 @@ class Handler(BaseHTTPRequestHandler):
             if current is not None and not current():
                 accounts.providers.revoke(self.session_id)
                 return self._json(403,{"error":"The sign-in expired. Reopen API settings."})
-            auto=data.get("action")=="auto-speech" or data.get("action")=="connect" and data.get("autoSpeech") is True
+            auto=data.get("action")=="auto-speech" or data.get("action") in ("connect","update") and data.get("autoSpeech") is True
             if auto or data.get("action")=="select-model":
                 source=accounts.providers.get(self.session_id,self.owner)
                 if not source or result.get("personal",{}).get("revision")!=source.revision:
@@ -1418,7 +1419,7 @@ class Handler(BaseHTTPRequestHandler):
         # header. Keep unknown API/assets/private requests on existing gates.
         if (not re.fullmatch(r"/[a-zA-Z0-9][a-zA-Z0-9_-]{0,79}", path)
                 or path in STATIC_ROUTES or path in PLUGIN_REFERENCE_ASSETS
-                or path.lower() in ("/api", "/auth", "/provider-auth", "/oxygen-app", "/v1",
+                or path.lower() in ("/api", "/auth", "/provider-auth", "/oxygen-app", "/chattpg", "/v1",
                                     "/account", "/workspace", "/plugin-reference")
                 or self.headers.get_all("Host") != [unified.host]
                 or self.headers.get_all("Origin") not in (None, [unified.origin])
@@ -1513,14 +1514,15 @@ class Handler(BaseHTTPRequestHandler):
             self._json(HTTPStatus.OK, {
                 **self.transcription.adapter.status(), "maxSeconds": MAX_SECONDS,
                 **({"cloud": True, "ready": True, "message": "OpenAI transcription"} if self.personal and self.personal.speech else {}),
-                **({"cloud":True,"ready":True,"message":"Personal speech-to-text connection"} if personal_audio.get(self,"stt") else {}),
+                **({"cloud":True,"ready":True,"message":"Personal speech-to-text connection"} if personal_audio.get(self,"stt") else
+                   {"cloud":False,"ready":False,"message":"Microphone unavailable with the selected provider and key."} if self.personal and self.personal.unified_speech else {}),
                 "personalSpeech":personal_audio.public(self),
                 "previewSeconds": PREVIEW_SECONDS, "previewTimeout": PREVIEW_TIMEOUT,
                 "sharedTODCallConfigured": bool(getattr(self, "owner", None) and not self.personal and
                     getattr(self.server, "shared_tod_call", None)),
                 "sharedSpeechPilotConfigured": bool(getattr(self, "owner", None) and not self.personal and
                     getattr(self.server, "shared_free_speech", None)),
-                "sharedFreeDictation": bool(getattr(self, "owner", None) and
+                "sharedFreeDictation": bool(getattr(self, "owner", None) and not (self.personal and self.personal.unified_speech) and
                     getattr(getattr(unified, "guest_api", None), "workspace_dictation", False)),
             })
         elif path_only == "/api/conversations":
@@ -2846,7 +2848,12 @@ class Handler(BaseHTTPRequestHandler):
         )
         self.end_headers()
         if self.command != "HEAD":
-            self.wfile.write(body)
+            try:
+                self.wfile.write(body)
+            except (BrokenPipeError, ConnectionResetError):
+                # Headers are already committed; peer abandoned this response.
+                # Never retry or send another status. Other errors stay visible.
+                self.close_connection = True
 
 
 def local_personal_keys_allowed(bind_host, env):

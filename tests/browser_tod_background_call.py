@@ -85,9 +85,9 @@ def run():
                 def tod():
                     sidebar();act(l("#dot-mode-btn"))
                     ready(p,"activeThreadId==='dot' && !input.disabled && !document.querySelector('.chat').hidden")
-                tod();expect(l("#tod-call-scope")).to_be_visible();act(l("#call-open"))
+                tod();expect(l("#tod-call-scope")).to_have_count(0);act(l("#call-open"))
                 ready(p,"activeCall?.connected && activeCall.background && activeCall.phase==='Listening'")
-                assert not dialogs
+                assert not dialogs and p.evaluate("fx.backgroundPrompts===1")
                 # Starting the visibly disclosed ongoing call accepts its current scope.
                 # The connected caller can narrow it again in More > Call options.
                 call_options(p,act)
@@ -95,7 +95,13 @@ def run():
                 expect(background).to_be_visible()
                 expect(background).to_have_attribute("aria-pressed","true")
                 expect(background).to_contain_text("Listen and reply outside TOD")
+                # Scripted events may not change user-consented audio scope,
+                # even when the actual connected control is visible.
+                p.evaluate("document.querySelector('#call-background').click()")
+                expect(background).to_have_attribute("aria-pressed","true")
                 act(background);ready(p,"!activeCall.background")
+                expect(background).to_have_attribute("aria-pressed","false")
+                p.evaluate("document.querySelector('#call-background').dispatchEvent(new MouseEvent('click',{bubbles:true}))")
                 expect(background).to_have_attribute("aria-pressed","false")
                 act(background);ready(p,"activeCall.background")
                 expect(background).to_have_attribute("aria-pressed","true")
@@ -186,8 +192,8 @@ def run():
                 assert "TOD call microphone unavailable" in p.title()
                 assert "fixture private hardware error" not in l("#tod-away-controls").inner_text()
                 assert l("#sidebar-call-dot svg").evaluate("(e)=>getComputedStyle(e).color") != green
-                if l(".phone-tod-tab").count():
-                    expect(l(".phone-tod-tab")).to_have_attribute("data-call-state","unavailable")
+                expect(l(".phone-tod-tab")).to_have_count(0)
+                expect(l("#dot-mode-btn")).to_have_attribute("data-call-state","unavailable")
                 bounds=l("#tod-away-controls").bounding_box()
                 assert bounds and bounds["x"]>=0 and bounds["x"]+bounds["width"]<=width+1,bounds
                 expect(l("#tod-away-controls button",has_text="End")).to_be_enabled()
@@ -236,7 +242,7 @@ def run():
                     assert p.locator("#message").input_value()==""
                 # A second tab logging out invalidates this document and stops
                 # its active mic; no private transcript may enter another account.
-                tod();expect(l("#tod-call-scope")).to_be_visible();act(l("#call-open"));ready(p,"activeCall?.connected")
+                tod();expect(l("#tod-call-scope")).to_have_count(0);act(l("#call-open"));ready(p,"activeCall?.connected")
                 alt=ctx.new_page();alt.goto(origin,wait_until="domcontentloaded");ready(alt,"!!window.account && !input.disabled")
                 p.evaluate("""()=>{Object.defineProperty(document,'hidden',{configurable:true,get:()=>true});document.dispatchEvent(new Event('visibilitychange'));}""")
                 assert alt.evaluate("""async()=>{const r=await workspaceFetch('/auth/logout',{method:'POST'});return r.ok}""")
@@ -255,7 +261,8 @@ def run():
             a=native.new_page();a.goto(origin,wait_until="domcontentloaded")
             ready(a,"window.account && !input.disabled && micConfig?.ready")
             a.locator("#dot-mode-btn").click();ready(a,"activeThreadId==='dot' && !input.disabled")
-            expect(a.locator("#tod-call-scope")).to_be_visible()
+            expect(a.locator("#tod-call-scope")).to_have_count(0)
+            a.on("dialog",lambda d:d.accept() if d.message.startswith("Continue TOD audio across chats and tabs?") else d.dismiss())
             a.evaluate("""() => {
                 const generated=new AudioContext({sampleRate:16000});
                 const signal=generated.createConstantSource(), output=generated.createMediaStreamDestination();

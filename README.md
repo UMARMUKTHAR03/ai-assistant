@@ -5,7 +5,7 @@
 
 **[Live web app](https://bot-assistant-umarmukthar03.onrender.com/) · [Run locally](#run-locally) · [Architecture](#architecture) · [Verification](#verification) · [Creator](#creator)**
 
-ChatTPG is an independent, responsive AI workspace for conversational assistance, voice, documents, research, projects and personal task tracking. It combines a bounded hosted demo with optional personal API connections and a local-first runtime. It is **not an OpenAI service** and does not copy or provide a ChatGPT subscription. The former Oxygen name remains in internal paths and configuration identifiers.
+ChatTPG is an independent, responsive AI workspace for conversational assistance, voice, documents, research, projects and personal task tracking. It combines a bounded hosted demo with optional personal API connections and a local-first runtime. It is **not an OpenAI service** and does not copy or provide a ChatGPT subscription. The public guest page uses the ChatTPG route. Earlier guest links and versioned assets remain compatible; existing internal configuration, database, session headers and callback identifiers are preserved to protect saved data and integrations.
 
 ## Explore the workspace
 
@@ -18,27 +18,26 @@ ChatTPG is an independent, responsive AI workspace for conversational assistance
 
 ## Screenshots
 
-The [gallery and capture provenance](docs/screens/README.md) distinguishes actual rendered fixture screens from physical-device or live-provider evidence. Example replies, identities and microphone input are synthetic; no private production account data is included.
+The [current gallery and capture provenance](docs/screens/README.md) contains **14 rendered ChatTPG screenshots**, seven mobile/desktop pairs. The mobile-web view appears first in every pair. These are actual application screens from isolated browser fixtures with synthetic identities, provider configuration and media; they are not physical-device or live-provider evidence.
 
-| Live hosted: guest home | Live hosted: sign-in chooser |
+| Mobile web · 390×844 | Desktop web · 1363×936 |
 | --- | --- |
-| ![ChatTPG guest home on the hosted service](docs/screens/hosted-guest.jpg) | ![ChatTPG sign-in chooser on the hosted service](docs/screens/hosted-login.jpg) |
+| **Before-login homepage** | **Before-login homepage** |
+| ![Before-login homepage mobile web](docs/screens/new16-01-before-login-mobile.webp) | ![Before-login homepage desktop web](docs/screens/new16-01-before-login-desktop.webp) |
+| **Intermediate authentication** | **Intermediate authentication** |
+| ![Intermediate authentication mobile web](docs/screens/new16-02-authentication-mobile.webp) | ![Intermediate authentication desktop web](docs/screens/new16-02-authentication-desktop.webp) |
+| **Workspace** | **Workspace** |
+| ![Workspace mobile web](docs/screens/new16-03-workspace-mobile.webp) | ![Workspace desktop web](docs/screens/new16-03-workspace-desktop.webp) |
+| **Models & API** | **Models & API** |
+| ![Models & API mobile web](docs/screens/new16-04-models-api-mobile.webp) | ![Models & API desktop web](docs/screens/new16-04-models-api-desktop.webp) |
+| **TOD home** | **TOD home** |
+| ![TOD home mobile web](docs/screens/new16-05-tod-home-mobile.webp) | ![TOD home desktop web](docs/screens/new16-05-tod-home-desktop.webp) |
+| **Ongoing TOD call** | **Ongoing TOD call** |
+| ![Ongoing TOD call mobile web](docs/screens/new16-06-tod-call-mobile.webp) | ![Ongoing TOD call desktop web](docs/screens/new16-06-tod-call-desktop.webp) |
+| **Sky Dive** | **Sky Dive** |
+| ![Sky Dive mobile web](docs/screens/new16-07-sky-dive-mobile.webp) | ![Sky Dive desktop web](docs/screens/new16-07-sky-dive-desktop.webp) |
 
-The hosted captures show the public interface only. The local gallery below uses the same verified Phase 2 source and synthetic accounts/configuration, not a live signed-in user or live provider.
-
-| Desktop auth fixture | Mobile auth fixture |
-| --- | --- |
-| ![Desktop sign-in chooser fixture](docs/screens/phase3-guest-desktop-login-chooser.webp) | ![Mobile sign-in chooser fixture](docs/screens/phase3-guest-mobile-login-chooser.webp) |
-
-| Desktop signed-in workspace (fixture) | Mobile signed-in workspace (fixture) |
-| --- | --- |
-| ![Desktop workspace home](docs/screens/phase3-workspace-home-desktop.png) | ![Mobile workspace home](docs/screens/phase3-workspace-home-mobile.png) |
-
-| Connected-model settings (synthetic catalog) | Shared free demo reply (synthetic response) |
-| --- | --- |
-| ![Desktop Model and API settings](docs/screens/phase3-workspace-models-api-desktop.png) | ![Mobile shared demo response fixture](docs/screens/phase3-workspace-hosted-demo-chat-mobile.png) |
-
-**More rendered output:** [TOD desktop](docs/screens/tod-desktop-phase3.webp) · [TOD mobile](docs/screens/tod-mobile-phase3.webp) · [Sky Dive action review](docs/screens/sky-dive-review-phase3.webp) · [Sky Dive mobile](docs/screens/sky-dive-mobile-phase3.webp) · [Space](docs/screens/phase3-workspace-space-desktop.png) · [Plugins](docs/screens/phase3-workspace-plugins-mobile.png) · [Local BYOK reply fixture](docs/screens/phase3-workspace-local-byok-chat-desktop.png) · [Local loopback browser interaction](docs/screens/browser-local-loopback-phase3.webp) · [Hosted-mode browser limitation](docs/screens/browser-hosted-unavailable-phase3.webp). The last two are distinct local fixtures, not evidence of live hosted browser control.
+[Historical Phase 3 gallery and public hosted screenshots](docs/archive/screens/phase3/README.md) remain archived separately.
 
 ## Choose an operating mode
 
@@ -170,7 +169,7 @@ From an isolated Python 3.12 test environment (install test prerequisites from [
 
 ```sh
 python -m unittest discover -s tests -v
-node --test tests/test_email_action_return.mjs tests/test_google_redirect_guard.mjs tests/test_drive_picker.mjs tests/test_skydive_bridge_extension.mjs
+node --test tests/test_email_action_return.mjs tests/test_google_redirect_guard.mjs tests/test_drive_picker.mjs tests/test_skydive_bridge_extension.mjs tests/test_unified_voice_guard.mjs
 docker compose config -q
 ```
 

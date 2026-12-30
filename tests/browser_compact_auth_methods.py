@@ -6,7 +6,7 @@ from playwright.sync_api import sync_playwright, expect
 from backend.guest_static import GuestStatic
 ROOT=Path(__file__).resolve().parents[1]
 HOST="https://oxygen.test"
-APP=HOST+"/oxygen-app/"
+APP=HOST+"/chattpg/"
 def run():
     guest=GuestStatic(ROOT/"public-preview-dist")
     guest.enable_signup()
@@ -24,8 +24,8 @@ def run():
                         return r.fulfill(path=ROOT/"guest/unified-auth-ui/provider-art/google-g.png",content_type="image/png")
                     if u.path=="/auth/firebase/login" and r.request.is_navigation_request():
                         nav.append(u.path);return r.fulfill(content_type="text/html",body="<h1>Secure route fixture</h1>")
-                    key=u.path.removeprefix("/oxygen-app/") or "index.html"
-                    if u.path.startswith("/oxygen-app/") and key in guest.assets:
+                    key=u.path.removeprefix("/chattpg/") or "index.html"
+                    if u.path.startswith("/chattpg/") and key in guest.assets:
                         mime,body=guest.assets[key];return r.fulfill(content_type=mime,body=body)
                 unexpected.append(r.request.url);r.abort()
             ctx.route("**/*",route)
@@ -78,8 +78,13 @@ def run():
                 expect(item).to_be_enabled()
                 item.focus();item.press("Enter")
                 expect(d.locator('[role="status"]')).to_contain_text("Apple sign-in" if method=="apple" else "Phone verification code sign-in")
-                expect(d.locator('[role="status"]')).to_contain_text("Service unavailable")
+                notice=d.locator('[role="status"]')
+                expect(notice).to_contain_text("Service unavailable")
+                expect(notice).to_have_attribute("data-unavailable-toast","")
+                box=notice.bounding_box();assert 0<=box["y"]<=20 and box["x"]>=0 and box["x"]+box["width"]<=width,(width,box)
+                expect(item).to_be_focused()
                 assert not nav
+            expect(d.locator('[role="status"]')).to_be_empty(timeout=7000)
             d.get_by_role("button",name="Back",exact=True).click()
             expect(d).to_be_hidden();expect(p).to_have_title("ChatTPG · Guest chat")
             if width<=420:

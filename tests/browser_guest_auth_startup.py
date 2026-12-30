@@ -5,7 +5,7 @@ from playwright.async_api import async_playwright,expect
 from backend.guest_static import GuestStatic
 from tests.browser_auth_reset import FILES,ORIGIN,ROOT
 from tests.browser_protected_auth import BRIDGE
-APP=ORIGIN+"/oxygen-app/";LOGIN=ORIGIN+"/auth/firebase/login"
+APP=ORIGIN+"/chattpg/";LOGIN=ORIGIN+"/auth/firebase/login"
 
 async def run():
     guest=GuestStatic(ROOT/"public-preview-dist");guest.enable_signup()
@@ -19,10 +19,10 @@ async def run():
                 if u.netloc!="oxygen.example":denied.append(u.netloc);return await r.abort()
                 paths.append(u.path)
                 if r.request.method!="GET":posts.append(u.path);return await r.abort()
-                if u.path=="/oxygen-app/scripts/unified-guest-router.js" and hold:
+                if u.path=="/chattpg/scripts/unified-guest-router.js" and hold:
                     held.set();await release.wait()
-                if u.path.startswith("/oxygen-app/"):
-                    k=u.path[len("/oxygen-app/"):] or "index.html"
+                if u.path.startswith("/chattpg/"):
+                    k=u.path[len("/chattpg/"):] or "index.html"
                     if k in guest.assets:
                         m,d=guest.assets[k];return await r.fulfill(content_type=m,body=d)
                 if u.path=="/auth/firebase/config":

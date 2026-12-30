@@ -39,7 +39,7 @@ def main():
     from PIL import ImageTk
 
     root = tk.Tk()
-    root.title("Skydive · Oxygen")
+    root.title("Skydive · ChatTPG")
     root.attributes("-topmost", True)
     box = ttk.Frame(root, padding=14)
     box.pack(fill="both", expand=True)

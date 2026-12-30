@@ -64,13 +64,8 @@ def run():
                 def sidebar():
                     if touch and not p.evaluate("document.body.classList.contains('mobile-sidebar-open')"):
                         act(p.locator("#sidebar-toggle"))
-                if touch:
-                    act(p.locator(".phone-tabs").get_by_role("button",name="More",exact=True))
-                    grid=p.locator(".phone-grid")
-                    assert grid.get_by_role("button").evaluate_all("(buttons)=>buttons.slice(0,8).map(b=>b.getAttribute('aria-label'))")==["Space","Projects","Images","Scheduled","Coding workspace","Plugins","Customize","Sites"]
-                    act(grid.get_by_role("button",name="Space",exact=True))
-                else:
-                    act(p.locator("#sidebar-space-btn"))
+                sidebar();expect(p.locator(".phone-tabs")).to_have_count(0)
+                act(p.locator("#sidebar-space-btn"))
                 s=p.locator("#space-view")
                 expect(s).to_be_visible()
                 act(s.get_by_role("button",name="Favorites",exact=True))
@@ -89,13 +84,13 @@ def run():
                 p.locator("#thread-list .thread-select").first.click()
                 expect(p.locator("#conversation")).to_contain_text("Native thread needle")
                 if touch:
-                    tabs=p.locator(".phone-tabs");expect(tabs).to_be_visible()
-                    nav=tabs.bounding_box();composer=p.locator("#composer").bounding_box()
-                    assert composer["y"]+composer["height"]<=nav["y"]+1,(composer,nav)
-                    act(p.locator("#message"));expect(tabs).to_be_hidden()
-                    p.locator("#message").blur();expect(tabs).to_be_visible()
-                    nav=tabs.bounding_box();composer=p.locator("#composer").bounding_box()
-                    assert composer["y"]+composer["height"]<=nav["y"]+1,(composer,nav)
+                    expect(p.locator(".phone-tabs")).to_have_count(0)
+                    composer=p.locator("#composer").bounding_box()
+                    assert composer["y"]+composer["height"]<=h+1,composer
+                    act(p.locator("#message"));expect(p.locator(".phone-tabs")).to_have_count(0)
+                    p.locator("#message").blur();expect(p.locator(".phone-tabs")).to_have_count(0)
+                    composer=p.locator("#composer").bounding_box()
+                    assert composer["y"]+composer["height"]<=h+1,composer
                 trigger=p.locator("#phone-chat-more" if touch else "#thread-header-title")
                 act(trigger)
                 menu=p.locator("#thread-context-menu")

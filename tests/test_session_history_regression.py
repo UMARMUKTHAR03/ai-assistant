@@ -123,7 +123,7 @@ class VerifiedSessionTests(unittest.TestCase):
             minimum_age=13,clock=lambda:self.now,qr_enabled=True,extended_sessions=True)
         self.server.oxygen_unified.signup_exchange=self.issuer
         with patch("time.time",return_value=self.now):
-            for method,path in (("GET","/oxygen-app/"),("HEAD","/oxygen-app"),("GET","/oxygen-app/index.html")):
+            for method,path in (("GET","/chattpg/"),("HEAD","/chattpg"),("GET","/chattpg/index.html"),("GET","/oxygen-app/"),("HEAD","/oxygen-app"),("GET","/oxygen-app/index.html")):
                 status,headers,body=self.req(method,path,token=token)
                 self.assertEqual((status,headers.get("Location"),body),(303,"/",b""))
                 self.assertEqual(headers["Cache-Control"],"no-store")
@@ -134,7 +134,8 @@ class VerifiedSessionTests(unittest.TestCase):
             self.assertEqual(self.req("GET","/",token=token)[0],200)
             self.assertEqual(self.session(token)[0],200)
             with patch.object(storage,"connect",side_effect=storage.StorageUnavailable("fixture")):
-                self.assertEqual(self.req("GET","/oxygen-app/",token=None)[0],200)
+                self.assertEqual(self.req("GET","/chattpg/",token=None)[0],200)
+                self.assertEqual(self.req("GET","/oxygen-app/",token=None)[0],308)
                 status,headers,_=self.req("GET","/oxygen-app/",token=token)
                 self.assertEqual(status,503)
                 self.assertNotIn("Set-Cookie",headers)
@@ -144,6 +145,9 @@ class VerifiedSessionTests(unittest.TestCase):
         self.now+=2401
         with patch("time.time",return_value=self.now):
             status,headers,body=self.req("GET","/oxygen-app/",token=token)
+            self.assertEqual((status,headers["Location"],body),(308,"/chattpg/",b""))
+            self.assertNotIn("Set-Cookie",headers)
+            status,headers,body=self.req("GET","/chattpg/",token=token)
             self.assertEqual(status,200)
             self.assertNotIn("Set-Cookie",headers)
             self.assertIn(b"Guest chat",body)
@@ -173,6 +177,13 @@ class VerifiedSessionTests(unittest.TestCase):
         self.assertEqual(self.session(replacement)[0],401)
         with sqlite3.connect(self.accounts.db) as db:
             self.assertIsNone(db.execute("SELECT 1 FROM sessions WHERE digest=?",(digest(replacement),)).fetchone())
+        from backend.guest_static import GuestStatic
+        self.server.oxygen_unified.guest=GuestStatic(Path(__file__).resolve().parents[1]/"public-preview-dist")
+        for stale in (token,replacement):
+            for path,destination,code in (("/oxygen-app/","/chattpg/",308),("/chattpg/",None,200)):
+                status,headers,_=self.req("GET",path,token=stale)
+                self.assertEqual((status,headers.get("Location")),(code,destination))
+                self.assertNotIn("Set-Cookie",headers)
         another,_=self.login("fixture-alice")
         self.assertEqual(self.req("POST","/auth/logout",{},token=another,context=workspace_context(another))[0],200)
         self.assertEqual(self.session(another)[0],401)

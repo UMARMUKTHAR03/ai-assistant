@@ -133,7 +133,7 @@ def run():
                     observed.clear()
                     page=ctx.new_page()
                     page.goto(origin)
-                    page.wait_for_url(origin+"/oxygen-app/")
+                    page.wait_for_url(origin+"/chattpg/")
                     page.locator('a[href="/auth/firebase/login"]:visible').first.click()
                     expect(page).to_have_url(origin+"/auth/firebase/login")
                     assert len(ctx.pages)==1, "Guest login must open in the same tab"
@@ -153,7 +153,7 @@ def run():
                     # Real guest tool entry, not injected sessionStorage: the guest
                     # intent passes through the actual first-party auth exchange.
                     slug, label = ("gmail","Gmail") if size["width"]<600 else ("google-drive","Google Drive")
-                    page.goto(origin+"/oxygen-app/#?panel=plugins&category=connectors")
+                    page.goto(origin+"/chattpg/#?panel=plugins&category=connectors")
                     page.locator(f'button.directory-card[data-tool="{slug}"]').click()
                     assert page.evaluate("sessionStorage.getItem('oxygen:connector-intent:v1')") is None
                     page.locator("#dialog-actions a").first.click()
@@ -222,7 +222,7 @@ def run():
                     assert page.url==origin+"/"
                     assert page.evaluate("fetch('/auth/logout',{method:'POST',headers:{'Content-Type':'application/json'},body:'{}'}).then(r=>r.status)") == 200
                     page.goto(origin)
-                    page.wait_for_url(origin+"/oxygen-app/")
+                    page.wait_for_url(origin+"/chattpg/")
                     ctx.close()
                 browser.close()
         finally:

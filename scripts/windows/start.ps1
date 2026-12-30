@@ -14,7 +14,7 @@ if ($Accounts) { $arguments += '--accounts' }
 $server = Start-Process -FilePath $python -ArgumentList $arguments -WorkingDirectory $projectRoot -PassThru
 $server.Id | Set-Content '.oxygen.pid'
 for ($attempt=0; $attempt -lt 30; $attempt++) {
-    if ($server.HasExited) { throw 'Oxygen stopped before startup completed. Check its console.' }
+    if ($server.HasExited) { throw 'ChatTPG stopped before startup completed. Check its console.' }
     Start-Sleep -Milliseconds 500
     try {
         $health = Invoke-RestMethod 'http://127.0.0.1:8000/api/health' -TimeoutSec 2

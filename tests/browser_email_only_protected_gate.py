@@ -22,8 +22,8 @@ def run():
                 u=urlsplit(r.request.url)
                 if u.netloc!="oxygen.example" or r.request.method!="GET":
                     denied.append(u.path);return r.abort()
-                if u.path.startswith("/oxygen-app/"):
-                    name=u.path[len("/oxygen-app/"):] or "index.html"
+                if u.path.startswith("/chattpg/"):
+                    name=u.path[len("/chattpg/"):] or "index.html"
                     if name in guest.assets:
                         mime,data=guest.assets[name];return r.fulfill(content_type=mime,body=data)
                 if u.path=="/auth/firebase/config":

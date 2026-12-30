@@ -40,13 +40,13 @@ def exercise(p,w,h,touch):
     assert p.locator("symbol#icon-sidebar-tod path[fill='none'][stroke-width='1.6']").count()==1
     assert p.locator("symbol#icon-sidebar-tod path[fill='none'][stroke-linecap='round'][stroke-width='1.8']").count()==2
     # Compatibility name must reference only the canonical symbol, never
-    # retain the superseded independent geometry. The mobile launcher must
-    # use that same canonical symbol directly (touch visibility and bounds
-    # are covered by browser_signed_in_icon_consistency).
+    # retain the superseded independent geometry. The canonical sidebar
+    # launcher is shared by narrow and wide layouts.
     legacy=p.locator("symbol#icon-dod-launcher")
     expect(legacy.locator(":scope > *")).to_have_count(1)
     expect(legacy.locator(":scope > use")).to_have_attribute("href","#icon-sidebar-tod")
-    expect(p.locator(".phone-tod-tab > svg.ui-icon > use")).to_have_attribute("href","#icon-sidebar-tod")
+    expect(p.locator(".phone-tod-tab")).to_have_count(0)
+    expect(p.locator("#dot-mode-btn > svg.sidebar-dot-icon > use")).to_have_attribute("href","#icon-sidebar-tod")
     assert p.locator("symbol#icon-sidebar-more-dots circle").count()==4
     # The previously rejected four tile art is replaced by an original electrical plug with an open cord.
     ring=p.locator("symbol#icon-sidebar-plugins-tiles")

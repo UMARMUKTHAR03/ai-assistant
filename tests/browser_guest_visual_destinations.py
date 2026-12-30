@@ -5,7 +5,7 @@ from tempfile import TemporaryDirectory
 from urllib.parse import urlsplit
 from playwright.sync_api import sync_playwright,expect
 from backend.guest_static import GuestStatic
-ROOT=Path(__file__).resolve().parents[1];HOST='https://oxygen.test';APP=HOST+'/oxygen-app/'
+ROOT=Path(__file__).resolve().parents[1];HOST='https://oxygen.test';APP=HOST+'/chattpg/'
 SELECTED=os.getenv('OXYGEN_VISUAL_PANEL','help,plans,plugins,images').split(',')
 def run():
     with TemporaryDirectory() as tmp,sync_playwright() as pw:
@@ -18,8 +18,8 @@ def run():
             c=b.new_context(viewport={'width':w,'height':h},is_mobile=touch,has_touch=touch,reduced_motion='reduce');denied=[]
             c.add_init_script(f"localStorage.setItem('oxygen-preview-theme','{theme}')")
             def route(r):
-                u=urlsplit(r.request.url);key=u.path.removeprefix('/oxygen-app/') or 'index.html'
-                if u.netloc=='oxygen.test' and r.request.method=='GET' and u.path.startswith('/oxygen-app/') and key in guest.assets:
+                u=urlsplit(r.request.url);key=u.path.removeprefix('/chattpg/') or 'index.html'
+                if u.netloc=='oxygen.test' and r.request.method=='GET' and u.path.startswith('/chattpg/') and key in guest.assets:
                     mime,data=guest.assets[key];return r.fulfill(content_type=mime,body=data)
                 if u.netloc=='oxygen.test' and u.path=='/auth/firebase/config':return r.fulfill(json={'enabled':True,'expectedOrigin':HOST,'signupEnabled':True,'googleEnabled':True,'qrEnabled':True})
                 denied.append(u.path);return r.abort()

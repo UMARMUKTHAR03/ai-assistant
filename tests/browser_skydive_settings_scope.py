@@ -7,6 +7,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from threading import Thread
 
+from tests.sidebar_entry import sidebar_action, search_action, sidebar_more
 from tests.browser_assistant_controls import reveal_sky_tools, open_sky_tools
 from playwright.sync_api import expect, sync_playwright
 from app import Chat, ThreadingHTTPServer
@@ -49,8 +50,7 @@ def exercise(browser, origin, width, height):
     go = lambda control: control.tap() if phone else control.click()
     def launch():
         if phone:
-            go(loc(".phone-tabs").get_by_role("button",name="More",exact=True))
-            go(loc(".phone-grid").get_by_role("button",name="Skydive",exact=True))
+            sidebar_action(page,"#sky-open")
         else:
             go(loc("#sky-open"))
         expect(sky).to_be_visible()

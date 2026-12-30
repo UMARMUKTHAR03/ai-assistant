@@ -80,7 +80,7 @@ def run():
                     policy_errors = []
                     page.on("console",lambda m:policy_errors.append(m.text) if "Content Security Policy" in m.text else None)
                     page.goto(origin+"/",wait_until="domcontentloaded")
-                    expect(page).to_have_url(origin+"/oxygen-app/")
+                    expect(page).to_have_url(origin+"/chattpg/")
                     expect(page.locator("html")).to_have_attribute("data-theme",theme)
                     trigger = page.locator("#demo-account-actions a:visible").first
                     dark=theme in ("dark","black")

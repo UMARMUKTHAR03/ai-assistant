@@ -1,4 +1,4 @@
-"""Capture the actual Oxygen web interface with disposable local data, no live providers.
+"""Capture the actual ChatTPG web interface with disposable local data, no live providers.
 
 Run from the repo root: OXYGEN_TEST_CHROMIUM=/path/to/chromium python -m scripts.readme_screens
 The screenshots demonstrate rendering and UI transitions, not physical hardware or live AI.
@@ -20,6 +20,7 @@ from backend.model import MockAdapter
 from backend.transcribe import TestTranscriptionAdapter, TranscriptionJobs
 from tests.browser_assistant_controls import CONTROLS, MEDIA, ready
 from tests.browser_workspace_entry import Quiet
+from tests.sidebar_entry import sidebar, sidebar_action
 
 OUT = Path(os.getenv("OXYGEN_SCREENSHOTS_OUT","docs/screens"))
 CURATED = {"native-desktop-home","native-desktop-tools","native-desktop-output","native-phone-home","native-phone-call"}
@@ -60,7 +61,7 @@ def capture(browser, origin, mobile):
     ctx.add_init_script(MEDIA)
     account = ctx.request.post(
         origin + "/auth/register", headers={"Origin": origin},
-        data={"name": "Oxygen Demo", "email": f"demo-{width}@example.test",
+        data={"name": "ChatTPG Demo", "email": f"demo-{width}@example.test",
               "password": secrets.token_urlsafe(24)},
     )
     assert account.ok, account.status
@@ -84,12 +85,8 @@ def capture(browser, origin, mobile):
             rendered.convert("RGB").save(path, quality=86, method=6)
         print(f"{path} {width}x{height} {path.stat().st_size} bytes", flush=True)
 
-    def tab(name):
-        page.locator("#message").blur()
-        page.locator(".phone-tabs").get_by_role("button", name=name, exact=True).tap()
-
     if mobile:
-        tab("Home")
+        sidebar_action(page,"#new-chat-btn")
     shot("home", "#message")
     page.locator("#attach").click()
     shot("tools", "#attachment-menu")
@@ -112,18 +109,13 @@ def capture(browser, origin, mobile):
     shot("output", "#messages .message.assistant")
 
     if mobile:
-        # Older builds hide the bottom navigation while reading a chat.
-        # Return through the real sidebar New chat action when necessary.
-        if not page.locator(".phone-tabs").is_visible():
-            page.locator("#sidebar-toggle").click()
-            page.locator("#new-chat-btn").click()
-            expect(page.locator(".phone-tabs")).to_be_visible()
-        tab("More")
-        shot("more", ".phone-grid")
-        page.locator(".phone-more").get_by_role("button", name="Settings", exact=True).click()
+        sidebar(page)
+        shot("more", "#sidebar")
+        page.locator("#account-menu-trigger").click()
+        page.locator("#account-menu-panel").get_by_role("button",name="Settings",exact=True).click()
         shot("settings", "#full-settings-content")
         page.locator("#full-settings-back").click()
-        tab("TOD")
+        sidebar_action(page,"#dot-mode-btn")
     else:
         page.locator("#dot-mode-btn").click()
     shot("dot", "#dot-intro")

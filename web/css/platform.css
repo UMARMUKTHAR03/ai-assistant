@@ -178,6 +178,13 @@ body:not(.chat-thread-mode):not(.call-active) .chat-header {background:var(--cha
 
 /* Before a route is bound, never paint the previous draft/project or its tools. */
 #workspace-route-message {display:none}
+#workspace-route-message [data-boot-route] {display:none}
+#workspace-route-message [data-boot-route="default"] {display:inline}
+html[data-boot-view] #workspace-route-message [data-boot-route="default"] {display:none}
+html[data-boot-view="plugins"] #workspace-route-message [data-boot-route="plugins"],
+html[data-boot-view="space"] #workspace-route-message [data-boot-route="space"],
+html[data-boot-view="settings"] #workspace-route-message [data-boot-route="settings"],
+html[data-boot-view="coding"] #workspace-route-message [data-boot-route="coding"] {display:inline}
 body.workspace-route-loading #workspace-route-message {display:block}
 body.workspace-route-loading .chat-header,
 body.workspace-route-loading .composer-wrap,

@@ -1,338 +1,219 @@
 {
-  "project": "ChatTPG",
-  "source_commit": "f6876dba1ab015875b6b75e8d9498f51f1222e77",
-  "source_tree": "b07c2cc6e88c2b60f3838b083cf6ec65ec4b2b9c",
-  "source_archive_sha256": "2ec89ea9230503c7999354ff86f967d9d1f3ddea1be3671feac182251d91a749",
-  "hosted_public_deploy": "dep-dcq43rou01pc73d75h9g",
-  "privacy": "Actual rendered independent ChatTPG public hosted UI and local disposable browser fixtures. No private production accounts, real model/provider keys, raw recordings, physical device or original ChatGPT reference screenshots. Synthetic identities and outputs are deliberately labeled. The hosted-configured browser and hosted-demo examples are local reproductions, not live protected sessions.",
-  "screenshots": [
+  "source_commit": "03ac5977ced32bad20aae82024b405d64951f00b",
+  "source_tree": "3c50903eab3226a966f10b14776eade70b05f7ec",
+  "capture_engine": "real Chromium headless-shell; actual app source; offline synthetic accounts and media only",
+  "theme": "black via app appearance preference",
+  "source_note": "Integrated runtime code before documentation-only gallery commit. No private production identities, secrets, actual provider requests, or physical devices. Lossless WebP conversion only.",
+  "assets": [
     {
-      "file": "hosted-guest.jpg",
-      "viewport": {
-        "width": 1363,
-        "height": 936
-      },
-      "caption": "Live hosted signed-out guest home",
-      "capture_kind": "actual public hosted browser",
-      "evidence": "Observed public guest UI on exact Phase 2 Render deployment dep-dcq43rou01pc73d75h9g. No authenticated account, credential or provider call.",
-      "bytes": 42060,
-      "sha256": "eefa617f612453692c6e36e59309b2182ac27c1aa495660f05aeb7e8840ead99",
-      "theme": "light"
-    },
-    {
-      "file": "hosted-login.jpg",
-      "viewport": {
-        "width": 1363,
-        "height": 936
-      },
-      "caption": "Live hosted empty sign-in chooser",
-      "capture_kind": "actual public hosted browser",
-      "evidence": "Observed public guest UI on exact Phase 2 Render deployment dep-dcq43rou01pc73d75h9g. No authenticated account, credential or provider call.",
-      "bytes": 60567,
-      "sha256": "f70147fb490b051f903deeb92b17ab0b9095629b2be1a2289ec6a39f7f02867c",
-      "theme": "light"
-    },
-    {
-      "file": "phase3-guest-desktop-home.webp",
-      "viewport": {
-        "width": 1363,
-        "height": 936
-      },
-      "caption": "Signed-out desktop home with the genuine expanded guest sidebar",
-      "capture_kind": "local exact-source guest/auth fixture",
-      "evidence": "Public guest shell; synthetic enabled methods in same-origin route fixture, no login.",
-      "bytes": 18962,
-      "sha256": "8daef419a9064a3d76fa7eda8a2803005730104698ad7090aa67ebbd9b5e3d2c",
-      "theme": "black",
-      "capture_manifest_sha256": "680e2ecca4735ad638e4bb5bd845bb0b4fdbbbd0813b19480be6ec32e030a312"
-    },
-    {
-      "file": "phase3-guest-desktop-login-chooser.webp",
-      "viewport": {
-        "width": 1363,
-        "height": 936
-      },
-      "caption": "Guest login chooser; available Google and QR, unavailable Apple and phone",
-      "capture_kind": "local exact-source guest/auth fixture",
-      "evidence": "Actual account chooser; synthetic capability configuration only, no OAuth/session exchange.",
-      "bytes": 22664,
-      "sha256": "3f56142ce2b0a693d010cea8ca8a0c8db48652c9ba77ccb9db9f56e8dcb4945f",
-      "theme": "black",
-      "capture_manifest_sha256": "680e2ecca4735ad638e4bb5bd845bb0b4fdbbbd0813b19480be6ec32e030a312"
-    },
-    {
-      "file": "phase3-guest-desktop-signup-chooser.webp",
-      "viewport": {
-        "width": 1363,
-        "height": 936
-      },
-      "caption": "Guest create-account chooser",
-      "capture_kind": "local exact-source guest/auth fixture",
-      "evidence": "Actual signup chooser; synthetic capability configuration only, no account created.",
-      "bytes": 24490,
-      "sha256": "f9696804492f57f0d6e5682f029451c9190da8aeb73d52179d1d94421f7f9ea8",
-      "theme": "black",
-      "capture_manifest_sha256": "680e2ecca4735ad638e4bb5bd845bb0b4fdbbbd0813b19480be6ec32e030a312"
-    },
-    {
-      "file": "phase3-guest-desktop-email-entry.webp",
-      "viewport": {
-        "width": 1363,
-        "height": 936
-      },
-      "caption": "Full-page first-party sign-in and email entry",
-      "capture_kind": "local exact-source guest/auth fixture",
-      "evidence": "Actual initial auth page with empty email field; no identity supplied or authentication performed.",
-      "bytes": 19824,
-      "sha256": "efd59f1a7a33b97e913caf0e81c5f1e9173517a3a01ac38fdfc2feb28fe20ccb",
-      "theme": "black",
-      "capture_manifest_sha256": "680e2ecca4735ad638e4bb5bd845bb0b4fdbbbd0813b19480be6ec32e030a312"
-    },
-    {
-      "file": "phase3-guest-mobile-home.webp",
+      "file": "new16-01-before-login-mobile.webp",
+      "category": 1,
+      "surface": "before-login",
       "viewport": {
         "width": 390,
         "height": 844
       },
-      "caption": "Signed-out mobile home",
-      "capture_kind": "local exact-source guest/auth fixture",
-      "evidence": "Public guest shell; synthetic enabled methods in same-origin route fixture, no login.",
-      "bytes": 9592,
+      "mode": "mobile",
+      "theme": "black",
+      "source": "local HTTPS unified guest / exact generated static",
+      "evidence": "Actual generated before-login home; signed out, no authenticated data.",
       "sha256": "91b7782a7c4aaa8c16f7a929eb28f4af23e47ff1a593bac722ad098bb3e99a7e",
+      "bytes": 9592
+    },
+    {
+      "file": "new16-01-before-login-desktop.webp",
+      "category": 1,
+      "surface": "before-login",
+      "viewport": {
+        "width": 1363,
+        "height": 936
+      },
+      "mode": "desktop",
       "theme": "black",
-      "capture_manifest_sha256": "680e2ecca4735ad638e4bb5bd845bb0b4fdbbbd0813b19480be6ec32e030a312"
+      "source": "local HTTPS unified guest / exact generated static",
+      "evidence": "Actual generated before-login home; signed out, no authenticated data.",
+      "sha256": "e88f3be63c969eae5c9ff6744f0659bdccc52696f8b8cd12d3e3344b67e4d529",
+      "bytes": 12468
     },
     {
-      "file": "phase3-guest-mobile-login-chooser.webp",
+      "file": "new16-02-authentication-mobile.webp",
+      "category": 2,
+      "surface": "authentication",
       "viewport": {
         "width": 390,
         "height": 844
       },
-      "caption": "Guest login chooser; available Google and QR, unavailable Apple and phone",
-      "capture_kind": "local exact-source guest/auth fixture",
-      "evidence": "Actual account chooser; synthetic capability configuration only, no OAuth/session exchange.",
-      "bytes": 17882,
-      "sha256": "d41448445b858b50826fe755896edd33140151bfa6fbdb18fb5d7a0a90b51ea2",
+      "mode": "mobile",
       "theme": "black",
-      "capture_manifest_sha256": "680e2ecca4735ad638e4bb5bd845bb0b4fdbbbd0813b19480be6ec32e030a312"
+      "source": "local HTTPS unified auth / existing synthetic Firebase bridge fixture",
+      "evidence": "Actual intermediate auth method chooser, empty email; capability config and Firebase test bridge fixture, no sign-in or Firebase requests.",
+      "sha256": "006170125bdc9a4beb4c347cfede6e737a19457a75995822defc6b17d9f9a9c1",
+      "bytes": 18042
     },
     {
-      "file": "phase3-guest-mobile-password.webp",
+      "file": "new16-02-authentication-desktop.webp",
+      "category": 2,
+      "surface": "authentication",
       "viewport": {
-        "width": 390,
-        "height": 844
+        "width": 1363,
+        "height": 936
       },
-      "caption": "First-party password step, empty password",
-      "capture_kind": "local exact-source guest/auth fixture",
-      "evidence": "Reserved example.test dummy address; no password entered, no credentials submitted.",
-      "bytes": 18252,
-      "sha256": "7514a3bbc492e90a29246df462247e1c0390ad9449334a4b9a7d366db986e56e",
+      "mode": "desktop",
       "theme": "black",
-      "capture_manifest_sha256": "680e2ecca4735ad638e4bb5bd845bb0b4fdbbbd0813b19480be6ec32e030a312"
+      "source": "local HTTPS unified auth / existing synthetic Firebase bridge fixture",
+      "evidence": "Actual intermediate auth method chooser, empty email; capability config and Firebase test bridge fixture, no sign-in or Firebase requests.",
+      "sha256": "1c0f07f00a9e97cb15848750c2295f2895d791acdf6ebc655fb45ec70587e15a",
+      "bytes": 18834
     },
     {
-      "file": "phase3-guest-mobile-auth-processing.webp",
+      "file": "new16-03-workspace-mobile.webp",
+      "category": 3,
+      "surface": "workspace",
       "viewport": {
         "width": 390,
         "height": 844
       },
-      "caption": "Neutral first-party Google-return verification loading indicator",
-      "capture_kind": "local exact-source guest/auth fixture",
-      "evidence": "Artificially delayed local bridge only; no Google sign-in, SDK request, provider token or actual authorization.",
-      "bytes": 3470,
-      "sha256": "63d971eaf9e5eaa128c8ad6b0cd6a537b1639e83659e9e015b79e9503dc0f2b7",
+      "mode": "mobile",
       "theme": "black",
-      "capture_manifest_sha256": "680e2ecca4735ad638e4bb5bd845bb0b4fdbbbd0813b19480be6ec32e030a312"
+      "source": "local authenticated fixture",
+      "evidence": "Actual signed-in empty workspace with disposable synthetic account and local MockAdapter, no provider calls.",
+      "sha256": "e64bc06d9e4511c3ee28caf2b9a847bc3d3b7a4fbc854f7ddecac296e6619694",
+      "bytes": 8774
     },
     {
-      "file": "phase3-workspace-home-desktop.png",
+      "file": "new16-03-workspace-desktop.webp",
+      "category": 3,
+      "surface": "workspace",
       "viewport": {
         "width": 1363,
         "height": 936
       },
-      "caption": "Desktop signed-in home and New chat",
-      "capture_kind": "local account fixture",
-      "evidence": "Disposable authenticated workspace; not hosted or live inference.",
-      "bytes": 45415,
-      "sha256": "d3509dabc56bd9199420cccb3f3a2b9d95e04107c62f91dc4762d72f92a11407",
-      "theme": "light",
-      "capture_manifest_sha256": "847b923e939030839fb41ea47066cafd02e5d3099eb357fe5d4e42d03aa8c88e"
+      "mode": "desktop",
+      "theme": "black",
+      "source": "local authenticated fixture",
+      "evidence": "Actual signed-in empty workspace with disposable synthetic account and local MockAdapter, no provider calls.",
+      "sha256": "6fb3ab2a2e2716bae0e646f90283f446f05a4b81bc24244bba2d2a9d39b50f0f",
+      "bytes": 15400
     },
     {
-      "file": "phase3-workspace-home-mobile.png",
+      "file": "new16-04-models-api-mobile.webp",
+      "category": 4,
+      "surface": "models-api",
       "viewport": {
         "width": 390,
         "height": 844
       },
-      "caption": "Mobile signed-in home and composer",
-      "capture_kind": "local account fixture",
-      "evidence": "Responsive home, suggestions, and composer in a touch viewport.",
-      "bytes": 33844,
-      "sha256": "3cc5d55596a1966b68461294f2d2f4486d37b5428d32c983873285f055369a26",
-      "theme": "light",
-      "capture_manifest_sha256": "847b923e939030839fb41ea47066cafd02e5d3099eb357fe5d4e42d03aa8c88e"
+      "mode": "mobile",
+      "theme": "black",
+      "source": "local HTTPS hosted-mode capability fixture",
+      "evidence": "Actual Model & API provider setup; synthetic verified local session capability and blank credential field, no catalog discovery or external provider requests.",
+      "sha256": "d885f207ecf0144bf6e89feefcc4a54c6e03c1281dd712558d3409a478529498",
+      "bytes": 16152
     },
     {
-      "file": "phase3-workspace-models-api-desktop.png",
+      "file": "new16-04-models-api-desktop.webp",
+      "category": 4,
+      "surface": "models-api",
       "viewport": {
         "width": 1363,
         "height": 936
       },
-      "caption": "Desktop Models & API settings",
-      "capture_kind": "local BYOK catalog fixture",
-      "evidence": "Provider and model chosen through actual Get models and Connect controls; key masked and synthetic; no live connection.",
-      "bytes": 66879,
-      "sha256": "4424035e61d04eb2419baa93e4c1f998b13a7d71c6ac08840f629a7b68dbc3ee",
-      "theme": "light",
-      "capture_manifest_sha256": "847b923e939030839fb41ea47066cafd02e5d3099eb357fe5d4e42d03aa8c88e"
+      "mode": "desktop",
+      "theme": "black",
+      "source": "local HTTPS hosted-mode capability fixture",
+      "evidence": "Actual Model & API provider setup; synthetic verified local session capability and blank credential field, no catalog discovery or external provider requests.",
+      "sha256": "ed9ad60557c13713334c92342860c98e3c25d3611cd93124784384e090798f89",
+      "bytes": 25680
     },
     {
-      "file": "phase3-workspace-models-api-mobile.png",
+      "file": "new16-05-tod-home-mobile.webp",
+      "category": 5,
+      "surface": "tod-home",
       "viewport": {
         "width": 390,
         "height": 844
       },
-      "caption": "Mobile Models & API settings",
-      "capture_kind": "local BYOK catalog fixture",
-      "evidence": "Same key-masked settings workflow in touch layout. Connected state is a synthetic session, not a provider acceptance certificate.",
-      "bytes": 29719,
-      "sha256": "340917275bc16d65fd73ed4bd9034f56c2807153b50a52a7c0903ca9fc8937de",
-      "theme": "light",
-      "capture_manifest_sha256": "847b923e939030839fb41ea47066cafd02e5d3099eb357fe5d4e42d03aa8c88e"
+      "mode": "mobile",
+      "theme": "black",
+      "source": "local authenticated fixture",
+      "evidence": "Actual TOD home with empty synthetic account; no call or capture active.",
+      "sha256": "55e66b37171d6744f8feea652c7a155e91cde6325219fcff644dba8ae41bebe2",
+      "bytes": 13638
     },
     {
-      "file": "phase3-workspace-space-desktop.png",
+      "file": "new16-05-tod-home-desktop.webp",
+      "category": 5,
+      "surface": "tod-home",
       "viewport": {
         "width": 1363,
         "height": 936
       },
-      "caption": "Desktop Space",
-      "capture_kind": "local account fixture",
-      "evidence": "Private Space empty state and file browser for a fresh disposable workspace.",
-      "bytes": 46980,
-      "sha256": "a8713003840cf66661334461b9e6e8a32a01d9fd36b7780d80fdea2ebc43ecd4",
-      "theme": "light",
-      "capture_manifest_sha256": "847b923e939030839fb41ea47066cafd02e5d3099eb357fe5d4e42d03aa8c88e"
+      "mode": "desktop",
+      "theme": "black",
+      "source": "local authenticated fixture",
+      "evidence": "Actual TOD home with empty synthetic account; no call or capture active.",
+      "sha256": "9e3f985a48493a9d210c86036d1d3ff240d81ff72fb67f09d2152bb453dc3c83",
+      "bytes": 19218
     },
     {
-      "file": "phase3-workspace-plugins-mobile.png",
+      "file": "new16-06-tod-call-mobile.webp",
+      "category": 6,
+      "surface": "tod-call",
       "viewport": {
         "width": 390,
         "height": 844
       },
-      "caption": "Mobile Plugins",
-      "capture_kind": "local account fixture",
-      "evidence": "Supported workspace tool directory and separate reference archive; configure locally is not a connected-provider claim.",
-      "bytes": 57171,
-      "sha256": "f9c6b5c9c5f3377ac0400fb53878bee57ce8dc6f47c1ac4958e803cd08679c5a",
-      "theme": "light",
-      "capture_manifest_sha256": "847b923e939030839fb41ea47066cafd02e5d3099eb357fe5d4e42d03aa8c88e"
+      "mode": "mobile",
+      "theme": "black",
+      "source": "local authenticated fixture + synthetic microphone",
+      "evidence": "Actual ongoing TOD call UI, explicit per-call scope accepted by fixture; mock microphone only, no speech sent or playback/provider.",
+      "sha256": "3c6de4dab41c8c39fba065f1777275a12ce80ff597c20d13526ec350ec4bb8e8",
+      "bytes": 6672
     },
     {
-      "file": "phase3-workspace-local-byok-chat-desktop.png",
+      "file": "new16-06-tod-call-desktop.webp",
+      "category": 6,
+      "surface": "tod-call",
       "viewport": {
         "width": 1363,
         "height": 936
       },
-      "caption": "Desktop local BYOK chat response example",
-      "capture_kind": "local BYOK reply fixture",
-      "evidence": "Real application send/response path with synthetic Gemini catalog and labeled mocked response; no inference, quota or network claim.",
-      "bytes": 62075,
-      "sha256": "062c00dca578179171cb10febee14e9a3bd27b5d94f569ee971874d2d4253e9b",
-      "theme": "light",
-      "capture_manifest_sha256": "847b923e939030839fb41ea47066cafd02e5d3099eb357fe5d4e42d03aa8c88e"
+      "mode": "desktop",
+      "theme": "black",
+      "source": "local authenticated fixture + synthetic microphone",
+      "evidence": "Actual ongoing TOD call UI, explicit per-call scope accepted by fixture; mock microphone only, no speech sent or playback/provider.",
+      "sha256": "907d3f37242d4abc2bca61b055de21e9203d0ace2df1e180eb9cff5e9265882b",
+      "bytes": 16902
     },
     {
-      "file": "phase3-workspace-hosted-demo-chat-mobile.png",
+      "file": "new16-07-sky-dive-mobile.webp",
+      "category": 7,
+      "surface": "sky-dive",
       "viewport": {
         "width": 390,
         "height": 844
       },
-      "caption": "Mobile hosted Free Demo response example",
-      "capture_kind": "hosted-mode HTTPS fixture",
-      "evidence": "Local HTTPS exercise of bounded hosted free-demo path after explicit sharing review; labelled synthetic Groq response; no real provider request.",
-      "bytes": 32271,
-      "sha256": "f84c375879d7d20a6eebf2fce7185a1254d7f7ef6d488220365e6c4357eacf69",
-      "theme": "light",
-      "capture_manifest_sha256": "847b923e939030839fb41ea47066cafd02e5d3099eb357fe5d4e42d03aa8c88e"
+      "mode": "mobile",
+      "theme": "black",
+      "source": "local authenticated fixture",
+      "evidence": "Actual Sky Dive compact control with accessible X, no active microphone, no visual/browser/Windows execution; hosted browser availability unchanged.",
+      "sha256": "8133aac537ae64b704b1bd82f3b5cb70d3f0661bd0794f591ac4962dd6e128f0",
+      "bytes": 12204
     },
     {
-      "file": "tod-desktop-phase3.webp",
+      "file": "new16-07-sky-dive-desktop.webp",
+      "category": 7,
+      "surface": "sky-dive",
       "viewport": {
         "width": 1363,
         "height": 936
       },
-      "caption": "TOD workspace — desktop (disposable account, mock model, no real provider).",
-      "capture_kind": "Local synthetic signed-in workspace",
-      "evidence": "Opened TOD using real sidebar control; #dot-intro visible.",
-      "bytes": 24764,
-      "sha256": "2d2f68d76b1319db3139d70143ddec4c66a35ed3d15076db12396ac2644002c2",
-      "capture_manifest_sha256": "87213bf01b7ccd6cdeb0215a63e1fd15e1444b15115bf30db54ea66518c4b576"
-    },
-    {
-      "file": "browser-local-loopback-phase3.webp",
-      "viewport": {
-        "width": 1363,
-        "height": 936
-      },
-      "caption": "TOD Browser — actual local Chromium runtime on a self-contained test page. This is not hosted interactive browsing.",
-      "capture_kind": "Actual local browser runtime, loopback-only fixture",
-      "evidence": "Real app /api/browser navigate to loopback fixture; observed fixture HTTP GET, genuine frame decoded, Take over, actual click, and readback returned Local interaction received.",
-      "bytes": 85032,
-      "sha256": "a04a83aa06a03d9413331a64f74d63bf6300e7fcec62fe288d2045a393936cc3",
-      "capture_manifest_sha256": "87213bf01b7ccd6cdeb0215a63e1fd15e1444b15115bf30db54ea66518c4b576"
-    },
-    {
-      "file": "tod-mobile-phase3.webp",
-      "viewport": {
-        "width": 390,
-        "height": 844
-      },
-      "caption": "TOD workspace — mobile (disposable account, no provider calls).",
-      "capture_kind": "Local synthetic signed-in workspace (touch)",
-      "evidence": "Opened TOD via mobile phone-tab navigation and waited for actual intro.",
-      "bytes": 18364,
-      "sha256": "fef141970027491dc17a50214fe3d46e9c748f633c165248a7355fd05eeda699",
-      "capture_manifest_sha256": "87213bf01b7ccd6cdeb0215a63e1fd15e1444b15115bf30db54ea66518c4b576"
-    },
-    {
-      "file": "sky-dive-mobile-phase3.webp",
-      "viewport": {
-        "width": 390,
-        "height": 844
-      },
-      "caption": "Sky Dive — mobile compact text, microphone and End controls over a new chat (no recording, sharing or automatic browser access).",
-      "capture_kind": "Local signed-in compact Sky Dive (touch)",
-      "evidence": "Opened mobile compact Sky Dive through More from regular new chat; exactly one End control, idle composer.",
-      "bytes": 17222,
-      "sha256": "13cf6507be631f9f67ae1f99160d2ae42625441c7abb646d7d96d3007ba7e530",
-      "capture_manifest_sha256": "87213bf01b7ccd6cdeb0215a63e1fd15e1444b15115bf30db54ea66518c4b576"
-    },
-    {
-      "file": "sky-dive-review-phase3.webp",
-      "viewport": {
-        "width": 1363,
-        "height": 936
-      },
-      "caption": "Sky Dive — concrete search review before an external tab opens. No search/provider was called at capture.",
-      "capture_kind": "Local synthetic reviewed action",
-      "evidence": "Observed exact contextual search URL and one reviewed Link/Cancel. Next approved click opened intercepted fixture; no external response fetched.",
-      "bytes": 27596,
-      "sha256": "186cff119f400cb9d43cdf3470a544fe58987b50b304ae69af4583d77f6d5df3",
-      "capture_manifest_sha256": "87213bf01b7ccd6cdeb0215a63e1fd15e1444b15115bf30db54ea66518c4b576"
-    },
-    {
-      "file": "browser-hosted-unavailable-phase3.webp",
-      "viewport": {
-        "width": 1363,
-        "height": 936
-      },
-      "caption": "TOD Browser — hosted mode currently offers public search/reviewed links, not interactive browser pages. No live Render request was made.",
-      "capture_kind": "Actual local reproduction of deployed hosted-disabled configuration",
-      "evidence": "Real backend /api/browser returned restricted:true, managedAvailable:false, active:false from deployed-equivalent flags; app shows unavailable notice.",
-      "bytes": 37242,
-      "sha256": "a64fa8122aca9f325d316cbc23e725c6ee1499b190edb60c39e3da0e0a77e19e",
-      "capture_manifest_sha256": "87213bf01b7ccd6cdeb0215a63e1fd15e1444b15115bf30db54ea66518c4b576"
+      "mode": "desktop",
+      "theme": "black",
+      "source": "local authenticated fixture",
+      "evidence": "Actual Sky Dive compact control with accessible X, no active microphone, no visual/browser/Windows execution; hosted browser availability unchanged.",
+      "sha256": "b2012a5d4f3a53a7b96e02b615a5cbb4591d1557f62ec29df53e748ef7935370",
+      "bytes": 17248
     }
   ]
 }

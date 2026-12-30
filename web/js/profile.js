@@ -1076,6 +1076,9 @@ function closeSpaceView() {
     const chatEl = document.querySelector(".chat");
     if (chatEl) chatEl.hidden = false;
     window.syncWorkspaceRoute();
+    // Opening one full page closes another synchronously first. Only resume
+    // the deferred underlying history if this action actually reveals chat.
+    queueMicrotask(()=>window.resumeDeferredWorkspaceHistory?.());
 }
 
 document.querySelector("#space-view-grid")?.addEventListener("click", () => {
@@ -1439,7 +1442,7 @@ const prefPost = (path, values) => request(path, {
 window.prefs = {
     skyKey:"Space",skyRules:"",skySpeech:false,classicTabs:false, autoEffort:true, turnPause:"Natural", handsFree:false, suggestions:true, sendShortcut:"Enter", workspace:"Chat", theme:validTheme(savedTheme)?savedTheme:"light", accent:"Blue",
     language:"", voice:"", dotVoice:"", activityOrder:"status", nickname:"", speechLanguage:"", dictation:true, liveTranscript:true, microphone:"", speaker:"",
-    contrast:"System", background:"", foreground:"", typeface:"System", motion:true, messageSize:"Default", codeSize:"Default", memory:true, personality:"Default", communication:"Default", replyLanguage:"Auto detect", skills:[], mobileTabs:null, compactMobileTabs:!window.account?.referenceCatalog, hideProjectRecents:false, temporaryPersonalized:false, customInstructionsEnabled:true, warmth:"Default", enthusiasm:"Default", structure:"Default", emojis:"Default",
+    contrast:"System", background:"", foreground:"", typeface:"System", motion:true, messageSize:"Default", codeSize:"Default", memory:true, personality:"Default", communication:"Default", replyLanguage:"Auto detect", skills:[], mobileTabs:null, compactMobileTabs:false, hideProjectRecents:false, temporaryPersonalized:false, customInstructionsEnabled:true, warmth:"Default", enthusiasm:"Default", structure:"Default", emojis:"Default",
 };
 const prefAccents = {Blue:"#039de4",Green:"#10825a",Purple:"#7951ce",Orange:"#ce6016",Pink:"#ca3881",Red:"#d43e43"};
 let accountTheme=validTheme(savedAccountTheme)?savedAccountTheme:"light";
@@ -1478,6 +1481,7 @@ function applyPreferences() {
 }
 function applySavedPreferences(saved) {
     for (const key of Object.keys(window.prefs)) {
+        if (key==="compactMobileTabs" || key==="mobileTabs") continue;
         if (typeof saved[key] === typeof window.prefs[key]) window.prefs[key] = saved[key];
     }
     if(Object.hasOwn(saved,"theme"))accountTheme=validTheme(saved.theme)?saved.theme:"light";
@@ -1971,7 +1975,7 @@ const settingsKeywords = Object.freeze({
     security:"password sign in authentication sessions devices log out",
     account:"name email plan identity sign in",
     storage:"usage messages calls files storage quota database",
-    general:"app language send message enter reply language suggestions compact mobile tabs hide project chats new chat work start screen nickname automatic effort automatic higher intelligence persistent mode reasoning install skydive",
+    general:"app language send message enter reply language suggestions hide project chats new chat work start screen nickname automatic effort automatic higher intelligence persistent mode reasoning install skydive",
     provider:"model api provider API key Gemini OpenAI OpenRouter Groq DeepSeek Claude AgentRouter free credit speech key connection",
     appearance:"color mode theme import copy dark light system high contrast accent background foreground font animation motion message text size code text size restore defaults",
     notifications:"scheduled tasks activity delivery push email unavailable notification categories marketing tips responses usage",
@@ -2344,8 +2348,7 @@ async function renderFullSettings(cat = activeSettingsCat, options={}) {
             row("Reply language",prefSelect("replyLanguage",["Auto detect","English","Tamil","Hindi","French","Spanish","German","Arabic","Japanese"]));
             group("Workspace");
             row("Suggestions",prefSwitch("suggestions"),"Show starter prompts on the home screen.");
-            page.append(navigationPrefRow("compactMobileTabs","Compact mobile tabs","Show the bottom tab bar on small screens. Turning it off keeps your favorites and the sidebar."),
-                navigationPrefRow("hideProjectRecents","Hide project chats from Recents","Keep pinned chats visible. Find other project chats in Projects, search or the sidebar filters."));
+            page.append(navigationPrefRow("hideProjectRecents","Hide project chats from Recents","Keep pinned chats visible. Find other project chats in Projects, search or the sidebar filters."));
             row("Separate Chat and Work tabs",prefSwitch("classicTabs"),"Show the two workspaces on the new chat screen.");
             row("Start screen",prefSelect("workspace",["Chat","Work",["Dot","TOD"],"Space"]),"Used when opening ChatTPG without a specific conversation link.");
             const nicknameForm=prefNode("form",null,"settings-nickname");
@@ -2384,7 +2387,7 @@ async function renderFullSettings(cat = activeSettingsCat, options={}) {
             } else if(!typed) disclose("Available reasoning levels","The selected model does not report configurable reasoning levels. ChatTPG does not show unsupported model controls.","Depends on the selected model.");
             disclose("Persistent mode","There is no separate persistent-mode setting. Ordinary saved chats use your account history; Temporary chat and owner-only current-message preview have separate storage rules.","No separate control.");
             row("AI provider",link(window.account ? "Model & API" : "Configure",()=>window.openProviderSettings()),modelStatus.model);
-            if(window.account?.personalAudioBYOK)row("Voice settings",link("Configure",()=>window.openProviderSettings({section:"voice"})),"Use your connected key or a different supported voice provider.");
+            if(window.account?.personalAudioBYOK)row("Voice settings",link("Configure",()=>window.openProviderSettings({section:"voice"})),window.personalProvider?.unifiedSpeech?"Voice follows the selected provider and API key.":"Use your connected key or a different supported voice provider.");
 
             group("App shortcuts");
             row("ChatTPG app",link("Installation",window.openInstall),"Open ChatTPG in its own window.");
@@ -2689,7 +2692,7 @@ async function renderFullSettings(cat = activeSettingsCat, options={}) {
             group("Help resources");
             row("Keyboard shortcuts",link("View",()=>renderFullSettings("keyboard")));
             row("Personalization",link("Open",()=>renderFullSettings("personalization")),"Adjust memory and assistant behavior.");
-            row("Source and setup",link("GitHub",()=>window.open("https://github.com/UMARMUKTHAR03/bot-assistant","_blank","noopener")));
+            row("Source and setup",link("GitHub",()=>window.open("https://github.com/UMARMUKTHAR03/ai-assistant","_blank","noopener")));
         }
     } catch (err) { page.append(prefNode("p",err.message)); }
 }

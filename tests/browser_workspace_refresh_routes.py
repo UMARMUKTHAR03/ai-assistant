@@ -21,6 +21,16 @@ HOLD="""(() => {
  // This timing fixture belongs to the top-level workspace. The intentionally
  // opaque coding worker frame cannot access the workspace's sessionStorage.
  if (window.top!==window)return;
+ // Block service-worker registration only in the top-level app. The
+ // Playwright-wide blocking shim can itself throw in opaque coding frames
+ // on Chromium; never weaken the iframe sandbox or filter pageerrors.
+ window.fixtureWorkerAttempts=[];
+ if ("serviceWorker" in navigator) {
+   navigator.serviceWorker.register=(url)=>{
+     window.fixtureWorkerAttempts.push(String(url));
+     return Promise.reject(new Error("Fixture blocks service worker registration"));
+   };
+ }
  const original=window.fetch.bind(window), gate=sessionStorage.getItem('refresh-qa-gate');
  sessionStorage.removeItem('refresh-qa-gate');
  window.refreshReads=[];window.heldReads=[];
@@ -50,7 +60,7 @@ def run():
     try:
       browser=pw.chromium.launch(executable_path=os.getenv("OXYGEN_TEST_CHROMIUM"),args=["--disable-background-networking"])
       for w,h in ((1363,936),(390,844),(320,568)):
-        ctx=browser.new_context(viewport={"width":w,"height":h},ignore_https_errors=True,is_mobile=w<672,has_touch=w<672,reduced_motion="reduce",service_workers="block")
+        ctx=browser.new_context(viewport={"width":w,"height":h},ignore_https_errors=True,is_mobile=w<672,has_touch=w<672,reduced_motion="reduce",service_workers="allow")
         denied=[];errors=[]
         ctx.route("**/*",lambda r:r.continue_() if r.request.url.startswith(origin+"/") else denied.append(r.request.url) or r.abort())
         ctx.add_init_script(HOLD)
@@ -144,6 +154,9 @@ def run():
         go("?thread="+cid)
         expect(l("#conversation")).not_to_contain_text("Saved history marker")
         assert page.evaluate("activeThreadId")== "__draft__"
+        assert page.evaluate("fixtureWorkerAttempts.includes('/sw.js')")
+        assert page.evaluate("navigator.serviceWorker.getRegistrations().then(items=>items.length)")==0
+        assert not ctx.service_workers,ctx.service_workers
         assert not errors and not denied,(errors,denied)
         print(f"PASS {w}x{h}: failed history retry retains link, failed Recents retains saved history, wrong-owner link rejected",flush=True)
         ctx.close()

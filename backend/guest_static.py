@@ -4,8 +4,17 @@ import html
 import json
 import re
 from pathlib import Path
+from urllib.parse import quote
 
-PREFIX = "/oxygen-app/"
+PREFIX = "/chattpg/"
+LEGACY_PREFIX = "/oxygen-app/"
+GUEST_PREFIXES = (PREFIX, LEGACY_PREFIX)
+
+def guest_path(path):
+    return any(path == prefix[:-1] or path.startswith(prefix) for prefix in GUEST_PREFIXES)
+
+def guest_document(path):
+    return any(path in (prefix[:-1], prefix, prefix + "index.html") for prefix in GUEST_PREFIXES)
 MIME = {"html":"text/html; charset=utf-8", "css":"text/css; charset=utf-8",
         "js":"application/javascript; charset=utf-8", "png":"image/png", "svg":"image/svg+xml"}
 SAFE = re.compile(r"(?:[A-Za-z0-9][A-Za-z0-9_.-]*/)*[A-Za-z0-9][A-Za-z0-9_.-]*")
@@ -67,14 +76,19 @@ class GuestStatic:
 
     def handle(self, handler):
         path, _, query = handler.path.partition("?")
-        if handler.command not in ("GET", "HEAD") or (path != PREFIX[:-1] and not path.startswith(PREFIX)):
+        if handler.command not in ("GET", "HEAD") or not guest_path(path):
             return False
-        if path == PREFIX[:-1]:
+        # Move the public document to its own canonical brand route. Existing
+        # hashed legacy assets remain valid; only document aliases redirect.
+        # Preserve an ordinary legacy query as encoded same-origin URL data,
+        # never reflect raw header separators or a user-supplied destination.
+        if path == PREFIX[:-1] or path in (LEGACY_PREFIX[:-1], LEGACY_PREFIX, LEGACY_PREFIX+"index.html"):
             handler.send_response(308)
-            handler.send_header("Location", PREFIX)
+            handler.send_header("Location", PREFIX + ("?" + quote(query,safe="!$&'()*+,;=:@/?%[]-._~") if query else ""))
             self._finish(handler, "text/plain; charset=utf-8", b"")
             return True
-        entry = path[len(PREFIX):] or "index.html"
+        prefix = next(prefix for prefix in GUEST_PREFIXES if path.startswith(prefix))
+        entry = path[len(prefix):] or "index.html"
         asset = self.assets.get(entry)
         version = getattr(self, "versions", {}).get(entry)
         # Never serve changed bytes under a previously immutable URL. A fresh
@@ -104,4 +118,9 @@ class GuestStatic:
             handler.send_header("X-Frame-Options", "DENY")
         handler.end_headers()
         if handler.command == "GET" and payload:
-            handler.wfile.write(payload)
+            try:
+                handler.wfile.write(payload)
+            except (BrokenPipeError, ConnectionResetError):
+                # Response headers are already committed. The peer left;
+                # do not retry or write another status.
+                handler.close_connection = True

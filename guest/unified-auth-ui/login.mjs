@@ -27,8 +27,27 @@ function reviewConnectorIntent(){
   }catch{clearConnectorIntent();}
 }
 reviewConnectorIntent();
-document.querySelectorAll('a[href="/oxygen-app/"]').forEach(link=>link.addEventListener("click",clearConnectorIntent));
+document.querySelectorAll('a[href="/chattpg/"]').forEach(link=>link.addEventListener("click",clearConnectorIntent));
 const form=document.querySelector("form"), status=document.querySelector("#status");
+// Unavailable methods are informative controls, never an OAuth or OTP stub.
+// Retain the same live region; only a current availability notice floats.
+let unavailableTimer=null,unavailableMessage="";
+function clearUnavailableNotice(){
+  clearTimeout(unavailableTimer);unavailableTimer=null;unavailableMessage="";
+  status.removeAttribute("data-unavailable-toast");
+}
+new MutationObserver(()=>{
+  if(unavailableMessage && status.textContent!==unavailableMessage)clearUnavailableNotice();
+}).observe(status,{childList:true,characterData:true,subtree:true});
+function showUnavailableNotice(label){
+  clearUnavailableNotice();
+  unavailableMessage=label+" is currently unavailable. Choose another sign-in method.";
+  status.textContent=unavailableMessage;status.dataset.unavailableToast="";
+  unavailableTimer=setTimeout(()=>{
+    if(status.textContent===unavailableMessage)status.textContent="";
+    clearUnavailableNotice();
+  },5000);
+}
 // Each mode has its own SDK form binding. Re-enter a clean document after
 // changing a supported fragment rather than reuse handlers closed over the
 // old signup/login mode. Never treat an arbitrary fragment as a reset or a
@@ -281,7 +300,7 @@ try {
   for(const [method,label] of [["apple","Apple sign-in"],["phone","Phone verification code sign-in"]]){
     const button=document.querySelector("#"+method+"-unavailable");
     button.hidden=!unavailable.includes(method==="apple"?"Apple":"Phone");
-    button.onclick=()=>{status.textContent=label+" is currently unavailable. Choose another sign-in method.";};
+    button.onclick=()=>showUnavailableNotice(label);
   }
 
   for (const [button,available] of [[apple,typeof flow.appleLogin==="function"],[phone,typeof flow.requestPhoneCode==="function"],[qr,config.qrEnabled===true]]) {
@@ -315,7 +334,7 @@ try {
       const response=await qrRequest("create",{}),data=await response.json();
       if(!response.ok||!Number.isInteger(data.expiresIn)||data.expiresIn<1||data.expiresIn>120||!/^data:image\/png;base64,[A-Za-z0-9+/=]+$/.test(data.image)||!/^\d{8}$/.test(data.code))throw Error();
       form.elements.password.value="";hidePassword();qrGrant={ticket:data.ticket,secret:data.secret};qrExpiry=Date.now()+data.expiresIn*1000;
-      showTime();qrClock=setInterval(showTime,1000);qrImage.src=data.image;qrCode.textContent=data.code;form.hidden=true;qrPanel.hidden=false;status.textContent="Waiting for explicit approval on your signed-in device.";
+      showTime();qrClock=setInterval(showTime,1000);qrImage.src=data.image;qrCode.textContent=data.code;form.hidden=true;qrPanel.hidden=false;status.textContent="Waiting for phone approval.";
       qrTimer=setTimeout(pollQR,3000);
     }catch{qrEnded("Could not start QR sign-in. Wait before requesting a new code.");}
     finally{checking=false;qr.disabled=false;if(!form.hidden)qr.focus();}
@@ -415,7 +434,7 @@ try {
     if(authEntry==="protected"&&ownAuthViewRoute){
       try{sessionStorage.removeItem("oxygen.auth.return-picker.v1");history.replaceState({oxygenAuthEntry:"protected"},"",location.href);}catch{}
       location.reload();
-    }else location.replace("/oxygen-app/");
+    }else location.replace("/chattpg/");
   };
   const returningGoogle=useRedirect&&flow.hasGoogleRedirect();
   if(returningGoogle&&!qrPhone&&ownAuthViewRoute){

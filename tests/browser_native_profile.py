@@ -6,6 +6,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from threading import Thread
 from secrets import token_urlsafe
+from tests.sidebar_entry import sidebar_action, search_action, sidebar_more
 from tests.browser_sidebar_navigation import sidebar_target
 from playwright.sync_api import expect, sync_playwright
 from app import Chat, ThreadingHTTPServer
@@ -63,7 +64,7 @@ def run():
                 assert p.evaluate("prefs.voice===prefs.dotVoice && prefs.dotVoice==='fixture:dot'")
                 def dot():
                     if mobile:
-                        p.locator(".phone-tabs").get_by_role("button",name="TOD",exact=True).tap()
+                        sidebar_action(p,"#dot-mode-btn")
                     else:p.locator("#dot-mode-btn").click()
                 dot()
                 def profile():

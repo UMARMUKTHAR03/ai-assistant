@@ -6,6 +6,7 @@ from threading import Thread
 import os
 import secrets
 from playwright.sync_api import expect, sync_playwright
+from tests.sidebar_entry import sidebar_action, search_action, sidebar_more
 from tests.browser_assistant_controls import Quiet, ready
 from app import Chat, ThreadingHTTPServer
 from backend.accounts import Accounts
@@ -48,8 +49,7 @@ def exercise(browser, origin, phone):
     ready(page,"window.account&&!document.querySelector('#message').disabled")
     act=lambda el: el.tap() if phone else el.click()
     if phone:
-        act(page.locator('.phone-tabs').get_by_role('button',name='More',exact=True))
-        act(page.locator('.phone-grid').get_by_role('button',name='Diagnostics',exact=True))
+        search_action(page,"Diagnostics")
     else:
         act(page.locator('#account-menu-trigger'))
         page.locator('#account-menu-panel').get_by_role('button',name='Help',exact=True).hover()

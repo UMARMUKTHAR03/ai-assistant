@@ -80,11 +80,12 @@ writeFileSync(entryPage,markup
   .replaceAll("Make ChatTPG yours","Keep your conversations")
   .replaceAll("Try a sample workspace without creating an account.","Log in to save and revisit chats in your ChatTPG workspace.")
   .replace("Public ChatTPG Chat and dictation preview. Accounts and search are off.","ChatTPG is an independent AI assistant project, not an OpenAI service. Explore the guest preview; sign in to try the free demo.")
-  .replace("Limited public Chat and dictation. Voice calls, web search and accounts are off.",'<a href="https://github.com/UMARMUKTHAR03/bot-assistant" target="_blank" rel="noopener noreferrer" referrerpolicy="no-referrer">ChatTPG</a> · <span data-oxygen-text="Independent, not an OpenAI service.">Independent, not an OpenAI service.</span>'));
+  .replace("Limited public Chat and dictation. Voice calls, web search and accounts are off.",'<a href="https://github.com/UMARMUKTHAR03/ai-assistant" target="_blank" rel="noopener noreferrer" referrerpolicy="no-referrer">ChatTPG</a> · <span data-oxygen-text="Independent, not an OpenAI service.">Independent, not an OpenAI service.</span>'));
 
 
 // Public ownership proof supplied by this deployment's owner. The unified guest
-// root sends a 303 to /oxygen-app/; the static distribution also has a root stub.
+// Production root sends a 303 to /chattpg/; the standalone static stub
+// retains the generated on-disk oxygen-app directory for compatibility.
 // Add the marker only to these public entry documents, never auth or QR pages.
 const verification = '<meta name="google-site-verification" content="iFFlpB0a1oGagKmPK-S5Nhvbxm_atff78yzqtI_WcKU" />';
 for (const file of [join(dist,"index.html"), entryPage]) {

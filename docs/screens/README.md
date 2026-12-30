@@ -1,53 +1,28 @@
 # ChatTPG screenshot gallery
 
-These **24 actual rendered ChatTPG screenshots** show the verified Phase 2 source used for Phase 3 presentation. Two are real public hosted screens. All other screens use Chromium at desktop or mobile-web viewports with isolated synthetic accounts, provider/configuration responses and media where applicable. They do not prove a physical phone, live protected hosted account, real API quota or unlimited provider access. The [capture manifest](manifest.json) records source, viewport, mode, evidence, SHA-256 and exact byte size for each asset.
+Exactly 14 actual rendered ChatTPG screenshots: seven application surfaces, each shown mobile web first (390×844) and desktop web second (1363×936). The [capture manifest](manifest.json) records exact source tree, dimensions, bytes and SHA-256, with fixture and evidence details. All protected state and model/media inputs are synthetic or local fixtures, never a private production account, real provider key or physical-device recording. These are responsive web captures, not native applications.
 
-## Public hosted interface (actual deployment)
-
-[Open the current hosted app](https://bot-assistant-umarmukthar03.onrender.com/). These captures show the signed-out public interface and empty login chooser, not a signed-in production user.
-
-| Guest home | Sign-in chooser |
+| Mobile web · 390×844 | Desktop web · 1363×936 |
 | --- | --- |
-| ![Actual hosted signed-out home](hosted-guest.jpg) | ![Actual hosted empty login chooser](hosted-login.jpg) |
+| **Before-login homepage** | **Before-login homepage** |
+| ![Before-login homepage mobile web](new16-01-before-login-mobile.webp) | ![Before-login homepage desktop web](new16-01-before-login-desktop.webp) |
+| **Intermediate authentication** | **Intermediate authentication** |
+| ![Intermediate authentication mobile web](new16-02-authentication-mobile.webp) | ![Intermediate authentication desktop web](new16-02-authentication-desktop.webp) |
+| **Workspace** | **Workspace** |
+| ![Workspace mobile web](new16-03-workspace-mobile.webp) | ![Workspace desktop web](new16-03-workspace-desktop.webp) |
+| **Models & API** | **Models & API** |
+| ![Models & API mobile web](new16-04-models-api-mobile.webp) | ![Models & API desktop web](new16-04-models-api-desktop.webp) |
+| **TOD home** | **TOD home** |
+| ![TOD home mobile web](new16-05-tod-home-mobile.webp) | ![TOD home desktop web](new16-05-tod-home-desktop.webp) |
+| **Ongoing TOD call** | **Ongoing TOD call** |
+| ![Ongoing TOD call mobile web](new16-06-tod-call-mobile.webp) | ![Ongoing TOD call desktop web](new16-06-tod-call-desktop.webp) |
+| **Sky Dive** | **Sky Dive** |
+| ![Sky Dive mobile web](new16-07-sky-dive-mobile.webp) | ![Sky Dive desktop web](new16-07-sky-dive-desktop.webp) |
 
-## Before login and authentication (local exact-source fixture)
+The current captures show the implemented interface and configured capabilities in controlled test fixtures; they do not imply live API inference, unlimited shared access, actual device microphone quality, or unrestricted computer control. Hosted interactive browser and provider capabilities remain subject to the reviewed gates.
 
-| Desktop, 1363×936 | Mobile web, 390×844 |
-| --- | --- |
-| [Guest home with sidebar](phase3-guest-desktop-home.webp) | [Guest home](phase3-guest-mobile-home.webp) |
-| [Login chooser](phase3-guest-desktop-login-chooser.webp) | [Login chooser](phase3-guest-mobile-login-chooser.webp) |
-| [Signup chooser](phase3-guest-desktop-signup-chooser.webp) | [Password step, empty password](phase3-guest-mobile-password.webp) |
-| [Full-page email entry](phase3-guest-desktop-email-entry.webp) | [Neutral authentication processing UI](phase3-guest-mobile-auth-processing.webp) |
+- [Verification guide](../VERIFICATION.md) and [CI browser workflow](../../.github/workflows/verify.yml).
+- [Historical Phase 3 gallery](../archive/screens/phase3/README.md) retains the previous 24 screenshots and their original capture manifest without altering image bytes.
+- [Earlier historical gallery](../archive/screens/README.md) retains the original seven fixture screenshots.
 
-The method choices are driven by synthetic capability configuration; no OAuth or real identity/session exchange was performed.
-
-## Signed-in workspace (local exact-source fixtures)
-
-| Desktop home | Mobile home |
-| --- | --- |
-| ![Desktop signed-in fixture workspace](phase3-workspace-home-desktop.png) | ![Mobile signed-in fixture workspace](phase3-workspace-home-mobile.png) |
-
-| Surface | Desktop | Mobile web |
-| --- | --- | --- |
-| Model & API settings | [Masked synthetic local key and catalog](phase3-workspace-models-api-desktop.png) | [Touch layout, synthetic connected state](phase3-workspace-models-api-mobile.png) |
-| Chat response | [Local BYOK synthetic reply](phase3-workspace-local-byok-chat-desktop.png) | [Hosted free-demo path reproduced locally; synthetic reply](phase3-workspace-hosted-demo-chat-mobile.png) |
-| Projects and tools | [Space fixture](phase3-workspace-space-desktop.png) | [Plugins fixture](phase3-workspace-plugins-mobile.png) |
-
-The response and connection screenshots exercise application paths with explicitly synthetic data. They are not actual Gemini/Groq responses or proof of live provider access.
-
-## TOD, Sky Dive and browser (local exact-source fixtures)
-
-| Surface | Evidence |
-| --- | --- |
-| TOD | [Desktop](tod-desktop-phase3.webp) · [Mobile web](tod-mobile-phase3.webp) |
-| Sky Dive | [Compact mobile controls](sky-dive-mobile-phase3.webp) · [Desktop reviewed search action](sky-dive-review-phase3.webp) |
-| Browser | [Actual local Chromium loopback page and reviewed interaction](browser-local-loopback-phase3.webp) · [Hosted-disabled configuration reproduced locally](browser-hosted-unavailable-phase3.webp) |
-
-The local Browser fixture used a self-contained loopback page and verified an actual click and readback. The reviewed Sky Dive external-tab target was intercepted by the fixture, not fetched live. Full hosted interactive browser control is not available on the current Free deployment.
-
-## Source and reproduction
-
-- Application source commit: `f6876dba1ab015875b6b75e8d9498f51f1222e77`; source tree: `b07c2cc6e88c2b60f3838b083cf6ec65ec4b2b9c`.
-- Actual hosted public captures: verified cache-cleared Render deployment `dep-dcq43rou01pc73d75h9g`, no credentials supplied.
-- Rebuild exact guest assets with `node scripts/build_unified_guest.mjs .` in a clean checkout. The [verification guide](../VERIFICATION.md) and [CI browser workflow](../../.github/workflows/verify.yml) identify reproducible disposable fixtures. Use a separate screenshot output directory when running the legacy screenshot helper; do not overwrite or mix provenance.
-- [Earlier screenshot gallery](../archive/screens/README.md) preserves the original seven fixture images from a historical version. No original ChatGPT reference assets or real private user content are included.
+Rebuild guest assets in a clean checkout with `node scripts/build_unified_guest.mjs .`. Use a separate output directory for any new local captures; never overwrite a previous manifest or mix source provenance.

@@ -4,6 +4,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from threading import Thread
 import os,secrets
+from tests.sidebar_entry import sidebar_action, search_action, sidebar_more
 from tests.browser_assistant_controls import reveal_sky_tools, open_sky_tools
 from playwright.sync_api import expect,sync_playwright
 from tests.browser_assistant_controls import call_options, MEDIA,CONTROLS,Quiet,ready
@@ -34,14 +35,14 @@ def exercise(browser,origin,phone):
     act=lambda el:el.tap() if phone else el.click()
     btn=lambda loc,name:loc.get_by_role('button',name=name,exact=True)
     if phone:
-        nav=p.locator('.phone-tabs');act(btn(nav,'More'));act(btn(p.locator('.phone-grid'),'Skydive'))
+        sidebar_action(p,"#sky-open")
     else:
         act(p.locator('#attach'));act(p.locator('#attachment-menu').get_by_role('button',name='Skydive'))
     sky=p.locator('#skydive');open_sky_tools(p);act(btn(sky,'Camera'))
     expect(sky.locator('.sky-stage small')).to_have_text('Rear camera · local preview')
     p.evaluate('fx.cameraTracks.at(-1).onended()');expect(sky.locator('.sky-stage')).to_be_hidden()
     act(btn(sky,'Close Skydive'))
-    if phone:act(btn(nav,'TOD'))
+    if phone:sidebar_action(p,"#dot-mode-btn")
     else:act(p.locator('#dot-mode-btn'))
     act(p.locator('#phone-voice') if phone and p.locator('#phone-voice').is_visible() else p.locator('#call-open'))
     ready(p,"activeCall?.phase==='Listening'")

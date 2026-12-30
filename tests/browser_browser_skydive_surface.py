@@ -7,6 +7,7 @@ import secrets
 from tempfile import TemporaryDirectory
 from threading import Thread
 from PIL import Image, ImageDraw
+from tests.sidebar_entry import sidebar_action, search_action, sidebar_more
 from tests.browser_assistant_controls import reveal_sky_tools, open_sky_tools
 from playwright.sync_api import expect, sync_playwright
 from tests.browser_assistant_controls import Quiet, MEDIA, CONTROLS, ready
@@ -60,7 +61,7 @@ def exercise(browser,origin,width,height):
     def inside(element):
         b=element.bounding_box()
         assert b and b["x"]>=-.5 and b["y"]>=-.5 and b["x"]+b["width"]<=width+.5 and b["y"]+b["height"]<=height+.5,b
-    if phone:go(loc(".phone-tabs").get_by_role("button",name="TOD",exact=True))
+    if phone:sidebar_action(page,"#dot-mode-btn")
     else:go(loc("#dot-mode-btn"))
     go(loc("#assistant-menu summary"));go(loc("#assistant-computer"))
     expect(loc("#browser-control-bar")).to_be_visible()
@@ -102,8 +103,7 @@ def exercise(browser,origin,width,height):
     go(loc("#browser-close"))
     # Real Skydive entry; chooser, local preview, then explicit send.
     if phone:
-        go(loc(".phone-tabs").get_by_role("button",name="More",exact=True))
-        go(loc(".phone-grid").get_by_role("button",name="Skydive",exact=True))
+        sidebar_action(page,"#sky-open")
     else:
         go(loc("#sky-open"))
     sky=loc("#skydive");expect(sky).to_be_visible();inside(sky)

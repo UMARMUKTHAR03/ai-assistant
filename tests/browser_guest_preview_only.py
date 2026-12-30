@@ -55,7 +55,7 @@ def run():
                    if(navigator.mediaDevices)Object.defineProperty(navigator.mediaDevices,"getUserMedia",{configurable:true,value:()=>{window.guestCaptureAttempts++;throw Error("capture forbidden")}})""")
                 page=ctx.new_page();page.set_default_timeout(25000);page.on("pageerror",lambda e:errors.append(str(e)));page.on("filechooser",lambda f:choosers.append(f))
                 page.on("dialog",lambda dialog:dialog.accept())
-                response=page.goto(origin);expect(page).to_have_url(origin+"/oxygen-app/")
+                response=page.goto(origin);expect(page).to_have_url(origin+"/chattpg/")
                 assert response.headers["permissions-policy"].startswith("microphone=()")
                 page.wait_for_function("document.body.dataset.guestSigninRequired==='1' && typeof gatePreviewFeature==='function'")
                 modal=page.locator("#info.guest-auth-chooser")
@@ -63,7 +63,7 @@ def run():
                     click()
                     expect(modal).to_be_visible()
                     expect(modal.locator("#dialog-description")).to_contain_text("Sign in to try the free demo")
-                    expect(page).to_have_url(origin+"/oxygen-app/")
+                    expect(page).to_have_url(origin+"/chattpg/")
                     assert page.evaluate("window.guestCaptureAttempts") ==0 and not choosers and not requests
                     modal.get_by_role("button",name="Close dialog").click()
                     expect(modal).to_be_hidden()
@@ -74,9 +74,30 @@ def run():
                     page.wait_for_function("()=>sessionStorage.getItem('chattpg.guest-draft.v1')===null && authChooserTrigger===null", timeout=5000)
                 gate(lambda:page.locator("#dictate").click())
                 gate(lambda:page.locator("#voice").click())
-                for selector in ("#attach","#search-mode","#tools-menu [data-dialog='files']","#tools-menu [data-dialog='create']","#tools-menu [data-dialog='research']"):
+                ordered=[("#attach","Add photos"),("#tools-menu [data-dialog='files']","Add files"),
+                         ("#tools-menu [data-dialog='create']","Create image"),("#search-mode","Web search"),
+                         ("#tools-menu [data-dialog='research']","Deep research")]
+                for selector,title in ordered:
                     page.locator("#more").click()
-                    gate(lambda:page.locator(selector).click())
+                    menu=page.locator("#tools-menu")
+                    expect(menu.locator(".guest-tools-label,#guest-file-pick:visible,#public-data-use")).to_have_count(0)
+                    visible=menu.locator("button:visible,a:visible")
+                    expect(visible).to_have_count(5)
+                    assert visible.evaluate_all("xs=>xs.map(x=>x.querySelector('span[data-oxygen-text]').textContent)")==[v[1] for v in ordered]
+                    item=page.locator(selector)
+                    expect(item).to_have_accessible_name(title)
+                    expect(item).to_have_accessible_description("Sign in to use this tool")
+                    expect(item).to_have_attribute("aria-haspopup","dialog")
+                    gate(lambda:item.click())
+                    expect(page.locator("#more")).to_be_focused()
+                # Removing the duplicate menu link does not remove the user's
+                # independent, accessible privacy and data-use information.
+                privacy=page.locator(".footer a[data-panel='data-use']")
+                expect(privacy).to_be_visible()
+                privacy.click()
+                expect(page.locator("#panel-title")).to_have_text("How ChatTPG uses guest data")
+                assert not requests and not choosers
+                page.goto(origin+"/chattpg/")
                 draft="Unsent fixture draft, never upload"
                 page.locator("#prompt").fill(draft)
                 gate(lambda:page.locator("#send").click())

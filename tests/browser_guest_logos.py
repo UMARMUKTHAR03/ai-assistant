@@ -13,7 +13,7 @@ sys.path.insert(0,str(ROOT))
 from backend.guest_static import GuestStatic
 from tests.test_plugin_logo_batch import APPROVED, registry
 HOST='https://oxygen.test'
-APP=HOST+'/oxygen-app/'
+APP=HOST+'/chattpg/'
 def run():
     expect.set_options(timeout=15000)
     with TemporaryDirectory() as t, sync_playwright() as pw:
@@ -30,8 +30,8 @@ def run():
             traffic=[]; errors=[]
             def route(r):
                 u=urlsplit(r.request.url)
-                if u.netloc=='oxygen.test' and r.request.method=='GET' and u.path.startswith('/oxygen-app/') and not u.query:
-                    key=u.path.removeprefix('/oxygen-app/') or 'index.html'
+                if u.netloc=='oxygen.test' and r.request.method=='GET' and u.path.startswith('/chattpg/') and not u.query:
+                    key=u.path.removeprefix('/chattpg/') or 'index.html'
                     if key in guest.assets:
                         mime,body=guest.assets[key];return r.fulfill(content_type=mime,body=body)
                 traffic.append((r.request.method,r.request.url));r.abort()

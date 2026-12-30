@@ -78,7 +78,7 @@ def run():
                     if path == "/auth/qr/status":
                         return r.fulfill(json={"approval": "fixture-only", "expiresIn": 120,
                                                "name": "Synthetic Oxygen Account", "accountHint": "s…@example.test"})
-                    if path == "/oxygen-app/":
+                    if path == "/chattpg/":
                         return r.fulfill(content_type="text/html",body="<h1>Guest return fixture</h1>")
                     if path in static:
                         mime, data = static[path]
@@ -130,10 +130,15 @@ def run():
                 expect(page.locator("#auth-form")).to_be_visible()
                 expect(page.locator("#auth-form")).to_have_attribute("data-protected-choices","")
                 expect(page.locator("#auth-project")).to_have_css("border-radius","0px")
-                expect(page.locator("#google-login")).to_have_css("border-radius","999px")
-                box=page.locator("#auth-form").bounding_box();assert 0<box["width"]<=384
+                expect(page.locator("#google-login")).to_have_css("border-radius","18px")
+                box=page.locator("#auth-form").bounding_box();assert 0<box["width"]<=416
                 assert abs(box["x"]+box["width"]/2-width/2)<=1
-                if width>=500:assert box["width"]==384
+                if width>=500:assert box["width"]==416
+                expect(page.locator(".auth-brand a")).to_have_accessible_name("Back to ChatTPG")
+                expect(page.locator("#auth-title")).to_have_text("Log in to ChatTPG")
+                expect(page.locator("#auth-email")).to_have_css("border-radius","18px")
+                if width>=500 and height>=621:
+                    expect(page.locator("#auth-title")).to_have_css("font-size","30px")
                 order=page.locator(".provider-list > button:visible").evaluate_all("es=>es.map(e=>e.id)")
                 assert order==["google-login","apple-unavailable","phone-unavailable","qr-login"],order
                 for selector,min_height in (("#google-login",52),("#apple-unavailable",52),("#phone-unavailable",52),("#qr-login",52),("#auth-email",56),('#auth-form button[type="submit"]',52)):
@@ -151,7 +156,11 @@ def run():
                     detail=page.locator("#"+name+"-unavailable")
                     expect(detail).to_be_visible();expect(detail).to_be_enabled()
                     detail.focus();detail.press("Enter")
-                    expect(page.locator("#status")).to_have_text(label+" is currently unavailable. Choose another sign-in method.")
+                    notice=page.locator("#status")
+                    expect(notice).to_have_text(label+" is currently unavailable. Choose another sign-in method.")
+                    expect(notice).to_have_attribute("data-unavailable-toast","")
+                    toast=notice.bounding_box();assert 0<=toast["y"]<=20 and toast["x"]>=0 and toast["x"]+toast["width"]<=width,(width,toast)
+                    expect(detail).to_be_focused()
                     expect(page.locator("#phone-panel")).to_be_hidden()
                     assert not calls and not off_origin
 
@@ -189,12 +198,14 @@ def run():
                 expect(page.locator("#status")).to_have_text("")
                 capture("password")
                 second=page.locator("#auth-form").bounding_box()
-                assert abs(second["x"]+second["width"]/2-width/2)<=1 and second["width"]<=384
+                assert abs(second["x"]+second["width"]/2-width/2)<=1 and second["width"]<=416
                 for selector,height_min in (("#auth-email",56),("#auth-password",56),("#auth-form button[type=submit]",52)):
                     actual=page.locator(selector).bounding_box()
                     assert actual["height"]>=height_min and abs(actual["width"]-second["width"])<1,(selector,actual,second)
                 assert page.locator(".auth-edit-address").bounding_box()["height"]>=44
                 expect(page.locator("#auth-password-help")).to_have_css("border-radius","0px")
+                expect(page.locator("label[for=auth-password]")).to_have_text("ChatTPG password")
+                expect(page.locator("#auth-password")).to_have_css("border-radius","18px")
                 neutral_auth()
                 expect(page.locator("#auth-password")).to_have_css("outline-color","rgb(32, 32, 32)")
                 expect(page.locator("#auth-password")).to_have_css("outline-width","2px")

@@ -5,6 +5,7 @@ from pathlib import Path
 import secrets
 from tempfile import TemporaryDirectory
 from threading import Thread
+from tests.sidebar_entry import sidebar_action, sidebar_more
 from tests.browser_assistant_controls import reveal_sky_tools, open_sky_tools
 from playwright.sync_api import expect,sync_playwright
 from tests.browser_assistant_controls import call_options, Quiet,MEDIA,CONTROLS,ready
@@ -31,16 +32,14 @@ def run():
             p=ctx.new_page();p.set_default_timeout(6500);p.on('pageerror',lambda e:errors.append(str(e)))
             p.goto(origin,wait_until='domcontentloaded')
             ready(p,"window.account&&!document.querySelector('#message').disabled&&typeof window.openSkydive==='function'")
-            p.evaluate("() => {"+CONTROLS+"}");nav=p.locator('.phone-tabs')
-            nav.get_by_role('button',name='More',exact=True).tap()
-            p.locator('.phone-grid').get_by_role('button',name='Skydive',exact=True).tap()
+            p.evaluate("() => {"+CONTROLS+"}");sidebar_action(p,"#sky-open")
             sky=p.locator('#skydive');expect(sky).to_be_visible();open_sky_tools(p)
             sky.get_by_role('button',name='Screen',exact=True).tap()
             sky.get_by_role('button',name='Minimize Skydive').tap()
             p.evaluate('fx.grants[0]()');ready(p,"fx.streams.length===1 && fx.streams[0].stops===1")
             open_sky_tools(p)
             sky.get_by_role('button',name='Close Skydive').tap();expect(sky).to_be_hidden()
-            nav.get_by_role('button',name='TOD',exact=True).tap()
+            sidebar_action(p,"#dot-mode-btn")
             expect(p.locator('#dot-new-chat')).to_be_visible()
             expect(p.locator('#profile-open')).to_be_visible()
             p.locator('#profile-open').tap()
@@ -53,8 +52,7 @@ def run():
             p.locator('#send').tap()
             d=p.get_by_role('dialog',name='Review task');d.get_by_role('button',name='Schedule').tap();expect(d).to_be_hidden()
             editor.blur()
-            nav.get_by_role('button',name='More',exact=True).tap()
-            p.locator('.phone-grid').get_by_role('button',name='Scheduled',exact=True).tap()
+            sidebar_more(p,"Scheduled")
             tasks=p.locator('#tasks-dialog');tasks.get_by_role('button',name='Edit',exact=True).tap()
             edit=p.get_by_role('dialog',name='Edit task')
             edit.get_by_label('Instructions',exact=True).fill('Edited on touch')

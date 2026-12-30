@@ -56,7 +56,7 @@ function beginWorkspaceModelMutation(){
 function currentWorkspaceModelEpoch(epoch){return !workspaceSessionBlocked&&epoch===workspaceModelEpoch;}
 function settleWorkspaceModelMutation(epoch){if(workspaceModelPendingEpoch===epoch)workspaceModelPendingEpoch=null;}
 function invalidateWorkspaceModelStatus(){settleWorkspaceModelMutation(beginWorkspaceModelMutation());}
-function canStartWorkspaceCapture(){return workspaceStatusResolved&&workspaceModelPendingEpoch===null&&!workspaceSessionBlocked&&!savedRouteBlocked();}
+function canStartWorkspaceCapture(){return workspaceStatusResolved&&workspaceModelPendingEpoch===null&&!workspaceSessionBlocked&&!workspaceThreadHistoryBlocked();}
 
 let composing = false;
 let handleCallText;
@@ -147,6 +147,7 @@ let activeThreadId = "__draft__";
 let threadEpoch = 0;
 // A cleared message list is not evidence of an empty TOD history.
 let dotHistoryState = "unconfirmed";
+let deferredWorkspaceHistory = null;
 let savedHistoryState = "confirmed";
 let routeConversationMeta = null;
 let projectDraftRouteId = null, projectDraftState = "confirmed";
@@ -182,6 +183,7 @@ function currentWorkspaceRoute(){
 window.syncWorkspaceRoute=()=>window.writeWorkspaceRoute(...currentWorkspaceRoute());
 function projectDraftBlocked(){return activeThreadId==="__draft__"&&Boolean(projectDraftRouteId)&&projectDraftState!=="confirmed";}
 function savedRouteBlocked(){return projectDraftBlocked()||savedRouteId(activeThreadId)&&savedHistoryState!=="confirmed";}
+function workspaceThreadHistoryBlocked(){return savedRouteBlocked()||activeThreadId==="dot"&&dotHistoryState==="loading";}
 const routeRead=(path)=>request(path,{signal:AbortSignal.timeout(15000)});
 // Full-page navigation is independent of the selected conversation. A view
 // chosen while the initial requests load must win over startup preferences.
@@ -270,8 +272,6 @@ function acceptSharedDisclosure(){
     try{sessionStorage.setItem(sharedDisclosureKey,scope);}catch{}
     return true;
 }
-window.sharedRecipientCopy=sharedDisclosure;
-window.acknowledgeSharedRecipient=acceptSharedDisclosure;
 function requestSharedRecipientReview(){
     if(sharedReview?.open)return;
     const snapshot={scope:sharedConsentIdentity(),thread:threadEpoch,view:workspaceViewEpoch,
@@ -424,7 +424,7 @@ function syncSendButton() {
         send.setAttribute("aria-label", "Send message");
         send.title = "Send message";
         sendIcon.setAttribute("href", "#icon-send");
-        send.disabled = !chatReady || savedRouteBlocked() || assistantPaused || readingFiles || inDictation || Boolean(window.providerMutationBusy?.());
+        send.disabled = !chatReady || workspaceThreadHistoryBlocked() || assistantPaused || readingFiles || inDictation || Boolean(window.providerMutationBusy?.());
     }
 }
 
@@ -682,7 +682,7 @@ function submitTextTurn(turn) {
         showTurnStatus("Confirm the current model connection before sending.",true);return false;
     }
     if(window.sharedDemoSelected()&&!sharedDisclosureAccepted()){showTurnStatus("Review the free demo recipient before sending.",true);return false;}
-    if(savedRouteBlocked()){showTurnStatus("Load this conversation before sending. Retry the conversation.",true);return false;}
+    if(workspaceThreadHistoryBlocked()){showTurnStatus("Load this conversation before sending. Retry the conversation.",true);return false;}
     if(window.providerMutationBusy?.()){showTurnStatus("Wait for the model connection to finish changing.",true);return false;}
     if (assistantPaused) {
         showTurnStatus("Resume the assistant before sending.", true);
@@ -2371,7 +2371,7 @@ function callEndedCard({session, duration, voice, typed, recap, recapPending}) {
     elapsed.textContent = formatCallDuration(duration);
     const label = document.createElement("strong");
     label.textContent = "Call ended";
-    head.append(phoneSvg, elapsed, " · ", label);
+    head.append(phoneSvg, label, " · ", elapsed);
 
     const chevSvg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
     chevSvg.setAttribute("class", "ui-icon call-ended-chevron");
@@ -3170,7 +3170,7 @@ function syncLockState() {
     const activeMeta = threadListData.find((c) => c.id === activeThreadId) || (routeConversationMeta?.id===activeThreadId?routeConversationMeta:null);
     const locked = Boolean(activeMeta?.locked);
     if (input) {
-        input.disabled = !chatReady || savedRouteBlocked() || locked || assistantPaused;
+        input.disabled = !chatReady || workspaceThreadHistoryBlocked() || locked || assistantPaused;
         input.placeholder = locked ? "Read-only chat. Unlock to reply or retrieve hidden chat files." : "Send a message";
     }
     document.body.classList.toggle("assistant-paused",assistantPaused);
@@ -3259,9 +3259,10 @@ async function restoreProjectDraft(id,epoch,listRequest){
     showHistory(visibleMessages);syncLockState();window.syncWorkspaceRoute();
 }
 
-async function switchThread(threadId, {preserveView = false, boot=false, retry=false, draftProject=null, pendingProjectId=null} = {}) {
+async function switchThread(threadId, {preserveView = false, boot=false, retry=false, draftProject=null, pendingProjectId=null, deferHistory=false} = {}) {
     if (workspaceSessionBlocked) return;
     const epoch = ++threadEpoch;
+    deferredWorkspaceHistory = null;
     document.body.classList.add("workspace-route-loading");
     interruptTextSends(true);
     if (!activeCall) stopReading();
@@ -3318,6 +3319,7 @@ async function switchThread(threadId, {preserveView = false, boot=false, retry=f
     if (!preserveView && typeof closeSpaceView === "function") closeSpaceView();
     const viewEpoch = workspaceViewEpoch;
     document.body.classList.remove("workspace-route-loading");
+    delete document.documentElement.dataset.bootView;
     if (!preserveView)window.syncWorkspaceRoute();
     syncLockState();
     if (isDraft || isTemp) {
@@ -3329,6 +3331,25 @@ async function switchThread(threadId, {preserveView = false, boot=false, retry=f
         }
         return;
     }
+    if(deferHistory){
+        // Full pages restore the previous thread identity without fetching its
+        // private history. Until the user returns to chat, the hidden thread
+        // is only a loading route, never an authorized composer/capture target.
+        deferredWorkspaceHistory={epoch,thread:activeThreadId};
+        return;
+    }
+    return loadThreadHistory(epoch,viewEpoch,{preserveView,boot});
+}
+window.resumeDeferredWorkspaceHistory=()=>{
+    const pending=deferredWorkspaceHistory;
+    if(!pending||workspaceSessionBlocked||chatRootEl.hidden||
+        pending.epoch!==threadEpoch||pending.thread!==activeThreadId)return;
+    deferredWorkspaceHistory=null;
+    return loadThreadHistory(pending.epoch,workspaceViewEpoch,{preserveView:false,boot:true});
+};
+async function loadThreadHistory(epoch,viewEpoch,{preserveView=false,boot=false}={}){
+    if(epoch!==threadEpoch||workspaceSessionBlocked)return;
+    const isDot=activeThreadId==="dot";
     const focusOnEntry = focusIntentEpoch;
     try {
         const data = await routeRead(`/api/history?thread=${encodeURIComponent(activeThreadId)}${savedRouteId(activeThreadId)?"&route=1":""}`);
@@ -3656,10 +3677,12 @@ async function start() {
         const full=["plugins","space","settings","coding"].includes(view);
         const target=view==="new"||view==="work"?"__draft__":route.thread||"__draft__";
         const projectId=target==="__draft__"&&view!=="new"?route.project:null;
-        routePromise=switchThread(target,{preserveView:full,boot:true,pendingProjectId:projectId});
+        routePromise=switchThread(target,{preserveView:full,boot:true,pendingProjectId:projectId,deferHistory:full});
         if(projectId){
             const epoch=threadEpoch;
-            routePromise=Promise.all([routePromise,restoreProjectDraft(projectId,epoch,conversationsRequest)]);
+            const restore=restoreProjectDraft(projectId,epoch,conversationsRequest);
+            if(!full)routePromise=Promise.all([routePromise,restore]);
+            else void restore;
         }
         if(view)openView(view,route.section);
     } else {

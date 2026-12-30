@@ -1,6 +1,7 @@
 """Dot profile hierarchy on real local app, synthetic accounts only; no provider calls."""
 from pathlib import Path
 import os
+from tests.sidebar_entry import sidebar_action, search_action, sidebar_more
 from playwright.sync_api import expect
 from tests import browser_workspace_entry as entry
 
@@ -13,7 +14,7 @@ def exercise(page,w,h,touch):
     page.on("pageerror",lambda exc: errors.append(str(exc)))
     loc=page.locator
     snap=lambda name: page.screenshot(path=OUTPUT/f"{w}-{name}.png")
-    if touch:loc(".phone-tabs").get_by_role("button",name="TOD",exact=True).tap()
+    if touch:sidebar_action(page,"#dot-mode-btn")
     else:loc("#dot-mode-btn").click()
     expect(loc("#dot-intro")).to_be_visible()
     assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")

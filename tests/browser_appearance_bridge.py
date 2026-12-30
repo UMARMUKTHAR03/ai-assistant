@@ -75,14 +75,14 @@ def run():
                 if os.getenv("OXYGEN_APPEARANCE_WIDTH") and w!=int(os.environ["OXYGEN_APPEARANCE_WIDTH"]):continue
                 c=b.new_context(viewport={"width":w,"height":h},ignore_https_errors=True,service_workers="block",has_touch=w<500,is_mobile=w<500,color_scheme="dark")
                 denied=[]
-                delayed={"/oxygen-app/scripts/settings.js","/auth/firebase/login.js","/auth/qr/approve.js","/call.js"}
+                delayed={"/chattpg/scripts/settings.js","/auth/firebase/login.js","/auth/qr/approve.js","/call.js"}
                 def route(r):
                     u=urlsplit(r.request.url)
                     if u.netloc!=urlsplit(origin).netloc:denied.append(u.netloc);return r.abort()
                     if u.path in delayed:time.sleep(.8)
                     return r.continue_()
                 c.route("**/*",route);c.add_init_script(OBSERVE)
-                guest=c.new_page();guest.goto(origin+"/oxygen-app/#?panel=settings")
+                guest=c.new_page();guest.goto(origin+"/chattpg/#?panel=settings")
                 expect(guest.locator("#guest-theme")).to_be_visible()
                 assert_theme(guest,"light",paint=True)
                 auth=c.new_page()
@@ -116,7 +116,7 @@ def run():
                 with workspace.expect_response(lambda r:r.url==origin+"/auth/logout" and r.request.method=="POST",timeout=30000) as logout:
                     workspace.evaluate("void logoutAccount()")
                 assert logout.value.ok
-                expect(workspace).to_have_url(origin+"/oxygen-app/",timeout=30000)
+                expect(workspace).to_have_url(origin+"/chattpg/",timeout=30000)
                 assert_theme(workspace,"dark",paint=True)
                 assert not any(cookie["name"]=="bot_session" for cookie in c.cookies())
                 guest.locator("#guest-theme").select_option("system")
@@ -133,10 +133,10 @@ def run():
                 print(f"PASS {w}x{h}: first paint guest/auth/workspace with held scripts, four modes, both directions/storage, real logout and separate account preference",flush=True)
             c=b.new_context(ignore_https_errors=True,service_workers="block")
             c.add_init_script("localStorage.setItem('oxygen-preview-theme','not-an-appearance');")
-            p=c.new_page();p.goto(origin+"/oxygen-app/#?panel=settings");assert_theme(p,"light");c.close()
+            p=c.new_page();p.goto(origin+"/chattpg/#?panel=settings");assert_theme(p,"light");c.close()
             c=b.new_context(ignore_https_errors=True,service_workers="block")
             c.add_init_script("""const get=Storage.prototype.getItem,set=Storage.prototype.setItem;Storage.prototype.getItem=function(k){if(k==='oxygen-preview-theme')throw new Error('blocked');return get.call(this,k)};Storage.prototype.setItem=function(k,v){if(k==='oxygen-preview-theme')throw new Error('blocked');return set.call(this,k,v)};""")
-            p=c.new_page();p.goto(origin+"/oxygen-app/#?panel=settings");assert_theme(p,"light")
+            p=c.new_page();p.goto(origin+"/chattpg/#?panel=settings");assert_theme(p,"light")
             p.locator("#guest-theme").select_option("black");assert_theme(p,"black");p.reload();assert_theme(p,"light")
             c.close();b.close()
             print("PASS invalid or unavailable storage safely defaults; current-tab manual selection remains possible",flush=True)

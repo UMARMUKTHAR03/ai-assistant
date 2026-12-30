@@ -9,7 +9,7 @@ import time
 from urllib.parse import urlsplit
 
 from backend import storage
-from backend.guest_static import GuestStatic
+from backend.guest_static import GuestStatic, PREFIX, guest_path, guest_document
 from backend.accounts import digest
 from backend.verification_mail import MailRateLimited
 from backend.signup_provisioning import NeedsOnboarding,InvalidOnboarding
@@ -53,14 +53,14 @@ class UnifiedEntry:
                 h._json(403, {"error": "Open ChatTPG at its own address."})
                 return True
             if h.path == "/robots.txt":
-                body = ("User-agent: *\nAllow: /$\nAllow: /oxygen-app$\n"
-                        "Allow: /oxygen-app/\nAllow: /sitemap.xml$\nDisallow: /\n"
+                body = ("User-agent: *\nAllow: /$\nAllow: /chattpg$\nAllow: /chattpg/\n"
+                        "Allow: /oxygen-app$\nAllow: /oxygen-app/\nAllow: /sitemap.xml$\nDisallow: /\n"
                         "Sitemap: " + self.origin + "/sitemap.xml\n").encode("utf-8")
                 h._send(200, body, "text/plain; charset=utf-8")
             else:
                 # Only the public canonical document is listed, never account,
                 # auth, QR, API routes, user-generated items or external links.
-                location = escape(self.origin + "/oxygen-app/", quote=True)
+                location = escape(self.origin + PREFIX, quote=True)
                 body = ('<?xml version="1.0" encoding="UTF-8"?>\n'
                         '<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">'
                         '<url><loc>' + location + '</loc></url></urlset>\n').encode("utf-8")
@@ -81,14 +81,14 @@ class UnifiedEntry:
             if self.qr is None:h._json(404,{"error":"QR sign-in unavailable."})
             else:self.qr.handle(h,path)
             return True
-        if path in ("/oxygen-app", "/oxygen-app/") or path.startswith("/oxygen-app/"):
+        if guest_path(path):
             if h.headers.get_all("Host") != [self.host]:
                 h._json(403, {"error": "Open ChatTPG at its own address."})
                 return True
             # The public URL is often bookmarked while signed out. On return,
             # route a still-current browser cookie back to the canonical sign-in
             # gate. This lookup selects a destination, never serves private data.
-            if (path in ("/oxygen-app", "/oxygen-app/", "/oxygen-app/index.html")
+            if (guest_document(path)
                     and h.command in ("GET", "HEAD")
                     and self._resume_workspace(h)):
                 return True

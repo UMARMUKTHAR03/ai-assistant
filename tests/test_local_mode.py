@@ -121,7 +121,7 @@ class LocalModeTests(unittest.TestCase):
         secrets={'OPENAI_API_KEY':'dummy','HF_TOKEN':'dummy','GEMINI_API_KEY':'dummy','BOT_CONFIG_KEY':'dummy','HTTPS_PROXY':'dummy'}
         with self.worker(GOOD_WORKER), patch.dict(os.environ, secrets), patch('httpx.Client.send',side_effect=AssertionError):
             name,mime,png,note=build_generated_image('a green hill',{'openai_api_key':'dummy'})
-            self.assertEqual((name,mime),('oxygen-local-image.png','image/png'))
+            self.assertEqual((name,mime),('chattpg-local-image.png','image/png'))
             self.assertTrue(png.startswith(b'\x89PNG')); self.assertIn('local',note)
 
     def test_worker_failure_filter_time_cancel_always_release_slot(self):

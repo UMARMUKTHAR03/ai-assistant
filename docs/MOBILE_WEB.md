@@ -4,7 +4,7 @@ ChatTPG (formerly Oxygen) is an independent responsive web application. Its desi
 
 | Surface | Supported web behavior |
 |---|---|
-| Home and More | Compact tabs and tool grid; real saved favorites, Search, Settings and Customize entry. |
+| Home and More | Sidebar navigation on all mobile widths; Search, Settings, Customize, and workspace tools stay reachable without a bottom tab bar. |
 | Chat actions | New chat, existing private share, pin/project/lock/archive/delete, find within visible conversation and attached-file list. |
 | Space | Owner-scoped file filters and favorites; locked/deleted files are not exposed. Permanent deletion, expiry and workspace reset remove favorite metadata. |
 | Scheduled and Activity | Actual task creation, status/search filters, access to task history, activity ordering, persisted preferred startup workspace. |

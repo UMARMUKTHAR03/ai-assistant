@@ -109,6 +109,7 @@ class Connection:
     # replaced by any newly discovered credential. Never serialized to clients.
     credential_id: str = field(default_factory=lambda: secrets.token_hex(16), repr=False)
     free_credit_only: bool = False
+    unified_speech: bool = False
 
     def public(self):
         from backend.personal_audio import linkable_slots, auto_slots
@@ -116,6 +117,7 @@ class Connection:
         return {"provider": self.provider, "model": self.model, "models": self.models,
                 "search": self.search, "speech": self.speech, "revision": self.revision,
                 "linkedSpeechSlots": linkable_slots(self.provider),"autoSpeechSlots":auto_slots(self.provider),
+                **({"unifiedSpeech":True} if self.unified_speech else {}),
                 **({"contextFiles":True} if self.provider in SUPPORTED_PROVIDERS else {}),
                 **({"generationAvailable":self.free_credit_only,"freeCreditOnly":self.free_credit_only} if self.provider=="agentrouter" else {})}
 
@@ -288,7 +290,10 @@ class SessionConnections:
                 self.revoke(session)
                 raise ValueError("The sign-in expired. Reopen API settings.")
         check_current()
-        strict = bool(hosted or local_text or verified_text or owner_router)
+        # Unified form always binds to the exact active revision, even on
+        # legacy local account installs. This marker only strengthens the
+        # boundary; it grants no additional provider or speech entitlement.
+        strict = bool(hosted or local_text or verified_text or owner_router or data.get("unifiedSpeech") is True)
         public_personal=bool(verified_text and public_personal is True and current is not None)
         pilot_allowed={"deepseek":bool(local_text or verified_text or owner_router or hosted and allow_deepseek is True),
                        "anthropic":bool(local_text or verified_text or owner_router or hosted and allow_anthropic is True),
@@ -299,6 +304,7 @@ class SessionConnections:
         if strict:
             allowed = {
                 "discover": {"action","activeRevision","provider","key","consent"},
+                "discover-retained": {"action","activeRevision","provider","consent"},
                 "connect": {"action","activeRevision","revision","model","search","speech","consent"},
                 "update": {"action","activeRevision","revision","model","search","speech","consent"},
                 "select-model": {"action","activeRevision","model"},
@@ -307,19 +313,25 @@ class SessionConnections:
                 "discard": {"action","revision"},
             }
             extras=set()
-            if isinstance(action,str) and action in ("discover","connect","update") and "freeCreditOnly" in data:extras.add("freeCreditOnly")
-            if action=="connect" and "autoSpeech" in data:
+            if isinstance(action,str) and action in ("discover","discover-retained","connect","update") and "freeCreditOnly" in data:extras.add("freeCreditOnly")
+            if action in ("discover","discover-retained","connect","update","disconnect") and "unifiedSpeech" in data:
+                if data["unifiedSpeech"] is not True:raise ValueError("Invalid unified connection consent.")
+                extras.add("unifiedSpeech")
+            if action in ("connect","update") and "autoSpeech" in data:
                 if data["autoSpeech"] is not True:raise ValueError("Explicit speech setup consent is required.")
                 extras.add("autoSpeech")
             if not isinstance(action,str) or action not in allowed or set(data)!=allowed[action]|extras:
                 raise ValueError("Invalid connection request.")
-            if action in ("discover","connect","update","auto-speech") and data.get("consent") is not True:
+            if action in ("discover","discover-retained","connect","update","auto-speech") and data.get("consent") is not True:
                 raise ValueError("Explicit provider and billing consent is required.")
         if action in ("select-model","auto-speech") or "autoSpeech" in data:
             if not (local_text or owner_router or public_personal) or not strict or current is None:
                 raise ValueError("Unified own-key setup is unavailable for this sign-in.")
-        if action == "discover":
+        if action in ("discover","discover-retained"):
             provider, key = data.get("provider"), data.get("key")
+            retained=action=="discover-retained"
+            if retained and data.get("unifiedSpeech") is not True:
+                raise ValueError("Explicit unified connection consent is required.")
             if owner_router and not (hosted or verified_text or local_text) and (not isinstance(provider,str) or provider not in TEXT_PILOTS):
                 raise ValueError("This owner login supports the direct typed provider connections only.")
             if verified_text and not hosted and (not isinstance(provider,str) or provider not in TEXT_PILOTS):
@@ -334,6 +346,12 @@ class SessionConnections:
             marker = _Discovery()
             with self.lock:
                 if strict: self._check_hosted(session, owner, data)
+                source=None
+                if retained:
+                    row=self.entries.get((session,False))
+                    if not row or row[0]!=owner or not isinstance(row[1],Connection) or row[1].provider!=provider:
+                        raise ValueError("The saved key does not belong to the selected provider.")
+                    source=row[1];key=source.key
                 self._save(session, owner, marker, True)
             checked_at=-1.0
             live=True
@@ -355,7 +373,8 @@ class SessionConnections:
                 # revoke. Keep the existing advanced owner interface unchanged.
                 models=(discover(provider,key,cancelled) if isinstance(provider,str) and provider in TEXT_PILOTS
                         and (local_text or verified_text or owner_router) else discover(provider,key))
-                conn = Connection(provider, key, models, search="off" if strict else "auto", free_credit_only=provider=="agentrouter")
+                conn = Connection(provider, key, models, search="off" if strict else "auto", free_credit_only=provider=="agentrouter",
+                                  **({"credential_id":source.credential_id} if source else {}))
                 check_current()
                 with self.lock:
                     row = self.entries.get((session, True))
@@ -422,7 +441,10 @@ class SessionConnections:
                 raise ValueError("Choose an available model and search mode.")
             if speech != "" and (conn.provider != "openai" or speech not in VOICES):
                 raise ValueError("Choose an available speech voice.")
-            conn = replace(conn, model=model, search=search, speech=speech, revision=secrets.token_hex(12))
+            unified=conn.unified_speech or data.get("unifiedSpeech") is True
+            # A unified chat connection never activates legacy standalone
+            # OpenAI speech even when its old preference remains stored.
+            conn = replace(conn, model=model, search=search, speech="" if unified else speech, unified_speech=unified, revision=secrets.token_hex(12))
             self._remove((session, True))
             self._save(session, owner, conn, False)
             self.audio.clear_call(session,owner)

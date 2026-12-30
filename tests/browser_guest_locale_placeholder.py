@@ -4,7 +4,7 @@ from urllib.parse import urlsplit
 from playwright.sync_api import sync_playwright,expect
 from tests.browser_auth_reset import ROOT,ORIGIN
 from backend.guest_static import GuestStatic
-APP=ORIGIN+"/oxygen-app/"
+APP=ORIGIN+"/chattpg/"
 
 def measure(p):
     return p.locator("#prompt").evaluate("""e=>{const r=document.querySelector('#composer').getBoundingClientRect();
@@ -20,8 +20,8 @@ def run():
             unexpected=[];errors=[]
             def route(r):
                 u=urlsplit(r.request.url)
-                if u.netloc=="oxygen.example" and u.path.startswith("/oxygen-app/") and r.request.method=="GET":
-                    key=u.path.removeprefix("/oxygen-app/") or "index.html"
+                if u.netloc=="oxygen.example" and u.path.startswith("/chattpg/") and r.request.method=="GET":
+                    key=u.path.removeprefix("/chattpg/") or "index.html"
                     if key in guest.assets:
                         mime,body=guest.assets[key];return r.fulfill(content_type=mime,body=body)
                 unexpected.append((r.request.method,u.path));return r.abort()

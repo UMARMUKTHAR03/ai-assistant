@@ -11,4 +11,4 @@ Seven historical Oxygen fixture captures from an earlier release. The [current g
 
 Signed-in images are regenerated with `python -m scripts.readme_screens` from the repository root after installing requirements and Chromium via Playwright. The harness starts a loopback-only test server, synthetic media and disposable account stores. Set `OXYGEN_TEST_CHROMIUM` to an existing Chromium binary when needed. Guest and authentication images are captured by built guest/auth fixture checks.
 
-Earlier extensive galleries remain available in Git history; avoid republishing obsolete screenshots or private diagnostic evidence.
+The [Phase 3 gallery](phase3/README.md) preserves 24 subsequent historical screenshots and exact capture provenance. Other earlier galleries remain available in Git history; avoid republishing obsolete screenshots or private diagnostic evidence.

@@ -11,7 +11,7 @@ from playwright.sync_api import expect, sync_playwright
 from tests.browser_auth_reset import FILES, ORIGIN, ROOT, UI
 
 VERIFICATION = "iFFlpB0a1oGagKmPK-S5Nhvbxm_atff78yzqtI_WcKU"
-REPO = "https://github.com/UMARMUKTHAR03/bot-assistant"
+REPO = "https://github.com/UMARMUKTHAR03/ai-assistant"
 
 
 def assert_readable(locator, min_px=13):
@@ -79,8 +79,8 @@ def run():
                     if url.path == "/auth/qr/status":
                         return request.fulfill(content_type="application/json",body=json.dumps({"approval":"fixture-only","expiresIn":120,"name":"Synthetic Oxygen Account","accountHint":"s…@example.test"}))
 
-                    if url.path.startswith("/oxygen-app/"):
-                        name = url.path.removeprefix("/oxygen-app/") or "index.html"
+                    if url.path.startswith("/chattpg/"):
+                        name = url.path.removeprefix("/chattpg/") or "index.html"
                         static = (assets/name).resolve()
                         if static.is_relative_to(assets) and static.is_file():
                             return request.fulfill(path=static)
@@ -90,7 +90,7 @@ def run():
                     return request.abort()
                 context.route("**/*", route)
                 page = context.new_page()
-                page.goto(ORIGIN+"/oxygen-app/")
+                page.goto(ORIGIN+"/chattpg/")
                 expect(page.locator('head meta[name="google-site-verification"]')).to_have_attribute("content", VERIFICATION)
                 expect(page.locator("#landing-disclosure")).to_have_text("ChatTPG · Independent, not an OpenAI service.")
                 expect(page.locator(".topbar .preview-badge")).to_have_count(0)
@@ -135,17 +135,17 @@ def run():
                     assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
                 # Disabled options remain available in configurations that explicitly enable them.
                 cfg.update(appleEnabled=True, phoneEnabled=True)
-                page.goto(ORIGIN+"/oxygen-app/")
+                page.goto(ORIGIN+"/chattpg/")
                 page.goto(ORIGIN+"/auth/firebase/login")
                 expect(page.locator("#apple-login")).to_be_visible()
                 expect(page.locator("#phone-login")).to_be_visible()
                 expect(page.locator("#auth-provider-availability")).to_be_hidden()
-                page.goto(ORIGIN+"/oxygen-app/")  # QR phone approval uses a distinct document
+                page.goto(ORIGIN+"/chattpg/")  # QR phone approval uses a distinct document
                 page.goto(ORIGIN+"/auth/firebase/login#qr-phone")
                 expect(page.locator("#qr-phone-instructions")).to_be_visible()
                 for btn in ("apple", "phone", "qr"):
                     expect(page.locator("#"+btn+"-login")).to_be_hidden()
-                page.goto(ORIGIN+"/oxygen-app/")
+                page.goto(ORIGIN+"/chattpg/")
                 page.goto(ORIGIN+"/auth/firebase/login")
                 expect(page.locator("#reset-password")).to_be_visible()
                 assert_readable(page.locator("#reset-password"))

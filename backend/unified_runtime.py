@@ -1,4 +1,4 @@
-"""Production-default-off activation of the local Oxygen single-host candidate."""
+"""Production-default-off activation of the local ChatTPG single-host candidate."""
 from base64 import urlsafe_b64encode
 from contextlib import closing
 import json
@@ -40,7 +40,7 @@ def email_action_return_enabled(env, origin):
     if not reviewed:
         return False
     if reviewed != origin:
-        raise RuntimeError("Email action return origin does not match the configured Oxygen origin.")
+        raise RuntimeError("Email action return origin does not match the configured ChatTPG origin.")
     return True
 
 

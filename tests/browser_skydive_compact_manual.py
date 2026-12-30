@@ -13,6 +13,7 @@ from app import Chat,ThreadingHTTPServer
 from backend.accounts import Accounts
 from backend.model import MockAdapter
 from backend.transcribe import TestTranscriptionAdapter,TranscriptionJobs
+from tests.sidebar_entry import sidebar_action, search_action, sidebar_more
 from tests.browser_assistant_controls import MEDIA,Quiet,ready,reveal_sky_tools,open_sky_tools
 
 def exercise(browser,origin,width,height):
@@ -53,8 +54,7 @@ def exercise(browser,origin,width,height):
             p.screenshot(path=out/f"{width}-{name}.png",animations="disabled",caret="hide")
     def enter():
         if touch:
-            go(p.locator(".phone-tabs").get_by_role("button",name="More",exact=True))
-            go(p.locator(".phone-grid").get_by_role("button",name="Skydive",exact=True))
+            sidebar_action(p,"#sky-open")
         else:go(p.locator("#sky-open"))
         expect(sky).to_have_class("mini");expect(field).to_be_visible()
         expect(sky.locator(".sky-quick-tools button")).to_have_count(1)
@@ -96,7 +96,8 @@ def exercise(browser,origin,width,height):
     expect(result.get_by_role("link")).to_have_attribute("rel","noopener noreferrer")
     go(result.get_by_role("button",name="Cancel action"));field.fill("")
     before_pages=len(ctx.pages)
-    expect(hide).to_have_text("End")
+    expect(hide).to_have_text("")
+    expect(hide.locator("svg use")).to_have_attribute("href","#icon-close")
     expect(sky.get_by_role("button",name="Allow browser actions")).to_have_count(0)
     p.evaluate("window.fixtureOpen=window.open;window.open=()=>null")
     field.fill("Open YouTube");field.press("Enter")
@@ -203,8 +204,7 @@ def exercise_deadlines_and_cookie(browser,origin,width,height):
     field=sky.get_by_role("textbox",name="Control computer",exact=True)
     go=lambda ctl:ctl.tap() if touch else ctl.click()
     if touch:
-        go(p.locator(".phone-tabs").get_by_role("button",name="More",exact=True))
-        go(p.locator(".phone-grid").get_by_role("button",name="Skydive",exact=True))
+        sidebar_action(p,"#sky-open")
     else:go(p.locator("#sky-open"))
     expect(sky).to_have_class("mini")
     def pending():

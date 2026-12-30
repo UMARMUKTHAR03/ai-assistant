@@ -5,7 +5,7 @@ import os
 from playwright.sync_api import sync_playwright,expect
 from backend.guest_static import GuestStatic
 from tests.browser_auth_reset import FILES,ORIGIN,ROOT
-APP=ORIGIN+"/oxygen-app/";LOGIN=ORIGIN+"/auth/firebase/login"
+APP=ORIGIN+"/chattpg/";LOGIN=ORIGIN+"/auth/firebase/login"
 ADDRESS="local-fixture@example.test"
 BRIDGE="""export function createOxygenFirebaseBridge(){return {login:async()=>{throw Error('fixture credentials not submitted')},signup:async()=>{throw Error('fixture credentials not submitted')},resetPassword:async()=>{},cancelVerification:async()=>{}}}"""
 def run():
@@ -20,8 +20,8 @@ def run():
                 assert ADDRESS not in r.request.url and ADDRESS not in (r.request.post_data or "")
                 if r.request.method!="GET":posts.append(u.path);return r.abort()
                 if u.netloc!="oxygen.example":unexpected.append(u.netloc);return r.abort()
-                if u.path.startswith("/oxygen-app/"):
-                    key=u.path[len("/oxygen-app/"):] or "index.html"
+                if u.path.startswith("/chattpg/"):
+                    key=u.path[len("/chattpg/"):] or "index.html"
                     if key in guest.assets:
                         mime,body=guest.assets[key];return r.fulfill(content_type=mime,body=body,headers={"referrer-policy":"no-referrer"})
                 if u.path=="/auth/firebase/config":

@@ -1,1 +1,1 @@
-"""Oxygen application services."""
+"""ChatTPG application services."""

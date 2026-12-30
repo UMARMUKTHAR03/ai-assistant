@@ -144,7 +144,7 @@ class HostedOAuth:
                         scope=DRIVE_SCOPE, include_granted_scopes="false", access_type="online", prompt="select_account")
         else:
             url = "https://openrouter.ai/auth"
-            args.update(callback_url=uri, key_label="Oxygen free models", expiration="1-hour")
+            args.update(callback_url=uri, key_label="ChatTPG free models", expiration="1-hour")
         return url + "?" + urlencode(args)
 
     def finish(self, provider, session, owner, state, code, verified_email, install=None):

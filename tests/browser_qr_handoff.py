@@ -135,16 +135,25 @@ def run(expiry_only=False):
             for p in [desktop,phone]:
                 p.set_default_timeout(18000);p.on("pageerror",lambda err:errors.append(str(err)))
             desktop.goto(origin+"/")
-            expect(desktop).to_have_url(origin+"/oxygen-app/")
+            expect(desktop).to_have_url(origin+"/chattpg/")
             desktop.locator("#demo-account-actions a:visible").first.click()
             def make(page=desktop):
                 with page.expect_response(lambda r:r.url==origin+"/auth/qr/create") as resp:
                     page.locator('#info button[data-auth-method="qr"]').click()
                 assert resp.value.ok
                 challenge=resp.value.json()
-                expect(page).to_have_url(origin+"/oxygen-app/")
+                expect(page).to_have_url(origin+"/chattpg/")
                 expect(page.locator("#info.guest-qr-mode")).to_be_visible()
                 expect(page.locator("#dialog-description")).to_contain_text("ChatTPG is independent")
+                expect(page.locator("#dialog-title")).to_have_text("Scan to sign in to ChatTPG")
+                expect(page.locator("#guest-qr-explanation")).to_contain_text("Approve only a request you started.")
+                expect(page.locator("#guest-qr-review #guest-qr-code")).to_have_text(challenge["code"])
+                expect(page.locator("#guest-qr-review #guest-qr-time")).to_have_attribute("role","timer")
+                expect(page.locator("#guest-qr-back")).to_have_accessible_name("Cancel QR sign-in")
+                back=page.locator("#guest-qr-back").bounding_box()
+                dialog=page.locator("#info").bounding_box()
+                assert back["height"]>=44
+                assert back["y"]+back["height"]<=dialog["y"]+dialog["height"]+1,(back,dialog)
                 image=page.locator("#guest-qr-picture")
                 bounds=page.locator("#info").bounding_box()
                 assert bounds["width"]<=page.viewport_size["width"] and bounds["height"]<=page.viewport_size["height"],bounds
@@ -181,12 +190,12 @@ def run(expiry_only=False):
                 expect(desktop.locator("#guest-qr-status")).to_contain_text("separate signed-out browser")
                 expect(desktop.locator("#guest-qr-picture")).to_be_hidden()
                 assert any(c["name"]=="bot_session" and c["value"]==direct for c in desktop_ctx.cookies())
-                assert desktop.url==origin+"/oxygen-app/" and not denied and not errors,(denied,errors)
+                assert desktop.url==origin+"/chattpg/" and not denied and not errors,(denied,errors)
                 phone_ctx.close();desktop_ctx.close();browser.close()
                 print("PASS real short QR expiry, explicit reissue, cancel, active signed-in browser left untouched",flush=True)
                 return
             small=ctx(320,568,True);small_page=small.new_page()
-            small_page.goto(origin+"/oxygen-app/")
+            small_page.goto(origin+"/chattpg/")
             small_page.locator("#demo-account-actions a:visible").first.click()
             dropped,_=make(small_page)
             small_page.keyboard.press("Escape")
@@ -200,7 +209,7 @@ def run(expiry_only=False):
             cancelled,_=make()
             desktop.locator("#guest-qr-back").click()
             expect(desktop.locator('#info button[data-auth-method="qr"]')).to_be_visible()
-            assert desktop.url==origin+"/oxygen-app/"
+            assert desktop.url==origin+"/chattpg/"
             scan,challenge=make()
             phone.goto(scan)
             expect(phone.locator("#qr-signin-step")).to_be_visible()

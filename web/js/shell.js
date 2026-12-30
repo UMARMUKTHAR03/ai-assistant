@@ -1467,12 +1467,8 @@
                 };
                 pick(status.sharedMain?"Qwen · Free demo":"Qwen · Unavailable",window.sharedDemoSelected(),event=>{
                     window.selectSharedDemoMode(true);
-                    if(event?.isTrusted)window.acknowledgeSharedRecipient?.();
                     chatReady=Boolean(status.ready);showModel(value);syncLockState();
                 });
-                const disclosure=make("small",window.sharedRecipientCopy,"compact-model-capability");
-                disclosure.id="shared-mode-recipient";
-                rows.firstElementChild?.setAttribute("aria-describedby",disclosure.id);
                 if(personal){
                     for(const id of (window.canSelectConnectedModel?.(personal)?personal.models:[personal.model])||[]){
                         pick(id,!window.sharedDemoSelected()&&id===personal.model,async()=>{
@@ -1483,7 +1479,7 @@
                         });
                     }
                 }
-                models.replaceChildren(make("strong","Choose model","compact-provider-heading"),disclosure,rows,statusLine,
+                models.replaceChildren(make("strong","Choose model","compact-provider-heading"),rows,statusLine,
                     button("Manage providers",changeProvider,"compact-provider-settings"));
                 fitTools(models);return;
             }

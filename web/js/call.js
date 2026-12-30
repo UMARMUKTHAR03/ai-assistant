@@ -42,8 +42,18 @@ const selectedCallProvider=()=>({
     tts:window.personalSpeech?.tts?.revision||null,
 });
 const sameCallProvider=(a,b)=>a.name===b.name&&a.chat===b.chat&&a.stt===b.stt&&a.tts===b.tts;
+// A compact Models & API connection authorizes only its own key. The
+// backend publishes only matching linked slots; also reject stale client
+// metadata for a separate or different provider before capture/playback.
+function unifiedSpeechSlotMatches(slot){
+    const provider=window.personalProvider?.provider;
+    const expected=({"gemini-typed":"gemini",gemini:"gemini","openai-typed":"openai",openai:"openai",groq:"groq"})[provider];
+    const speech=window.personalSpeech?.[slot];
+    return Boolean(expected&&speech?.provider===expected&&speech.linked===true&&typeof speech.revision==="string"&&speech.revision);
+}
 const eligiblePersonalVoice=selection=>typedCallProviders.has(selection.name) &&
     [selection.chat,selection.stt,selection.tts].every(id=>typeof id==="string"&&Boolean(id)) &&
+    (window.personalProvider?.unifiedSpeech!==true||(unifiedSpeechSlotMatches("stt")&&unifiedSpeechSlotMatches("tts"))) &&
     Boolean(window.account && workspaceSessionContext && !workspaceSessionBlocked);
 const personalVoiceThreadAllowed=(thread,allowDraft=false)=>{
     if(thread==="dot")return true;
@@ -201,7 +211,6 @@ callBackground.setAttribute("aria-label", "Allow background audio for this call"
 callBackground.setAttribute("aria-pressed", "false");
 callBackground.setAttribute("aria-describedby", "call-background-detail");
 callBackground.innerHTML = '<span class="call-background-title">Allow background audio <span id="call-background-state">Off</span></span><span id="call-background-detail" class="call-background-detail">Listen and reply outside TOD when you switch chats or tabs, for this call only.</span>';
-const callStartScope=document.querySelector("#tod-call-scope");
 const awayControls=document.createElement("div");
 awayControls.id="tod-away-controls";
 awayControls.setAttribute("role","group");
@@ -226,7 +235,10 @@ function syncBackgroundControl(call) {
     callBackgroundState.textContent = enabled ? "On" : "Off";
     callBackground.disabled = !(call?.mode === "dot" && call.connected && callMediaAllowed(call));
 }
-callBackground.addEventListener("click", () => {
+callBackground.addEventListener("click", event => {
+    // Background capture permission requires a genuine user gesture.
+    // Script-generated click events must neither grant nor revoke it.
+    if (!event.isTrusted) return;
     const call = activeCall;
     // Foreground-only permission change, scoped to this connected call.
     // Never infer consent from navigation, a preference, or a stale control.
@@ -284,9 +296,15 @@ secondaryMenu.addEventListener("click", event => {
     }
 });
 
-callIdentity.append(callOptions,liveTranscriptButton);
+const normalVoiceToolbar=document.createElement("div");
+normalVoiceToolbar.id="normal-voice-toolbar";
+normalVoiceToolbar.setAttribute("role","group");
+normalVoiceToolbar.setAttribute("aria-label","Voice call controls");
+normalVoiceToolbar.hidden=true;
+callContent.prepend(normalVoiceToolbar);
 function syncCallControls(dotMode) {
     secondary.hidden = !dotMode;
+    normalVoiceToolbar.hidden=dotMode || activeCall?.mode!=="voice";
     if (dotMode) {
         if (callOptions.parentElement !== secondary) secondary.append(callOptions);
         if (secondaryMenu.parentElement !== callOptions) callOptions.append(secondaryMenu);
@@ -299,14 +317,14 @@ function syncCallControls(dotMode) {
         callOptionsToggle.setAttribute("aria-controls",secondaryMenu.id);
     } else {
         setCallOptionsExpanded(false);
-        if (callOptions.parentElement !== callIdentity) callIdentity.append(callOptions,liveTranscriptButton);
+        if (callOptions.parentElement !== normalVoiceToolbar) normalVoiceToolbar.append(callMinimize,callOptions,liveTranscriptButton);
         if (secondaryMenu.parentElement === callOptions) {
             const video = document.querySelector("#call-video");
             callOptions.append(...[video,captionToggle].filter(Boolean));
             secondaryMenu.remove();
         }
         callOptionsToggle.removeAttribute("aria-controls");
-        if (callMinimize.parentElement !== callContent) callContent.prepend(callMinimize);
+        if (callMinimize.parentElement !== normalVoiceToolbar) normalVoiceToolbar.prepend(callMinimize);
         if (callAudio.parentElement !== callControls) callControls.prepend(callAudio);
         if (callManual.parentElement !== callActions) callActions.prepend(callManual);
         callManual.textContent = "Send recording";
@@ -462,7 +480,6 @@ function syncCallBadge() {
     const inCall = Boolean(activeCall?.mode === "dot" && activeCall.connected && callOwnerCurrent(activeCall));
     const state = inCall ? todCallStatus(activeCall) : null;
     indicator.hidden = !inCall;
-    callStartScope.hidden=!todViewVisible() || Boolean(activeCall);
     awayControls.hidden=!inCall || callViewVisible(activeCall);
     awayReturn.hidden=state?.id!=="unavailable";
     if(!awayControls.hidden){
@@ -725,7 +742,6 @@ function updateCallTime(call) {
 function minimizeCall() {
     window.cancelSharedVoiceScope?.("tod");
     if (!activeCall) return;
-    if(activeCall.sharedTOD && activeCall.mode!=="dot"){endCall(false);showTurnStatus("Shared call ended before leaving the foreground.");return;}
     window.stopCallVideo?.();
     activeCall.minimized = true;
     callActionsMenu.open = false;
@@ -1073,6 +1089,10 @@ function splitCallSentences(text) {
 }
 
 async function fetchServerTtsBlob(text, signal) {
+    if(window.personalProvider?.unifiedSpeech===true&&!unifiedSpeechSlotMatches("tts")){
+        const error=new Error("The selected model connection has no supported spoken-reply capability.");
+        error.status=403;throw error;
+    }
     const response = await workspaceFetch("/api/tts", {
         method: "POST",
         headers: { ...window.providerHeaders(), "Content-Type": "application/json" },
@@ -1150,7 +1170,10 @@ async function speakCallSentence(text, voice, signal, onStart, prefetchedPromise
     }
     // Defensive guard for a voice obtained before a device/setting changed.
     if (voice?.localService !== true) voice = null;
-    const explicitApiVoice = Boolean(window.personalProvider?.speech || window.personalSpeech?.tts);
+    const unified=window.personalProvider?.unifiedSpeech===true;
+    if(unified&&!unifiedSpeechSlotMatches("tts"))
+        return "The selected model connection has no supported spoken-reply capability.";
+    const explicitApiVoice = Boolean(unified || window.personalProvider?.speech || window.personalSpeech?.tts);
     // The explicitly selected independent voice endpoint has a documented
     // short text limit. Split at grapheme boundaries and do not prefetch or
     // fall back to another voice if a selected provider fails.
@@ -1185,6 +1208,10 @@ async function speakCallSentence(text, voice, signal, onStart, prefetchedPromise
             return error.message;
         }
     }
+    // A Read aloud request might outlive a model selection change. Never
+    // enter local fallback if a unified key became active while awaiting TTS.
+    if(window.personalProvider?.unifiedSpeech===true)
+        return OWN_TTS_CONNECTION_NOTICE;
     if (!voice || typeof window.SpeechSynthesisUtterance !== "function") {
         const { label } = detectLanguageInfo(text);
         return `No local ${label} voice is available.`;
@@ -1257,17 +1284,37 @@ async function sharedTODConfirmSession(call, rid, signal) {
         return await Promise.race([verify,interrupted]);
     } finally {clearTimeout(timer);signal.removeEventListener("abort",cancel);}
 }
-async function sharedTODPlayback(call, text, rid, signal, onStart) {
+async function sharedTODPlayback(call, text, rid, signal, onStart, deviceOnly=false) {
     const current=()=>sharedTODPlaybackCurrent(call,rid,signal);
     if(!current())return "";
-    if(call.sharedReplyVoice?.startsWith("groq-")){
-        const response=await workspaceFetch(SHARED_TOD+"cloud-speech",{method:"POST",signal,
-            headers:{"X-Shared-Call-Session":call.sharedTOD,"X-Shared-Call-Request":rid}});
+    if(!deviceOnly && call.sharedReplyVoice?.startsWith("groq-")){
+        let blob=null, failure="";
+        try {
+            const response=await workspaceFetch(SHARED_TOD+"cloud-speech",{method:"POST",signal,
+                headers:{"X-Shared-Call-Session":call.sharedTOD,"X-Shared-Call-Request":rid}});
+            if(!current())return "";
+            if([401,403,409].includes(response.status))return "Shared call session changed.";
+            if(response.status===429)failure="Selected Groq voice reached its shared usage limit.";
+            else if(response.status===400)failure="Selected Groq voice cannot read this reply. Check its supported language and format.";
+            else if(!response.ok || response.headers.get("Content-Type")!=="audio/wav" || Number(response.headers.get("Content-Length"))>2097152)failure="Selected Groq voice did not return usable audio.";
+            else {
+                blob=await response.blob();
+                if(blob.size<44||blob.size>2097152){blob=null;failure="Selected Groq voice returned incomplete audio.";}
+            }
+        } catch {
+            if(!current())return "";
+            failure="Selected Groq voice connection did not complete.";
+        }
         if(!current())return "";
-        if(!response.ok||response.headers.get("Content-Type")!=="audio/wav"||Number(response.headers.get("Content-Length"))>2097152)throw Error(sharedTODError(response.status)+" Selected Groq voice did not complete.");
-        const blob=await response.blob();if(blob.size<44||blob.size>2097152)throw Error("Selected Groq voice unavailable. No fallback.");
         if(!await sharedTODConfirmSession(call,rid,signal))return "Shared call session changed.";
-        return playTtsBlob(blob,signal,onStart);
+        if(blob) return playTtsBlob(blob,signal,onStart);
+        // Only before any audio playback, and only if the caller specifically
+        // selected on-device fallback at entry. Never call another API.
+        if(failure && call.deviceVoiceFallback && callVoice(text)?.localService===true) {
+            const notice=await sharedTODPlayback(call,text,rid,signal,onStart,true);
+            return notice ? failure+" "+notice : "";
+        }
+        return failure || "Selected Groq voice unavailable.";
     }
     const voice=callVoice(text);
     if(voice?.localService===true && typeof window.SpeechSynthesisUtterance==="function") {
@@ -1305,7 +1352,7 @@ async function sharedTODPlayback(call, text, rid, signal, onStart) {
         if(!current())return "";
         if(!result.useServer)return result.notice;
     }
-    if(call.sharedPublic)return "No compatible on-device voice. No automatic cloud fallback.";
+    if(call.sharedPublic || deviceOnly)return "No compatible on-device voice. No automatic cloud fallback.";
     // No eligible device voice, or definite pre-playback availability failure.
     // The existing endpoint forces local server synthesis of only this reply,
     // once for the same call/request. Never send text or route through cloud TTS.
@@ -1329,7 +1376,11 @@ async function completeSharedTODRecording(call) {
     const body=encodeWav(recording);recording.chunks=[];
     const work={abort:new AbortController(),rid:sharedTODId()};call.work=work;
     const current=()=>callMediaAllowed(call)&&call.work===work&&!call.muted;
-    const language=["ar","en","es","fr","hi","ja","ta","te","zh"].includes(recording.language)?recording.language:"auto";
+    // A Groq language-specific spoken call has an explicit matching
+    // recognition language. Device mode retains the user's speech-language
+    // selection, including true automatic detection.
+    const language=call.sharedReplyVoice==="groq-en"?"en":call.sharedReplyVoice==="groq-ar"?"ar":
+        (["ar","en","es","fr","hi","ja","ta","te","zh"].includes(recording.language)?recording.language:"auto");
     showCall(call,"Transcribing","Shared hosted speech · current call only.");
     let terminal="";
     try {
@@ -1357,7 +1408,8 @@ async function completeSharedTODRecording(call) {
         try{notice=await sharedTODPlayback(call,data.reply,work.rid,work.abort.signal,()=>{if(current())showCall(call,"Speaking");});}
         catch(error){notice=error.message||"Local voice unavailable.";}
         if(!current())return;
-        if(notice) terminal=`${notice} Reply: ${data.reply}`;
+        if(notice==="Shared call session changed.") terminal="Shared call session could not be confirmed.";
+        else if(notice) terminal=`${notice} Reply: ${data.reply}`;
         else if(data.remaining===0)terminal="Shared call reached its three-turn limit.";
         else call.notice=`${data.remaining} shared turns remaining.`;
     } catch(error) {if(current())terminal=error.message||"Shared call ended.";}
@@ -1710,13 +1762,14 @@ callOpen.addEventListener("click", async () => {
         return;
     }
     const selectedProvider=selectedCallProvider();
+    if(window.personalProvider?.unifiedSpeech===true&&!activeCall&&!eligiblePersonalVoice(selectedProvider)){
+        showTurnStatus("The selected model connection requires supported microphone and spoken-reply capabilities before calling.",true);
+        return;
+    }
     if(selectedProvider.name==="agentrouter" && !activeCall){
         showTurnStatus("AgentRouter supports typed text only. Choose a voice-capable chat provider before calling.",true);return;
     }
     const personalVoice=eligiblePersonalVoice(selectedProvider);
-    // Only use a start surface with the scope disclosure actually available.
-    const continueAfterConnect=todViewVisible() && !document.hidden && !callStartScope.hidden &&
-        callStartScope.getClientRects().length>0 && document.querySelector("#tod-call-continue").checked;
     if (typedCallProviders.has(selectedProvider.name) && !activeCall && !personalVoice) {
         showTurnStatus("Choose both speech-to-text and text-to-speech providers in Settings to use your selected API in a TOD call.",true);
         return;
@@ -1766,7 +1819,12 @@ callOpen.addEventListener("click", async () => {
             }
         }
         if (!sameStart() || assistantPaused) return;
-        let sharedSession=null, sharedDeadline=0, sharedPublic=false, sharedReplyVoice="device", sharedGroqTTS=false;
+        // Ask at the visible Start gesture, not as a permanent UI row or a
+        // silently retained preference. Cancel chooses a foreground-only call.
+        const continueAfterConnect=startThread==="dot" && todViewVisible() && !document.hidden &&
+            window.confirm("Continue TOD audio across chats and tabs? OK keeps the microphone active when you switch away. Cancel limits audio to the TOD view. You can mute or end at any time.");
+        if(!sameStart() || assistantPaused)return;
+        let sharedSession=null, sharedDeadline=0, sharedPublic=false, sharedReplyVoice="device", sharedGroqTTS=false, deviceVoiceFallback=false;
         // A ready embedded Whisper adapter is not proof of a usable hosted
         // conversation. The normal handset selects the actual eligible shared
         // voice path before local capture, unless a personal provider is active.
@@ -1795,7 +1853,7 @@ callOpen.addEventListener("click", async () => {
             if(!sharedTODAvailable()){showTurnStatus("Shared hosted call is not configured.",true);return;}
             if(activeCall||input.readOnly||capture||selectedFiles.length||readingFiles||activeSendingTurn()||pendingTextTurns.size||!sameStart()){showTurnStatus("Finish active recording before starting a shared call.",true);return;}
             if(!shareConsentCurrent()){
-                if(!window.confirm("Use shared hosted voice for this signed-in session? Final spoken audio goes to Groq Whisper; the transcript and up to two recent exchanges go to the shared Qwen model. Completed text exchanges are saved privately in this account after the call; raw audio is not saved. Shared limits (up to 3 turns / 3 minutes) may end the call earlier. With “Keep call audio on” selected, TOD keeps listening across chats and tabs until you mute or end it. Ordinary chat calls stop when you leave. No files or paid fallback."))return;
+                if(!window.confirm("Use shared hosted voice for this signed-in session? Final spoken audio goes to Groq Whisper; the transcript and up to two recent exchanges go to the shared Qwen model. Completed text exchanges are saved privately in this account after the call; raw audio is not saved. Shared limits (up to 3 turns / 3 minutes) may end the call earlier. If you explicitly allowed continued audio, TOD keeps listening across chats and tabs until you mute or end it. Ordinary chat calls stop when you leave. No files or paid fallback."))return;
                 if(!sameStart())return;
                 sharedTODConsent={account:window.account,context:workspaceSessionContext};
             }
@@ -1809,8 +1867,11 @@ callOpen.addEventListener("click", async () => {
                     dialog.append(prefNode("p","Device voice stays on this device and requires a compatible installed voice. No automatic alternative."));
                     dialog.append(prefButton("Device voice",()=>finish("device")));
                     if(sharedGroqTTS){
-                        dialog.append(prefNode("p","Groq spoken replies send the generated reply text to Groq. English or Arabic only; shared audio quota applies. No fallback."));
-                        dialog.append(prefButton("Groq English",()=>finish("groq-en")),prefButton("Groq Arabic",()=>finish("groq-ar")));
+                        dialog.append(prefNode("p","Groq English recognizes and replies in English; Groq Arabic recognizes and replies in Arabic. Shared audio limits apply."));
+                        const label=prefNode("label"), box=document.createElement("input");box.type="checkbox";
+                        label.append(box,document.createTextNode(" If Groq audio fails, use a compatible on-device voice (no extra API request)."));
+                        dialog.append(label);
+                        dialog.append(prefButton("Groq English",()=>{deviceVoiceFallback=box.checked;finish("groq-en");}),prefButton("Groq Arabic",()=>{deviceVoiceFallback=box.checked;finish("groq-ar");}));
                     }
                     dialog.append(prefButton("Cancel",()=>finish(null)));
                 });
@@ -1873,7 +1934,7 @@ callOpen.addEventListener("click", async () => {
         }
         if(personalVoice){
             if(!personalVoiceConsentCurrent(selectedProvider)){
-                if(!window.confirm("Use your three selected API connections for this voice call? Your microphone audio goes to the selected speech-to-text provider, each recognized spoken message and up to two recent question/reply pairs from this call only go to the selected chat provider, and its reply goes to the selected text-to-speech provider. Completed text is saved in your private call history in this conversation; raw audio and screen are not saved or sent to chat. You can say \"end the call\" or \"கால் கட் பண்ணு\" to end the call without another chat or speech request. With “Keep call audio on” selected, TOD keeps listening across chats and tabs until you mute or end it. Ordinary chat calls stop when you leave. Your providers' own quotas or charges apply. No automatic provider fallback."))return;
+                if(!window.confirm("Use your three selected API connections for this voice call? Your microphone audio goes to the selected speech-to-text provider, each recognized spoken message and up to two recent question/reply pairs from this call only go to the selected chat provider, and its reply goes to the selected text-to-speech provider. Completed text is saved in your private call history in this conversation; raw audio and screen are not saved or sent to chat. You can say \"end the call\" or \"கால் கட் பண்ணு\" to end the call without another chat or speech request. If you explicitly allowed continued audio, TOD keeps listening across chats and tabs until you mute or end it. Ordinary chat calls stop when you leave. Your providers' own quotas or charges apply. No automatic provider fallback."))return;
                 if(!sameStart())return;
                 personalVoiceConsent={account:window.account,context:workspaceSessionContext,selection:selectedProvider};
             }
@@ -1927,7 +1988,7 @@ callOpen.addEventListener("click", async () => {
         stopReading();
         showTurnStatus("");
         const call = {
-            player, background, continueAfterConnect, sharedModeSelected, sharedTOD:sharedSession, sharedDeadline, sharedPublic, sharedReplyVoice, owner:window.account?.storageKey, context:window.account?.sessionContext,
+            player, background, continueAfterConnect, sharedModeSelected, sharedTOD:sharedSession, sharedDeadline, sharedPublic, sharedReplyVoice, deviceVoiceFallback, owner:window.account?.storageKey, context:window.account?.sessionContext,
             generation:assistantGeneration, personalVoice, chatProvider:selectedProvider.name, chatRevision:selectedProvider.chat,
             sttRevision:selectedProvider.stt, ttsRevision:selectedProvider.tts, muted: false, minimized: false, queuedText: null, notice: "", startedAt: performance.now(),
             id: sharedSession ? sharedSession.replace(/^(.{8})(.{4})(.{4})(.{4})(.{12})$/,"$1-$2-$3-$4-$5") : crypto.randomUUID(),
@@ -2032,6 +2093,13 @@ document.querySelector("#voice-open-chat").addEventListener("click", () => {
 callRestore.addEventListener("click", () => {
     if (!activeCall) return;
     activeCall.minimized = false;
+    // On narrow screens the transcript and full voice card are mutually
+    // exclusive presentations. Keep recorded text, captions and call state;
+    // close only the sheet so restored controls remain reachable.
+    if(mobileCall.matches && activeCall.mode==="voice" && transcriptOpen){
+        transcriptOpen=false;transcriptSession=null;
+        document.body.classList.remove("rail-expanded");
+    }
     syncCallSurface();
     document.querySelector("#call-title").focus();
 });

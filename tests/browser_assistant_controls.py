@@ -14,7 +14,11 @@ from backend.model import MockAdapter
 from backend.transcribe import TestTranscriptionAdapter, TranscriptionJobs
 
 MEDIA = """
-window.fx={grants:[], streams:[], screenCalls:0, micStarts:0, micStops:0, actions:[]};
+window.fx={grants:[], streams:[], screenCalls:0, micStarts:0, micStops:0, actions:[], backgroundChoice:true, backgroundPrompts:0};
+const realConfirm=window.confirm.bind(window);
+window.confirm=message=>{if(message.startsWith("Continue TOD audio across chats and tabs?")){
+    fx.backgroundPrompts++;return fx.backgroundChoice===true;
+}return realConfirm(message);};
 Object.defineProperty(navigator.mediaDevices,'getDisplayMedia',{configurable:true,value:opts=>{
   fx.screenCalls++; if(opts.audio!==false) throw Error('unexpected audio request');
   return new Promise(resolve=>fx.grants.push(()=>{const stream=new MediaStream(), track={stops:0,stop(){this.stops++;}};
@@ -166,7 +170,7 @@ def exercise(p,origin,ctx):
     p.evaluate("fx.finishMic({ready:true,test:true,message:'Synthetic mic'})")
     ready(p,'micConfig?.ready')
     assert p.evaluate('activeCall===null && fx.micStarts===0')
-    loc('#tod-call-continue').uncheck()  # queued private draft during a foreground-audio-only call
+    p.evaluate("fx.backgroundChoice=false")  # queued private draft during a foreground-audio-only call
     loc('#call-open').click()
     ready(p,"activeCall?.phase==='Listening'")
     loc('#profile-open').click()

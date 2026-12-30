@@ -591,8 +591,6 @@ body.call-active #call-panel.shared-normal-call .call-options #call-cc {min-widt
 
 /* Keep call scope readable before the user starts the microphone. A view
    switch shows only safe controls, never captions from the owning thread. */
-#tod-call-scope:not([hidden]) {display:block;margin:.25rem .9rem 0;font-size:.75rem;line-height:1.35;color:var(--muted);text-align:center}
-#tod-call-scope label {pointer-events:auto;cursor:pointer}
 #tod-away-controls:not([hidden]) {display:flex;align-items:center;gap:.5rem;position:fixed;z-index:32;right:.75rem;bottom:calc(4.2rem + env(safe-area-inset-bottom));max-width:calc(100vw - 1.5rem);padding:.25rem .6rem;border:1px solid var(--border);border-radius:1rem;background:Canvas;color:CanvasText;box-shadow:0 2px 8px #0002}
 #tod-away-controls button {min-height:2.75rem;padding:0 .55rem;font:inherit;color:inherit;background:transparent;border:0;border-radius:.5rem;cursor:pointer}
 
@@ -602,3 +600,26 @@ body.call-active #call-panel.shared-normal-call .call-options #call-cc {min-widt
 #dot-mode-btn:is([data-call-state="muted"],[data-call-state="paused"]) #sidebar-call-dot .ui-icon {color:var(--muted)!important}
 #tod-away-controls:not([hidden]) {flex-wrap:wrap}
 #tod-away-controls [role="status"] {min-width:0;overflow-wrap:anywhere}
+
+/* Normal voice controls share one non-overlapping, wrapping flow. Keep the
+   original DOM controls/listeners; TOD continues to use its own More menu. */
+#normal-voice-toolbar[hidden] {display:none!important}
+#normal-voice-toolbar:not([hidden]) {
+  display:flex;align-items:center;justify-content:center;gap:.35rem;flex-wrap:wrap;
+  align-self:stretch;flex:none;min-width:0;max-width:100%;
+}
+body.call-active #call-panel[data-mode="voice"] #normal-voice-toolbar :is(#call-minimize,#live-transcript,#call-cc,#call-video) {
+  position:static!important;inset:auto!important;display:grid;place-items:center;
+  width:44px;height:44px;min-width:44px;min-height:44px;flex:none;padding:.25rem;
+  border-radius:.6rem;background:var(--call-control);color:var(--ink);
+}
+body.call-active #call-panel[data-mode="voice"] #normal-voice-toolbar [hidden] {display:none!important}
+body.call-active #call-panel[data-mode="voice"] #normal-voice-toolbar .call-options {display:flex;flex-wrap:wrap;gap:.35rem;min-width:0}
+body.call-active #call-panel[data-mode="voice"] .call-identity {padding-inline-end:0}
+body.call-active #call-panel[data-mode="voice"] .call-state {position:static;max-width:100%}
+body.call-active #call-panel[data-mode="voice"] #call-cc[aria-pressed=true] {outline:2px solid currentColor;outline-offset:-3px}
+@media(max-width:42rem) {
+  body.call-active #call-panel[data-mode="voice"] .call-panel-content {
+    justify-content:flex-start;padding:max(1rem,env(safe-area-inset-top)) .85rem max(.85rem,env(safe-area-inset-bottom));
+  }
+}

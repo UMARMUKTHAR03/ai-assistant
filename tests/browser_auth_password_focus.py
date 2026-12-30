@@ -7,7 +7,7 @@ from playwright.sync_api import expect, sync_playwright
 from backend.guest_static import GuestStatic
 from tests.browser_auth_reset import FILES, ORIGIN, ROOT
 
-APP = ORIGIN + "/oxygen-app/"
+APP = ORIGIN + "/chattpg/"
 LOGIN = ORIGIN + "/auth/firebase/login"
 ADDRESS = "keyboard-fixture@example.test"
 PASSWORD = "fixture-only-password"
@@ -37,8 +37,8 @@ def run(sizes=SIZES, themes=("light", "dark"), both_modes=True, modal=True):
                     if (u.scheme, u.netloc) != ("https", "oxygen.example") or r.request.method != "GET":
                         unexpected.append((r.request.method, u.path)); return r.abort()
                     assert ADDRESS not in r.request.url and PASSWORD not in r.request.url
-                    if u.path.startswith("/oxygen-app/"):
-                        key = u.path[len("/oxygen-app/"):] or "index.html"
+                    if u.path.startswith("/chattpg/"):
+                        key = u.path[len("/chattpg/"):] or "index.html"
                         if key in guest.assets:
                             mime, data = guest.assets[key]
                             return r.fulfill(content_type=mime, body=data,

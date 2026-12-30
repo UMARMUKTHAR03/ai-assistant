@@ -147,14 +147,14 @@ class VerificationMail:
             if current.uid!=uid or current.email!=recipient or current.email_verified is not False or current.disabled:
                 raise FirebaseExchangeDenied()
             link=verification_url(self.generate(recipient),self.project,self.key)
-            payload={"sender":{"email":self.sender,"name":"Oxygen"},
+            payload={"sender":{"email":self.sender,"name":"ChatTPG"},
                      "to":[{"email":recipient,"contactPixelTrackingConsent":False}],
-                     "subject":"Verify your Oxygen email",
-                     "textContent":"Open the direct Oxygen verification page and explicitly choose Verify email. If you did not request this, ignore this email.\n\n"+link}
+                     "subject":"Verify your ChatTPG email",
+                     "textContent":"Open the direct ChatTPG verification page and explicitly choose Verify email. If you did not request this, ignore this email.\n\n"+link}
             current=self.get_user(uid)
             if current.uid!=uid or current.email!=recipient or current.email_verified is not False or current.disabled:
                 raise FirebaseExchangeDenied()
-            if self.reply_to is not None:payload["replyTo"]={"email":self.reply_to,"name":"Oxygen"}
+            if self.reply_to is not None:payload["replyTo"]={"email":self.reply_to,"name":"ChatTPG"}
             self.deliver(payload)
         except (FirebaseExchangeDenied,FirebaseExchangeUnavailable,MailRateLimited):
             raise

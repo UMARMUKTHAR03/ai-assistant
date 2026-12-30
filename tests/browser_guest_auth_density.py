@@ -55,8 +55,8 @@ def run():
                 if u.path=="/auth/firebase/config":
                     return r.fulfill(json=dict(enabled=True,expectedOrigin=ORIGIN,googleEnabled=True,signupEnabled=True,qrEnabled=True))
                 if u.path=="/auth/firebase/bridge.mjs":return r.fulfill(content_type="text/javascript",body=BRIDGE)
-                if u.path.startswith("/oxygen-app/"):
-                    key=u.path.removeprefix("/oxygen-app/") or "index.html"
+                if u.path.startswith("/chattpg/"):
+                    key=u.path.removeprefix("/chattpg/") or "index.html"
                     if key in guest.assets:
                         mime,body=guest.assets[key];return r.fulfill(content_type=mime,body=body)
                 elif u.path in assets:
@@ -64,7 +64,7 @@ def run():
                 return r.abort()
             context.route("**/*",route)
             page=context.new_page();page.set_default_timeout(20000);page.on("pageerror",lambda e:errors.append(str(e)))
-            app=ORIGIN+"/oxygen-app/";login=ORIGIN+"/auth/firebase/login";page.goto(app)
+            app=ORIGIN+"/chattpg/";login=ORIGIN+"/auth/firebase/login";page.goto(app)
             side=page.locator("#sidebar")
             page.locator("#rail-open" if w>1024 else "#open-sidebar").click()
             expect(side).to_be_visible()

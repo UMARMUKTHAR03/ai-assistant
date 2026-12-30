@@ -704,3 +704,58 @@ body.oxygen-auth.signin-page #auth-email::placeholder {
   body.oxygen-auth.signin-page #auth-form[data-owned-password] #auth-password-help {margin-block:.2rem .3rem}
   body.oxygen-auth.signin-page:has(#auth-form:not([hidden])) .auth-footer {margin-block-start:.4rem}
 }
+
+/* Informational unavailable providers must not push the credential form down. */
+body.signin-page #status[data-unavailable-toast]:not(:empty) {
+  position:fixed;inset-block-start:max(10px,env(safe-area-inset-top));
+  inset-inline:0;inline-size:min(440px,calc(100vw - 20px));margin:0 auto;
+  padding:12px 14px;border:1px solid var(--line);border-radius:12px;
+  color:var(--ink);background:var(--surface);box-shadow:0 8px 26px #0003;
+  z-index:20;pointer-events:none;text-align:center;font-size:.875rem;line-height:1.4;
+}
+
+/* The full-page QR challenge uses one plain instruction and one metadata row,
+   keeping the phone approval screen and explicit consent controls separate. */
+body.signin-page #qr-panel.qr-challenge {
+  border:0;background:transparent;border-radius:0;padding:0;gap:.65rem;
+}
+body.signin-page #qr-panel .qr-challenge-details {gap:.5rem 1rem}
+
+/* Full-page first-party authentication only. An open, balanced ChatTPG
+   column with soft rectangular controls is deliberately distinct from the
+   public account chooser. The guest popup is styled by another stylesheet.
+   No provider, credential form or verification state is introduced here. */
+body.oxygen-auth.signin-page:has(#auth-form:not([hidden])) .auth-column,
+body.oxygen-auth.signin-page:has(#auth-form[data-protected-choices]:not([hidden])) .auth-column,
+body.oxygen-auth.signin-page:has(#auth-form[data-owned-password]:not([hidden])) .auth-column {
+  width:min(100%,416px);
+}
+body.oxygen-auth.signin-page #auth-form :is(
+  .provider:not(#apple-login),#apple-unavailable,#phone-unavailable,
+  input[type=email],input[name=password],button[type=submit]) {
+  border-radius:18px;
+}
+body.oxygen-auth.signin-page #auth-form[data-protected-choices] .provider-list {
+  align-items:stretch;
+}
+body.oxygen-auth.signin-page #auth-form .auth-links {
+  align-items:center;justify-content:center;
+}
+@media(min-width:500px) and (min-height:621px) {
+  body.oxygen-auth.signin-page:has(#auth-form:not([hidden])) #auth-title {
+    font-size:30px;font-weight:550;line-height:1.24;margin-block:0 .45rem;
+  }
+  body.oxygen-auth.signin-page:has(#auth-form:not([hidden])) .auth-project {
+    font-size:.9rem;line-height:1.45;margin-block:.35rem 1.2rem;
+  }
+  body.oxygen-auth.signin-page #auth-form:is([data-protected-choices],[data-owned-password]) {
+    gap:.75rem;
+  }
+  body.oxygen-auth.signin-page #auth-form[data-protected-choices] .provider-list {
+    gap:.65rem;
+  }
+  body.oxygen-auth.signin-page #auth-form[data-protected-choices]
+    :is(.provider:not(#apple-login),#apple-unavailable,#phone-unavailable,button[type=submit]) {
+    min-height:54px;
+  }
+}
