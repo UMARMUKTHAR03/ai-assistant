@@ -59,7 +59,7 @@ navigate=function(key,category="") {
 // Only account CTAs open the compact chooser. Feature gates and connector
 // links keep their existing fixed auth routes and intent behavior. The chooser
 // never receives credentials; its links lead to ChatTPG's actual auth page.
-let authChooserTrigger = null, chooserVersion=0, guestTitleBeforeAuth="", skipAuthFocusRestore=false;
+let authChooserTrigger = null, chooserVersion=0, guestTitleBeforeAuth="", skipAuthFocusRestore=false, authChooserNativeFocus=null;
 const authMethodKey="oxygen.auth.method.v1",googleHandoffKey="oxygen.auth.google-handoff.v1",emailHandoffKey="oxygen.auth.email-handoff.v1";
 function clearAuthMethod(){try{sessionStorage.removeItem(authMethodKey);sessionStorage.removeItem(googleHandoffKey);sessionStorage.removeItem(emailHandoffKey);}catch{}}
 function chooserMark(){const mark=document.createElement("img");mark.src="./assets/oxygen-mark.svg";mark.alt="";mark.width=24;mark.height=24;return mark;}
@@ -72,6 +72,7 @@ function clearAuthModalExtras(){
   $("auth-modal-footer")?.remove();
 }
 function paintAuthChoices(signup=false){
+  if(!modal.open)authChooserNativeFocus=document.activeElement;
   skipAuthFocusRestore=false;
   $("dialog-title").removeAttribute("tabindex");
   clearAuthModalExtras();
@@ -510,11 +511,20 @@ modal.addEventListener("close",()=>{
   modal.classList.remove("guest-qr-mode");
   clearAuthModalExtras();
   const skipRestore=skipAuthFocusRestore;skipAuthFocusRestore=false;
+  const nativeFocus=authChooserNativeFocus;authChooserNativeFocus=null;
   ++chooserVersion;clearAuthMethod();const previous=authChooserTrigger;authChooserTrigger=null;
   if(!skipRestore && guestTitleBeforeAuth)document.title=guestTitleBeforeAuth;guestTitleBeforeAuth="";
   modal.classList.remove("guest-auth-chooser");
   modal.removeAttribute("aria-describedby");
   if(skipRestore)return;
+  // Native dialog dismissal restores its previous focus synchronously,
+  // but delivery of the close event is queued. A following user action
+  // may already have opened another menu or moved to another control.
+  // Finish all chooser cleanup without stealing that newer valid focus.
+  const active=document.activeElement;
+  if(active&&active!==nativeFocus&&active!==previous&&active!==document.body&&
+     active!==document.documentElement&&!modal.contains(active)&&active.isConnected&&
+     active.getClientRects().length&&!active.closest("[hidden],[inert]"))return;
   if(previous.isConnected && previous.getClientRects().length) previous.focus({preventScroll:true});
   else {
     const fallback=document.querySelector("#demo-account-actions a[href='/auth/firebase/login']:not([hidden]), #open-sidebar:not([hidden])");

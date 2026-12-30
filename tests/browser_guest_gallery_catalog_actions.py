@@ -47,11 +47,45 @@ if (navigator.mediaDevices) navigator.mediaDevices.getUserMedia=()=>{
             expect(info).to_be_visible();expect(info.locator('#dialog-description')).to_contain_text('Sign in to try the free demo')
             expect(p.locator('#guest-voice')).to_have_count(0)
             assert p.evaluate("voiceIntroMicRequests") == 0
+            # Native dismissal restores focus immediately; exercise ordinary
+            # cleanup as well as the race where its queued close event arrives
+            # after the user has already moved to a different control.
             p.keyboard.press('Escape')
             expect(info).to_be_hidden();expect(voice).to_be_focused()
+            p.wait_for_function("()=>authChooserTrigger===null")
+            expect(voice).to_be_focused()
+            p.evaluate("""() => {
+              window.heldGuestAuthClose=false;window.delayGuestAuthClose=false;
+              document.addEventListener('close',event=>{
+                if(event.target.id==='info'&&window.delayGuestAuthClose){
+                  event.stopImmediatePropagation();window.heldGuestAuthClose=true;
+                }
+              },true);
+              window.holdGuestClose=()=>{window.heldGuestAuthClose=false;window.delayGuestAuthClose=true;};
+              window.releaseGuestClose=()=>{window.delayGuestAuthClose=false;document.getElementById('info').dispatchEvent(new Event('close'));};
+            }""")
+            voice.click();expect(info).to_be_visible()
+            p.evaluate("holdGuestClose()");p.keyboard.press('Escape')
+            expect(info).to_be_hidden();expect(voice).to_be_focused()
+            p.wait_for_function("()=>window.heldGuestAuthClose")
+            # If focus was genuinely lost, normal restoration is still needed.
+            voice.evaluate('el=>el.blur()');p.evaluate("releaseGuestClose()")
+            expect(voice).to_be_focused()
+            p.wait_for_function("()=>authChooserTrigger===null")
+            voice.click();expect(info).to_be_visible()
+            p.evaluate("holdGuestClose()");p.keyboard.press('Escape')
+            expect(info).to_be_hidden();expect(voice).to_be_focused()
+            p.wait_for_function("()=>window.heldGuestAuthClose")
             prompt=p.locator('#prompt'); prompt.fill('Keep local draft')
             more=p.locator('#more'); more.focus(); more.press('ArrowDown')
             expect(more).to_have_attribute('aria-expanded','true')
+            expect(p.locator('#attach')).to_be_focused()
+            # Deterministically deliver the previously queued native cleanup;
+            # this used to refocus the older auth fallback and close More.
+            p.evaluate("releaseGuestClose()")
+            p.wait_for_function("()=>authChooserTrigger===null")
+            expect(more).to_have_attribute('aria-expanded','true')
+            expect(p.locator('#attach')).to_be_focused()
             p.keyboard.press('End'); p.keyboard.press('Home');p.keyboard.press('Escape')
             expect(more).to_be_focused();expect(more).to_have_attribute('aria-expanded','false')
             expect(prompt).to_have_value('Keep local draft')
