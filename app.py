@@ -151,13 +151,12 @@ def read_attachments(value):
 
 
 class Chat:
-    def __init__(self, database, adapter, *, local_visitor=False, public_hosted=False):
+    def __init__(self, database, adapter=None, *, adapter_factory=None, local_visitor=False, public_hosted=False):
+        if (adapter is None) == (adapter_factory is None):
+            raise ValueError("Specify exactly one adapter or adapter factory.")
         self.local_visitor = local_visitor
         self.public_hosted = public_hosted
         self.database = database
-        self.adapter = adapter
-        if isinstance(adapter, HybridRouterAdapter):
-            adapter.database = database
         self.turn_lock = Lock()
         self.recap_ready = Event()
         with closing(storage.connect(database)) as connection, connection:
@@ -235,6 +234,11 @@ class Chat:
                 """
             )
         self.state = AssistantState(database)
+        # The runtime router's config getter belongs to this initialized state.
+        # Avoid a second complete schema/migration pass against the same DB.
+        self.adapter = adapter if adapter_factory is None else adapter_factory(self.state)
+        if isinstance(self.adapter, HybridRouterAdapter):
+            self.adapter.database = database
         self.browser = DotBrowserManager()
         self.scheduler = DotScheduler(database, self.state, on_due=self._on_scheduled_due, public_hosted=public_hosted)
 
@@ -2864,6 +2868,13 @@ def local_personal_keys_allowed(bind_host, env):
             and visitor_workspace(bind_host, env.get("BOT_ORIGIN", "")))
 
 
+def runtime_chat(path, model=None, *, mock=False, local_visitor=False, public_hosted=False):
+    return Chat(path, MockAdapter() if mock else None,
+                adapter_factory=None if mock else lambda state: HybridRouterAdapter(
+                    model or DEFAULT_MODEL, state.get_config, auto_local_model=model is None),
+                local_visitor=local_visitor, public_hosted=public_hosted)
+
+
 def main():
     parser = argparse.ArgumentParser(description="Run the local browser assistant.")
     parser.add_argument("--mock", action="store_true", help="Use a simulated model.")
@@ -2889,9 +2900,9 @@ def main():
             parser.error("Use a dedicated data directory and real providers with accounts.")
 
     def factory(path):
-        adapter = MockAdapter() if args.mock else HybridRouterAdapter(args.model or DEFAULT_MODEL, AssistantState(path).get_config, auto_local_model=args.model is None)
-        workspace = Chat(path, adapter, local_visitor=hosted and visitor_workspace(args.host, os.getenv("BOT_ORIGIN", "")),
-                         public_hosted=hosted and os.getenv("OXYGEN_UNIFIED_ENTRY") == "pilot")
+        workspace = runtime_chat(path, args.model, mock=args.mock,
+                                 local_visitor=hosted and visitor_workspace(args.host, os.getenv("BOT_ORIGIN", "")),
+                                 public_hosted=hosted and os.getenv("OXYGEN_UNIFIED_ENTRY") == "pilot")
         workspace.start_recaps()
         workspace.scheduler.start()
         return workspace
