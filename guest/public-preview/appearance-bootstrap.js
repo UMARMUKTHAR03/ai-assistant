@@ -2,6 +2,10 @@
 // Appearance is a same-browser choice, not a credential or account record.
 // This deliberately small first-party script runs before app styles/scripts.
 (()=>{
+  // Route-specific pre-hydration loading copy is derived only from an
+  // allowlisted public view name, never from conversation text or identity.
+  const route=new URLSearchParams(location.search).get("view");
+  if(["plugins","space","settings","coding"].includes(route))document.documentElement.dataset.bootView=route;
   const key="oxygen-preview-theme";
   const valid=value=>["system","light","dark","black"].includes(value);
   const read=()=>{

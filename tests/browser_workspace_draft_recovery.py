@@ -76,7 +76,18 @@ def run():
                 go();side('#sidebar-space-btn');expect(l('#space-view')).to_be_visible();l('#space-view').get_by_role('button',name='Back to chat').click()
                 full='Second saved marker '+str(w);tid2=turn(full);side('#sidebar-space-btn')
                 assert query().get('thread')==[tid2] and query().get('view')==['space']
-                reload();expect(l('#space-view')).to_be_visible();l('#space-view').get_by_role('button',name='Back to chat').click()
+                # F9: explicit full-page routes defer private conversation
+                # history and leave the hidden composer/capture disabled
+                # until the user returns to the actual chat surface.
+                p.reload(wait_until='domcontentloaded')
+                ready(p,"window.account && chatReady && workspaceStatusResolved")
+                expect(l('#space-view')).to_be_visible()
+                assert query().get('thread')==[tid2] and query().get('view')==['space']
+                assert p.evaluate('activeThreadId')==tid2
+                expect(editor).to_be_disabled();expect(l('#mic')).to_be_disabled()
+                assert not p.evaluate('canStartWorkspaceCapture()')
+                l('#space-view').get_by_role('button',name='Back to chat').click()
+                wait_ready()
                 expect(l('#messages')).to_contain_text(full)
                 print(f'PASS {w}: first send publishes saved URL; reload and full-view Back retain exact reply',flush=True)
                 go()
