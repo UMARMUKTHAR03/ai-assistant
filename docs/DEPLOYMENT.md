@@ -1,5 +1,7 @@
 # Deployment and rollback
 
+The canonical source repository is now [UMARMUKTHAR03/ai-assistant](https://github.com/UMARMUKTHAR03/ai-assistant). The existing [hosted web app](https://bot-assistant-umarmukthar03.onrender.com/) retains its original public URL. Existing local clones and data directories do not need to be renamed.
+
 ## Single persistent Linux server
 
 Use a server with enough disk for the image, model downloads, uploaded files and backups. Use at least 8 GB RAM for the recommended CPU configuration. Install Docker Engine with the Compose plugin. Copy .env.example to .env and set BOT_ORIGIN to the exact HTTPS origin, without a trailing slash. Keep this file outside Git.

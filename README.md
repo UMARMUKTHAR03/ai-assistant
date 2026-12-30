@@ -1,6 +1,6 @@
 # ChatTPG | Independent Multimodal AI Assistant
 
-[![CI | Verify assistant](https://github.com/UMARMUKTHAR03/bot-assistant/actions/workflows/verify.yml/badge.svg)](https://github.com/UMARMUKTHAR03/bot-assistant/actions/workflows/verify.yml)
+[![CI | Verify assistant](https://github.com/UMARMUKTHAR03/ai-assistant/actions/workflows/verify.yml/badge.svg)](https://github.com/UMARMUKTHAR03/ai-assistant/actions/workflows/verify.yml)
 [![License | MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 
 **[Live web app](https://bot-assistant-umarmukthar03.onrender.com/) · [Run locally](#run-locally) · [Architecture](#architecture) · [Verification](#verification) · [Creator](#creator)**
@@ -108,11 +108,11 @@ The hosted guest experience, reviewed shared demo and account-specific model rou
 No install is required for the hosted app. For a separate self-hosted account, clone the repository:
 
 ```sh
-git clone --branch main https://github.com/UMARMUKTHAR03/bot-assistant.git
-cd bot-assistant
+git clone --branch main https://github.com/UMARMUKTHAR03/ai-assistant.git ai-assistant
+cd ai-assistant
 ```
 
-The repository URL above is the current verified address. The public web address is independent of the repository name.
+The repository is now **ai-assistant** (formerly bot-assistant). Existing clones can keep their current local folder; do not copy or rename local account data to follow the GitHub rename. The [legacy Windows download helper](scripts/windows/Save-Bot-Assistant.cmd) retains its compatibility folder and original repository URL. The public web address is unchanged.
 
 ### Native Windows / Linux (recommended)
 
@@ -179,7 +179,7 @@ Build current guest assets with `node scripts/build_unified_guest.mjs .` before 
 ## Repository layout
 
 ```text
-bot-assistant/
+ai-assistant/
 ├── app.py                      # HTTP server and request routing
 ├── backend/                    # Identity, storage, models, speech, tasks and files
 ├── web/                        # Signed-in responsive workspace

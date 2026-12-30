@@ -1,6 +1,6 @@
 # Verification and release evidence
 
-The current verified application baseline is Phase 2, main commit [f6876dba](https://github.com/UMARMUKTHAR03/bot-assistant/commit/f6876dba1ab015875b6b75e8d9498f51f1222e77), exact source tree `b07c2cc6e88c2b60f3838b083cf6ec65ec4b2b9c`. Phase 3 organizes and documents this application; it does not introduce a different inference provider or imply new supported functionality.
+The current verified application baseline is Phase 2, main commit [f6876dba](https://github.com/UMARMUKTHAR03/ai-assistant/commit/f6876dba1ab015875b6b75e8d9498f51f1222e77), exact source tree `b07c2cc6e88c2b60f3838b083cf6ec65ec4b2b9c`. Phase 3 organizes and documents this application; it does not introduce a different inference provider or imply new supported functionality.
 
 | Verification gate | Result for Phase 2 |
 | --- | --- |
