@@ -6,6 +6,7 @@
 <h1 id="auth-title">Log in to ChatTPG</h1>
 <p id="auth-project" class="auth-project"><a href="https://github.com/UMARMUKTHAR03/ai-assistant" target="_blank" rel="noopener noreferrer" referrerpolicy="no-referrer" aria-label="About ChatTPG (opens in a new tab)">ChatTPG</a> is independent, not an OpenAI service.</p>
 <p id="qr-phone-instructions" hidden>Sign in on this phone, then return to the QR approval tab. Signing in alone does not approve the laptop.</p>
+<p id="auth0-link-instructions" hidden>Reauthenticate with your existing ChatTPG account before linking email-code sign-in. The verification code will be entered only on Auth0.</p>
 <p id="status" role="status" aria-live="polite" aria-atomic="true">Loading sign-in…</p>
 <form id="auth-form" hidden aria-label="Log in to ChatTPG">
 <div class="provider-list" aria-label="Other sign-in options" role="group">
@@ -13,6 +14,7 @@
 <button class="provider" type="button" id="apple-login" hidden><picture><img class="provider-mark apple" src="/auth/firebase/art/apple-black.png" alt="" width="210" height="44"></picture><span class="visually-hidden">Continue with Apple</span><small class="availability" aria-hidden="true" hidden>Unavailable</small></button>
 <button class="provider" type="button" id="phone-login" hidden><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><rect x="6.5" y="2.5" width="11" height="19" rx="2.8"/><path stroke-linecap="round" d="M10.5 5h3M11 18.5h2"/></svg><span>Continue with phone</span><small class="availability" aria-hidden="true" hidden>Unavailable</small></button>
 <button class="provider" type="button" id="qr-login" hidden><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"><path d="M3 3h7v7H3zM14 3h7v7h-7zM3 14h7v7H3zM14 14h3v3h4v4h-7v-2"/></svg><span class="provider-label">Continue with QR code</span><small class="availability" aria-hidden="true" hidden>Unavailable</small></button>
+<button class="provider" type="button" id="auth0-email-login" hidden><span class="provider-label">Use an email code (Auth0)</span></button>
 </div><p id="auth-provider-availability" hidden aria-live="polite"></p>
 <div id="auth-unavailable-info" class="auth-unavailable-info" hidden>
 <button id="apple-unavailable" type="button" aria-label="Apple sign-in info: currently unavailable" hidden><svg class="unavailable-mark" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4m-4 4v2"/></svg><span>Apple sign-in info</span></button>

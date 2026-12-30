@@ -358,6 +358,13 @@ async function paintMethods(signup){
     if(version!==chooserVersion||!modal.open||!authChooserTrigger)return;
     const enabled=config.expectedOrigin===location.origin&&config.enabled===true&&(!signup||config.signupEnabled===true);
     const available={google:enabled&&config.googleEnabled===true,qr:enabled&&config.qrEnabled===true,apple:enabled&&config.appleEnabled===true,phone:enabled&&config.phoneEnabled===true,email:enabled};
+    if(enabled&&!signup&&config.auth0EmailEnabled===true){
+      const emailCode=document.createElement("button");emailCode.type="button";emailCode.className="pill";
+      emailCode.dataset.authMethod="email-code";emailCode.textContent="Use an email code (Auth0)";
+      emailCode.onclick=()=>{clearAuthMethod();location.assign("/auth/auth0/email")};
+      actions.insertBefore(emailCode,status);
+      firebaseNote.textContent="Original sign-in by Firebase. Email code by Auth0.";
+    }
     const target=guestAuthTarget(signup?"#signup":"#login");
     for(const method of Object.keys(labels)){
       if(!available[method]||!target)continue;

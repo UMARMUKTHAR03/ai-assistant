@@ -152,6 +152,28 @@ def configured_entry(root, accounts, env=None):
             minimum_age=int(env.get("OXYGEN_SIGNUP_MINIMUM_AGE","13")),
             google_enabled=env.get("OXYGEN_UNIFIED_GOOGLE")=="1",
             apple_enabled=env.get("OXYGEN_UNIFIED_APPLE")=="1",phone_enabled=phone_enabled,qr_enabled=env.get("OXYGEN_UNIFIED_QR")=="1")
+    email_auth=None
+    email_mode=env.get("CHATTPG_AUTH0_EMAIL_MODE","")
+    if email_mode:
+        if (email_mode!="linked-existing" or not fresh or not durable or disposable or ephemeral
+            or signup is None or not signup.extended_sessions
+            or env.get("CHATTPG_AUTH0_EMAIL_REVIEWED_ORIGIN")!=origin
+            or env.get("CHATTPG_AUTH0_FREE_PLAN_REVIEWED")!="1"
+            or env.get("CHATTPG_AUTH0_EMAIL_PROVIDER_REVIEWED")!="1"
+            or env.get("CHATTPG_AUTH0_CONNECTION_REVIEWED")!="1"
+            or env.get("CHATTPG_AUTH0_STATUS_SCOPE_REVIEWED")!="1"):
+            raise RuntimeError("Managed email sign-in requires reviewed free, durable identity and email configuration.")
+        from backend.auth0_email import Auth0OIDC,Auth0EmailPilot
+        from backend.auth0_email_routes import Auth0EmailRoutes
+        oidc=Auth0OIDC(origin=origin,issuer=env.get("CHATTPG_AUTH0_ISSUER",""),
+            client_id=env.get("CHATTPG_AUTH0_CLIENT_ID",""),client_secret=env.get("CHATTPG_AUTH0_CLIENT_SECRET",""),
+            management_id=env.get("CHATTPG_AUTH0_MANAGEMENT_ID",""),management_secret=env.get("CHATTPG_AUTH0_MANAGEMENT_SECRET",""))
+        from backend.hosted_oauth import test_email_allowlist
+        pilot=Auth0EmailPilot(db=accounts.db,signup=signup,oidc=oidc,state_key=env.get("BOT_CONFIG_KEY",""),
+            allowed_emails=test_email_allowlist(env.get("CHATTPG_AUTH0_EMAIL_TEST_ACCOUNTS","")))
+        signup.email_link_recorder=pilot.record_firebase_proof
+        signup.email_browser_revoker=pilot.cancel_browser_flows
+        email_auth=Auth0EmailRoutes(pilot,origin)
     google_helpers=None
     redirect_mode=env.get("OXYGEN_GOOGLE_SIGNIN_MODE","popup")
     if redirect_mode not in ("popup","helper-only","redirect"):
@@ -219,7 +241,7 @@ def configured_entry(root, accounts, env=None):
         "/auth/firebase/config": ("application/json; charset=utf-8", json.dumps({
             "enabled":True, "expectedOrigin":origin, "emailActionReturnEnabled":email_action_return, "verificationMail":mail is not None, "signupEnabled":signup is not None, "googleEnabled":signup is not None and signup.google_enabled, "appleEnabled":signup is not None and signup.apple_enabled, "phoneEnabled":signup is not None and signup.phone_enabled, "qrEnabled":signup is not None and signup.qr_enabled, "googleRedirectEnabled":redirect_mode=="redirect", "publicConfig":{
             "projectId":project, "appId":app_id, "apiKey":api_key,
-            "authDomain":project+".firebaseapp.com"}
+            "authDomain":project+".firebaseapp.com"}, **({"auth0EmailEnabled":True} if email_auth is not None else {})
         }).encode()),
     }
     page.update(auth_art_pages(login))
@@ -230,4 +252,4 @@ def configured_entry(root, accounts, env=None):
             verified_session_gate=signup.verify_workspace_session if signup.extended_sessions else None)
         page["/auth/qr/approve"]=("text/html; charset=utf-8",(login/"qr-approve.html").read_bytes())
         page["/auth/qr/approve.js"]=("text/javascript; charset=utf-8",(login/"qr-approve.mjs").read_bytes())
-    return UnifiedEntry(guest=guest, exchange=bridge, origin=origin, guest_api=guest_api, pages=page, verification_mail=mail, signup_exchange=signup,qr=qr,google_helpers=google_helpers)
+    return UnifiedEntry(guest=guest, exchange=bridge, origin=origin, guest_api=guest_api, pages=page, verification_mail=mail, signup_exchange=signup,qr=qr,google_helpers=google_helpers,auth0_email=email_auth)

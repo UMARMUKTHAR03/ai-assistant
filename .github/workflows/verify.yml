@@ -17,7 +17,7 @@ jobs:
         with:
           provenance-name: backend-dependency-provenance
       - run: python -m unittest discover -s tests -v
-      - run: node --test tests/test_email_action_return.mjs tests/test_google_redirect_guard.mjs tests/test_drive_picker.mjs tests/test_skydive_bridge_extension.mjs tests/test_unified_voice_guard.mjs
+      - run: node --test tests/test_email_action_return.mjs tests/test_google_redirect_guard.mjs tests/test_drive_picker.mjs tests/test_skydive_bridge_extension.mjs tests/test_unified_voice_guard.mjs tests/test_auth0_email_flow.mjs
       - run: for script in web/js/*.js; do node --check "$script"; done
       - run: docker compose config -q
 
@@ -155,6 +155,7 @@ jobs:
           python -m tests.browser_protected_auth
           python -m tests.browser_email_steps
           python -m tests.browser_guest_email_handoff
+          python -m tests.browser_auth0_email
           python -m tests.browser_email_journey
           OXYGEN_QA_ENTRY_ONLY=1 python -m tests.browser_workspace_boot_navigation
           python -m tests.browser_appearance_bridge

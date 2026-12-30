@@ -53,7 +53,7 @@ function showUnavailableNotice(label){
 // old signup/login mode. Never treat an arbitrary fragment as a reset or a
 // provider launch, and never carry an address/password into the new mode.
 const authIntentKeys=["oxygen.auth.method.v1","oxygen.auth.email-handoff.v1","oxygen.auth.google-handoff.v1"];
-const validModeHashes=["","#signup","#qr-phone","#qr-phone-signup"];
+const validModeHashes=["","#signup","#qr-phone","#qr-phone-signup","#auth0-link"];
 function clearModeHandoffs(){
   try{
     for(const key of authIntentKeys)sessionStorage.removeItem(key);
@@ -158,8 +158,21 @@ try {
   const response=await fetch("/auth/firebase/config",{credentials:"same-origin",cache:"no-store",redirect:"error"});
   if (!response.ok) throw new Error("Configuration unavailable");
   const config=await response.json(), flow=createOxygenFirebaseBridge(config);
+  const emailLinkMode=location.hash==="#auth0-link"&&config.auth0EmailEnabled===true&&config.expectedOrigin===location.origin&&!location.search;
+  if(location.hash==="#auth0-link"&&!emailLinkMode){history.replaceState(null,"",location.pathname);location.reload();throw new Error("Email-code sign-in disabled")}
   const qrPhone=["#qr-phone","#qr-phone-signup"].includes(location.hash);
   if(qrPhone)document.querySelector("#qr-phone-instructions").hidden=false;
+  if(emailLinkMode){
+    clearConnectorIntent();
+    document.title="Confirm your existing ChatTPG account";
+    document.querySelector("#auth-title").textContent="Confirm your existing account";
+    document.querySelector("#auth0-link-instructions").hidden=false;
+  }
+  const codeButton=document.querySelector("#auth0-email-login");
+  if(codeButton){
+    codeButton.hidden=!(config.auth0EmailEnabled===true&&config.expectedOrigin===location.origin&&!emailLinkMode&&!qrPhone&&location.hash!=="#signup");
+    codeButton.onclick=()=>{clearConnectorIntent();location.assign("/auth/auth0/email")};
+  }
   const signupMode=["#signup","#qr-phone-signup"].includes(location.hash) && typeof flow?.signup==="function";
   if(signupMode){document.title="Create your ChatTPG account";document.querySelector("#auth-title").textContent="Create your ChatTPG account";document.querySelector("#auth-email-mode").textContent="Create account by email";const login=document.querySelector("#return-login");login.hidden=false;
     login.addEventListener("click",event=>{event.preventDefault();location.hash=qrPhone?"#qr-phone":"";});
@@ -188,8 +201,8 @@ try {
   let pending=false, checking=false, timer=null, mailAttempted=false, setupTimer=null, autoCheck=false, resetTimer=null;
   if(watchBox)watchBox.addEventListener("change",()=>{if(pending)autoCheck=watchBox.checked;});
   const signupAvailable=typeof flow.signup==="function";
-  create.hidden=!signupAvailable||signupMode;
-  resetPassword.hidden=signupMode||typeof flow.resetPassword!=="function";
+  create.hidden=!signupAvailable||signupMode||emailLinkMode;
+  resetPassword.hidden=signupMode||emailLinkMode||typeof flow.resetPassword!=="function";
   const clearResetTimer=()=>{if(resetTimer){clearTimeout(resetTimer);resetTimer=null;}};
   resetPassword.addEventListener("click",async()=>{
     if(typeof flow.resetPassword!=="function"||checking||resetPassword.disabled)return;
@@ -287,12 +300,13 @@ try {
     finally{code.value="";checking=false;confirmCode.disabled=false;}
   });
   const qr=document.querySelector("#qr-login"),qrPanel=document.querySelector("#qr-panel"),qrImage=document.querySelector("#qr-picture"),qrCode=document.querySelector("#qr-code"),qrCancel=document.querySelector("#qr-cancel");
-  qr.hidden=qrPhone||config.qrEnabled!==true;
+  qr.hidden=qrPhone||emailLinkMode||config.qrEnabled!==true;
+  if(emailLinkMode){apple.hidden=true;phone.hidden=true}
   // Unconfigured providers are informational only; no simulated login or OTP.
   const providerAvailability=document.querySelector("#auth-provider-availability");
   const unavailable=[];
-  if(!qrPhone && apple.hidden)unavailable.push("Apple");
-  if(!qrPhone && phone.hidden)unavailable.push("Phone");
+  if(!qrPhone && !emailLinkMode && apple.hidden)unavailable.push("Apple");
+  if(!qrPhone && !emailLinkMode && phone.hidden)unavailable.push("Phone");
   // The two informative controls have explicit accessible availability
   // labels and show the existing top notice when activated. Do not add an
   // extra persistent visual availability paragraph in any chooser state.
@@ -491,7 +505,7 @@ try {
     // Protected feature/direct auth is a different entry surface: display
     // genuine method options and the address first, not a raw password form.
     // A guest email selection skips those repeated provider choices.
-    if(selectedMethod==="email"||selectedMethod==="reset"||(!selectedMethod&&ownAuthViewRoute&&!qrPhone)){
+    if(emailLinkMode||selectedMethod==="email"||selectedMethod==="reset"||(!selectedMethod&&ownAuthViewRoute&&!qrPhone)){
       const email=form.elements.email, password=form.elements.password, field=password.closest(".auth-field");
       const submit=form.querySelector("button[type=submit]"), submitLabel=submit.textContent;
       const passwordHelp=document.querySelector("#auth-password-help");

@@ -23,7 +23,7 @@ def auth_art_pages(login_folder):
 
 
 class UnifiedEntry:
-    def __init__(self, *, guest, exchange, origin, guest_api=None, pages=None, verification_mail=None, signup_exchange=None,qr=None,google_helpers=None):
+    def __init__(self, *, guest, exchange, origin, guest_api=None, pages=None, verification_mail=None, signup_exchange=None,qr=None,google_helpers=None,auth0_email=None):
         parsed = urlsplit(origin)
         if (parsed.scheme != "https" or not parsed.hostname or parsed.username
                 or parsed.password or parsed.path or parsed.query or parsed.fragment):
@@ -42,6 +42,7 @@ class UnifiedEntry:
         self.signup_exchange = signup_exchange
         self.qr = qr
         self.google_helpers = google_helpers
+        self.auth0_email = auth0_email
         if signup_exchange is not None:
             guest.enable_signup()
 
@@ -66,6 +67,12 @@ class UnifiedEntry:
                         '<url><loc>' + location + '</loc></url></urlset>\n').encode("utf-8")
                 h._send(200, body, "application/xml; charset=utf-8")
             return True
+        if h.path.partition("?")[0].startswith("/auth/auth0/"):
+            if self.auth0_email is None:
+                if h.command=="POST":h.close_connection=True
+                h._json(404,{"error":"Email-code sign-in unavailable."})
+                return True
+            return self.auth0_email.handle(h,h.path.partition("?")[0])
         if h.path.partition("?")[0].startswith("/__/auth/"):
             if self.google_helpers is None:
                 h._json(404,{"error":"Not found."})
@@ -123,7 +130,10 @@ class UnifiedEntry:
             if len(raw) != int(lengths[0]):
                 raise ValueError()
             data = json.loads(raw)
-            if type(data) is not dict or set(data) not in ([{"idToken"},{"idToken","onboarding"}] if self.signup_exchange is not None and not mail else [{"idToken"}]):
+            keys=[{"idToken"},{"idToken","onboarding"}] if self.signup_exchange is not None and not mail else [{"idToken"}]
+            if self.auth0_email is not None and self.signup_exchange is not None and not mail:
+                keys.append({"idToken","emailLink"})
+            if type(data) is not dict or set(data) not in keys or ("emailLink" in data and data["emailLink"] is not True):
                 raise ValueError()
             if mail:
                 self.verification_mail.issue(data["idToken"])
@@ -136,7 +146,18 @@ class UnifiedEntry:
                 jar.clear()
             prior = jar["bot_session"].value if "bot_session" in jar else ""
             if self.signup_exchange is not None:
-                h.session_cookie = self.signup_exchange.exchange(id_token=data["idToken"],prior_token=prior,onboarding=data.get("onboarding"))
+                options={}
+                if self.auth0_email is not None:
+                    from backend.auth0_email import EmailLoginDenied
+                    try:
+                        observed_prior,browser=self.auth0_email._cookies(h)
+                        if observed_prior!=prior:raise EmailLoginDenied()
+                    except EmailLoginDenied:
+                        raise FirebaseExchangeDenied() from None
+                    if browser:options["email_browser"]=browser
+                if data.get("emailLink") is True:options["email_link"]=True
+                h.session_cookie = self.signup_exchange.exchange(id_token=data["idToken"],prior_token=prior,
+                    onboarding=data.get("onboarding"),**options)
             else:
                 h.session_cookie = self.exchange.exchange(id_token=data["idToken"], prior_token=prior)
         except NeedsOnboarding:
@@ -169,7 +190,9 @@ class UnifiedEntry:
         except CookieError:
             return False
         candidate = jar.get("bot_session")
-        if not candidate or not re.fullmatch(r"(?:v2\.)?[A-Za-z0-9_-]{43}",candidate.value):
+        if not candidate or not re.fullmatch(r"(?:(?:v2|a0)\.)?[A-Za-z0-9_-]{43}",candidate.value):
+            return False
+        if candidate.value.startswith("a0.") and getattr(getattr(h.server,"oxygen_unified",None),"auth0_email",None) is None:
             return False
         try:
             with closing(storage.connect(h.server.accounts.db)) as db:

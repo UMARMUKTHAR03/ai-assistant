@@ -1194,6 +1194,7 @@ class Handler(BaseHTTPRequestHandler):
         # Existing sensitive helper groups remain redacted in their entirety.
         for prefix, label in (
             ("/auth/qr/", "QR sign-in"),
+            ("/auth/auth0/", "Managed email sign-in"),
             ("/provider-auth/", "Provider authorization"),
             ("/__/auth/", "Firebase auth helper"),
             ("/api/calls/", "/api/calls/{session}"),

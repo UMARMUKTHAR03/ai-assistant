@@ -136,6 +136,9 @@ class Accounts:
         if not isinstance(project,str) or not project or not isinstance(email,str):return False
         try:
             with closing(storage.connect(self.db)) as db:
+                if (db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='oxygen_auth0_email_session'").fetchone()
+                    and db.execute("SELECT 1 FROM oxygen_auth0_email_session WHERE digest=?",(session,)).fetchone()):
+                    return False
                 row=db.execute("""SELECT a.email FROM accounts a JOIN sessions s ON s.owner=a.id
                     JOIN oxygen_firebase_native_identity i ON i.owner=a.id AND i.project=?
                     WHERE s.digest=? AND a.id=? AND s.expires>? AND length(a.salt)=0""",
@@ -269,12 +272,37 @@ class Accounts:
             except FirebaseExchangeUnavailable:
                 h._json(503, {"error":"Account access is temporarily unavailable. Try again shortly."})
                 return False
+        # Auth0 is an additional explicitly bound sign-in method, never
+        # a legacy password or Firebase-issued workspace session. Keep the
+        # existing provider/QR/security gates distinct.
+        h.auth0_email_session=token.startswith("a0.")
+        if h.auth0_email_session:
+            from backend.auth0_email import EmailLoginDenied,EmailLoginUnavailable
+            manager=getattr(unified,"auth0_email",None)
+            try:
+                if legacy_password or manager is None:raise EmailLoginDenied()
+                manager.pilot.verify_session(digest(token),uid,email)
+            except EmailLoginDenied:
+                try:
+                    with closing(storage.connect(self.db)) as db,db:
+                        db.execute("DELETE FROM sessions WHERE digest=?",(digest(token),))
+                except sqlite3.Error:pass
+                self.revoke_session_connections(h.server,digest(token))
+                return sign_in_required()
+            except EmailLoginUnavailable:
+                h._json(503,{"error":"Account access is temporarily unavailable. Try again shortly."})
+                return False
+            if path.startswith("/provider-auth/") or (h.command=="POST" and path in (
+                "/auth/password","/auth/logout-others","/api/provider","/api/provider/audio")):
+                h.close_connection=True
+                h._json(403,{"error":"Use your original sign-in method to manage this connection or account security."})
+                return False
         oauth = getattr(h.server, "hosted_oauth", None)
         # The provider test cohort is limited to verified email principals
         # already provisioned in the current unified Firebase registry.
         # Legacy local-password and phone-only accounts do not qualify.
         h.oauth_email = None
-        if (oauth and unified and not legacy_password and isinstance(email,str)
+        if (oauth and unified and not legacy_password and not h.auth0_email_session and isinstance(email,str)
                 and any(oauth.authorized(provider,email) for provider in ("drive","openrouter"))):
             identity = getattr(unified,"signup_exchange",None) or getattr(unified,"exchange",None)
             project = getattr(identity,"project",None)
@@ -327,7 +355,7 @@ class Accounts:
             if project and self.session_current(digest(token),uid,project,email):
                 h.hosted_owner_router_key=True
                 h.hosted_owner_router_email=email
-        h.local_text_byok = local_text_byok_enabled(h.server)
+        h.local_text_byok = not h.auth0_email_session and local_text_byok_enabled(h.server)
         from backend import personal_audio
         h.audio_enabled = personal_audio.enabled(h,unified,h.hosted_verified_text_byok or h.hosted_personal_keys or (h.hosted_owner_router_key and
                                                   getattr(self.providers.get(digest(token),uid),"provider",None)!="openrouter"),
@@ -365,7 +393,7 @@ class Accounts:
             h._json(200, {"ok":True})
             return False
         if path == "/account.js":
-            body = "window.account=" + json.dumps(dict(name=name, email=email, passwordManagement="local" if legacy_password and not unified else "sign-in-provider", referenceCatalog=bool(unified), driveOAuth=bool(oauth and oauth.authorized("drive",h.oauth_email)), openRouterOAuth=bool(oauth and oauth.authorized("openrouter",h.oauth_email)), hostedPersonalAPI=h.hosted_personal_keys, hostedDeepSeekAPI=h.hosted_deepseek, hostedAnthropicAPI=h.hosted_anthropic, hostedGroqAPI=h.hosted_groq, localTextBYOK=h.local_text_byok, hostedVerifiedTextBYOK=h.hosted_verified_text_byok, hostedPublicPersonalBYOK=h.hosted_public_personal_byok, publicGeminiContext=bool(h.hosted_public_personal_byok and os.getenv("CHATTPG_PUBLIC_GEMINI_CONTEXT_REVIEWED")=="1"), publicTypedContext=bool(h.hosted_public_personal_byok and os.getenv("CHATTPG_PUBLIC_TYPED_CONTEXT_REVIEWED")=="1"), publicLocalImageTools=bool(h.hosted_public_personal_byok and os.getenv("CHATTPG_PUBLIC_LOCAL_IMAGE_TOOLS_REVIEWED")=="1"), publicLocalTableTools=bool(h.hosted_public_personal_byok and os.getenv("CHATTPG_PUBLIC_LOCAL_TABLE_TOOLS_REVIEWED")=="1"), hostedOwnerRouterKey=h.hosted_owner_router_key, personalAudioBYOK=h.audio_enabled, sessionContext=workspace_context(token), workspaceUploadMaxBytes=workspace_upload_limit_bytes(), **({"storageKey":"phone-"+uid,"signInMethod":"phone"} if email is None else {}))) + ";"
+            body = "window.account=" + json.dumps(dict(name=name, email=email, passwordManagement="local" if legacy_password and not unified else "sign-in-provider", referenceCatalog=bool(unified), driveOAuth=bool(oauth and oauth.authorized("drive",h.oauth_email)), openRouterOAuth=bool(oauth and oauth.authorized("openrouter",h.oauth_email)), hostedPersonalAPI=h.hosted_personal_keys, hostedDeepSeekAPI=h.hosted_deepseek, hostedAnthropicAPI=h.hosted_anthropic, hostedGroqAPI=h.hosted_groq, localTextBYOK=h.local_text_byok, hostedVerifiedTextBYOK=h.hosted_verified_text_byok, hostedPublicPersonalBYOK=h.hosted_public_personal_byok, publicGeminiContext=bool(h.hosted_public_personal_byok and os.getenv("CHATTPG_PUBLIC_GEMINI_CONTEXT_REVIEWED")=="1"), publicTypedContext=bool(h.hosted_public_personal_byok and os.getenv("CHATTPG_PUBLIC_TYPED_CONTEXT_REVIEWED")=="1"), publicLocalImageTools=bool(h.hosted_public_personal_byok and os.getenv("CHATTPG_PUBLIC_LOCAL_IMAGE_TOOLS_REVIEWED")=="1"), publicLocalTableTools=bool(h.hosted_public_personal_byok and os.getenv("CHATTPG_PUBLIC_LOCAL_TABLE_TOOLS_REVIEWED")=="1"), hostedOwnerRouterKey=h.hosted_owner_router_key, personalAudioBYOK=h.audio_enabled, sessionContext=workspace_context(token), workspaceUploadMaxBytes=workspace_upload_limit_bytes(), **({"storageKey":"phone-"+uid,"signInMethod":"phone"} if email is None else {"signInMethod":"email-code"} if h.auth0_email_session else {}))) + ";"
             h._send(200, body.encode(), "text/javascript; charset=utf-8")
             return False
         if path == "/api/session" and h.command == "GET":
@@ -375,7 +403,7 @@ class Accounts:
             h._json(429, {"error": "Too many requests. Try again in a minute."})
             return False
         h.session_id, h.owner = digest(token), uid
-        connection = self.providers.get(h.session_id, uid)
+        connection = None if h.auth0_email_session else self.providers.get(h.session_id, uid)
         # Avoid retaining a now-ineligible extended-only key in a still
         # valid login. A stale client revision will still be rejected.
         if connection and connection.provider=="agentrouter" and not allowed_text["agentrouter"]:

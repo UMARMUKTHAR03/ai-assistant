@@ -47,9 +47,10 @@ export function showResetCooldown(button, until, {now=Date.now, later=setTimeout
   };
   render();
 }
-export function nativeFirebaseFlow({ enabled = false, expectedOrigin, auth, sdk, location, request, verificationMail=false, signupEnabled=false, googleEnabled=false, appleEnabled=false, phoneEnabled=false, getRedirectAuth=null, redirectProject="", getTabStorage=()=>window.sessionStorage, emailActionReturnEnabled=false }) {
+export function nativeFirebaseFlow({ enabled = false, expectedOrigin, auth, sdk, location, request, verificationMail=false, signupEnabled=false, googleEnabled=false, appleEnabled=false, phoneEnabled=false, getRedirectAuth=null, redirectProject="", getTabStorage=()=>window.sessionStorage, emailActionReturnEnabled=false,auth0EmailEnabled=false }) {
   if (enabled !== true || !validOrigin(expectedOrigin, location) || !auth || !sdk || typeof request !== "function")
     return null;
+  const emailLinkMode=auth0EmailEnabled===true&&location.pathname==="/auth/firebase/login"&&!location.search&&location.hash==="#auth0-link";
   // This destination comes ONLY from the validated configured origin. Never
   // accept a caller-supplied return URL, copy query/hash, or mint a session here.
   const actionOptions=emailActionReturnEnabled===true
@@ -88,10 +89,12 @@ export function nativeFirebaseFlow({ enabled = false, expectedOrigin, auth, sdk,
     // This is a fixed UI mode, never a ticket or caller-provided return URL.
     if(location.pathname==="/auth/firebase/login" && ["#qr-phone","#qr-phone-signup"].includes(location.hash))
       return "signed_in_for_qr";
-    location.replace("/");return "signed_in";
+    location.replace(emailLinkMode?"/auth/auth0/link":"/");return "signed_in";
   };
   const exchangeToken = async token => {
-    const result=await submit("/auth/firebase/session", {idToken:token});
+    if(emailLinkMode&&(location.hash!=="#auth0-link"||location.pathname!=="/auth/firebase/login"||location.search))
+      throw sessionFailure("oxygen/session");
+    const result=await submit("/auth/firebase/session", emailLinkMode?{idToken:token,emailLink:true}:{idToken:token});
     if(result==="invalid_setup")throw sessionFailure("oxygen/session");
     if(result==="setup"){setupToken=token;setupTimer=setTimeout(clearSetup,maxWait);return "onboarding_required";}
     return signedIn();
@@ -106,7 +109,7 @@ export function nativeFirebaseFlow({ enabled = false, expectedOrigin, auth, sdk,
   const redirectKey="oxygen.google.redirect.v1."+redirectProject, redirectTTL=10*60*1000;
   const hasRedirect=()=>{try{return getTabStorage().getItem(redirectKey)!==null;}catch{return false;}};
   const forgetRedirect=()=>{try{getTabStorage().removeItem(redirectKey);}catch{}};
-  const redirectMethods=signupEnabled===true && googleEnabled===true && typeof getRedirectAuth==="function" ? {
+  const redirectMethods=!emailLinkMode && signupEnabled===true && googleEnabled===true && typeof getRedirectAuth==="function" ? {
     hasGoogleRedirect:hasRedirect,
     startGoogleRedirect:()=>run(async()=>{
       if(location.pathname!=="/auth/firebase/login" || location.search ||

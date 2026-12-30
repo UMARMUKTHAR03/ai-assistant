@@ -48,6 +48,9 @@ class SignupProvisioning:
         self.phone_enabled = phone_enabled is True
         self.qr_enabled = qr_enabled is True
         self.extended_sessions = extended_sessions is True
+        # Set only by the separately reviewed managed-email pilot at startup.
+        self.email_link_recorder = None
+        self.email_browser_revoker = None
         self._verified_sessions = {}
         self._verified_sessions_lock = threading.Lock()
         if self.qr_enabled:
@@ -128,7 +131,12 @@ class SignupProvisioning:
         except Exception:
             raise FirebaseExchangeUnavailable() from None
 
-    def exchange(self,*,id_token,prior_token="",onboarding=None):
+    def exchange(self,*,id_token,prior_token="",onboarding=None,email_link=False,email_browser=""):
+        if not isinstance(email_browser,str) or email_browser and self.email_browser_revoker is None:
+            raise FirebaseExchangeDenied()
+        if type(email_link) is not bool or email_link and (not self.extended_sessions or
+                self.email_link_recorder is None or onboarding is not None):
+            raise FirebaseExchangeDenied()
         if not isinstance(id_token,str) or not 1<=len(id_token)<=8192:raise FirebaseExchangeDenied()
         try:
             claims=self.verify(id_token);now=int(self.clock())
@@ -143,6 +151,8 @@ class SignupProvisioning:
                 raise FirebaseExchangeDenied()
             user=self.get_user(uid)
             provider=source["sign_in_provider"]
+            if email_link and (provider not in ("password","google.com") or now-claims["auth_time"]>120):
+                raise FirebaseExchangeDenied()
             phone=None
             if provider=="phone":
                 from backend.phone_identity import verified_phone
@@ -207,6 +217,9 @@ class SignupProvisioning:
                         db.execute("INSERT INTO oxygen_google_identity VALUES(?,?,?)",(self.project,uid,subject))
                     owner=row[0]
                 else:
+                    # A link reauthentication must already own an exact
+                    # Firebase mapping. It cannot create an account.
+                    if email_link:raise FirebaseExchangeDenied()
                     # Never bind a new provider UID to an existing native email.
                     if normalized is not None and any(old.casefold()==normalized for old, in db.execute("SELECT email FROM accounts WHERE email IS NOT NULL")):
                         raise FirebaseExchangeDenied()
@@ -244,6 +257,10 @@ class SignupProvisioning:
                     db.execute("DELETE FROM oxygen_verified_workspace_session WHERE digest NOT IN (SELECT digest FROM sessions WHERE expires>?)",(now,))
                     db.execute("INSERT INTO oxygen_verified_workspace_session VALUES(?,?,?,?,?)",
                                (digest(token),self.project,uid,issued,now+min(TTL,age)))
+                if email_browser:
+                    self.email_browser_revoker(db,email_browser)
+                if email_link:
+                    self.email_link_recorder(db,digest(token),owner,uid,issued,claims["auth_time"])
                 if self.qr_enabled:
                     db.execute("DELETE FROM oxygen_qr_direct_session WHERE digest NOT IN (SELECT digest FROM sessions WHERE expires>?)",(now,))
                     db.execute("INSERT INTO oxygen_qr_direct_session VALUES(?,?,?,?)",(digest(token),self.project,uid,provider))
