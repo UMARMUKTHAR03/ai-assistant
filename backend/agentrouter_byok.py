@@ -15,7 +15,28 @@ BASE = "https://agentrouter.org/v1"
 ATTESTATION = "Confirm this personal AgentRouter account uses promotional credits only, has no payment method or paid funds, and will not top up. Free balance is not independently verified."
 TEXT_ONLY = "AgentRouter supports only the current typed text message with an attested free-credit account. No automatic fallback, voice, tools, files, or web."
 GENERATION_ERROR = "AgentRouter did not return a complete supported response. No other provider was used. Check the official dashboard."
+# Fixed user-facing categories only: never reflect status values, URLs,
+# exception messages, upstream content, headers, model lists or credentials.
+_CATALOG_DIAGNOSTICS = {
+    "access": "AgentRouter denied catalog access. Check this key and model-list permissions on its official dashboard.",
+    "redirect": "AgentRouter returned a redirect instead of a model list. Confirm your API base on the official dashboard; the redirect was not followed.",
+    "billing": "AgentRouter requires billing access for this catalog request. Check your account eligibility; do not add paid credits.",
+    "rate": "AgentRouter limited the catalog request. Check your provider's request limits and wait before trying again manually.",
+    "request": "AgentRouter rejected the catalog request. Confirm your API base and access on its official dashboard.",
+    "unavailable": "AgentRouter's catalog service did not respond successfully. Check provider availability before trying again manually.",
+    "non_json": "AgentRouter returned a non-JSON catalog response, possibly an access challenge. Check official API access; ChatTPG does not bypass challenges.",
+    "encoding": "AgentRouter returned an unsupported catalog encoding. Check the provider's supported model-list response format.",
+    "timeout": "AgentRouter's catalog check timed out. Check provider availability before trying again manually.",
+    "transport": "ChatTPG could not reach the AgentRouter catalog over its verified connection. Check provider availability.",
+    "shape": "AgentRouter returned an invalid or unsupported catalog structure. Check its official model-list API format.",
+    "bounds": "AgentRouter returned a catalog outside the supported single-page size limits. Check its official model-list API format.",
+    "empty": "No compatible named text models appeared in the AgentRouter catalog. Check your listed model types and access on its official dashboard.",
+}
 CATALOG_ERROR = "AgentRouter did not return a valid model catalog. Check the key and access on the official dashboard. No generation was sent."
+
+
+def _catalog_failure(category):
+    return ModelError(_CATALOG_DIAGNOSTICS[category] + " No generation was sent.")
 
 
 def _json(raw):
@@ -40,13 +61,18 @@ def _model_id(name):
 
 def _catalog(raw, key):
     if key.encode() in raw:
-        raise ValueError
-    data = _json(raw)
+        raise _catalog_failure("shape")
+    try:
+        data = _json(raw)
+    except (ValueError, TypeError, KeyError, UnicodeError, RecursionError):
+        raise _catalog_failure("shape") from None
     if not isinstance(data, dict) or "error" in data or data.get("object") not in (None, "list"):
-        raise ValueError
+        raise _catalog_failure("shape")
     rows = data.get("data")
-    if not isinstance(rows, list) or len(rows) > 128 or data.get("has_more", False) is not False:
-        raise ValueError
+    if not isinstance(rows, list):
+        raise _catalog_failure("shape")
+    if len(rows) > 128 or data.get("has_more", False) is not False:
+        raise _catalog_failure("bounds")
     ids = set()
     for row in rows:
         if not isinstance(row, dict) or row.get("object") != "model":
@@ -57,7 +83,7 @@ def _catalog(raw, key):
             # protocol compatibility or entitlement.
             ids.add(name)
     if not ids:
-        raise ValueError
+        raise _catalog_failure("empty")
     return tuple(sorted(ids))
 
 
@@ -72,23 +98,40 @@ def discover(key, cancelled=None):
             if cancelled is not None and cancelled(True):
                 raise ReplyCancelled
             if bounds.monotonic() >= deadline:
-                raise ValueError
+                raise _catalog_failure("timeout")
         check()
         headers = {"Authorization": "Bearer " + key, "Accept-Encoding": "identity"}
         with bounds._client() as client, client.stream("GET", BASE + "/models", headers=headers) as response:
-            if response.status_code in (401, 403):
-                raise ModelError("AgentRouter catalog authorization failed. Check the key on its official dashboard. No generation was sent.")
-            if response.status_code != 200 or response.headers.get("Content-Type", "").split(";", 1)[0].strip().lower() != "application/json" or response.headers.get("Content-Encoding", "identity").lower() != "identity":
-                raise ValueError
+            status=response.status_code
+            if status in (401, 403):
+                raise _catalog_failure("access")
+            if 300 <= status < 400:
+                raise _catalog_failure("redirect")
+            if status == 402:
+                raise _catalog_failure("billing")
+            if status == 429:
+                raise _catalog_failure("rate")
+            if 400 <= status < 500:
+                raise _catalog_failure("request")
+            if status != 200:
+                raise _catalog_failure("unavailable")
+            if response.headers.get("Content-Type", "").split(";", 1)[0].strip().lower() != "application/json":
+                raise _catalog_failure("non_json")
+            if response.headers.get("Content-Encoding", "identity").lower() != "identity":
+                raise _catalog_failure("encoding")
             raw = bytearray()
             for chunk in response.iter_raw():
                 check()
                 if len(raw) + len(chunk) > bounds.MAX_CATALOG_BYTES:
-                    raise ValueError
+                    raise _catalog_failure("bounds")
                 raw.extend(chunk)
             check()
         return _catalog(raw, key)
-    except (httpx.HTTPError, ValueError, TypeError, KeyError, UnicodeError, RecursionError):
+    except httpx.TimeoutException:
+        raise _catalog_failure("timeout") from None
+    except httpx.HTTPError:
+        raise _catalog_failure("transport") from None
+    except (ValueError, TypeError, KeyError, UnicodeError, RecursionError):
         raise ModelError(CATALOG_ERROR) from None
     finally:
         bounds.SLOTS.release()

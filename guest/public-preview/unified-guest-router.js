@@ -108,8 +108,9 @@ function methodContent(item, method, label, available=false, checking=false){
     if(method==="apple"||method==="phone"){
       // This action supplies information, not authentication. Keep that clear
       // before activation for both sighted users and screen readers.
-      const info=method==="apple"?"Apple sign-in info":"Phone sign-in info";
+      const info=method==="apple"?"Continue with Apple":"Continue with phone";
       text.textContent=info;
+      const note=document.createElement("small");note.className="auth-method-unavailable";note.textContent="Unavailable";note.setAttribute("aria-hidden","true");item.append(note);
       item.setAttribute("aria-label",info+": currently unavailable");
       item.removeAttribute("aria-disabled");
     }else{
@@ -242,18 +243,25 @@ window.addEventListener("pageshow",event=>{
 });
 // Address-only guest form. No password, OTP, account lookup or provider call
 // occurs here. The actual credential flow remains on ChatTPG's auth document.
-function guestEmailEntry(signup,target,status){
+function guestEmailEntry(signup,target,status,emailCode=false){
   const entry=document.createElement("form");entry.className="guest-email-entry";entry.dataset.authMethod="email";
   entry.setAttribute("aria-label","Continue with your ChatTPG email");entry.noValidate=true;
   const divider=document.createElement("div");divider.className="guest-email-divider";divider.textContent="OR";
   divider.setAttribute("aria-hidden","true");
   const label=document.createElement("label");label.htmlFor="guest-auth-email";label.textContent="Email address for ChatTPG";
   const email=document.createElement("input");email.id=label.htmlFor;email.type="email";email.required=true;
-  email.maxLength=254;email.autocomplete="email";email.autocapitalize="none";email.spellcheck=false;email.placeholder="Email address";
+  email.maxLength=254;email.autocomplete="email";email.autocapitalize="none";email.spellcheck=false;email.placeholder=" ";
+  const emailField=document.createElement("div");emailField.className="guest-email-field";emailField.append(label,email);
   // No field name: even if script handling failed, there is no address to serialize.
   const send=document.createElement("button");send.type="submit";send.className="pill primary guest-email-continue";
   send.textContent="Continue";send.setAttribute("aria-label","Continue with email");
-  entry.append(divider,label,email,send);
+  let code=null;
+  if(emailCode){
+    code=document.createElement("button");code.type="submit";code.className="pill primary guest-email-continue";code.textContent="Continue with email code";
+    send.className="pill guest-email-password";send.textContent="Continue with password";send.setAttribute("aria-label","Continue with password");
+    const note=document.createElement("small");note.className="guest-email-provider-note";note.textContent="Email code is currently limited to approved accounts.";
+    entry.append(divider,emailField,code,send,note);
+  }else entry.append(divider,emailField,send);
   email.addEventListener("input",()=>{email.removeAttribute("aria-invalid");status.textContent="";delete status.dataset.emailValidation;});
   entry.addEventListener("submit",event=>{
     event.preventDefault();
@@ -261,6 +269,11 @@ function guestEmailEntry(signup,target,status){
     if(!address||address.length>254||!/^[\x21-\x7e]+$/.test(address)||!/^\S+@[^\s@]+\.[^\s@]+$/.test(address)||!email.validity.valid){
       email.setAttribute("aria-invalid","true");status.dataset.emailValidation="true";
       status.textContent="Enter a valid email address for your ChatTPG account.";email.focus();return;
+    }
+    if(code&&event.submitter!==send){
+      code.disabled=send.disabled=true;clearAuthMethod();
+      try{sessionStorage.removeItem("oxygen:connector-intent:v1");}catch{}
+      email.value="";location.assign("/auth/auth0/email");return;
     }
     const dest=new URL(target,location.origin);
     if(dest.origin!==location.origin||dest.pathname!=="/auth/firebase/login"||dest.search||dest.hash!==(signup?"#signup":"")){
@@ -358,13 +371,8 @@ async function paintMethods(signup){
     if(version!==chooserVersion||!modal.open||!authChooserTrigger)return;
     const enabled=config.expectedOrigin===location.origin&&config.enabled===true&&(!signup||config.signupEnabled===true);
     const available={google:enabled&&config.googleEnabled===true,qr:enabled&&config.qrEnabled===true,apple:enabled&&config.appleEnabled===true,phone:enabled&&config.phoneEnabled===true,email:enabled};
-    if(enabled&&!signup&&config.auth0EmailEnabled===true){
-      const emailCode=document.createElement("button");emailCode.type="button";emailCode.className="pill";
-      emailCode.dataset.authMethod="email-code";emailCode.textContent="Use an email code (Auth0)";
-      emailCode.onclick=()=>{clearAuthMethod();location.assign("/auth/auth0/email")};
-      actions.insertBefore(emailCode,status);
-      firebaseNote.textContent="Original sign-in by Firebase. Email code by Auth0.";
-    }
+    const emailCode=enabled&&!signup&&config.auth0EmailEnabled===true;
+    if(emailCode)firebaseNote.textContent="Password sign-in by Firebase.";
     const target=guestAuthTarget(signup?"#signup":"#login");
     for(const method of Object.keys(labels)){
       if(!available[method]||!target)continue;
@@ -374,7 +382,7 @@ async function paintMethods(signup){
         continue;
       }
       if(method==="email"){
-        const {entry,input}=guestEmailEntry(signup,target,status);
+        const {entry,input}=guestEmailEntry(signup,target,status,emailCode);
         const focused=document.activeElement===methodLinks[method];
         methodLinks[method].replaceWith(entry);
         if(focused)input.focus({preventScroll:true});

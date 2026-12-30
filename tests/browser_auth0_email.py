@@ -147,15 +147,22 @@ def run():
                 configure(False);p.goto(origin+"/chattpg/")
                 p.locator("#demo-account-actions a:visible").first.click()
                 d=p.locator("#info.guest-auth-chooser");expect(d).to_be_visible()
-                expect(d.get_by_role("button",name="Use an email code (Auth0)")).to_have_count(0)
+                expect(d.get_by_role("button",name="Continue with email code",exact=True)).to_have_count(0)
+                expect(d.get_by_role("button",name="Continue with password",exact=True)).to_have_count(0)
                 p.goto(origin+"/auth/firebase/login")
-                expect(p.locator("#auth0-email-login")).to_be_hidden()
-                assert ctx.request.get(origin+"/auth/auth0/email").status==404
+                expect(p.get_by_role("button",name="Continue with email",exact=True)).to_be_visible()
+                expect(p.get_by_role("button",name="Continue with email code",exact=True)).to_have_count(0)
+                expect(p.get_by_role("button",name="Continue with password",exact=True)).to_have_count(0)
+                assert ctx.request.get(origin+"/auth/auth0/email").status==404 and not provider_visits
                 # Enabled entry path, with no provider call until explicit
                 # own consent and actual existing account reauthentication.
                 configure(True);p.goto(origin+"/chattpg/")
                 p.locator("#demo-account-actions a:visible").first.click()
-                d.get_by_role("button",name="Use an email code (Auth0)").click()
+                expect(d.get_by_role("button",name="Use an email code (Auth0)")).to_have_count(0)
+                expect(d.locator("input[type=email]")).to_have_count(1)
+                expect(d.get_by_role("button",name="Continue with password",exact=True)).to_be_visible()
+                d.get_by_label("Email address for ChatTPG").fill(EMAIL)
+                d.get_by_role("button",name="Continue with email code",exact=True).click()
                 expect(p).to_have_url(origin+"/auth/auth0/email")
                 expect(p.get_by_role("heading",name="Sign in with an email code")).to_be_visible()
                 assert not provider_visits
@@ -183,8 +190,15 @@ def run():
                 assert ctx.request.post(origin+"/auth/logout",headers={"Origin":origin},data={}).ok
                 # Subsequent sign-in via full-page login, not link again.
                 p.goto(origin+"/auth/firebase/login")
-                expect(p.locator("#auth0-email-login")).to_be_visible()
-                p.locator("#auth0-email-login").click()
+                expect(p.locator("#auth0-email-login")).to_have_count(0)
+                p.locator("#auth-email").fill(EMAIL)
+                p.get_by_role("button",name="Continue with password",exact=True).click()
+                expect(p.locator("#auth-password")).to_be_visible()
+                assert len(provider_visits)==1
+                p.get_by_role("button",name="Change email",exact=True).click()
+                expect(p.locator("#auth-password")).to_be_hidden()
+                expect(p.get_by_role("button",name="Continue with password",exact=True)).to_be_visible()
+                p.get_by_role("button",name="Continue with email code",exact=True).click()
                 expect(p).to_have_url(origin+"/auth/auth0/email")
                 p.get_by_role("button",name="Continue to Auth0").click()
                 expect(p.get_by_role("heading",name="Synthetic authorization; no email sent")).to_be_visible()

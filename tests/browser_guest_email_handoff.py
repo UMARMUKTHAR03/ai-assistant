@@ -41,7 +41,21 @@ def run():
                 trigger=p.locator("#demo-account-actions a[href$='#signup']" if signup else "#demo-account-actions a:visible").first
             trigger.click();d=p.locator("#info.guest-auth-chooser");field=d.locator("#guest-auth-email");send=d.get_by_role("button",name="Continue with email")
             expect(field).to_be_visible();expect(send).to_be_visible()
-            field.click()
+            label=d.locator('label[for="guest-auth-email"]')
+            expect(field).to_have_accessible_name("Email address for ChatTPG")
+            expect(label).to_be_visible();expect(label).to_have_css("pointer-events","none")
+            assert field.evaluate("e=>e.matches(':placeholder-shown')")
+            field.click();expect(field).to_be_focused()
+            expect(label).to_have_css("top","0px")
+            field.press("Tab");expect(send).to_be_focused()
+            assert label.evaluate("e=>parseFloat(getComputedStyle(e).top)>0")
+            send.press("Shift+Tab");expect(field).to_be_focused()
+            field.fill("floated@example.test");field.press("Tab")
+            expect(label).to_be_visible();expect(label).to_have_css("top","0px")
+            # Populated but blurred state is the same CSS selector used for
+            # autofill. Actual credential-manager behavior is not simulated.
+            expect(send).to_be_focused();send.press("Shift+Tab")
+            field.fill("");expect(field).to_be_focused()
             expect(field).to_have_css("outline-style","solid")
             expect(field).to_have_css("outline-width","2px")
             expect(field).to_have_css("outline-offset","-2px")

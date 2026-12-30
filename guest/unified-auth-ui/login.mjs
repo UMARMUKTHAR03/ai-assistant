@@ -168,11 +168,8 @@ try {
     document.querySelector("#auth-title").textContent="Confirm your existing account";
     document.querySelector("#auth0-link-instructions").hidden=false;
   }
-  const codeButton=document.querySelector("#auth0-email-login");
-  if(codeButton){
-    codeButton.hidden=!(config.auth0EmailEnabled===true&&config.expectedOrigin===location.origin&&!emailLinkMode&&!qrPhone&&location.hash!=="#signup");
-    codeButton.onclick=()=>{clearConnectorIntent();location.assign("/auth/auth0/email")};
-  }
+  const emailCode=config.auth0EmailEnabled===true&&config.expectedOrigin===location.origin&&!emailLinkMode&&!qrPhone&&location.hash!=="#signup";
+  if(emailCode)document.querySelector(".auth-footer span").textContent="Password sign-in by Firebase.";
   const signupMode=["#signup","#qr-phone-signup"].includes(location.hash) && typeof flow?.signup==="function";
   if(signupMode){document.title="Create your ChatTPG account";document.querySelector("#auth-title").textContent="Create your ChatTPG account";document.querySelector("#auth-email-mode").textContent="Create account by email";const login=document.querySelector("#return-login");login.hidden=false;
     login.addEventListener("click",event=>{event.preventDefault();location.hash=qrPhone?"#qr-phone":"";});
@@ -509,6 +506,9 @@ try {
       const email=form.elements.email, password=form.elements.password, field=password.closest(".auth-field");
       const submit=form.querySelector("button[type=submit]"), submitLabel=submit.textContent;
       const passwordHelp=document.querySelector("#auth-password-help");
+      const passwordChoice=document.createElement("button");passwordChoice.type="button";passwordChoice.className="auth-password-choice";passwordChoice.textContent="Continue with password";passwordChoice.hidden=true;
+      const providerNote=document.createElement("small");providerNote.className="auth-email-provider-note";providerNote.textContent="Email code is currently limited to approved accounts.";providerNote.hidden=true;
+      if(emailCode)submit.after(passwordChoice,providerNote);
       let step=1;
       const change=document.createElement("button");change.type="button";change.textContent="Change email";change.className="auth-edit-address";change.hidden=true;
       // Place the explicit edit beside the read-only address on the owned
@@ -538,11 +538,13 @@ try {
       };
       const first=(focus=true)=>{
         step=1;form.removeAttribute("data-owned-password");email.readOnly=false;password.value="";hidePassword();password.disabled=true;field.hidden=true;
-        toggleChoices(gateChoices);protectedChoices(gateChoices);others.hidden=gateChoices;change.hidden=true;submit.textContent="Continue with email";
+        toggleChoices(gateChoices);protectedChoices(gateChoices);others.hidden=gateChoices;change.hidden=true;submit.textContent=emailCode?"Continue with email code":"Continue with email";
+        passwordChoice.hidden=providerNote.hidden=!emailCode;
         status.textContent="";if(focus)email.focus();
       };
       const second=()=>{
         step=2;form.setAttribute("data-owned-password","");email.readOnly=true;field.hidden=false;password.disabled=false;change.hidden=false;
+        passwordChoice.hidden=providerNote.hidden=true;
         protectedChoices(false);toggleChoices(false);others.hidden=false;submit.textContent=submitLabel;
         // Focus, the account-purpose heading, field label and credential
         // warning provide the instruction without a duplicate status box.
@@ -552,11 +554,13 @@ try {
       };
       change.onclick=()=>first();
       others.onclick=gateChoices?()=>{if(checking)return;email.value="";first();}:returnGuestMethods;
+      passwordChoice.onclick=()=>{if(email.reportValidity())second();};
       form.addEventListener("submit",event=>{
         if(step!==1)return;
         event.preventDefault();event.stopImmediatePropagation();
         if(!email.reportValidity())return;
-        second();
+        if(!emailCode){second();return;}
+        clearConnectorIntent();email.value="";location.assign("/auth/auth0/email");
       },true);
       // Display a validated address from the immediate own navigation only;
       // the separate password submit still performs the genuine Firebase auth.

@@ -1407,9 +1407,9 @@ body[data-guest-auth] #sidebar .sidebar-account .pill:hover {
 #info.guest-auth-chooser:not(.guest-qr-mode) .auth-method-unavailable {
   background:transparent;padding-inline:0;font-weight:500;
 }
-/* Informational rows are neither disabled-provider badges nor oval CTAs. */
+/* Unavailable options are clearly labelled informational pill rows. */
 #info.guest-auth-chooser:not(.guest-qr-mode) button:is([data-auth-method="apple"],[data-auth-method="phone"])[data-unavailable="true"] {
-  border:1px solid var(--line);border-radius:10px;box-shadow:none;
+  border:1px solid var(--line);border-radius:999px;box-shadow:none;
 }
 #info.guest-auth-chooser:not(.guest-qr-mode) button:is([data-auth-method="apple"],[data-auth-method="phone"])[data-unavailable="true"]:focus-visible {
   outline:2px solid var(--fg);outline-offset:-2px;
@@ -1499,4 +1499,19 @@ body[data-guest-auth] #sidebar .sidebar-account .pill:hover {
   #info.guest-auth-chooser.guest-qr-mode {padding:12px 16px 10px}
   #info.guest-qr-mode .dialog-icon {display:none}
   #info.guest-qr-mode h2 {font-size:19px;line-height:1.2;min-height:36px}
+}
+
+/* Public email-code and password choices share one address field. */
+#info.guest-auth-chooser .guest-email-entry .guest-email-password {justify-content:center;min-height:44px;border-radius:999px;border:1px solid var(--line);background:transparent;color:var(--fg);font-weight:500}
+#info.guest-auth-chooser .guest-email-provider-note {text-align:center;color:var(--muted);font-size:12px}
+
+/* Real label floats without a script, including populated/autofilled fields. */
+#info.guest-auth-chooser:not(.guest-qr-mode) .guest-email-field {position:relative;margin-block-start:5px;min-width:0;width:100%}
+#info.guest-auth-chooser:not(.guest-qr-mode) .guest-email-field label {
+  position:absolute;inline-size:auto;block-size:auto;overflow:visible;clip-path:none;
+  top:50%;inset-inline-start:13px;margin:0;padding:0 4px;transform:translateY(-50%);
+  color:var(--muted);background:var(--bg);font-size:16px;font-weight:500;pointer-events:none;
+}
+#info.guest-auth-chooser:not(.guest-qr-mode) .guest-email-field:has(input:is(:focus,:not(:placeholder-shown),:autofill)) label {
+  top:0;font-size:12px;color:var(--fg);
 }

@@ -39,7 +39,7 @@ class Auth0EmailRoutes:
         h.send_header("X-Content-Type-Options","nosniff")
         h.send_header("X-Robots-Tag","noindex, nofollow")
         h.send_header("X-Frame-Options","DENY")
-        h.send_header("Content-Security-Policy","default-src 'none'; style-src 'self'; "+
+        h.send_header("Content-Security-Policy","default-src 'none'; style-src 'self'; script-src "+self.origin+"/chattpg/scripts/appearance-bootstrap.js; "+
                       "frame-ancestors 'none'; base-uri 'none'; form-action 'self' "+self.issuer+";")
         if dest:h.send_header("Location",dest)
         for item in cookies:h.send_header("Set-Cookie",item)
@@ -52,8 +52,8 @@ class Auth0EmailRoutes:
     def _page(self,h,title,content,*,csrf=None,status=200,clear=False):
         body=('<!doctype html><html lang="en"><head><meta charset="utf-8">'+
               '<meta name="viewport" content="width=device-width,initial-scale=1">'+
-              '<title>'+escape(title)+'</title><link href="/login.css" rel="stylesheet"></head>'+
-              '<body class="oxygen-auth signin-page"><header class="auth-brand"><a href="/chattpg/">ChatTPG</a></header>'+
+              '<title>'+escape(title)+'</title><script src="/chattpg/scripts/appearance-bootstrap.js"></script><link href="/login.css" rel="stylesheet"></head>'+
+              '<body class="oxygen-auth signin-page managed-email-page"><header class="auth-brand"><a href="/chattpg/">ChatTPG</a></header>'+
               '<main class="auth-column"><h1>'+escape(title)+'</h1>'+
               '<p>ChatTPG is an independent service, not an OpenAI service.</p>'+content+
               '</main><footer class="auth-footer"><a href="/chattpg/#?panel=privacy">Privacy</a> '+

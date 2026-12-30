@@ -134,16 +134,23 @@ def run():
                     if width>=500 and height>=650:assert rect["height"]<=620,rect
                     expect(dialog.locator(".dialog-close button")).to_be_focused()
                     page.keyboard.press("Tab")
+                    label=dialog.locator('label[for="guest-auth-email"]')
+                    expect(label).to_be_visible()
+                    expect(label).to_have_css("font-size","16px")
                     field.focus()
+                    expect(label).to_have_css("font-size","12px")
                     expect(field).to_have_css("outline-color",action)
                     expect(field).to_have_css("outline-width","2px")
+                    field.fill("synthetic@example.test")
+                    dialog.get_by_role("heading").click()
+                    expect(label).to_have_css("font-size","12px")
                     print(f"MEASURED chooser {width}x{height} {theme}: {rect['width']}x{rect['height']}",flush=True)
                     assert abs(rect["x"]+rect["width"]/2-width/2)<2
                     assert dialog.locator(".dialog-close button").bounding_box()["height"]>=44
                     minimum=44 if width<=360 and height<=620 else 48
                     assert all(x.bounding_box()["height"]>=minimum for x in dialog.locator("[data-auth-method]").all())
                     expect(dialog.locator("#dialog-icon")).to_be_hidden()
-                    expect(dialog.locator("input[type=email]")).to_have_attribute("placeholder","Email address")
+                    expect(dialog.get_by_label("Email address for ChatTPG")).to_be_visible()
                     expect(dialog.get_by_role("heading",name="Log in to ChatTPG")).to_be_visible()
                     assert page.evaluate("document.documentElement.scrollWidth<=innerWidth")
                     expect(dialog).to_contain_text("ChatTPG is independent")

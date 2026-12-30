@@ -64,6 +64,56 @@ class Catalog(unittest.TestCase):
                 self.assertNotIn(KEY,str(failed.exception))
                 self.assertEqual(len(self.calls),1)
 
+    def test_fixed_catalog_diagnostics_no_reflection_or_retry(self):
+        marker="untrusted upstream diagnostic"
+        cases=(
+            ("access",{"status":401}), ("access",{"status":403}),
+            ("redirect",{"status":302,"headers":{"location":"https://co.agentrouter.org/"+marker}}),
+            ("billing",{"status":402}), ("rate",{"status":429}),
+            ("request",{"status":404}), ("unavailable",{"status":503}),
+            ("non_json",{"headers":{"content-type":"text/html"},"raw":marker.encode()}),
+            ("encoding",{"headers":{"content-type":"application/json","content-encoding":"gzip"}}),
+            ("shape",{"raw":b'{"data":[], "data":[]}'}),
+            ("shape",{"data":{"error":{"message":marker},"data":[]}}),
+            ("shape",{"data":{"object":"list","data":marker}}),
+            ("shape",{"data":{"data":[{"object":"model","id":KEY}]}}),
+            ("bounds",{"raw":b"x"*(bounds.MAX_CATALOG_BYTES+1)}),
+            ("bounds",{"data":{"data":[{"object":"model","id":"gpt-fixture"}]*129}}),
+            ("bounds",{"data":{"data":[{"object":"model","id":"gpt-fixture"}],"has_more":True}}),
+            ("empty",{"data":{"object":"list","data":[]}}),
+            ("empty",{"data":{"object":"list","data":[{"object":"model","id":"auto"},{"object":"model","id":"vendor/image"}]}}),
+            ("empty",{"data":{"object":"list","data":[{"id":"gpt-fixture"}]}}),
+        )
+        for category,options in cases:
+            with self.subTest(category=category,case=tuple(options)),self.mock(**options):
+                with self.assertRaises(ModelError) as failed:
+                    router.discover(KEY)
+                message=str(failed.exception)
+                self.assertEqual(message,router._CATALOG_DIAGNOSTICS[category]+" No generation was sent.")
+                self.assertNotIn(KEY,message)
+                self.assertNotIn(marker,message)
+                self.assertNotIn("co.agentrouter.org",message)
+                self.assertEqual(self.calls,[("GET","https://agentrouter.org/v1/models")])
+
+    def test_catalog_transport_timeouts_use_fixed_messages(self):
+        for error,category in ((httpx.ConnectTimeout,"timeout"),(httpx.ReadTimeout,"timeout"),(httpx.ConnectError,"transport")):
+            calls=[]
+            def send(req):
+                calls.append((req.method,str(req.url)))
+                raise error(KEY+" upstream exception marker")
+            with self.subTest(error=error.__name__),patch.object(bounds,"_client",side_effect=lambda:httpx.Client(transport=httpx.MockTransport(send),trust_env=False,follow_redirects=False)):
+                with self.assertRaises(ModelError) as failed:
+                    router.discover(KEY)
+                self.assertEqual(str(failed.exception),router._CATALOG_DIAGNOSTICS[category]+" No generation was sent.")
+                self.assertNotIn(KEY,str(failed.exception))
+                self.assertNotIn("upstream exception marker",str(failed.exception))
+            self.assertEqual(calls,[("GET","https://agentrouter.org/v1/models")])
+        with patch.object(bounds,"monotonic",side_effect=[0, bounds.DEADLINE]),patch.object(bounds,"_client") as client:
+            with self.assertRaises(ModelError) as failed:
+                router.discover(KEY)
+            self.assertEqual(str(failed.exception),router._CATALOG_DIAGNOSTICS["timeout"]+" No generation was sent.")
+            client.assert_not_called()
+
     def test_generation_errors_never_retry_or_fallback(self):
         conn=providers.Connection("agentrouter",KEY,("claude-agentrouter-fixture",),model="claude-agentrouter-fixture",search="off",free_credit_only=True)
         for code,body in ((402,{}),(429,{}),(302,{}),(200,{"model":"other","choices":[]}),(200,{"error":{"message":KEY}}),(200,{"model":conn.model,"choices":[{"finish_reason":"length","message":{"role":"assistant","content":"partial"}}]})):
@@ -136,6 +186,19 @@ class EntryPoints(unittest.TestCase):
         for path in self.root.rglob("*"):
             if path.is_file():
                 self.assertNotIn(KEY.encode(),path.read_bytes())
+
+    def test_catalog_diagnostic_reaches_http_without_activating(self):
+        self.configure(True)
+        req={**unified.discover("agentrouter",KEY),"freeCreditOnly":True}
+        mock=Catalog()
+        with mock.mock(headers={"content-type":"text/html"},raw=KEY.encode()+b" invalid upstream page"):
+            r=self.a.post("/api/provider",json=req)
+            self.assertEqual(r.status_code,400,r.text)
+            self.assertEqual(r.json()["error"],router._CATALOG_DIAGNOSTICS["non_json"]+" No generation was sent.")
+            self.assertNotIn(KEY,r.text)
+            self.assertNotIn("invalid upstream page",r.text)
+            self.assertEqual(mock.calls,[("GET","https://agentrouter.org/v1/models")])
+            self.assertNotIn("personal",self.a.get("/api/status").json())
 
     def test_owner_only_catalog_and_typed_generation(self):self.exercise(True)
     def test_local_catalog_and_typed_generation(self):self.exercise(False)

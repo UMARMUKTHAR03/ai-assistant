@@ -76,12 +76,13 @@ def run():
             for method in ("apple","phone"):
                 item=d.locator('button[data-auth-method="'+method+'"]')
                 expect(item).to_be_enabled()
-                label="Apple sign-in info" if method=="apple" else "Phone sign-in info"
-                expect(item).to_have_text(label)
+                label="Continue with Apple" if method=="apple" else "Continue with phone"
+                expect(item).to_contain_text(label)
                 expect(item).to_have_accessible_name(label+": currently unavailable")
-                expect(item.locator(".auth-method-unavailable,img")).to_have_count(0)
+                expect(item.locator(".auth-method-unavailable")).to_have_text("Unavailable")
+                expect(item.locator("img")).to_have_count(0)
                 expect(item).to_have_css("border-top-style","solid")
-                expect(item).to_have_css("border-radius","10px")
+                expect(item).to_have_css("border-radius","999px")
                 expect(item).to_have_css("box-shadow","none")
                 item.focus();item.press("Enter")
                 expect(d.locator('[role="status"]')).to_contain_text("Apple sign-in" if method=="apple" else "Phone verification code sign-in")
