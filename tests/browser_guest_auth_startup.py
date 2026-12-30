@@ -47,17 +47,17 @@ async def run():
                 if w<=420 and link==signup:
                     await p.locator("#close-sidebar").click()
                 assert not await d.is_visible()
-            async def visible(title):
+            async def visible(signup):
                 await expect(d).to_be_visible(timeout=20000)
-                await expect(d.locator("#dialog-title")).to_have_text(title)
+                await expect(d.locator("#dialog-title")).to_have_text("Log in or sign up to ChatTPG")
                 await expect(d.locator("#guest-auth-email")).to_be_visible()
-                assert await d.locator('a[data-auth-method="google"]').count()==1
+                await expect(d.locator('a[data-auth-method="google"]')).to_have_attribute('href','/auth/firebase/login'+('#signup' if signup else ''))
                 assert await d.locator("input[type=password]").count()==0
             # First guest boot: latest deliberate choice wins, no native auth navigation.
             await p.goto(APP,wait_until="commit")
             await queued(signup);await queued(login)
             assert paths.count("/auth/firebase/login")==0
-            hold=False;release.set();await visible("Log in to ChatTPG")
+            hold=False;release.set();await visible(False)
             assert paths.count("/fixture-provider-return")==0
             # Real browser navigation pattern on cancel, local provider only.
             await d.locator('a[data-auth-method="google"]').click()
@@ -72,7 +72,7 @@ async def run():
             await p.get_by_role("button",name="Other sign-in methods").click()
             await queued(signup)
             assert paths.count("/auth/firebase/login")==count
-            hold=False;release.set();await visible("Create your ChatTPG account")
+            hold=False;release.set();await visible(True)
             assert paths.count("/fixture-provider-return")==1
             # Repeated login after cancellation via actual browser Back.
             await d.locator('a[data-auth-method="google"]').click()
@@ -84,7 +84,7 @@ async def run():
             await p.go_back(wait_until="commit")
             await queued(login)
             assert paths.count("/auth/firebase/login")==count
-            hold=False;release.set();await visible("Log in to ChatTPG")
+            hold=False;release.set();await visible(False)
             assert paths.count("/fixture-provider-return")==2
             await p.keyboard.press("Escape");await expect(d).to_be_hidden();await expect(login).to_be_focused()
             # Explicit Escape while the controller is held must cancel the

@@ -71,7 +71,7 @@ def run():
             expect(p.locator("#auth-email")).to_be_hidden();expect(p.locator("#auth-password")).to_be_hidden()
             p.get_by_role("button",name="Other sign-in methods").click()
             expect(p).to_have_url(APP);expect(p.locator("#info.guest-auth-chooser")).to_be_visible()
-            expect(p.locator("#dialog-title")).to_have_text("Create your ChatTPG account" if signup else "Log in to ChatTPG")
+            expect(p.locator("#dialog-title")).to_have_text("Log in or sign up to ChatTPG")
             expect(p.locator("#guest-auth-email")).to_have_value("")
             p.keyboard.press("Escape")
             # Even a fresh UI hint without a distinct handoff may never auto-start.

@@ -79,9 +79,9 @@ def run():
             expect(p).to_have_url(APP);expect(d.locator("#guest-auth-email")).to_be_visible()
             assert layout()==initial,(layout(),initial)
             expect(d.locator("#guest-auth-email")).to_have_value("")
-            for action in ["escape","back","close"]:
+            expect(d.get_by_role("button",name="Back",exact=True)).to_have_count(0)
+            for action in ["escape","close"]:
                 if action=="escape":p.keyboard.press("Escape")
-                elif action=="back":d.get_by_role("button",name="Back",exact=True).click()
                 else:d.locator(".dialog-close button").click()
                 expect(d).to_be_hidden()
                 if signup and w <= 420 and action == "escape":
@@ -92,6 +92,6 @@ def run():
                 trigger.click();expect(d.locator("#guest-auth-email")).to_be_visible()
                 assert layout()==initial,(action,layout(),initial)
             assert not errors and not denied,(errors,denied)
-            c.close();print(f"PASS {w}x{h}: provider Back stays dedicated, other methods returns same {'signup' if signup else 'login'} picker, escape/back/X reopen same geometry",flush=True)
+            c.close();print(f"PASS {w}x{h}: provider Back stays dedicated, other methods returns same {'signup' if signup else 'login'} picker, escape/X reopen same geometry",flush=True)
         b.close()
 if __name__=="__main__":run()

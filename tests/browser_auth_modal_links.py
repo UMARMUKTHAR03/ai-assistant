@@ -1,4 +1,4 @@
-"""Auth modal legal-link focus/title, login<->signup switching, and reset handoff regression tests."""
+"""Common initial chooser, distinct intent, deferred recovery and own-site policies."""
 import os
 from urllib.parse import urlsplit
 from playwright.sync_api import sync_playwright, expect
@@ -7,10 +7,10 @@ from tests.browser_auth_reset import FILES, ORIGIN, ROOT
 
 APP = ORIGIN + "/chattpg/"
 LOGIN = ORIGIN + "/auth/firebase/login"
-BRIDGE = """export function createOxygenFirebaseBridge() {
+BRIDGE = """export function createOxygenFirebaseBridge(config) {
   return {
     login: async () => { throw Error("fixture login not called"); },
-    signup: async () => { throw Error("fixture signup not called"); },
+    ...(config.signupEnabled === true ? {signup: async () => { throw Error("fixture signup not called"); }} : {}),
     resetPassword: async () => { throw Error("automatic reset must not run"); },
     cancelVerification: async () => {}
   };
@@ -75,88 +75,117 @@ def run():
             login_btn = page.locator("#demo-account-actions a[href='/auth/firebase/login']")
             dialog = page.locator("#info.guest-auth-chooser")
 
-            # 1) Normal Escape / Back / X close still restores focus to Log in.
-            for action in ("escape", "back", "close"):
-                login_btn.click()
+            signup_btn = page.locator("#mobile-home-signup" if width <= 420 else "#demo-account-actions a[href$='#signup']")
+
+            def open_signup():
+                if width <= 420 and not signup_btn.is_visible():
+                    page.locator("#open-sidebar").click()
+                signup_btn.click()
+
+            def initial(signup):
                 expect(dialog).to_be_visible()
-                if action == "escape":
-                    page.keyboard.press("Escape")
-                elif action == "back":
-                    dialog.get_by_role("button", name="Back", exact=True).click()
-                else:
-                    dialog.locator(".dialog-close button").click()
+                expect(dialog.locator("#guest-auth-email")).to_be_visible()
+                expect(dialog.locator("#dialog-title")).to_have_text("Log in or sign up to ChatTPG")
+                expect(dialog.locator("#dialog-description")).to_have_text("ChatTPG is independent, not an OpenAI service.")
+                expect(dialog.locator("#guest-auth-email")).to_have_value("")
+                expect(dialog.locator(".guest-email-continue")).to_have_text("Continue")
+                expect(dialog.locator(".guest-email-divider")).to_have_text("OR")
+                expect(dialog.locator("#auth-modal-footer,#auth-modal-links,.auth-method-back")).to_have_count(0)
+                expect(dialog.locator("[role=status]")).to_be_empty()
+                assert dialog.locator('[data-auth-method]').evaluate_all("es=>es.map(e=>e.dataset.authMethod)")==["google","apple","phone","qr","email"]
+                expect(dialog.locator('a[data-auth-method="google"]')).to_have_attribute("href","/auth/firebase/login"+("#signup" if signup else ""))
+                expect(page).to_have_title("Create your ChatTPG account" if signup else "Log in to ChatTPG")
+                return dialog.evaluate("""e=>({heading:e.querySelector('#dialog-title').textContent,
+                  description:e.querySelector('#dialog-description').textContent,
+                  methods:Array.from(e.querySelectorAll('[data-auth-method]:not(form)')).map(x=>x.textContent),
+                  controls:Array.from(e.querySelectorAll('button')).map(x=>x.textContent)})""")
+
+            # 1) Native Escape/X restore focus without redundant in-modal Back.
+            for action in ("escape", "close"):
+                login_btn.click();initial(False)
+                dialog.locator("#guest-auth-email").fill("synthetic@example.test")
+                if action == "escape": page.keyboard.press("Escape")
+                else: dialog.locator(".dialog-close button").click()
                 expect(dialog).to_be_hidden()
                 expect(login_btn).to_be_focused()
+                expect(page.locator("#guest-auth-email")).to_have_value("")
 
-            # 2) Legal links (Terms, Privacy, Data use) must leave focus on #panel-title
-            #    and keep the destination document.title even after delayed dialog close.
+            # 2) Policy links remain on the actual site after native dismissal.
             for label, panel_key, expected_title in (
                 ("Terms", "terms", "ChatTPG demo terms · ChatTPG"),
                 ("Privacy", "privacy", "Guest privacy · ChatTPG"),
                 ("Data use", "data-use", "How ChatTPG uses guest data · ChatTPG"),
             ):
                 page.goto(APP)
-                login_btn.click()
-                expect(dialog.locator("#auth-modal-footer")).to_be_visible()
-                dialog.locator(f"#auth-modal-footer a[href='#?panel={panel_key}']").click()
+                login_btn.click();initial(False)
+                page.keyboard.press("Escape")
                 expect(dialog).to_be_hidden()
+                link=page.locator(f".footer .legal-links a[href='#?panel={panel_key}']")
+                expect(link).to_be_visible()
+                link.click()
                 expect(page).to_have_url(APP + f"#?panel={panel_key}")
-                # Wait past queued close event and animation frames.
                 page.wait_for_timeout(120)
                 expect(page.locator("#panel-title")).to_be_focused()
                 expect(page).to_have_title(expected_title)
                 assert page.evaluate("() => document.activeElement?.id") == "panel-title", (width, label)
 
-            # 3) In-modal login <-> signup switching from both fresh / and #home.
+            # 3) Both real home launchers give the same first chooser while
+            # preserving their explicit native login/signup route and intent.
             for start_url in (APP, APP + "#home"):
                 page.goto(start_url)
-                login_btn.click()
-                expect(dialog.locator("#auth-modal-links button[data-auth-mode='signup']")).to_be_visible()
+                login_btn.click(); baseline=initial(False)
                 dialog.locator("#guest-auth-email").fill("synthetic@example.test")
-                dialog.locator("#auth-modal-links button[data-auth-mode='signup']").click()
-                expect(dialog).to_be_visible()
+                page.keyboard.press("Escape");expect(login_btn).to_be_focused()
+                open_signup();assert initial(True)==baseline
                 expect(page).to_have_url(start_url)
-                expect(dialog.locator("#dialog-title")).to_have_text("Create your ChatTPG account")
-                expect(page).to_have_title("Create your ChatTPG account")
-                expect(dialog.locator("#guest-auth-email")).to_have_value("")
-                expect(dialog.locator("#auth-modal-links button[data-auth-mode='login']")).to_be_visible()
-                dialog.locator("#auth-modal-links button[data-auth-mode='login']").click()
-                expect(dialog).to_be_visible()
-                expect(page).to_have_url(start_url)
-                expect(dialog.locator("#dialog-title")).to_have_text("Log in to ChatTPG")
-                expect(page).to_have_title("Log in to ChatTPG")
-                # Closing afterward must restore focus cleanly again (skip flag reset).
-                page.keyboard.press("Escape")
-                expect(dialog).to_be_hidden()
-                expect(login_btn).to_be_focused()
+                dialog.locator("#guest-auth-email").fill("synthetic@example.test")
+                dialog.locator(".guest-email-continue").click()
+                expect(page).to_have_url(LOGIN+"#signup")
+                expect(page.locator("#auth-email")).to_have_value("synthetic@example.test")
+                expect(page.locator("#auth-password")).to_be_focused()
+                expect(page.locator("#return-login")).to_be_visible()
+                expect(page.locator("#signup-notice")).to_be_visible()
+                expect(page.locator(".auth-footer")).to_be_visible()
+                assert page.evaluate("() => sessionStorage.getItem('oxygen.auth.email-handoff.v1')") is None
+                assert not posts
 
-            # 4) Forgot password? handoff clears stale email handoff, enters email-only
-            #    step with reset guidance, and sends zero automatic reset emails/requests.
-            page.goto(APP)
-            login_btn.click()
-            expect(dialog.locator("#auth-modal-links a[data-auth-reset='true']")).to_be_visible()
-            dialog.locator("#guest-auth-email").fill("synthetic@example.test")
-            page.evaluate("() => sessionStorage.setItem('oxygen.auth.email-handoff.v1', JSON.stringify({address:'stale@example.test',signup:false,issuedAt:Date.now()}))")
-            dialog.locator("#auth-modal-links a[data-auth-reset='true']").click()
-            expect(page).to_have_url(LOGIN)
+            # 4) Direct and handed-off login keep recovery/account options
+            # available at the meaningful next stage; never send reset mail
+            # just by entering an address or opening the account chooser.
+            page.goto(LOGIN)
             expect(page.locator("#auth-email")).to_be_visible()
+            expect(page.locator("#reset-password")).to_be_hidden()
+            expect(page.locator(".auth-footer")).to_be_hidden()
+            expect(page.locator(".auth-links")).to_be_hidden()
+            page.locator("#auth-email").fill("synthetic@example.test")
+            page.locator("#auth-form button[type=submit]").click()
+            expect(page.locator("#auth-password")).to_be_focused()
+            expect(page.locator("#reset-password")).to_be_visible()
+            expect(page.locator("#create-account")).to_be_visible()
+            expect(page.locator(".auth-footer")).to_be_visible()
+            for key in ("terms","privacy","data-use"):
+                expect(page.locator(f".auth-footer a[href='/chattpg/#?panel={key}']")).to_be_visible()
+            page.locator("#create-account").click()
+            expect(page).to_have_url(LOGIN+"#signup")
             expect(page.locator("#auth-email")).to_have_value("")
-            expect(page.locator("#auth-password")).to_be_hidden()
-            expect(page.locator("#status")).to_contain_text("Forgot password?")
-            assert page.evaluate("() => sessionStorage.getItem('oxygen.auth.email-handoff.v1')") is None
-            assert page.evaluate("() => sessionStorage.getItem('oxygen.auth.method.v1')") is None
-            # 5) Check signupEnabled=false hides in-modal Create account while keeping Forgot password?
+            expect(page.locator("#return-login")).to_be_hidden()
+            expect(page.locator("#signup-notice")).to_be_hidden()
+            # 5) Signup-disabled config retains native sign-in and recovery,
+            # not an artificial account-with-email-only route.
             signup_cfg = {"enabled": True, "expectedOrigin": ORIGIN, "signupEnabled": False, "googleEnabled": True, "qrEnabled": True}
             page.route(ORIGIN + "/auth/firebase/config", lambda r: r.fulfill(json=signup_cfg))
             page.goto(APP)
-            login_btn.click()
-            expect(dialog.locator("#auth-modal-links a[data-auth-reset='true']")).to_be_visible()
-            expect(dialog.locator("#auth-modal-links button[data-auth-mode='signup']")).to_have_count(0)
-            page.keyboard.press("Escape")
-            expect(dialog).to_be_hidden()
+            login_btn.click();initial(False)
+            dialog.locator("#guest-auth-email").fill("synthetic@example.test")
+            dialog.locator(".guest-email-continue").click()
+            expect(page).to_have_url(LOGIN)
+            expect(page.locator("#auth-email")).to_have_value("synthetic@example.test")
+            expect(page.locator("#auth-password")).to_be_focused()
+            expect(page.locator("#reset-password")).to_be_visible()
+            expect(page.locator("#create-account")).to_be_hidden()
             assert not posts and not denied and not errors, (posts, denied, errors)
             ctx.close()
-            print(f"PASS {width}x{height}: Escape/Back/X focus, legal-link focus/title, login<->signup switch, reset handoff; no POST/external requests", flush=True)
+            print(f"PASS {width}x{height}: Escape/X focus, identical chooser with preserved intent, legal-link focus/title, deferred recovery/account options; no POST/external requests", flush=True)
         browser.close()
 
 

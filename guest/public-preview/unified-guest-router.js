@@ -64,8 +64,9 @@ const authMethodKey="oxygen.auth.method.v1",googleHandoffKey="oxygen.auth.google
 function clearAuthMethod(){try{sessionStorage.removeItem(authMethodKey);sessionStorage.removeItem(googleHandoffKey);sessionStorage.removeItem(emailHandoffKey);}catch{}}
 function chooserMark(){const mark=document.createElement("img");mark.src="./assets/oxygen-mark.svg";mark.alt="";mark.width=24;mark.height=24;return mark;}
 let previewFeatureGate=false;
-function guestAuthDescription(signup){
-  return (previewFeatureGate?"Sign in to try the free demo. ":(signup?"Create an account to save your chats. ":""))+"ChatTPG is independent, not an OpenAI service.";
+const guestAuthTitle="Log in or sign up to ChatTPG";
+function guestAuthDescription(){
+  return (previewFeatureGate?"Sign in to try the free demo. ":"")+"ChatTPG is independent, not an OpenAI service.";
 }
 function clearAuthModalExtras(){
   $("auth-modal-links")?.remove();
@@ -76,8 +77,8 @@ function paintAuthChoices(signup=false){
   skipAuthFocusRestore=false;
   $("dialog-title").removeAttribute("tabindex");
   clearAuthModalExtras();
-  presentDialog({title:signup?"Create your ChatTPG account":"Log in to ChatTPG",
-    text:guestAuthDescription(signup),mark:chooserMark(),requiresAccount:false});
+  presentDialog({title:guestAuthTitle,
+    text:guestAuthDescription(),mark:chooserMark(),requiresAccount:false});
   paintMethods(signup);
 }
 // Fixed, local artwork; use the existing reviewed Google mark only on the
@@ -97,8 +98,8 @@ function methodContent(item, method, label, available=false, checking=false){
     paintGoogleMark(badge);
   }else{
     const glyph={google:'<circle cx="12" cy="12" r="9"/><path d="M8 12h8m-4-4v8"/>',qr:icons.qr,
-      apple:'<rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4m-4 4v2"/>',
-      phone:icons.phone,email:'<rect x="3" y="5" width="18" height="14" rx="2"/><path d="m4 7 8 6 8-6"/>'}[method];
+      apple:'<rect x="4" y="4.5" width="16" height="12" rx="1.5"/><path d="M2 19.5h20M9 19.5h6"/>',
+      phone:'<path d="M7 3.5 4.5 5a2 2 0 0 0-.8 2.4 18 18 0 0 0 12.9 12.9 2 2 0 0 0 2.4-.8l1.5-2.5-4.5-3-1.7 1.7a12 12 0 0 1-6-6L10 8z"/>',email:'<rect x="3" y="5" width="18" height="14" rx="2"/><path d="m4 7 8 6 8-6"/>'}[method];
     badge.innerHTML='<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">'+glyph+'</svg>';
   }
   const text=document.createElement("span");text.className="auth-method-label";text.textContent=label;
@@ -106,12 +107,13 @@ function methodContent(item, method, label, available=false, checking=false){
   if(!available&&!checking){
     item.dataset.unavailable="true";
     if(method==="apple"||method==="phone"){
-      // This action supplies information, not authentication. Keep that clear
-      // before activation for both sighted users and screen readers.
+      // Informational buttons never begin provider authorization. Retain
+      // explicit accessible status and a mouse tooltip; activation gives
+      // the same concise transient notice without any credential prompt.
       const info=method==="apple"?"Continue with Apple":"Continue with phone";
       text.textContent=info;
-      const note=document.createElement("small");note.className="auth-method-unavailable";note.textContent="Unavailable";note.setAttribute("aria-hidden","true");item.append(note);
       item.setAttribute("aria-label",info+": currently unavailable");
+      item.title=info+": currently unavailable";
       item.removeAttribute("aria-disabled");
     }else{
       const note=document.createElement("small");note.className="auth-method-unavailable";note.textContent="Unavailable";note.setAttribute("aria-hidden","true");item.append(note);
@@ -243,37 +245,26 @@ window.addEventListener("pageshow",event=>{
 });
 // Address-only guest form. No password, OTP, account lookup or provider call
 // occurs here. The actual credential flow remains on ChatTPG's auth document.
-function guestEmailEntry(signup,target,status,emailCode=false){
+function guestEmailEntry(signup,target,status){
   const entry=document.createElement("form");entry.className="guest-email-entry";entry.dataset.authMethod="email";
   entry.setAttribute("aria-label","Continue with your ChatTPG email");entry.noValidate=true;
   const divider=document.createElement("div");divider.className="guest-email-divider";divider.textContent="OR";
   divider.setAttribute("aria-hidden","true");
-  const label=document.createElement("label");label.htmlFor="guest-auth-email";label.textContent="Email address for ChatTPG";
+  const label=document.createElement("label");label.htmlFor="guest-auth-email";label.textContent="Email address";
   const email=document.createElement("input");email.id=label.htmlFor;email.type="email";email.required=true;
   email.maxLength=254;email.autocomplete="email";email.autocapitalize="none";email.spellcheck=false;email.placeholder=" ";
   const emailField=document.createElement("div");emailField.className="guest-email-field";emailField.append(label,email);
   // No field name: even if script handling failed, there is no address to serialize.
   const send=document.createElement("button");send.type="submit";send.className="pill primary guest-email-continue";
   send.textContent="Continue";send.setAttribute("aria-label","Continue with email");
-  let code=null;
-  if(emailCode){
-    code=document.createElement("button");code.type="submit";code.className="pill primary guest-email-continue";code.textContent="Continue with email code";
-    send.className="pill guest-email-password";send.textContent="Continue with password";send.setAttribute("aria-label","Continue with password");
-    const note=document.createElement("small");note.className="guest-email-provider-note";note.textContent="Email code is currently limited to approved accounts.";
-    entry.append(divider,emailField,code,send,note);
-  }else entry.append(divider,emailField,send);
+  entry.append(divider,emailField,send);
   email.addEventListener("input",()=>{email.removeAttribute("aria-invalid");status.textContent="";delete status.dataset.emailValidation;});
   entry.addEventListener("submit",event=>{
     event.preventDefault();
     const address=email.value.trim();
     if(!address||address.length>254||!/^[\x21-\x7e]+$/.test(address)||!/^\S+@[^\s@]+\.[^\s@]+$/.test(address)||!email.validity.valid){
       email.setAttribute("aria-invalid","true");status.dataset.emailValidation="true";
-      status.textContent="Enter a valid email address for your ChatTPG account.";email.focus();return;
-    }
-    if(code&&event.submitter!==send){
-      code.disabled=send.disabled=true;clearAuthMethod();
-      try{sessionStorage.removeItem("oxygen:connector-intent:v1");}catch{}
-      email.value="";location.assign("/auth/auth0/email");return;
+      status.textContent="Enter a valid email address";email.focus();return;
     }
     const dest=new URL(target,location.origin);
     if(dest.origin!==location.origin||dest.pathname!=="/auth/firebase/login"||dest.search||dest.hash!==(signup?"#signup":"")){
@@ -299,8 +290,8 @@ function guestEmailEntry(signup,target,status,emailCode=false){
 async function paintMethods(signup){
   const version=++chooserVersion;clearAuthMethod();
   const actions=$("dialog-actions"), title=$("dialog-title"), description=$("dialog-description");
-  title.textContent=signup?"Create your ChatTPG account":"Log in to ChatTPG";
-  description.textContent=guestAuthDescription(signup);
+  title.textContent=guestAuthTitle;
+  description.textContent=guestAuthDescription();
   actions.replaceChildren();
   const status=document.createElement("p");status.className="auth-method-status";status.setAttribute("role","status");
   status.textContent="Checking available sign-in methods…";
@@ -342,24 +333,10 @@ async function paintMethods(signup){
     actions.append(item);methodLinks[method]=item;
   }
   actions.append(status);
-  const back=document.createElement("button");back.type="button";back.className="pill auth-method-back";back.textContent="Back";back.onclick=()=>modal.close();actions.append(back);
+  // The native close control and Escape return to the original site
+  // launcher, whose footer exposes Terms, Privacy and Data use. Keep the
+  // selected login/signup intent for the first-party auth handoff only.
   clearAuthModalExtras();
-  const authFooter=document.createElement("footer");authFooter.id="auth-modal-footer";authFooter.className="auth-modal-footer";
-  const firebaseNote=document.createElement("span");firebaseNote.textContent=uiText("Sign-in provided by Firebase.");
-  const legalRow=document.createElement("span");legalRow.className="auth-modal-legal";
-  for(const [label,panelKey] of [["Terms","terms"],["Privacy","privacy"],["Data use","data-use"]]){
-    const link=document.createElement("a");link.href="#?panel="+panelKey;link.textContent=uiText(label);
-    link.onclick=event=>{
-      if(!inPage(event))return;
-      event.preventDefault();
-      skipAuthFocusRestore=true;
-      modal.close();
-      navigate(panelKey);
-    };
-    legalRow.append(link);
-  }
-  authFooter.append(firebaseNote,legalRow);
-  actions.after(authFooter);
   title.tabIndex=-1;
   // Start with the safe dismissal control, not a provider. Availability
   // hydration must not steal focus or trigger any authentication.
@@ -371,8 +348,6 @@ async function paintMethods(signup){
     if(version!==chooserVersion||!modal.open||!authChooserTrigger)return;
     const enabled=config.expectedOrigin===location.origin&&config.enabled===true&&(!signup||config.signupEnabled===true);
     const available={google:enabled&&config.googleEnabled===true,qr:enabled&&config.qrEnabled===true,apple:enabled&&config.appleEnabled===true,phone:enabled&&config.phoneEnabled===true,email:enabled};
-    const emailCode=enabled&&!signup&&config.auth0EmailEnabled===true;
-    if(emailCode)firebaseNote.textContent="Password sign-in by Firebase.";
     const target=guestAuthTarget(signup?"#signup":"#login");
     for(const method of Object.keys(labels)){
       if(!available[method]||!target)continue;
@@ -382,7 +357,7 @@ async function paintMethods(signup){
         continue;
       }
       if(method==="email"){
-        const {entry,input}=guestEmailEntry(signup,target,status,emailCode);
+        const {entry,input}=guestEmailEntry(signup,target,status);
         const focused=document.activeElement===methodLinks[method];
         methodLinks[method].replaceWith(entry);
         if(focused)input.focus({preventScroll:true});
@@ -412,35 +387,6 @@ async function paintMethods(signup){
       if(methodLinks[method].isConnected&&!(method==="qr"&&available.qr&&target))methodContent(methodLinks[method],method,labels[method]);
     }
     status.textContent=enabled?"":"Sign-in is currently unavailable.";
-    if(enabled&&target&&version===chooserVersion&&modal.open&&authChooserTrigger){
-      const modeLinks=document.createElement("nav");modeLinks.id="auth-modal-links";modeLinks.className="auth-modal-links";
-      modeLinks.setAttribute("aria-label","Account options");
-      if(signup){
-        const toLogin=document.createElement("button");toLogin.type="button";toLogin.className="auth-modal-link";
-        toLogin.dataset.authMode="login";toLogin.textContent=uiText("Already have an account? Log in");
-        toLogin.onclick=()=>{document.title="Log in to ChatTPG";paintAuthChoices(false);};
-        modeLinks.append(toLogin);
-      }else{
-        if(config.signupEnabled===true&&document.body.dataset.guestAuth==="signup"){
-          const toSignup=document.createElement("button");toSignup.type="button";toSignup.className="auth-modal-link";
-          toSignup.dataset.authMode="signup";toSignup.textContent=uiText("Create account");
-          toSignup.onclick=()=>{document.title="Create your ChatTPG account";paintAuthChoices(true);};
-          modeLinks.append(toSignup);
-        }
-        const loginHref=guestAuthTarget("#login");
-        if(loginHref){
-          const forgot=document.createElement("a");forgot.className="auth-modal-link";forgot.href=loginHref;
-          forgot.dataset.authReset="true";forgot.textContent=uiText("Forgot password?");
-          forgot.addEventListener("click",event=>{
-            if(!inPage(event)||event.defaultPrevented)return;
-            clearAuthMethod();
-            try{sessionStorage.setItem(authMethodKey,JSON.stringify({method:"reset",signup:false,expiresAt:Date.now()+120000}));}catch{}
-          });
-          modeLinks.append(forgot);
-        }
-      }
-      if(modeLinks.childElementCount){modeLinks.prepend(back);actions.after(modeLinks);}
-    }
   }catch{if(version===chooserVersion&&modal.open){
     for(const method of Object.keys(methodLinks))methodContent(methodLinks[method],method,labels[method]);
     status.textContent="Sign-in availability could not be checked. Try again.";

@@ -1407,9 +1407,22 @@ body[data-guest-auth] #sidebar .sidebar-account .pill:hover {
 #info.guest-auth-chooser:not(.guest-qr-mode) .auth-method-unavailable {
   background:transparent;padding-inline:0;font-weight:500;
 }
-/* Unavailable options are clearly labelled informational pill rows. */
+/* These focusable informational actions show a truthful unavailable notice
+   on activation. Neutral device glyphs and full-contrast labels remain
+   legible while the unavailable state stays accessible. */
 #info.guest-auth-chooser:not(.guest-qr-mode) button:is([data-auth-method="apple"],[data-auth-method="phone"])[data-unavailable="true"] {
+  display:grid;grid-template-columns:20px minmax(0,1fr) 20px;gap:8px;
   border:1px solid var(--line);border-radius:999px;box-shadow:none;
+  background:var(--hover);color:var(--fg);opacity:1;cursor:pointer;
+}
+#info.guest-auth-chooser:not(.guest-qr-mode) button:is([data-auth-method="apple"],[data-auth-method="phone"])[data-unavailable="true"] .auth-method-icon {
+  grid-column:1;color:var(--fg);opacity:1;
+}
+#info.guest-auth-chooser:not(.guest-qr-mode) button:is([data-auth-method="apple"],[data-auth-method="phone"])[data-unavailable="true"] .auth-method-label {
+  grid-column:2;justify-self:center;text-align:center;color:var(--fg);
+}
+#info.guest-auth-chooser:not(.guest-qr-mode) button:is([data-auth-method="apple"],[data-auth-method="phone"])[data-unavailable="true"]:hover {
+  background:var(--panel);
 }
 #info.guest-auth-chooser:not(.guest-qr-mode) button:is([data-auth-method="apple"],[data-auth-method="phone"])[data-unavailable="true"]:focus-visible {
   outline:2px solid var(--fg);outline-offset:-2px;

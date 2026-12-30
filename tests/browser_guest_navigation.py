@@ -302,7 +302,7 @@ def fixture(guest, browser, touch, enabled):
             expect(dialog.locator('[role="status"]')).to_contain_text("Service unavailable")
             expect(p).to_have_url(APP); assert len(auth)==count
             assert dialog.locator("input[type=email]").count()==1 and dialog.locator("input:not([type=email]),textarea").count()==0
-            dialog.get_by_role("button", name="Back", exact=True).click()
+            dialog.locator(".dialog-close button").click()
             expect(dialog).to_be_hidden();expect(trigger).to_be_focused()
             trigger.click();expect(dialog).to_be_visible()
             method=dialog.locator('form[data-auth-method="email"]')

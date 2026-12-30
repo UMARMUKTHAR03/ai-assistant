@@ -38,7 +38,8 @@ def run():
             page.clock.install()
             page.goto(ORIGIN+"/auth/firebase/login")
             btn=page.locator("#reset-password")
-            expect(btn).to_be_visible()
+            expect(page.locator("#auth-email")).to_be_visible()
+            expect(btn).to_be_hidden()
             # All three entries use the same real email control. Focus must be
             # visible in both palettes without drawing a detached second ring.
             for theme in ("light","dark"):
@@ -54,6 +55,9 @@ def run():
                     expect(page.locator("#auth-form")).to_be_visible()
                     if mode=="reset":
                         expect(page.locator("#status")).to_contain_text("request a reset link")
+                        expect(btn).to_be_visible()
+                    else:
+                        expect(btn).to_be_hidden()
                     if mode=="signup":
                         expect(page.locator("#auth-title")).to_have_text("Create your ChatTPG account")
                     expect(page.locator("html")).to_have_attribute("data-auth-theme",theme)

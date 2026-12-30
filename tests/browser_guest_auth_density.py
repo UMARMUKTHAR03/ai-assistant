@@ -90,19 +90,20 @@ def run():
             expect(email).to_have_attribute("aria-invalid","true")
             expect(d.locator('[role="status"]')).to_contain_text("Enter a valid email address")
             if short:inside(d.locator('[role="status"]'),w,h)
-            # Error can increase content height. Every legal control still
-            # scrolls into view via keyboard focus, Escape returns to opener.
-            legal=d.locator(".auth-modal-legal a").last;legal.focus();inside(legal,w,h)
+            # Error can increase content height. Continue remains keyboard
+            # reachable; the actual policies remain on the guest site.
+            cta=d.locator(".guest-email-continue");cta.focus();inside(cta,w,h)
             page.keyboard.press("Escape");expect(trigger).to_be_focused()
+            legal=page.locator(".footer .legal-links a").last;expect(legal).to_be_visible();legal.focus();inside(legal,w,h)
             # Real signup mode uses the same chooser and preserves Cancel,
-            # account switching and the visible independent-service notice.
+            # the separate signup route and visible independent-service notice.
             if w<=420:
                 page.locator("#open-sidebar").click()
                 signup_trigger=page.locator("#mobile-home-signup")
             else:
                 signup_trigger=page.locator("#demo-account-actions a[href$='#signup']")
             signup_trigger.click();expect(email).to_be_visible()
-            expect(d.locator("#dialog-title")).to_have_text("Create your ChatTPG account")
+            expect(d.locator("#dialog-title")).to_have_text("Log in or sign up to ChatTPG")
             expect(d.locator("#dialog-description")).to_contain_text("ChatTPG is independent")
             if short:
                 assert inside(d.locator(".guest-email-continue"),w,h)["height"]>=44

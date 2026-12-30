@@ -42,7 +42,7 @@ def run():
             trigger.click();d=p.locator("#info.guest-auth-chooser");field=d.locator("#guest-auth-email");send=d.get_by_role("button",name="Continue with email")
             expect(field).to_be_visible();expect(send).to_be_visible()
             label=d.locator('label[for="guest-auth-email"]')
-            expect(field).to_have_accessible_name("Email address for ChatTPG")
+            expect(field).to_have_accessible_name("Email address");expect(label).to_have_text("Email address")
             expect(label).to_be_visible();expect(label).to_have_css("pointer-events","none")
             assert field.evaluate("e=>e.matches(':placeholder-shown')")
             field.click();expect(field).to_be_focused()
@@ -63,14 +63,14 @@ def run():
             for invalid in ("","bad","a@b"):
                 field.fill(invalid);send.click()
                 expect(field).to_have_attribute("aria-invalid","true")
-                expect(d.locator("[role=status]")).to_contain_text("valid email")
+                expect(d.locator("[role=status]")).to_have_text("Enter a valid email address")
                 expect(p).to_have_url(APP)
                 assert not posts
-            for close_action in ("escape","x","back"):
+            expect(d.get_by_role("button",name="Back",exact=True)).to_have_count(0)
+            for close_action in ("escape","x"):
                 field.fill(ADDRESS);expect(field).not_to_have_attribute("aria-invalid","true")
                 if close_action=="escape":p.keyboard.press("Escape")
-                elif close_action=="x":d.locator(".dialog-close button").click()
-                else:d.get_by_role("button",name="Back",exact=True).click()
+                else:d.locator(".dialog-close button").click()
                 expect(d).to_be_hidden()
                 # The existing hidden DOM must already be blank BEFORE reopening.
                 expect(p.locator("#guest-auth-email")).to_have_value("")
@@ -92,10 +92,12 @@ def run():
             assert not posts
             p.reload();expect(email).to_be_visible();expect(email).to_have_value("");expect(pwd).to_be_hidden()
             expect(p.locator("#google-login")).to_be_hidden()
+            expect(p.get_by_role("button",name="Other sign-in methods")).to_be_hidden()
+            email.fill(ADDRESS);email.press("Enter");expect(pwd).to_be_focused()
             p.get_by_role("button",name="Other sign-in methods").click()
             expect(p).to_have_url(APP)
             expect(p.locator("#info.guest-auth-chooser")).to_be_visible()
-            expect(p.locator("#dialog-title")).to_have_text("Create your ChatTPG account" if signup else "Log in to ChatTPG")
+            expect(p.locator("#dialog-title")).to_have_text("Log in or sign up to ChatTPG")
             expect(p.locator("#guest-auth-email")).to_have_value("")
             p.keyboard.press("Escape")
             assert not posts

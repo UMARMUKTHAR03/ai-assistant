@@ -780,17 +780,36 @@ body.oxygen-auth.signin-page #auth-form :is(#apple-unavailable,#phone-unavailabl
   outline:2px solid var(--action);outline-offset:-2px;
 }
 
-/* Informational providers preserve a visible unavailable note and one focus edge. */
+/* Informational actions are full-contrast, with neutral device glyphs.
+   Their accessible unavailable state and immediate status notice remain;
+   neither button initiates provider authorization. */
 body.oxygen-auth #auth-form :is(#apple-unavailable,#phone-unavailable),
 body.oxygen-auth #auth-form[data-protected-choices] :is(#apple-unavailable,#phone-unavailable) {
-  grid-template-columns:20px minmax(0,1fr) max-content;
-  border-radius:999px;box-shadow:none;
+  grid-template-columns:20px minmax(0,1fr) 20px;
+  border-radius:999px;box-shadow:none;color:var(--ink);opacity:1;cursor:pointer;
 }
-body.oxygen-auth.signin-page #auth-form :is(#apple-unavailable,#phone-unavailable) .unavailable-note {
-  display:inline;font-size:.72rem;color:var(--muted);white-space:nowrap;
+body.oxygen-auth #auth-form :is(#apple-unavailable,#phone-unavailable) > span:not(.unavailable-note),
+body.oxygen-auth #auth-form[data-protected-choices] :is(#apple-unavailable,#phone-unavailable) > span:not(.unavailable-note) {
+  grid-column:2;justify-self:center;text-align:center;color:var(--ink);font-size:.93rem;font-weight:550;
+}
+body.oxygen-auth #auth-form :is(#apple-unavailable,#phone-unavailable) .unavailable-mark,
+body.oxygen-auth #auth-form[data-protected-choices] :is(#apple-unavailable,#phone-unavailable) .unavailable-mark {
+  grid-column:1;color:var(--ink);opacity:1;
+}
+body.oxygen-auth #auth-form :is(#apple-unavailable,#phone-unavailable):hover {
+  background:light-dark(#ededed,#303030);
 }
 .oxygen-auth #auth-form .auth-password-choice {width:100%;min-height:48px;border:1px solid var(--auth-control-line);background:transparent;color:var(--ink);border-radius:999px}
 .oxygen-auth #auth-form .auth-email-provider-note {font-size:.78rem;color:var(--muted);text-align:center}
+
+/* Ordinary address entry has one Continue action. The next method or
+   password stage restores account switching, recovery and provider/policy
+   links. The independent-service notice and brand link to the site, with
+   its public legal footer, are still available on the address step. */
+.oxygen-auth #auth-form[data-address-step] :is(.auth-links,#signup-notice),
+body.oxygen-auth.signin-page:has(#auth-form[data-address-step]:not([hidden])) .auth-footer {
+  display:none;
+}
 
 /* Keep the actual email label visible on focus, value, and browser autofill. */
 body.oxygen-auth.signin-page #auth-form:not([data-owned-password]) .auth-field:has(#auth-email),

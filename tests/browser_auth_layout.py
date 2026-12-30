@@ -149,7 +149,7 @@ def run():
                 expect(page.locator('label[for="auth-email"]')).to_be_visible()
                 email_field=page.locator("#auth-email")
                 email_label=page.locator('label[for="auth-email"]')
-                expect(email_field).to_have_accessible_name("Email address")
+                expect(email_field).to_have_accessible_name("Email address");expect(email_label).to_have_text("Email address")
                 expect(email_label).to_have_css("pointer-events","none")
                 assert email_field.evaluate("e=>e.matches(':placeholder-shown')")
                 email_field.click();expect(email_field).to_be_focused()
@@ -172,14 +172,24 @@ def run():
                     detail=page.locator("#"+name+"-unavailable")
                     expect(detail).to_be_visible();expect(detail).to_be_enabled()
                     visible_label="Continue with Apple" if name=="apple" else "Continue with phone"
-                    expect(detail).to_contain_text(visible_label)
+                    expect(detail).to_have_text(visible_label)
                     expect(detail).to_have_accessible_name(visible_label+": currently unavailable")
-                    expect(detail.locator(".unavailable-note")).to_have_text("Unavailable")
+                    expect(detail.locator(".unavailable-note")).to_have_count(0)
+                    expect(detail).to_have_attribute("title",visible_label+": currently unavailable")
                     expect(detail.locator("img")).to_have_count(0) # neutral information glyph
                     expect(detail).to_have_css("border-top-style","solid")
                     expect(detail).to_have_css("border-radius","999px")
                     expect(detail).to_have_css("box-shadow","none")
                     expect(page.locator("#auth-provider-availability")).to_be_hidden()
+                    icon=detail.locator("svg.unavailable-mark");expect(icon).to_be_visible()
+                    emblem=icon.bounding_box();row=detail.bounding_box();name_box=detail.locator("span").bounding_box()
+                    assert emblem["width"]>=20 and emblem["height"]>=20 and row["x"]<=emblem["x"]<name_box["x"],(emblem,row,name_box)
+                    visual=detail.evaluate("""e=>{const icon=e.querySelector("svg"),label=e.querySelector("span"),s=getComputedStyle(e);
+                        return {opacity:s.opacity,cursor:s.cursor,color:s.color,icon:getComputedStyle(icon).color,label:getComputedStyle(label).color}}""")
+                    assert visual["opacity"]=="1" and visual["cursor"]=="pointer" and visual["icon"]==visual["label"]==visual["color"],visual
+                    detail.click()
+                    expect(page.locator("#status")).to_contain_text("currently unavailable")
+                    assert not calls and not off_origin
                     detail.focus();detail.press("Enter")
                     notice=page.locator("#status")
                     expect(notice).to_have_text(label+" is currently unavailable. Choose another sign-in method.")
@@ -197,6 +207,8 @@ def run():
                 expect(page.locator("#auth-provider-availability")).to_be_hidden()
 
                 expect(page.locator("#auth-password")).to_be_hidden()
+                expect(page.locator("#auth-form .auth-links")).to_be_hidden()
+                expect(page.locator(".auth-footer")).to_be_hidden()
                 expect(page.locator("#auth-password-help")).to_contain_text("Use only your ChatTPG password, not a password from another service.")
                 capture("login")
                 if width==390 and theme=="light":
@@ -227,6 +239,8 @@ def run():
                 expect(page.locator("#auth-form")).to_have_attribute("data-owned-password","")
                 expect(page.locator("#auth-email")).not_to_be_editable()
                 expect(page.locator(".auth-field:has(#auth-email) .auth-edit-address")).to_be_visible()
+                expect(page.locator("#auth-form .auth-links")).to_be_visible()
+                expect(page.locator(".auth-footer")).to_be_visible()
                 expect(page.locator("#status")).to_have_text("")
                 capture("password")
                 second=page.locator("#auth-form").bounding_box()
@@ -272,6 +286,9 @@ def run():
                 expect(page.get_by_role("button", name="Get a new QR code")).to_be_visible()
                 expect(page.locator("#qr-panel")).to_be_hidden()
                 expect(page.get_by_role("button", name="Get a new QR code")).to_have_count(1)
+                page.locator("#auth-email").fill("fixture@example.test")
+                page.get_by_role("button",name="Continue with email",exact=True).click()
+                expect(page.locator("#create-account")).to_be_visible()
                 page.locator("#create-account").click()
                 expect(page.get_by_role("heading", name="Create your ChatTPG account")).to_be_visible()
                 expect(page.locator("#auth-password")).to_have_attribute("autocomplete", "new-password")
@@ -286,6 +303,9 @@ def run():
                 capture("verification")
                 page.locator("#cancel-verification").click()
                 expect(page.locator("#auth-form")).to_be_visible()
+                if not page.locator("#return-login").is_visible():
+                    page.locator("#auth-email").fill("fixture@example.test")
+                    page.get_by_role("button",name="Continue with email",exact=True).click()
                 page.locator("#return-login").click()
                 expect(page.get_by_role("heading", name="Log in to ChatTPG")).to_be_visible()
                 page.get_by_label("Email address").fill("fixture@example.test")

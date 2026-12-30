@@ -12,8 +12,9 @@ def run():
     guest.enable_signup()
     with sync_playwright() as pw:
         b=pw.chromium.launch(executable_path=os.getenv("OXYGEN_TEST_CHROMIUM"))
-        for width,height in [(1363,936),(500,850),(390,844),(320,568)]:
-            ctx=b.new_context(viewport={"width":width,"height":height},is_mobile=width<500,has_touch=width<500,service_workers="block")
+        for width,height,theme in [(w,h,t) for w,h in [(1363,936),(500,850),(390,844),(320,568)] for t in ("light","dark")]:
+            ctx=b.new_context(viewport={"width":width,"height":height},is_mobile=width<500,has_touch=width<500,color_scheme=theme,service_workers="block")
+            ctx.add_init_script("try{localStorage.setItem('oxygen-preview-theme',"+repr(theme)+")}catch(e){}")
             nav=[]; errors=[]; unexpected=[]
             cfg={"enabled":True,"expectedOrigin":HOST,"signupEnabled":True,"googleEnabled":True,"qrEnabled":True}
             def route(r):
@@ -58,12 +59,13 @@ def run():
             assert d.bounding_box()["width"]<=width and d.bounding_box()["height"]<=height
             expect(d.locator('a[data-auth-method="google"] img')).to_have_attribute("src","/auth/firebase/art/google-g.png")
             expect(d.locator('a[data-auth-method="google"]')).to_have_accessible_name("Continue with Google")
-            expect(d.locator('form[data-auth-method="email"] input[type=email]')).to_be_visible()
+            expect(d.locator('form[data-auth-method="email"] input[type=email]')).to_have_accessible_name("Email address")
+            expect(d.locator('label[for="guest-auth-email"]')).to_have_text("Email address")
             expect(d.locator('button[data-auth-method="qr"] svg')).to_be_visible()
             expect(d.locator('[role="status"]')).to_be_empty()
             expect(d.locator(".dialog-close button")).to_be_focused()
             if os.getenv("OXYGEN_VISUAL_CAPTURE"):
-                p.screenshot(path=str(Path(os.environ["OXYGEN_VISUAL_CAPTURE"])/f"account-modal-{width}.png"))
+                p.screenshot(path=str(Path(os.environ["OXYGEN_VISUAL_CAPTURE"])/f"account-modal-{width}-{theme}.png"))
             p.keyboard.press("Tab")
             expect(d.locator('a[data-auth-method="google"]')).to_be_focused()
             p.keyboard.press("Shift+Tab")
@@ -77,13 +79,22 @@ def run():
                 item=d.locator('button[data-auth-method="'+method+'"]')
                 expect(item).to_be_enabled()
                 label="Continue with Apple" if method=="apple" else "Continue with phone"
-                expect(item).to_contain_text(label)
+                expect(item).to_have_text(label)
                 expect(item).to_have_accessible_name(label+": currently unavailable")
-                expect(item.locator(".auth-method-unavailable")).to_have_text("Unavailable")
+                expect(item.locator(".auth-method-unavailable")).to_have_count(0)
+                expect(item).to_have_attribute("title",label+": currently unavailable")
                 expect(item.locator("img")).to_have_count(0)
                 expect(item).to_have_css("border-top-style","solid")
                 expect(item).to_have_css("border-radius","999px")
                 expect(item).to_have_css("box-shadow","none")
+                icon=item.locator(".auth-method-icon svg");expect(icon).to_be_visible()
+                emblem=icon.bounding_box();row=item.bounding_box();name=item.locator(".auth-method-label").bounding_box()
+                assert emblem["width"]>=20 and emblem["height"]>=20 and row["x"]<=emblem["x"]<name["x"],(emblem,row,name)
+                assert item.evaluate("""e=>{const icon=e.querySelector("svg"),label=e.querySelector(".auth-method-label"),s=getComputedStyle(e);
+                    return s.opacity==="1"&&s.cursor==="pointer"&&getComputedStyle(icon).color===s.color&&getComputedStyle(label).color===s.color}""")
+                item.click()
+                expect(d.locator('[role="status"]')).to_contain_text("Service unavailable")
+                assert not nav
                 item.focus();item.press("Enter")
                 expect(d.locator('[role="status"]')).to_contain_text("Apple sign-in" if method=="apple" else "Phone verification code sign-in")
                 notice=d.locator('[role="status"]')
@@ -95,7 +106,8 @@ def run():
                 expect(item).to_have_css("outline-offset","-2px")
                 assert not nav
             expect(d.locator('[role="status"]')).to_be_empty(timeout=7000)
-            d.get_by_role("button",name="Back",exact=True).click()
+            expect(d.get_by_role("button",name="Back",exact=True)).to_have_count(0)
+            d.locator(".dialog-close button").click()
             expect(d).to_be_hidden();expect(p).to_have_title("ChatTPG · Guest chat")
             if width<=420:
                 p.locator("#open-sidebar").click()
@@ -110,12 +122,12 @@ def run():
             # the newly displayed Continue control. Check the exact real hover
             # color independently; then check the original resting-state color.
             if cta.evaluate("e=>e.matches(':hover')"):
-                expect(cta).to_have_css("background-color","rgb(67, 67, 67)")
+                expect(cta).to_have_css("background-color","rgb(67, 67, 67)" if theme=="light" else "rgb(214, 214, 214)")
                 print(f"VERIFIED neutral hovered chooser CTA {width}x{height}",flush=True)
             p.mouse.move(1,1)
             assert not cta.evaluate("e=>e.matches(':hover')"), "Resting-color check must not be hovered"
-            expect(cta).to_have_css("background-color","rgb(32, 32, 32)")
-            expect(cta).to_have_css("color","rgb(255, 255, 255)")
+            expect(cta).to_have_css("background-color","rgb(32, 32, 32)" if theme=="light" else "rgb(245, 245, 245)")
+            expect(cta).to_have_css("color","rgb(255, 255, 255)" if theme=="light" else "rgb(32, 32, 32)")
             expect(d.locator("#dialog-description")).to_have_css("box-shadow","none")
             p.keyboard.press("Escape")
             expect(d).to_be_hidden()

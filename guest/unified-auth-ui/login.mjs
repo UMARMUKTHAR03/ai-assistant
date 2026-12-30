@@ -538,14 +538,26 @@ try {
       };
       const first=(focus=true)=>{
         step=1;form.removeAttribute("data-owned-password");email.readOnly=false;password.value="";hidePassword();password.disabled=true;field.hidden=true;
-        toggleChoices(gateChoices);protectedChoices(gateChoices);others.hidden=gateChoices;change.hidden=true;submit.textContent=emailCode?"Continue with email code":"Continue with email";
-        passwordChoice.hidden=providerNote.hidden=!emailCode;
-        status.textContent="";if(focus)email.focus();
+        form.toggleAttribute("data-address-step",!emailLinkMode&&!qrPhone&&selectedMethod!=="reset");
+        toggleChoices(gateChoices);protectedChoices(gateChoices);others.hidden=gateChoices;change.hidden=true;
+        submit.textContent="Continue";submit.setAttribute("aria-label","Continue with email");
+        passwordChoice.hidden=providerNote.hidden=true;
+        email.removeAttribute("aria-invalid");status.textContent="";if(focus)email.focus();
+      };
+      // Address validated locally, not an account lookup. The user explicitly
+      // selects a method on this own-origin full-page step. The managed code
+      // choice still requires its separate provider consent screen.
+      const chooseEmailMethod=()=>{
+        step=3;form.removeAttribute("data-owned-password");form.removeAttribute("data-address-step");email.readOnly=true;password.value="";password.disabled=true;field.hidden=true;change.hidden=false;
+        protectedChoices(false);toggleChoices(false);others.hidden=false;
+        submit.textContent="Continue with email code";submit.removeAttribute("aria-label");
+        passwordChoice.hidden=providerNote.hidden=false;
+        email.removeAttribute("aria-invalid");status.textContent="";submit.focus({preventScroll:false});
       };
       const second=()=>{
-        step=2;form.setAttribute("data-owned-password","");email.readOnly=true;field.hidden=false;password.disabled=false;change.hidden=false;
+        step=2;form.removeAttribute("data-address-step");form.setAttribute("data-owned-password","");email.readOnly=true;field.hidden=false;password.disabled=false;change.hidden=false;
         passwordChoice.hidden=providerNote.hidden=true;
-        protectedChoices(false);toggleChoices(false);others.hidden=false;submit.textContent=submitLabel;
+        protectedChoices(false);toggleChoices(false);others.hidden=false;submit.textContent=submitLabel;submit.removeAttribute("aria-label");
         // Focus, the account-purpose heading, field label and credential
         // warning provide the instruction without a duplicate status box.
         // Real authentication errors/progress still populate the live status.
@@ -554,19 +566,32 @@ try {
       };
       change.onclick=()=>first();
       others.onclick=gateChoices?()=>{if(checking)return;email.value="";first();}:returnGuestMethods;
-      passwordChoice.onclick=()=>{if(email.reportValidity())second();};
-      form.addEventListener("submit",event=>{
+      passwordChoice.onclick=()=>{if(step===3&&emailCode)second();};
+      email.addEventListener("invalid",event=>{
         if(step!==1)return;
+        event.preventDefault();email.setAttribute("aria-invalid","true");
+        status.textContent="Enter a valid email address";email.focus();
+      });
+      email.addEventListener("input",()=>{
+        if(step===1){email.removeAttribute("aria-invalid");status.textContent="";}
+      });
+      form.addEventListener("submit",event=>{
+        if(step===2)return;
         event.preventDefault();event.stopImmediatePropagation();
-        if(!email.reportValidity())return;
-        if(!emailCode){second();return;}
-        clearConnectorIntent();email.value="";location.assign("/auth/auth0/email");
+        if(step===1){
+          if(!email.reportValidity())return;
+          if(emailCode)chooseEmailMethod();else second();
+          return;
+        }
+        if(step===3&&emailCode){
+          clearConnectorIntent();email.value="";location.assign("/auth/auth0/email");
+        }
       },true);
       // Display a validated address from the immediate own navigation only;
       // the separate password submit still performs the genuine Firebase auth.
       if(handedEmail!==null&&config.expectedOrigin===location.origin){
         email.value=handedEmail;handedEmail=null;
-        if(email.validity.valid)second();else{email.value="";first();}
+        if(email.validity.valid){if(emailCode)chooseEmailMethod();else second();}else{email.value="";first();}
       }else if(selectedMethod==="reset"&&!signupMode){
         first(true);
         status.textContent="Enter your email address, then choose Forgot password? to request a reset link.";
