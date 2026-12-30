@@ -104,12 +104,18 @@ function methodContent(item, method, label, available=false, checking=false){
   const text=document.createElement("span");text.className="auth-method-label";text.textContent=label;
   item.replaceChildren(badge,text);
   if(!available&&!checking){
-    const note=document.createElement("small");note.className="auth-method-unavailable";note.textContent="Unavailable";note.setAttribute("aria-hidden","true");item.append(note);
-    item.setAttribute("aria-label",label+", unavailable");
     item.dataset.unavailable="true";
-    // Apple and phone have a meaningful info action even when not configured.
-    // Keep these buttons keyboard/click accessible; never start provider auth.
-    if(method==="apple"||method==="phone")item.removeAttribute("aria-disabled");
+    if(method==="apple"||method==="phone"){
+      // This action supplies information, not authentication. Keep that clear
+      // before activation for both sighted users and screen readers.
+      const info=method==="apple"?"Apple sign-in info":"Phone sign-in info";
+      text.textContent=info;
+      item.setAttribute("aria-label",info+": currently unavailable");
+      item.removeAttribute("aria-disabled");
+    }else{
+      const note=document.createElement("small");note.className="auth-method-unavailable";note.textContent="Unavailable";note.setAttribute("aria-hidden","true");item.append(note);
+      item.setAttribute("aria-label",label+", unavailable");
+    }
   }
 }
 // Same-page, first-party QR handoff. The server creates the challenge and

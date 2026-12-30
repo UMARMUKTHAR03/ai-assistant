@@ -95,10 +95,10 @@ class WorkspacePDFGuardTests(unittest.TestCase):
         from backend import attachments, files_gen
         with patch.dict(os.environ,{"BOT_HOSTED":"1","CHATTPG_HOSTED_PDF_BUDGET":"signed-in-reviewed"}):
             pdf=ordinary_pdf()
-            with patch.object(guard,"text",side_effect=guard.PDFGuardError("Busy")),patch.object(attachments.pypdf,"PdfReader") as parser:
+            with patch.object(guard,"text",side_effect=guard.PDFGuardError("Busy")),patch("pypdf.PdfReader") as parser:
                 with self.assertRaisesRegex(attachments.AttachmentError,"Busy"): attachments._extract_pdf("a.pdf",pdf)
                 parser.assert_not_called()
-            with patch.object(guard,"images",side_effect=guard.PDFGuardError("Busy")),patch.object(files_gen.pypdf,"PdfReader") as parser:
+            with patch.object(guard,"images",side_effect=guard.PDFGuardError("Busy")),patch("pypdf.PdfReader") as parser:
                 with self.assertRaisesRegex(files_gen.FileGenerationBlocked,"Busy"): files_gen.convert_pdf_to_images("a.pdf",pdf)
                 parser.assert_not_called()
 

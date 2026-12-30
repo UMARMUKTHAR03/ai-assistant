@@ -24,7 +24,8 @@ RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates
 ARG OXYGEN_DURABLE_DRIVER=
 COPY requirements.txt requirements-durable.txt ./
 RUN pip install --no-cache-dir -r requirements.txt \
- && if [ "$OXYGEN_DURABLE_DRIVER" = "libsql" ]; then pip install --no-cache-dir -r requirements-durable.txt; elif [ -n "$OXYGEN_DURABLE_DRIVER" ]; then exit 1; fi
+ && if [ "$OXYGEN_DURABLE_DRIVER" = "libsql" ]; then pip install --no-cache-dir -r requirements-durable.txt; elif [ -n "$OXYGEN_DURABLE_DRIVER" ]; then exit 1; fi \
+ && python -c "import cv2, docx, openpyxl, pptx, pypdf"
 RUN curl -fsSL --retry 3 https://github.com/ggml-org/llama.cpp/releases/download/b5046/llama-b5046-bin-ubuntu-x64.zip -o server.zip \
  && echo '10195e6ccc8ef5908e6d5842f9ca34389a22338b0d6ab618cfa0f909b461a28e  server.zip' | sha256sum -c - \
  && unzip -q server.zip && rm server.zip && LD_LIBRARY_PATH=build/bin build/bin/llama-server --version \

@@ -14,6 +14,33 @@ function closeBrowserPane() {
     const pane = el("pane"), address = el("url"), frame = el("live-img");
     const wrap = el("viewport-wrap"), status = el("status"), form = el("form");
     const button = el("takeover"), type = el("type-input");
+    // The narrow pane covers the entire workspace. Native dialog modality
+    // keeps background chat controls out of keyboard and assistive navigation,
+    // without making the wide split view modal or changing browser ownership.
+    const rail = pane.parentNode, mobileDialog = document.createElement("dialog");
+    mobileDialog.id = "browser-mobile-dialog";
+    mobileDialog.setAttribute("aria-labelledby", "browser-title");
+    document.body.append(mobileDialog);
+    window.syncBrowserModal = visible => {
+        const focus = pane.contains(document.activeElement) ? document.activeElement : null;
+        if (visible && mobileCall.matches) {
+            if (mobileDialog.open) return;
+            mobileDialog.append(pane);
+            mobileDialog.showModal();
+            (focus || el("close")).focus({preventScroll:true});
+        } else if (pane.parentNode === mobileDialog) {
+            mobileDialog.close();
+            rail.append(pane);
+            if (visible) (focus || el("close")).focus({preventScroll:true});
+        }
+    };
+    mobileDialog.addEventListener("cancel", event => {
+        event.preventDefault();
+        closeBrowserPane(); // Hide the panel, not the managed session.
+    });
+    mobileDialog.addEventListener("close", () => {
+        if (!mobileDialog.open && pane.parentNode === mobileDialog && browserOpen) closeBrowserPane();
+    });
     const sendBrowser = (action, body = {}, signal) => request("/api/browser", {
         method: "POST", headers: {"Content-Type": "application/json"},
         body: JSON.stringify({action, ...body}), ...(signal ? {signal} : {})
@@ -51,6 +78,12 @@ function closeBrowserPane() {
     frame.tabIndex = 0;
     frame.alt = "Live Chromium viewport";
     frame.draggable = false;
+    const keyboardHelp = document.createElement("p");
+    keyboardHelp.id = "browser-keyboard-help";
+    keyboardHelp.textContent = "Tab moves within the live page. Press Esc to return to browser controls.";
+    keyboardHelp.hidden = true;
+    frame.setAttribute("aria-describedby", keyboardHelp.id);
+    wrap.after(keyboardHelp);
     address.addEventListener("input", () => { addressDirty = true; clearDirectLink(); render(); });
     el("back").insertAdjacentHTML("afterend", '<button id="browser-forward" type="button" title="Forward" aria-label="Forward" class="icon-btn">→</button>');
     el("expand").insertAdjacentHTML("beforebegin", `
@@ -64,6 +97,13 @@ function closeBrowserPane() {
             </div>
         </details>`);
     el("options").querySelector("div").prepend(el("external"));
+    el("options").addEventListener("keydown", event => {
+        if (event.key !== "Escape" || event.isComposing || !el("options").open) return;
+        event.preventDefault();
+        event.stopPropagation();
+        el("options").open = false;
+        el("options").querySelector("summary").focus();
+    });
     el("options").querySelector("div").onclick = () => { el("options").open = false; };
     document.addEventListener("pointerdown", e => {
         if (!el("options").contains(e.target)) el("options").open = false;
@@ -347,6 +387,7 @@ function closeBrowserPane() {
         el("control-label").textContent = user ? "You have control" : "Assistant mode";
         button.textContent = user ? "Hand back to " + assistantName : "Take over";
         frame.tabIndex = user ? 0 : -1;
+        keyboardHelp.hidden = !user || frame.hidden;
         if (active) {
             el("external").href = state.url;
             el("external").hidden = false;
@@ -693,7 +734,13 @@ function closeBrowserPane() {
         touchY = e.touches[0].clientY;
     }, {passive:false});
     frame.onkeydown = e => {
-        if (!manual() || e.altKey || e.metaKey) return;
+        if (!manual() || e.isComposing || e.altKey || e.metaKey) return;
+        if (e.key === "Escape" && !e.shiftKey && !e.ctrlKey) {
+            e.preventDefault();
+            e.stopPropagation();
+            (form.hidden ? el("close") : address).focus();
+            return;
+        }
         if (state.restricted && (e.key.length === 1 || ["Delete","Backspace"].includes(e.key))) { e.preventDefault();return; }
         if (e.ctrlKey && e.key !== "a") return;
         const key = e.ctrlKey ? "Control+a" : e.shiftKey && e.key === "Tab" ? "Shift+Tab" : e.key;

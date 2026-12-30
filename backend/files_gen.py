@@ -16,9 +16,6 @@ import textwrap
 import wave
 from pathlib import Path
 
-import docx
-import pypdf
-from docx.oxml.ns import qn
 from PIL import Image, ImageDraw, ImageFont, UnidentifiedImageError
 
 from backend.attachments import IMAGE_EXTENSIONS
@@ -373,6 +370,7 @@ def _markdown_to_safe_html(title, text):
 def build_pdf_from_text(title, text, filename="document.pdf"):
     if not text or not text.strip():
         raise FileGenerationError("Cannot create an empty PDF.")
+    import pypdf
     doc_html = _markdown_to_safe_html(title, text)
     if os.name != "nt":
         from weasyprint import HTML
@@ -417,6 +415,8 @@ def build_pdf_from_text(title, text, filename="document.pdf"):
 def build_docx_from_text(title, text, filename="document.docx"):
     if not text or not text.strip():
         raise FileGenerationError("Cannot create an empty Word document.")
+    import docx
+    from docx.oxml.ns import qn
     doc = docx.Document()
     normal_style = doc.styles["Normal"]
     normal_style.font.name = "Nirmala UI"
@@ -558,6 +558,7 @@ def convert_image_to_pdf(src_name, img_bytes):
             pdf_bytes = out.getvalue()
     except (UnidentifiedImageError, OSError, ValueError) as exc:
         raise FileGenerationError(f"{src_name} could not be converted to PDF.") from exc
+    import pypdf
     reader = pypdf.PdfReader(io.BytesIO(pdf_bytes))
     if len(reader.pages) < 1:
         raise FileGenerationError("Converted PDF has no pages.")
@@ -576,6 +577,7 @@ def convert_pdf_to_images(src_name, pdf_bytes):
     if not pdf_bytes.lstrip().startswith(b"%PDF-"):
         raise FileGenerationError(f"{src_name} is not a valid PDF.")
     try:
+        import pypdf
         reader = pypdf.PdfReader(io.BytesIO(pdf_bytes))
         if reader.is_encrypted and reader.decrypt("") == 0:
             raise FileGenerationBlocked(f"{src_name} is password-protected and cannot be rendered.")

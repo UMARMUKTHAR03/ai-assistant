@@ -68,7 +68,7 @@ class VerifiedTypedTransport(unittest.TestCase):
         # Dec 2026 Google aliases can change model/price; catalog is not proof
         # of access. Do not advertise retired IDs or synthesize replacements.
         current=("gemini-3.5-flash-lite","gemini-3.6-flash","gemini-helium")
-        retired=("gemini-2.5-flash","gemini-3.5-flash")
+        retired=("gemini-2.5-flash","gemini-3.5-flash","gemini-3.7-flash","gemini-3-pro-preview","gemini-3.1-flash-lite-preview")
         def row(mid):
             return {"name":"models/"+mid,"supportedGenerationMethods":["generateContent"],
                     "inputTokenLimit":32768,"outputTokenLimit":65536}
@@ -89,6 +89,10 @@ class VerifiedTypedTransport(unittest.TestCase):
                 ("gemini-3.6-flash",{"thinkingLevel":"MINIMAL","includeThoughts":False}),
                 ("gemini-3.8-flash",{"thinkingLevel":"LOW","includeThoughts":False}),
                 ("gemini-helium",{"thinkingLevel":"MINIMAL","includeThoughts":False}),
+                ("gemini-4-hydrogen",{"thinkingLevel":"LOW","includeThoughts":False}),
+                ("gemini-4-neon",{"thinkingLevel":"LOW","includeThoughts":False}),
+                ("gemini-4-carbon",{"thinkingLevel":"LOW","includeThoughts":False}),
+                ("gemini-3.1-flash-lite",{"thinkingLevel":"MINIMAL","includeThoughts":False}),
                 ("gemini-2.5-flash-lite",{"thinkingBudget":0,"includeThoughts":False})):
             conn=providers.Connection("gemini-typed",KEY,(mid,),model=mid,search="off")
             chunks=(sse({"modelVersion":mid,"responseId":"fixture-response"})
@@ -147,6 +151,58 @@ class VerifiedTypedTransport(unittest.TestCase):
         with patch.object(bounds,"_client",side_effect=lambda:self.client(timeout)) as upstream:
             with self.assertRaisesRegex(ModelError,"time limit") as e:og.reply(conn,"hello")
             self.assertNotIn(KEY,str(e.exception));upstream.assert_called_once()
+
+    def test_manual_model_errors_keep_exact_key_and_endpoint_without_fallback(self):
+        cases=(("gemini-4-neon",429,"paid tier, not the Free tier"),
+               ("gemini-2.5-flash-lite",404,"previous access"),
+               ("gemini-3.6-flash","timeout","15-second response idle time limit"),
+               ("gemini-helium","timeout","15-second response idle time limit"),
+               ("gemini-3.5-flash-lite",200,None))
+        for mid,status,error in cases:
+            seen=[]
+            conn=providers.Connection("gemini-typed",KEY,(mid,),model=mid,search="off")
+            def handler(req):
+                seen.append(req)
+                self.assertEqual(str(req.url).split("?")[0],GEMINI_URL+"/models/"+mid+":streamGenerateContent")
+                self.assertEqual(req.headers["x-goog-api-key"],KEY)
+                self.assertNotIn(KEY,str(req.url))
+                self.assertEqual(json.loads(req.content)["generationConfig"]["maxOutputTokens"],bounds.MAX_TOKENS)
+                self.assertEqual(req.extensions["timeout"]["read"],og.GEMINI_IDLE_SECONDS)
+                if status=="timeout":raise httpx.ReadTimeout(KEY,request=req)
+                return stream(gemini_text("Hello","STOP") if status==200 else KEY.encode(),status)
+            with self.subTest(model=mid),patch.object(bounds,"_client",side_effect=lambda:self.client(handler)):
+                if error:
+                    with self.assertRaisesRegex(ModelError,error) as exc:og.reply(conn,"Hi")
+                    self.assertNotIn(KEY,str(exc.exception))
+                    self.assertIn("No other provider was used",str(exc.exception))
+                else:self.assertEqual(og.reply(conn,"Hi"),"Hello")
+            self.assertEqual(len(seen),1)
+
+    def test_current_openai_general_models_use_bounded_low_effort_and_specialty_not_listed(self):
+        listed=("gpt-6.3-astra","gpt-6.2-sol","gpt-6.1-terra","gpt-6-luna")
+        catalog={"object":"list","data":[{"object":"model","id":mid} for mid in (*listed,"gpt-6.2-cyber","gpt-6-live-1","gpt-6-codex")]}
+        seen=[]
+        def handler(req):
+            seen.append(req)
+            self.assertEqual(req.headers["authorization"],"Bearer "+KEY)
+            if req.method=="GET":
+                self.assertEqual(req.url.path,"/v1/models")
+                return stream(json.dumps(catalog).encode(),content_type="application/json")
+            self.assertEqual(req.url.path,"/v1/chat/completions")
+            body=json.loads(req.content)
+            self.assertIn(body["model"],listed)
+            self.assertEqual(body["reasoning_effort"],"low")
+            self.assertEqual(body["max_completion_tokens"],bounds.MAX_TOKENS)
+            self.assertEqual(body["service_tier"],"default")
+            self.assertEqual(body["messages"],[{"role":"user","content":"Hi"}])
+            self.assertFalse(body["store"])
+            return stream(event({"content":"Hello"},"stop")+b"data: [DONE]\n\n")
+        with patch.object(bounds,"_client",side_effect=lambda:self.client(handler)):
+            models=og.discover("openai-typed",KEY)
+            self.assertEqual(models,tuple(sorted(listed)))
+            for mid in listed:
+                self.assertEqual(og.reply(providers.Connection("openai-typed",KEY,models,model=mid,search="off"),"Hi"),"Hello")
+        self.assertEqual(len(seen),5)
 
     def test_reflection_split_chunks_tools_incomplete_cancel_and_no_retry(self):
         for provider in OG:

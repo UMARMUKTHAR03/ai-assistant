@@ -217,7 +217,11 @@ awayControls.setAttribute("role","group");
 awayControls.setAttribute("aria-label","Ongoing TOD call");
 awayControls.hidden=true;
 const awayStatus=document.createElement("span"), awayMute=document.createElement("button"), awayEnd=document.createElement("button");
-const awayReturn=document.createElement("button");
+const awayReturn=document.createElement("button"), awayDismiss=document.createElement("button");
+let endedAwayNotice=null;
+awayDismiss.type="button";awayDismiss.textContent="Dismiss";awayDismiss.hidden=true;
+awayDismiss.setAttribute("aria-label","Dismiss TOD call notice");
+awayDismiss.onclick=()=>{endedAwayNotice=null;syncCallBadge();};
 awayStatus.setAttribute("role","status");
 awayReturn.type="button";awayReturn.textContent="Open TOD";awayReturn.hidden=true;
 awayReturn.setAttribute("aria-label","Open TOD to retry microphone");
@@ -227,7 +231,7 @@ awayMute.textContent="Mute";awayEnd.textContent="End";
 awayMute.setAttribute("aria-label","Mute TOD call");awayEnd.setAttribute("aria-label","End TOD call");
 awayMute.onclick=()=>{if(!awayControls.hidden && activeCall && !activeCall.muted && !activeCall.suspended)toggleCallMute();};
 awayEnd.onclick=()=>{if(!awayControls.hidden && activeCall?.mode==="dot")endCall(false);};
-awayControls.append(awayStatus,awayReturn,awayMute,awayEnd);document.body.append(awayControls);
+awayControls.append(awayStatus,awayReturn,awayMute,awayEnd,awayDismiss);document.body.append(awayControls);
 const callBackgroundState = callBackground.querySelector("#call-background-state");
 function syncBackgroundControl(call) {
     const enabled = Boolean(backgroundTOD(call));
@@ -460,7 +464,7 @@ const callOwnerCurrent = call => !workspaceSessionBlocked && call.owner === wind
     (!call.sharedTOD || (!window.personalProvider && !window.personalSpeech?.stt && !window.personalSpeech?.tts &&
         (!call.sharedModeSelected || window.sharedDemoSelected?.())));
 const callMediaAllowed = call => Boolean(call && activeCall === call && callOwnerCurrent(call) && !call.suspended &&
-    (backgroundTOD(call) || (callViewVisible(call) && ((!call.personalVoice && !call.sharedTOD && call.mode!=="dot") || !document.hidden))));
+    (backgroundTOD(call) || (callViewVisible(call) && !document.hidden)));
 function syncCallTitle() {
     // The page title belongs to the visible workspace, not the call lifecycle.
     // The shared title renderer keeps the background-call indicator intact.
@@ -480,9 +484,16 @@ function syncCallBadge() {
     const inCall = Boolean(activeCall?.mode === "dot" && activeCall.connected && callOwnerCurrent(activeCall));
     const state = inCall ? todCallStatus(activeCall) : null;
     indicator.hidden = !inCall;
-    awayControls.hidden=!inCall || callViewVisible(activeCall);
+    if(activeCall || workspaceSessionBlocked || endedAwayNotice?.account!==window.account ||
+        endedAwayNotice?.context!==workspaceSessionContext)endedAwayNotice=null;
+    const ended=Boolean(endedAwayNotice);
+    awayControls.hidden=!ended && (!inCall || callViewVisible(activeCall));
+    awayControls.setAttribute("aria-label",ended?"Ended TOD call":"Ongoing TOD call");
+    awayDismiss.hidden=!ended;
+    awayMute.hidden=awayEnd.hidden=ended;
     awayReturn.hidden=state?.id!=="unavailable";
-    if(!awayControls.hidden){
+    if(ended)awayStatus.textContent=endedAwayNotice.label;
+    else if(!awayControls.hidden){
         const text="TOD call · "+state.label;
         if(awayStatus.textContent!==text)awayStatus.textContent=text;
         awayMute.disabled=Boolean(activeCall.suspended || activeCall.muted);
@@ -633,6 +644,7 @@ function syncCallSurface() {
     }
     document.querySelector("#side-rail").hidden = callPanel.hidden && !activeDock && !showBrowser && !showTranscript;
     document.querySelector("#browser-entry").setAttribute("aria-expanded", String(showBrowser));
+    window.syncBrowserModal?.(showBrowser);
     syncProfileToggle();
     document.querySelector("#call-timer").hidden = !visibleCall;
     const title = document.querySelector("#call-title");
@@ -1363,10 +1375,25 @@ async function sharedTODPlayback(call, text, rid, signal, onStart, deviceOnly=fa
     if(!response.ok || response.headers.get("Content-Type")!=="audio/wav" || Number(response.headers.get("Content-Length"))>2097152)throw Error("No eligible local voice. No automatic cloud fallback.");
     const blob=await response.blob();if(blob.size<44||blob.size>2097152)throw Error("Local audio unavailable.");
     if(!await sharedTODConfirmSession(call,rid,signal)){
-        if(current()){const visible=callViewVisible(call);endCall(false,false);if(visible)showTurnStatus("Shared call session could not be confirmed.",true);}
+        if(current())endSharedCallWithNotice(call,"Shared call session could not be confirmed.","other",false);
         return "";
     }
     return playTtsBlob(blob,signal,onStart);
+}
+// Keep detailed text in the owning call view. A terminal status elsewhere
+// may contain only a fixed label, never a provider error, transcript or reply.
+function endSharedCallWithNotice(call, detail, reason="other", record=true) {
+    if(activeCall!==call)return;
+    const visible=callViewVisible(call) && !document.hidden;
+    const sameOwner=sharedTODSessionCurrent(call) && callOwnerCurrent(call);
+    endCall(false,record);
+    if(!sameOwner)return;
+    if(visible){showTurnStatus(detail,true);return;}
+    if(call.mode!=="dot" || !call.connected)return;
+    const labels={limit:"TOD call ended: shared usage limit reached.",turns:"TOD call ended: turn limit reached.",
+        time:"TOD call ended: time limit reached.",audio:"TOD call ended: spoken reply unavailable."};
+    endedAwayNotice={account:window.account,context:workspaceSessionContext,label:labels[reason] || "TOD call ended."};
+    syncCallBadge();
 }
 async function completeSharedTODRecording(call) {
     const recording=call?.recording;
@@ -1382,16 +1409,16 @@ async function completeSharedTODRecording(call) {
     const language=call.sharedReplyVoice==="groq-en"?"en":call.sharedReplyVoice==="groq-ar"?"ar":
         (["ar","en","es","fr","hi","ja","ta","te","zh"].includes(recording.language)?recording.language:"auto");
     showCall(call,"Transcribing","Shared hosted speech · current call only.");
-    let terminal="";
+    let terminal="", reason="other";
     try {
         const response=await workspaceFetch(SHARED_TOD+"turn",{method:"POST",signal:work.abort.signal,body,
             headers:{"Content-Type":"audio/wav","X-Shared-Call-Session":call.sharedTOD,"X-Shared-Call-Request":work.rid,"X-Speech-Language":language}});
         if(!current())return;
-        if(!response.ok)throw Error(sharedTODError(response.status));
+        if(!response.ok){if(response.status===429)reason="limit";throw Error(sharedTODError(response.status));}
         const data=await response.json();if(!current())return;
         if(!Number.isInteger(data.remaining)||data.remaining<0||data.remaining>3)throw Error("Incomplete shared call response.");
         if(data.outcome==="no-speech"||data.outcome==="no-signal"){
-            if(data.remaining===0)terminal="Shared call reached its turn limit.";
+            if(data.remaining===0){reason="turns";terminal="Shared call reached its turn limit.";}
             else call.notice=data.outcome==="no-signal"?"No usable microphone signal. Check the selected input.":"No words recognized by Groq Whisper. Try a shorter spoken turn.";
             return;
         }
@@ -1409,14 +1436,16 @@ async function completeSharedTODRecording(call) {
         catch(error){notice=error.message||"Local voice unavailable.";}
         if(!current())return;
         if(notice==="Shared call session changed.") terminal="Shared call session could not be confirmed.";
-        else if(notice) terminal=`${notice} Reply: ${data.reply}`;
-        else if(data.remaining===0)terminal="Shared call reached its three-turn limit.";
+        else if(notice){
+            reason=notice.startsWith("Selected Groq voice reached its shared usage limit.")?"limit":"audio";
+            terminal=`${notice} Reply: ${data.reply}`;
+        }else if(data.remaining===0){reason="turns";terminal="Shared call reached its three-turn limit.";}
         else call.notice=`${data.remaining} shared turns remaining.`;
     } catch(error) {if(current())terminal=error.message||"Shared call ended.";}
     finally {
         if(current()){
             call.work=null;work.abort.abort();stopVoiceMonitor(call);
-            if(terminal){const visible=callViewVisible(call);endCall(false,terminal!=="Shared call session could not be confirmed.");if(visible)showTurnStatus(terminal,true);}
+            if(terminal)endSharedCallWithNotice(call,terminal,reason,terminal!=="Shared call session could not be confirmed.");
             else nextCallStep(call);
         }
     }
@@ -1803,7 +1832,7 @@ callOpen.addEventListener("click", async () => {
         const sharedModeSelected=Boolean(window.sharedDemoSelected?.());
         const startAccount=window.account,
             startContext=workspaceSessionContext,startGeneration=assistantGeneration;
-        const sameStart = () => !workspaceSessionBlocked && ((!personalVoice && !sharedModeSelected && startThread!=="dot") || !document.hidden) &&
+        const sameStart = () => !workspaceSessionBlocked && !document.hidden &&
             startEpoch === threadEpoch && startThread === activeThreadId && !chatSurface.hidden &&
             startAccount===window.account && startContext===workspaceSessionContext && startGeneration===assistantGeneration &&
             sameCallProvider(selectedProvider,selectedCallProvider()) && sharedModeSelected===Boolean(window.sharedDemoSelected?.());
@@ -1974,7 +2003,7 @@ callOpen.addEventListener("click", async () => {
                 threadListData = conversations;
                 const expectedEpoch = threadEpoch + 1;
                 await switchThread(created.id);
-                if (threadEpoch !== expectedEpoch || activeCall || activeThreadId !== created.id || input.disabled) return;
+                if (threadEpoch !== expectedEpoch || activeCall || activeThreadId !== created.id || input.disabled || document.hidden || chatSurface.hidden || workspaceSessionBlocked) return;
             } catch (error) {
                 showTurnStatus(error.message,true);
                 return;
@@ -2008,7 +2037,7 @@ callOpen.addEventListener("click", async () => {
             // Release microphone and in-flight work on revision change before
             // any subsequent utterance may be sent using a different key.
             if(!callOwnerCurrent(call)){endCall(false,false);return;}
-            if(call.sharedTOD&&performance.now()>=call.sharedDeadline){const visible=callViewVisible(call);endCall(false);if(visible)showTurnStatus("Shared call reached its time limit.");return;}
+            if(call.sharedTOD&&performance.now()>=call.sharedDeadline){endSharedCallWithNotice(call,"Shared call reached its time limit.","time");return;}
             updateCallTime(call);
         }, 250);
         nextCallStep(call);
@@ -2331,7 +2360,7 @@ function syncCallContext() {
         endCall(false, false);
         return;
     }
-    if (call && (!callViewVisible(call) || ((call.mode === "dot" || call.personalVoice || call.sharedTOD) && document.hidden))) {
+    if (call && (!callViewVisible(call) || document.hidden)) {
         closeCallViewPanels();
         if (call.mode !== "dot" && (call.sharedTOD || call.personalVoice)) {
             endCall(false);
@@ -2402,6 +2431,8 @@ callPanel.addEventListener("keydown", (event) => {
 // cancel against the new account. Retire only this old shared mode locally.
 window.addEventListener("storage",event=>{
     if(event.key!=="chattpg-workspace-changed")return;
+    endedAwayNotice=null;
+    syncCallBadge();
     sharedTODConsent=null;
     personalVoiceConsent=null;
     if(pendingCallSetup)clearCallSetup(pendingCallSetup,false);

@@ -204,6 +204,31 @@ def exercise(browser,origin,viewport=(1363,936)):
     act(p.locator('#tod-away-controls button',has_text='End'));ready(p,'!activeCall')
     p.wait_for_timeout(200);assert sum(op=='end' for op,_,_ in events)==end_count+1
     assert history[-1]['session']==stamp['id'] and history[-1]['threadId']=='dot'
+    # Quota, expiry and failed playback away from TOD must replace the
+    # ongoing badge with fixed public copy, never the private reply/draft.
+    hud=p.locator('#tod-away-controls');dismiss=hud.get_by_role('button',name='Dismiss TOD call notice')
+    for reason,expected in [('quota','shared usage limit reached'),('time','time limit reached'),('audio','spoken reply unavailable')]:
+        sidebar('#dot-mode-btn');ready(p,'activeThreadId==="dot" && !chatSurface.hidden')
+        start();ready(p,'activeCall?.sharedTOD && activeCall.phase==="Listening"')
+        sidebar('#sidebar-plugins-btn' if reason=='time' else '#new-chat-btn')
+        if reason=='time':
+            ready(p,'chatSurface.hidden');p.evaluate('fx.clockOffset=181000')
+        else:
+            ready(p,"activeThreadId==='__draft__' && !input.disabled")
+            p.locator('#message').fill('Unrelated draft')
+            limit[0]=reason=='quota'
+            if reason=='audio':p.evaluate("fx.deviceMode='partial'")
+            p.evaluate('fx.speakTurn()')
+        ready(p,'!activeCall');expect(p.locator('#sidebar-call-dot')).to_be_hidden()
+        expect(hud).to_be_visible();expect(hud.locator('[role="status"]')).to_have_text('TOD call ended: '+expected+'.')
+        expect(hud.get_by_role('button',name='End TOD call')).to_have_count(0)
+        expect(dismiss).to_be_visible()
+        assert not any(t in hud.inner_text() for t in ['Synthetic first speech','வணக்கம்','Reply:'])
+        if reason!='time':assert p.locator('#message').input_value()=='Unrelated draft'
+        if reason=='audio':p.evaluate("window.dispatchEvent(new StorageEvent('storage',{key:'chattpg-workspace-changed',newValue:'changed'}))")
+        else:act(dismiss)
+        expect(hud).to_be_hidden()
+        p.evaluate("fx.clockOffset=0;fx.deviceMode='none'");limit[0]=False
     # Real shared call entry/turn with synthetic device availability. The
     # fallback must speak the same Tamil reply via empty, same-request server
     # local retrieval; it is not another STT, LLM, or external TTS attempt.

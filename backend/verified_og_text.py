@@ -20,15 +20,22 @@ MAX_CURSOR=512
 RETIRED_GEMINI=frozenset((
     "gemini-2.0-flash","gemini-2.0-flash-001","gemini-2.0-flash-lite",
     "gemini-2.0-flash-lite-001","gemini-2.5-flash","gemini-2.5-pro",
-    "gemini-3.5-flash","gemini-4-argon",
+    "gemini-3.5-flash","gemini-3.7-flash","gemini-4-argon",
+    "gemini-3-pro-preview","gemini-3.1-flash-lite-preview",
 ))
 # Only documented model-specific settings, not speculative defaults for new IDs.
 # https://ai.google.dev/gemini-api/docs/generate-content/thinking
 GEMINI_MINIMAL=frozenset(("gemini-3.1-flash-lite","gemini-3.5-flash-lite",
     "gemini-3.6-flash","gemini-3-flash-preview","gemini-helium"))
 GEMINI_LOW=frozenset(("gemini-3.8-flash","gemini-3.1-pro-preview",
-    "gemini-3-pro-preview","gemini-4-hydrogen","gemini-4-neon","gemini-4-carbon"))
+    "gemini-4-hydrogen","gemini-4-neon","gemini-4-carbon"))
+# Published free tier exclusions; this is not a check of a specific project's
+# billing state or remaining quota. https://ai.google.dev/gemini-api/docs/pricing
+GEMINI_PAID_ONLY=frozenset(("gemini-4-carbon","gemini-4-neon","gemini-3.1-pro-preview"))
 GEMINI_IDLE_SECONDS=15
+# Official current OpenAI model pages document low reasoning effort; total
+# completion-token budget is unchanged and no premium service tier is requested.
+OPENAI_LOW=frozenset(("gpt-6.3-astra","gpt-6.2-sol","gpt-6.1-terra","gpt-6-luna"))
 
 
 class DirectTextError(ModelError):
@@ -37,7 +44,7 @@ class DirectTextError(ModelError):
 
 def _id(provider,value):
     if not isinstance(value,str) or not re.fullmatch(r"[A-Za-z0-9._-]{2,128}",value) or EXCLUDED.search(value):return False
-    if provider=="openai-typed":return bool(re.match(r"^(?:gpt-4o(?:[.\-]|$)|gpt-[4-9](?:[.\-]|$)|o[134](?:[.\-]|$))",value))
+    if provider=="openai-typed":return not re.search(r"cyber|daybreak|rosalind",value,re.I) and bool(re.match(r"^(?:gpt-4o(?:[.\-]|$)|gpt-[4-9](?:[.\-]|$)|o[134](?:[.\-]|$))",value))
     return provider=="gemini-typed" and bool(re.fullmatch(
         r"gemini-(?:[2-9](?:\.[0-9]+)?-(?:flash(?:-lite)?|pro|ultra|neon|carbon|hydrogen|helium)(?:[.-][a-z0-9]+)*|(?:flash(?:-lite)?|pro)-latest|helium)",value))
 
@@ -57,15 +64,19 @@ def _gemini_error(message):
     return DirectTextError("Google Gemini "+message+" No other provider was used.")
 
 
-def _gemini_status(status):
+def _gemini_status(status,model):
+    tier=" This model requires the paid tier, not the Free tier." if model in GEMINI_PAID_ONLY else ""
     if status==400:
         raise _gemini_error("rejected this request (HTTP 400). Choose a supported model and check its access.")
     if status==404:
-        raise _gemini_error("model is unavailable for this API key (HTTP 404). Refresh the model list and select an available model.")
+        legacy=" Gemini 2.5 Flash-Lite is restricted to projects with previous access." if model=="gemini-2.5-flash-lite" else ""
+        raise _gemini_error("model is unavailable for this API key (HTTP 404)."+legacy+tier+
+            " Choose another explicitly listed model or reconnect to refresh your key's catalog.")
     if status in (401,403):
-        raise _gemini_error("authorization failed. Check the key, model access and free-tier eligibility.")
+        raise _gemini_error("authorization failed. Check the key, model access and free-tier eligibility."+tier)
     if status==429:
-        raise _gemini_error("usage limit reached. Check your provider quota.")
+        raise _gemini_error("usage limit reached (HTTP 429)."+tier+
+            " Check this model's project quota and tier in Google AI Studio. A listed model does not guarantee generation access.")
     if status in (500,502,503,504):
         raise _gemini_error("is temporarily unavailable. Check provider status before retrying.")
     if status!=200:
@@ -169,6 +180,8 @@ def _openai(events,answer,key):
         if not choices:continue
         if stopped:raise ValueError
         c=choices[0];delta=c.get("delta");reason=c.get("finish_reason")
+        if reason=="length":raise DirectTextError("OpenAI reached the response limit before completing. Try a shorter prompt or a lower-effort supported model. No other provider was used.")
+        if reason=="content_filter":raise DirectTextError("OpenAI stopped this response under its content policy. No other provider was used.")
         if (not isinstance(delta,dict) or type(c.get("index",0)) is not int or c.get("index",0)!=0 or delta.get("role") not in (None,"assistant")
                 or delta.get("tool_calls") or delta.get("function_call") or delta.get("audio") or delta.get("refusal")
                 or reason not in (None,"stop")):raise ValueError
@@ -241,6 +254,7 @@ def reply(conn,message,cancelled=None):
     if openai:
         url=BASE[provider]+"/chat/completions"
         body={"model":conn.model,"messages":[{"role":"user","content":message}],"stream":True,"max_completion_tokens":bounds.MAX_TOKENS,"store":False,"service_tier":"default","modalities":["text"]}
+        if conn.model in OPENAI_LOW:body["reasoning_effort"]="low"
         params={}
     else:
         url=BASE[provider]+"/models/"+conn.model+":streamGenerateContent"
@@ -254,7 +268,9 @@ def reply(conn,message,cancelled=None):
         # limits remain enforced; this is never retried automatically.
         extra={} if openai else {"timeout":httpx.Timeout(GEMINI_IDLE_SECONDS,connect=5)}
         with bounds._client() as client,client.stream("POST",url,params=params,headers=headers,json=body,**extra) as response:
-            if not openai:_gemini_status(response.status_code)
+            if not openai:_gemini_status(response.status_code,conn.model)
+            if openai and response.status_code==400:raise DirectTextError("OpenAI rejected this request (HTTP 400). Check the selected model's Chat Completions support. No other provider was used.")
+            if openai and response.status_code==404:raise DirectTextError("OpenAI model is unavailable for this API key (HTTP 404). Choose an available model. No other provider was used.")
             if response.status_code in (401,403):raise DirectTextError(NAMES[provider]+" authorization failed. Check the key and model access.")
             if response.status_code==429:raise DirectTextError(NAMES[provider]+" usage limit reached. Retry later or disconnect.")
             if response.status_code!=200 or response.headers.get("Content-Type","").split(";",1)[0].strip().lower()!="text/event-stream":raise ValueError
@@ -263,6 +279,12 @@ def reply(conn,message,cancelled=None):
         bounds._check(deadline,cancelled)
         return answer.result(conn.key)
     except (ReplyCancelled,DirectTextError):raise
+    except httpx.ReadTimeout:
+        if not openai:raise _gemini_error(f"reached the {GEMINI_IDLE_SECONDS}-second response idle time limit. No complete reply was saved. Check provider availability or choose another model.") from None
+        raise ModelError(_error(provider)) from None
+    except httpx.ConnectTimeout:
+        if not openai:raise _gemini_error("connection reached the time limit before a response. Check provider availability before retrying.") from None
+        raise ModelError(_error(provider)) from None
     except httpx.TimeoutException:
         if not openai:raise _gemini_error("did not respond within the time limit. Check provider availability before retrying.") from None
         raise ModelError(_error(provider)) from None

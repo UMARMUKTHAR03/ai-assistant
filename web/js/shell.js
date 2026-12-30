@@ -1457,13 +1457,15 @@
             if(status.sharedMain||window.sharedDemoSelected?.()){
                 const rows=make("div",null,"compact-model-options");
                 const statusLine=make("small","");statusLine.setAttribute("role","status");statusLine.hidden=true;
-                const pick=(name,selected,action)=>{
+                const pick=(name,selected,action,tier="")=>{
                     const item=button("",async(event)=>{
                         if(!stillOpen()||!currentWorkspaceModelEpoch(readModelEpoch)){closeModelMenu(false);return;}
                         const controls=[...models.querySelectorAll("button")];controls.forEach(x=>x.disabled=true);
                         try{await action(event);if(stillOpen())closeModelMenu(true);}
                         catch(error){statusLine.hidden=false;statusLine.textContent=error.message;controls.forEach(x=>x.disabled=false);}
-                    },"model-choice-row");item.append(make("span",name));if(selected){item.append(icon("check"));item.setAttribute("aria-current","true");}rows.append(item);
+                    },"model-choice-row");const text=make("span",name);
+                    if(tier)text.append(make("small",tier,"compact-model-tier"));
+                    item.append(text);if(selected){item.append(icon("check"));item.setAttribute("aria-current","true");}rows.append(item);
                 };
                 pick(status.sharedMain?"Qwen · Free demo":"Qwen · Unavailable",window.sharedDemoSelected(),event=>{
                     window.selectSharedDemoMode(true);
@@ -1476,7 +1478,7 @@
                             window.selectSharedDemoMode(false);
                             if(id===personal.model){chatReady=Boolean(status.ready);showModel(value);}
                             syncLockState();
-                        });
+                        },window.providerModelTier?.(personal.provider,id));
                     }
                 }
                 models.replaceChildren(make("strong","Choose model","compact-provider-heading"),rows,statusLine,
@@ -1504,7 +1506,9 @@
                             else showTurnStatus(error.message,true);
                         }
                     },"model-choice-row");
-                    opt.append(make("span",id));
+                    const text=make("span",id),tier=window.providerModelTier?.(personal.provider,id);
+                    if(tier)text.append(make("small",tier,"compact-model-tier"));
+                    opt.append(text);
                     if(id===personal.model){opt.append(icon("check"));opt.setAttribute("aria-current","true");}
                     list.append(opt);
                 }

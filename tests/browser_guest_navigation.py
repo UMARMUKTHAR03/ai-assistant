@@ -84,7 +84,7 @@ def fixture(guest, browser, touch, enabled):
     assert "scripts/demo-auth.js" not in guest.assets and "scripts/chooser-preview.js" not in guest.assets
     assert "scripts/unified-guest-router.js" in guest.assets
     # All seven primary navigation rows use the same independently drawn
-    # monochrome 24-unit outline system. Plugins represents modules, not a
+    # monochrome 24-unit outline system. Plugins uses the workspace plug, not a
     # publisher identity; its collapsed rail reuses the exact same glyph.
     sidebar=p.locator("#sidebar nav[aria-label='ChatTPG']")
     if not sidebar.is_visible() or p.locator("#sidebar").evaluate("el=>el.inert"):
@@ -95,9 +95,23 @@ def fixture(guest, browser, touch, enabled):
         expect(glyph).to_have_attribute("stroke","currentColor")
         expect(glyph).to_have_attribute("aria-hidden","true")
     modules=sidebar.locator('[data-panel="plugins"] i svg')
-    expect(modules.locator("rect")).to_have_count(3)
-    expect(modules.locator("path")).to_have_count(1)
-    assert modules.locator("img,use").count()==0
+    # Compare the rendered glyph to the workspace's local, originally drawn
+    # symbol rather than preserving two unrelated guest/signed-in designs.
+    assert modules.evaluate("""(e,html) => {
+      const sym=new DOMParser().parseFromString(html,"text/html").getElementById("icon-sidebar-plugins-tiles");
+      const g=e.firstElementChild;
+      return sym && g && sym.innerHTML===g.innerHTML
+        && sym.getAttribute("stroke-width")===g.getAttribute("stroke-width");
+    }""",(ROOT/"web/index.html").read_text())
+    assert modules.locator("img,use,rect").count()==0
+    if enabled and os.environ.get("CHATTPG_GUEST_ICON_EVIDENCE"):
+        out=Path(os.environ["CHATTPG_GUEST_ICON_EVIDENCE"])
+        style=modules.evaluate("""e=>{
+          const r=e.getBoundingClientRect(),b=e.closest("a").getBoundingClientRect(),cs=getComputedStyle(e.firstElementChild);
+          return {icon:[r.width,r.height],row:[b.width,b.height],offset:[r.x-b.x,r.y-b.y],stroke:cs.strokeWidth};
+        }""")
+        print("GUEST PLUG " + ("touch" if touch else "desktop"),style,flush=True)
+        p.screenshot(path=str(out/("guest-plugin-drawer-"+("mobile" if touch else "desktop")+".png")),animations="disabled")
     expect(sidebar.get_by_role("link",name="Plugins")).to_be_visible()
     if not touch:
         original=modules.inner_html()
@@ -105,6 +119,8 @@ def fixture(guest, browser, touch, enabled):
         rail=p.locator('#rail-shortcuts [aria-label="Plugins"] svg')
         expect(rail).to_be_visible()
         assert rail.inner_html()==original
+        if enabled and os.environ.get("CHATTPG_GUEST_ICON_EVIDENCE"):
+            p.screenshot(path=str(out/"guest-plugin-rail-desktop.png"),animations="disabled")
     nav("plans")
     expect(p.locator("#panel")).to_contain_text("does not sell subscriptions or take payments")
     expect(p.locator("#panel")).not_to_contain_text("sign-in and tools are off")

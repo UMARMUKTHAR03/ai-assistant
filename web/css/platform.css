@@ -4,7 +4,10 @@
 :root[data-platform="android"] {font-family:Roboto,system-ui,sans-serif}
 :root.installed body {overscroll-behavior-y:none}
 :root.installed .sidebar-top {padding-top:max(.5rem, env(safe-area-inset-top))}
-:where(button,a,summary,select,input,textarea):focus-visible {outline:2px solid var(--accent-text);outline-offset:2px}
+/* Text links keep a little space around their lettering; bordered and icon
+   controls draw the accessible indicator directly on the control edge. */
+:where(a,summary):focus-visible {outline:2px solid currentColor;outline-offset:2px}
+:where(button,select,input,textarea):focus-visible {outline:2px solid currentColor;outline-offset:-2px}
 #composer-model-label {display:block;max-width:min(13rem,25vw);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .api-panel {width:30rem;max-height:90dvh;overflow:auto}
 .api-panel h2 {font-size:1.25rem;letter-spacing:-.03em}
@@ -237,8 +240,13 @@ body.workspace-route-loading #conversation > :not(#workspace-route-message) {vis
    one pair of edges across the full right pane at every breakpoint. */
 #full-settings-content .api-simple .api-fields :is(.api-field-choice,.api-key-mask,.api-model-awaiting,select,input:not([type=checkbox])) {
     box-sizing:border-box;width:100%;max-width:none;min-height:44px;
-    border:1px solid color-mix(in srgb,var(--ink) 40%,var(--surface));border-radius:.6rem;
+    border:1px solid color-mix(in srgb,var(--ink) 48%,var(--surface));border-radius:.6rem;
     padding:.6rem .8rem;background:transparent;color:var(--ink);font:inherit;font-weight:400}
+/* Compact connection controls use the neutral settings focus treatment,
+   not the global blue accent. Keyboard focus is never suppressed. */
+#full-settings-content .api-simple :is(button,select,input):focus-visible {
+    outline:2px solid var(--ink);outline-offset:2px;
+}
 #full-settings-content .api-simple .api-form-footer button {
     background:transparent;border:1px solid var(--border);border-radius:.7rem;max-width:100%}
 #full-settings-content .api-simple .api-form-footer .primary {
@@ -254,3 +262,6 @@ body.is-empty-home:has(#send-recovery:not([hidden])) :is(#home-suggestions,.phon
 #send-recovery > div {display:flex;flex-wrap:wrap;gap:6px;margin-top:6px}
 #send-recovery button {min-height:36px;padding:6px 10px;border-radius:8px}
 @media (max-width:42rem){#send-recovery button {min-height:44px}}
+
+/* Pricing availability is a public catalog hint, not a quota check. */
+.model-select .model-choice-row .compact-model-tier {display:block;color:var(--muted);font-size:.72rem;line-height:1.35;font-weight:400}

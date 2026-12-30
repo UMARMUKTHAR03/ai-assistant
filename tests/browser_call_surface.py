@@ -15,6 +15,30 @@ from backend.accounts import Accounts
 from backend.model import MockAdapter
 from backend.transcribe import TestTranscriptionAdapter, TranscriptionJobs, TEST_TRANSCRIPT
 
+def assert_minimized_bar(page):
+    """Circle, actual SVG, tap area and restore must fit inside the bar."""
+    bar=page.locator("#call-bar").bounding_box()
+    actions=page.locator("#call-bar .bar-action:visible").all()
+    assert len(actions) in (2,3)
+    restore=page.locator("#call-restore").bounding_box()
+    def contained(inner,outer):
+        assert inner and outer and inner["x"]>=outer["x"]-.5 and inner["y"]>=outer["y"]-.5
+        assert inner["x"]+inner["width"]<=outer["x"]+outer["width"]+.5, (inner,outer)
+        assert inner["y"]+inner["height"]<=outer["y"]+outer["height"]+.5, (inner,outer)
+    contained(restore,bar)
+    assert restore["width"]>=44 and restore["height"]>=44
+    previous=restore
+    for control in actions:
+        btn=control.bounding_box()
+        svg=control.locator("svg").bounding_box()
+        contained(btn,bar)
+        contained(svg,btn)
+        assert btn["width"]>=44 and btn["height"]>=44 and abs(btn["width"]-btn["height"])<=.5
+        assert abs(btn["x"]+btn["width"]/2-svg["x"]-svg["width"]/2)<=1, (btn,svg)
+        assert abs(btn["y"]+btn["height"]/2-svg["y"]-svg["height"]/2)<=1, (btn,svg)
+        assert previous["x"]+previous["width"]<=btn["x"]+.5, (previous,btn)
+        previous=btn
+
 
 def run():
     with TemporaryDirectory() as temp, sync_playwright() as pw:
@@ -136,6 +160,7 @@ def run():
                     proof("drag-bounds")
                 call_options(page,act);act(loc("#call-minimize"));expect(panel).to_be_hidden();expect(loc("#call-bar")).to_be_visible()
                 inside(loc("#call-bar").bounding_box())
+                assert_minimized_bar(page)
                 expect(loc("#call-video")).to_be_disabled()
                 expect(loc("#call-cc")).to_be_disabled()
                 if not mobile:
@@ -144,6 +169,7 @@ def run():
                 expect(loc("#bar-mute")).to_have_attribute("aria-pressed","false")
                 act(loc("#bar-mute"));expect(loc("#bar-mute")).to_have_attribute("aria-pressed","true")
                 ready(page,"activeCall.muted && !activeCall.device")
+                assert_minimized_bar(page)
                 ready(page,r"/^\d{2,}:\d{2}$/.test(document.querySelector('#bar-timer').textContent) && document.querySelector('#bar-timer').textContent!=='00:00' && document.querySelector('#bar-timer').textContent===document.querySelector('#call-timer').textContent")
                 proof("minimized-muted")
                 # Restore keeps exact same session and mute state; an explicit

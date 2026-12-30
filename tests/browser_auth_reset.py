@@ -39,12 +39,43 @@ def run():
             page.goto(ORIGIN+"/auth/firebase/login")
             btn=page.locator("#reset-password")
             expect(btn).to_be_visible()
+            # All three entries use the same real email control. Focus must be
+            # visible in both palettes without drawing a detached second ring.
+            for theme in ("light","dark"):
+                page.evaluate("(t)=>localStorage.setItem('oxygen-preview-theme',t)",theme)
+                for mode in ("login","signup","reset"):
+                    if mode=="reset":
+                        page.evaluate("""()=>sessionStorage.setItem('oxygen.auth.method.v1',JSON.stringify({
+                          method:'reset',signup:false,expiresAt:Date.now()+60000}))""")
+                    target=ORIGIN+"/auth/firebase/login"+("#signup" if mode=="signup" else "")
+                    # Enter from a fresh document, not a same-page hash switch.
+                    # Hash switches deliberately clear stale sign-in markers.
+                    page.goto("about:blank");page.goto(target)
+                    expect(page.locator("#auth-form")).to_be_visible()
+                    if mode=="reset":
+                        expect(page.locator("#status")).to_contain_text("request a reset link")
+                    if mode=="signup":
+                        expect(page.locator("#auth-title")).to_have_text("Create your ChatTPG account")
+                    expect(page.locator("html")).to_have_attribute("data-auth-theme",theme)
+                    email=page.locator("#auth-email")
+                    page.locator(".auth-brand a").focus();email.hover()
+                    expect(email).to_have_css("outline-style","none")
+                    email.focus();expect(email).to_be_focused()
+                    expect(email).to_have_css("outline-width","2px")
+                    expect(email).to_have_css("outline-style","solid")
+                    expect(email).to_have_css("outline-offset","-2px")
+                    expect(email).to_have_css("outline-color","rgb(32, 32, 32)" if theme=="light" else "rgb(245, 245, 245)")
+                    expect(email).to_have_css("box-shadow","none")
+                    expect(page.locator("#auth-project")).to_contain_text("ChatTPG is independent")
+                    if os.getenv("CHATTPG_FOCUS_EVIDENCE") and mode=="login":
+                        page.screenshot(path=str(Path(os.environ["CHATTPG_FOCUS_EVIDENCE"])/f"email-focus-{width}-{theme}.png"))
+                    assert page.evaluate("window.providerCalls??0")==0
             page.get_by_label("Email address").fill("synthetic@example.test")
             btn.click()
             expect(btn).to_be_visible()
             expect(btn).to_be_disabled()
             expect(btn).to_contain_text("Request again in")
-            expect(page.locator("#status")).to_contain_text("If an eligible account exists")
+            expect(page.locator("#status")).to_have_text("If an account matches, check your inbox for a reset link.")
             page.clock.fast_forward(61_000)
             expect(btn).to_be_enabled()
             expect(btn).to_have_text("Forgot password?")

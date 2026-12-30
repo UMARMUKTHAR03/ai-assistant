@@ -25,6 +25,7 @@ from tests.browser_shared_tod_call import FIXTURE,audio
 from tests.browser_assistant_controls import MEDIA
 from tests.browser_workspace_boot_navigation import TLSFixtureServer,Quiet,ROOT
 from tests.browser_assistant_controls import ready
+from tests.browser_call_surface import assert_minimized_bar
 sys.path.insert(0,str(ROOT/'guest/public-text-backend'))
 from guest_api import GuestAPI
 from groq_adapter import GroqAdapter,MODEL
@@ -123,8 +124,10 @@ def run_case(browser,width,height):
                 page.locator('#call-minimize').click()
                 expect(page.locator('#call-bar')).to_be_visible()
                 expect(page.locator('#call-panel')).to_be_hidden()
+                assert_minimized_bar(page)
                 assert page.evaluate('({id:activeCall.id,start:activeCall.startedAt,opens:fx.micStarts})')==original
                 page.locator('#bar-mute').click();ready(page,'activeCall.muted && !activeCall.device')
+                assert_minimized_bar(page)
                 page.locator('#bar-mute').click();ready(page,'!activeCall.muted && !!activeCall.device')
                 page.locator('#call-restore').click();expect(page.locator('#call-panel')).to_be_visible()
                 expect(page.locator('#call-cc')).to_have_attribute('aria-pressed',cc)

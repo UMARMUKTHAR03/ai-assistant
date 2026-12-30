@@ -469,7 +469,7 @@
 #full-settings-content .settings-row > div:first-child {min-width:0;flex:1 1 auto}
 #full-settings-content .settings-static-value {flex:0 1 auto;max-width:52%;text-align:end;color:var(--muted);overflow-wrap:anywhere}
 #full-settings-content .settings-advanced summary {padding:.85rem 0;font-weight:600}
-#full-settings-content .settings-control:focus-visible,#full-settings-content .settings-row input:focus-visible {outline:2px solid var(--accent);outline-offset:2px}
+#full-settings-content .settings-control:focus-visible,#full-settings-content .settings-row input:focus-visible {outline:2px solid var(--ink);outline-offset:2px}
 #full-settings-content .settings-control:disabled {opacity:.7;cursor:wait}
 @media(max-width:48rem){
   #full-settings-view:not([hidden]) {grid-template-rows:auto minmax(0,1fr)}
@@ -678,7 +678,7 @@
 }
 #full-settings-view .settings-category-list button:focus-visible,
 #full-settings-back:focus-visible,#settings-category-picker:focus-visible,
-#settings-search:focus-visible {outline:2px solid var(--accent);outline-offset:-2px}
+#settings-search:focus-visible {outline:2px solid var(--ink);outline-offset:-2px}
 #full-settings-content {
     min-height:0;scrollbar-width:thin;overscroll-behavior:contain;
     padding:clamp(1.5rem,4vw,3rem);

@@ -34,7 +34,7 @@ class VideoCoverageTests(unittest.TestCase):
                     cv2.CAP_PROP_FRAME_HEIGHT:6,cv2.CAP_PROP_FPS:fps}.get(k,0)
         cap.get.side_effect = prop
         cap.read.side_effect = readings
-        with patch.object(mod.cv2,"VideoCapture",return_value=cap), \
+        with patch.object(cv2,"VideoCapture",return_value=cap), \
              patch.object(mod,"_transcode_to_wav",return_value=decoded), \
              patch.object(mod,"_wav_info",return_value={"duration":4.0,"peak":peak}), \
              patch.object(mod,"_transcribe_wav_file",return_value=transcript) as transcriber, \

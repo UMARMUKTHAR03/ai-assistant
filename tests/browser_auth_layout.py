@@ -155,14 +155,30 @@ def run():
                 for name,label in (("apple","Apple sign-in"),("phone","Phone verification code sign-in")):
                     detail=page.locator("#"+name+"-unavailable")
                     expect(detail).to_be_visible();expect(detail).to_be_enabled()
+                    visible_label="Apple sign-in info" if name=="apple" else "Phone sign-in info"
+                    expect(detail).to_have_text(visible_label)
+                    expect(detail).to_have_accessible_name(visible_label+": currently unavailable")
+                    expect(detail.locator(".unavailable-note")).to_have_count(0)
+                    expect(detail.locator("img")).to_have_count(0) # neutral information glyph
+                    expect(detail).to_have_css("border-top-style","solid")
+                    expect(detail).to_have_css("border-radius","10px")
+                    expect(detail).to_have_css("box-shadow","none")
+                    expect(page.locator("#auth-provider-availability")).to_be_hidden()
                     detail.focus();detail.press("Enter")
                     notice=page.locator("#status")
                     expect(notice).to_have_text(label+" is currently unavailable. Choose another sign-in method.")
                     expect(notice).to_have_attribute("data-unavailable-toast","")
                     toast=notice.bounding_box();assert 0<=toast["y"]<=20 and toast["x"]>=0 and toast["x"]+toast["width"]<=width,(width,toast)
                     expect(detail).to_be_focused()
+                    expect(detail).to_have_css("outline-style","solid")
+                    expect(detail).to_have_css("outline-offset","-2px")
                     expect(page.locator("#phone-panel")).to_be_hidden()
                     assert not calls and not off_origin
+                # No inline badge or persistent status remains after the
+                # transient notice. The same keyboard action remains usable.
+                page.clock.fast_forward(5001)
+                expect(page.locator("#status")).to_be_empty()
+                expect(page.locator("#auth-provider-availability")).to_be_hidden()
 
                 expect(page.locator("#auth-password")).to_be_hidden()
                 expect(page.locator("#auth-password-help")).to_contain_text("Use only your ChatTPG password, not a password from another service.")
@@ -260,7 +276,7 @@ def run():
                 page.get_by_role("button",name="Continue with email",exact=True).click()
                 page.get_by_label("ChatTPG password", exact=True).fill("fixture-only-password")
                 page.locator("#reset-password").click()
-                expect(page.locator("#status")).to_contain_text("If an eligible account exists")
+                expect(page.locator("#status")).to_have_text("If an account matches, check your inbox for a reset link.")
                 expect(page.locator("#auth-password")).to_have_value("")
                 compact()
                 capture("reset")

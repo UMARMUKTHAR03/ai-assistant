@@ -39,6 +39,19 @@ const SUPPORTED_ATTACHMENT_EXT = /\.(txt|md|markdown|csv|tsv|json|log|ya?ml|xml|
 const TEXT_REPLY_TIMEOUT = 600_000;
 let selectedFiles = [];
 let readingFiles = false;
+let activeDraftRead = null;
+
+// Invalidate ownership before aborting: even a delivered response or late
+// body completion must not unlock, refocus or report into a successor draft.
+function retireDraftRead() {
+    if (!activeDraftRead) return;
+    const previous = activeDraftRead;
+    activeDraftRead = null;
+    previous.abort();
+    readingFiles = false;
+    input.readOnly = false;
+    renderAttachments();
+}
 let chatReady = false;
 // Route rendering may precede provider status; a visible TOD or chat is not
 // permission to start capture under an unresolved host/personal selection.
@@ -525,6 +538,7 @@ function noteReplyActivity(event) {
 function requireWorkspaceSignIn(signIn) {
     if (workspaceSessionBlocked) return;
     workspaceSessionBlocked = true;
+    retireDraftRead();
     clearSendRecoveries();
     // Retire this document rather than changing its account identity. Delayed
     // work must not update the new account if another tab signs in meanwhile.
@@ -1380,6 +1394,7 @@ function updateStreamingBubble(turn) {
 }
 
 function interruptTextSends(clear = false) {
+    retireDraftRead();
     if (!pendingTextTurns.size) {
         return;
     }
@@ -2586,12 +2601,14 @@ function validateFiles(files) {
     }
 }
 
-async function loadAttachments(files) {
+async function loadAttachments(files, signal) {
     const temporary = activeThreadId === "__temp__";
     validateFiles(files);
     const extracted = [];
     for (const file of files) {
+        if (signal.aborted) throw new DOMException("Read cancelled", "AbortError");
         const response = await workspaceFetch("/api/attachments", {
+            signal,
             method: "POST",
             headers: {
                 "Content-Type": "application/octet-stream",
@@ -2894,6 +2911,10 @@ form.addEventListener("submit", async (event) => {
     if (!textOnly && activeThreadId === "dot" && !files.length && !activeReplyQuote && window.offerDotTask?.(rawMessage)) return;
     const generation = assistantGeneration;
     const planOnly = window.planForThisTurn?.() === true;
+    const owner = new AbortController();
+    const viewAtRead = workspaceViewEpoch;
+    const focusAtRead = focusIntentEpoch;
+    activeDraftRead = owner;
     input.readOnly = true;
     readingFiles = true;
     if (files.length) {
@@ -2902,8 +2923,8 @@ form.addEventListener("submit", async (event) => {
     syncSendButton();
     renderAttachments();
     try {
-        const attachments = files.length ? await loadAttachments(files) : [];
-        if (epoch !== threadEpoch || generation !== assistantGeneration || assistantPaused) {
+        const attachments = files.length ? await loadAttachments(files, owner.signal) : [];
+        if (activeDraftRead !== owner || epoch !== threadEpoch || generation !== assistantGeneration || assistantPaused) {
             return;
         }
         if(providerAtUpload!==textProviderRevision() || geminiContext!==geminiContextForThread(activeThreadId)){
@@ -2920,13 +2941,18 @@ form.addEventListener("submit", async (event) => {
             resizeComposer();
         }
     } catch (error) {
-        showTurnStatus(error.message, true);
+        if (activeDraftRead === owner) showTurnStatus(error.message, true);
     } finally {
-        readingFiles = false;
-        renderAttachments();
-        input.readOnly = false;
-        syncSendButton();
-        input.focus();
+        if (activeDraftRead === owner) {
+            activeDraftRead = null;
+            readingFiles = false;
+            input.readOnly = false;
+            renderAttachments();
+            syncSendButton();
+            // A slow read must not steal focus from another control or view.
+            if (!files.length || (viewAtRead === workspaceViewEpoch && focusAtRead === focusIntentEpoch &&
+                !document.hidden && !chatRootEl.hidden && !input.disabled)) input.focus();
+        }
     }
 });
 

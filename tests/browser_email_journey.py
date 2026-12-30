@@ -191,7 +191,7 @@ def run():
             recovery=ctx(390,844,registered=True)
             p,email=enter(recovery)
             p.locator("#reset-password").click()
-            expect(p.locator("#status")).to_contain_text("If an eligible account exists")
+            expect(p.locator("#status")).to_have_text("If an account matches, check your inbox for a reset link.")
             expect(p.locator("#reset-password")).to_be_disabled()
             assert p.evaluate("localStorage.getItem('qa-reset-mail')")=="1"
             assert_no_session(recovery)

@@ -76,6 +76,13 @@ def run():
             for method in ("apple","phone"):
                 item=d.locator('button[data-auth-method="'+method+'"]')
                 expect(item).to_be_enabled()
+                label="Apple sign-in info" if method=="apple" else "Phone sign-in info"
+                expect(item).to_have_text(label)
+                expect(item).to_have_accessible_name(label+": currently unavailable")
+                expect(item.locator(".auth-method-unavailable,img")).to_have_count(0)
+                expect(item).to_have_css("border-top-style","solid")
+                expect(item).to_have_css("border-radius","10px")
+                expect(item).to_have_css("box-shadow","none")
                 item.focus();item.press("Enter")
                 expect(d.locator('[role="status"]')).to_contain_text("Apple sign-in" if method=="apple" else "Phone verification code sign-in")
                 notice=d.locator('[role="status"]')
@@ -83,6 +90,8 @@ def run():
                 expect(notice).to_have_attribute("data-unavailable-toast","")
                 box=notice.bounding_box();assert 0<=box["y"]<=20 and box["x"]>=0 and box["x"]+box["width"]<=width,(width,box)
                 expect(item).to_be_focused()
+                expect(item).to_have_css("outline-style","solid")
+                expect(item).to_have_css("outline-offset","-2px")
                 assert not nav
             expect(d.locator('[role="status"]')).to_be_empty(timeout=7000)
             d.get_by_role("button",name="Back",exact=True).click()
@@ -135,6 +144,8 @@ def run():
                 p.goto(APP);trigger.click()
                 expect(d.locator('a[data-auth-method="apple"]')).to_have_attribute("href","/auth/firebase/login")
                 expect(d.locator('a[data-auth-method="phone"]')).to_have_attribute("href","/auth/firebase/login")
+                expect(d.locator('a[data-auth-method="apple"]')).to_have_accessible_name("Continue with Apple")
+                expect(d.locator('a[data-auth-method="phone"]')).to_have_accessible_name("Continue with phone")
                 assert len(nav)==1
             assert not errors,errors
             assert not unexpected,unexpected

@@ -4,8 +4,9 @@ const icons = {
   'catalog-search':'<circle cx="10.5" cy="10.5" r="5.5"/><path d="m15 15 4.5 4.5"/>',
   'sidebar-edit':'<path d="M11 5H6.1A2.1 2.1 0 0 0 4 7.1V18a2 2 0 0 0 2 2h11a2 2 0 0 0 2-2v-5"/><path d="m9.1 15.7.8-3.3 7.9-7.9a1.8 1.8 0 0 1 2.5 2.5l-7.9 7.9-3.3.8zm7.4-10 2.5 2.5"/>',
   'sidebar-image':'<rect x="3.1" y="10.1" width="13.3" height="10.5" rx="2.7" transform="rotate(-17 9.75 15.35)"/><path d="M10 7.6l1.2-4.1a2.2 2.2 0 0 1 2.6-1.4l5.6 1.5A2.6 2.6 0 0 1 21 6.8l-2 7.6M4.4 18.1l2.9-4.4 3.3 1.8 2.6-2.3 2.5 1.6"/><circle cx="7.2" cy="11.6" r=".65" fill="currentColor" stroke="none"/>',
-  // A neutral module catalog glyph, not a third-party plugin mark.
-  'sidebar-plugin':'<rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><path d="M17.5 14v7M14 17.5h7"/>',
+  // Use ChatTPG's own workspace plug and cord, not a publisher mark.
+  // Browser navigation tests compare its geometry to the canonical workspace symbol.
+  'sidebar-plugin':'<g stroke-width="1.6"><path fill="none" d="M18.1 19.55A9.3 9.3 0 1 1 21.1 12.1C21.1 14.95 18.65 17.25 15.4 15.8"/><g transform="rotate(-42 12 12)"><path fill="none" d="M8.8 10.4h6.4v3.45c0 2.15-1.2 3.1-3.2 3.1s-3.2-.95-3.2-3.1Z"/><path fill="none" d="M10.15 8.15v2.25M13.85 8.15v2.25"/></g></g>',
   'sidebar-card':'<path d="M11 3.2a2.2 2.2 0 0 1 2 0l6.6 3.4a2.1 2.1 0 0 1 1.2 1.9v6.9a2.1 2.1 0 0 1-1.2 1.9L13 20.8a2.2 2.2 0 0 1-2 0l-6.6-3.5a2.1 2.1 0 0 1-1.2-1.9V8.5a2.1 2.1 0 0 1 1.2-1.9Z"/><path d="m12 8.1 1.2 2.7 2.7 1.2-2.7 1.2-1.2 2.7-1.2-2.7L8 12l2.8-1.2z" fill="currentColor" stroke="none"/>',
   'sidebar-help':'<circle cx="12" cy="12" r="9.2"/><circle cx="12" cy="12" r="4.8"/><path d="m5.7 5.7 2.9 2.9m6.9 6.9 2.9 2.9m.1-12.7-2.9 2.9m-6.9 6.9-2.9 2.9"/>',
   'sidebar-research':'<path d="m3.2 9.9 13.3-6.3 2 4.4-13.3 6.3zm13.3-6.3 2.8-1.3 2.6 5.7-2.8 1.3m-14 5.1-1.1 2.8 4.7-2.2m3.7-.3 4.3 6.4m-4.3-6.4-4.3 6.4m4.3-6.4v7.1"/><circle cx="12.4" cy="13.8" r="1.3"/>',

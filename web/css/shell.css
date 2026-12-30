@@ -94,7 +94,6 @@ body.chat-thread-mode .message-timestamp {display:none}
 .composer-wrap {padding-block-end: max(1rem, env(safe-area-inset-bottom))}
 .composer {max-width:var(--reading-width); margin:auto; min-width:0}
 .composer-stack {display:grid; position:relative; grid-template-columns:auto minmax(0,1fr) auto; align-items:end; padding: .43rem; gap: .25rem; border:0; border-radius:1.8rem; min-height:3.25rem;  z-index:1}
-.composer-stack:focus-within {box-shadow:0 0 0 1px color-mix(in srgb,var(--ink) 6%,transparent)}
 .dragging .composer-stack {outline:2px solid var(--accent)}
 .composer-controls-row {display:contents}
 #attachment-control {grid-column:1; grid-row:2; position:static}
@@ -390,7 +389,7 @@ body:not(.chat-thread-mode) #composer-model-pill {display:none}
   body.phone-home.is-empty-home:not(.sidebar-collapsed) .sidebar-item {min-height:2.2rem}
 }
 body.chat-thread-mode :is(#attach,#mic,#voice-shortcut,#temp-chat-btn,#composer-model-pill,#attachment-menu button):focus-visible {
-  outline:2px solid var(--ink);outline-offset:2px
+  outline:2px solid currentColor;outline-offset:-2px
 }
 body.chat-thread-mode #message:focus-visible {outline:2px solid var(--muted);outline-offset:-2px;border-radius:.5rem}
 
@@ -513,12 +512,9 @@ body.chat-thread-mode #message:focus-visible {outline:2px solid var(--muted);out
     padding:10px 8.5px 6px 7.5px;row-gap:0
   }
 }
-body.chat-thread-mode .composer-stack:focus-within {
-  box-shadow:0 0 0 1px color-mix(in srgb,var(--ink) 14%,transparent)
-}
-body.chat-thread-mode #message:focus-visible {outline:0}
+body.chat-thread-mode #message:focus-visible {outline:none}
 body.chat-thread-mode .composer-stack:has(#message:focus-visible) {
-  outline:1px solid var(--muted);outline-offset:1px
+  box-shadow:none
 }
 #sidebar-more-menu {width: min(15rem,calc(100vw - 1rem));padding:.35rem;max-height: min(70dvh, 450px)}
 #sidebar-more-menu .sidebar-more-heading {
@@ -577,9 +573,10 @@ body.chat-thread-mode .composer-stack:has(#message:focus-visible) {
 .thread-context-menu button.danger-text {color:var(--error)}
 @media(pointer:coarse){.thread-context-menu button {min-height:44px}}
 
-/* A single visible focus indicator on the shell in Chat and Dot. */
+/* Chat and TOD share one focus edge: avoid a separate ring on the field
+   inside the already outlined writing surface. */
 .composer-stack #message:focus-visible {outline:none}
-.composer-stack:has(#message:focus-visible) {outline:1px solid var(--muted);outline-offset:1px}
+.composer-stack:has(#message:focus-visible) {outline:2px solid var(--ink);outline-offset:-2px}
 @media(forced-colors:active){.composer-stack:has(#message:focus-visible){outline:2px solid Highlight}}
 
 

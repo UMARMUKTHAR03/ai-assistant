@@ -103,8 +103,8 @@ class GuestFilesParserTests(unittest.TestCase):
             origin = f"http://{host}"
             threading.Thread(target=srv.serve_forever, daemon=True).start()
             try:
-                def post(body, name, mime):
-                    c = http.client.HTTPConnection("127.0.0.1", srv.server_port, timeout=3)
+                def post(body, name, mime, *, timeout=3):
+                    c = http.client.HTTPConnection("127.0.0.1", srv.server_port, timeout=timeout)
                     c.request("POST", "/v1/files", body, {
                         "Host": host, "Origin": origin, "Content-Type": mime,
                         "Content-Length": str(len(body)), "X-Oxygen-Filename": name,
@@ -120,7 +120,10 @@ class GuestFilesParserTests(unittest.TestCase):
                 self.assertEqual(post(b"hello", "a.txt", "text/plain")[0], 503)
 
                 api_ref["api"] = GuestAPI(origin, files_enabled=True, local_test=True)
-                st, data = post(MINIMAL_PDF, "sample.pdf", "application/pdf")
+                # This verifies the worker's actual HTTP result, not machine speed.
+                # Let the bounded PDF worker finish or return its own timeout first.
+                st, data = post(MINIMAL_PDF, "sample.pdf", "application/pdf",
+                                timeout=gfiles.PDF_TIMEOUT + 3)
                 self.assertEqual(st, 200)
                 self.assertIn("Hello Oxygen PDF", data["text"])
                 c = http.client.HTTPConnection("127.0.0.1", srv.server_port, timeout=3)

@@ -35,6 +35,11 @@ def run():
                 assert bounds["height"]>=44 and bounds["x"]>=0 and bounds["x"]+bounds["width"]<=w+1,bounds
             assert mode.locator("option").evaluate_all("options=>options.map(o=>o.value)")==["system","light","dark","black"]
             expect(language.locator('option[value="ta"]')).to_be_attached()
+            mode.focus();p.keyboard.press("Shift+Tab");p.keyboard.press("Tab")
+            expect(mode).to_be_focused()
+            expect(mode).to_have_css("outline-style","solid")
+            expect(mode).to_have_css("outline-width","2px")
+            expect(mode).to_have_css("outline-offset","-2px")
             mode.select_option("black");expect(p.locator("html")).to_have_attribute("data-theme","black")
             feedback=mode.locator("..").locator("#guest-theme-feedback")
             expect(feedback).to_have_text("Appearance saved in this browser.")

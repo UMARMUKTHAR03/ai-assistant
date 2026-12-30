@@ -101,4 +101,7 @@ def run():
                 ctx.close()
             b.close()
         finally:srv.shutdown();srv.server_close()
-if __name__=='__main__':run()
+if __name__=='__main__':
+    run()
+    from tests.browser_workspace_attachment_ownership import run as check_ownership
+    check_ownership()

@@ -78,17 +78,31 @@ def agentrouter_picker(page,key,seen,accounts):
     keyfield.fill("synthetic-unrelated-provider-key")
     chooser=d.get_by_label("Provider",exact=True)
     chooser.select_option("agentrouter")
-    # Previous provider's key cannot be forwarded and no catalog is called
-    # until the model and explicit Connect attestation are provided.
+    # No pre-key static model names, no previous provider's key, no
+    # upstream access before a trusted, explicitly attested Connect.
     expect(keyfield).to_have_value("")
     expect(d).to_contain_text("only granted free credits")
     expect(d.get_by_role("checkbox")).to_have_count(0)
+    model=d.get_by_label("Choose model",exact=True)
+    expect(model.locator("option")).to_have_text(["Discover from AgentRouter"])
     keyfield.fill(key)
-    d.get_by_role("button",name="Connect",exact=True).click()
+    action=d.get_by_role("button",name="Connect",exact=True)
+    action.dispatch_event("click")
     assert not seen
-    d.get_by_label("Model ID",exact=True).fill("claude-agentrouter-fixture")
+    with page.expect_response(lambda r:r.url.endswith("/api/provider") and r.request.method=="POST" and r.request.post_data_json.get("action")=="discover") as discovered:
+        action.click()
+    assert discovered.value.ok
+    expect(model.locator("option")).to_have_text(["Choose a model","claude-agentrouter-fixture"])
+    expect(d.get_by_role("status")).to_contain_text("No generation was sent")
+    expect(d.get_by_text("Not connected yet",exact=True)).to_be_visible()
+    expect(model).to_have_value("")
+    expect(d.get_by_label("API key",exact=True)).to_have_value("")
+    assert not page.evaluate("window.personalProvider") and seen==[("GET","/v1/models")]
+    assert key not in d.inner_html()
+    # Select from actual catalog; never guess an arbitrary first model.
+    model.select_option("claude-agentrouter-fixture")
     with page.expect_response(lambda r:r.url.endswith("/api/provider") and r.request.method=="POST" and r.request.post_data_json.get("action")=="connect") as saved:
-        d.get_by_role("button",name="Connect",exact=True).click()
+        action.click()
     assert saved.value.ok
     expect(d.get_by_text("Connected",exact=True)).to_be_visible()
     d.get_by_role("button",name="Close",exact=True).click()
@@ -144,7 +158,7 @@ def auto_voice_picker(page,key,accounts):
     assert d.evaluate("el=>el.closest('#full-settings-view')!==null")
     expect(d.get_by_placeholder("Paste your API key")).to_be_visible()
     d.get_by_label("Provider",exact=True).select_option("gemini-typed")
-    d.get_by_label("Model ID",exact=True).fill("gemini-3.5-flash-lite")
+    d.get_by_label("Choose model",exact=True).fill("gemini-3.5-flash-lite")
     d.get_by_placeholder("Paste your API key").fill(key)
     expect(d).to_contain_text("Compatible voice models are configured with this key")
     expect(d.get_by_role("checkbox")).to_have_count(0)
@@ -168,7 +182,7 @@ def auto_voice_picker(page,key,accounts):
     assert page.evaluate("!capture && !activeCall && !pendingCallSetup")
     assert not page.evaluate("k=>[localStorage,sessionStorage].some(s=>JSON.stringify(s).includes(k))",key)
     expect(d.get_by_label("Provider",exact=True)).to_have_value("gemini-typed")
-    expect(d.get_by_label("Model ID",exact=True)).to_have_value("gemini-3.5-flash-lite")
+    expect(d.get_by_label("Choose model",exact=True)).to_have_value("gemini-3.5-flash-lite")
     expect(d.get_by_label("API key",exact=True)).to_have_value("")
     assert "••••••••" in d.get_by_label("API key",exact=True).get_attribute("placeholder")
     assert key not in d.inner_html()
@@ -176,7 +190,7 @@ def auto_voice_picker(page,key,accounts):
         page.set_viewport_size({"width":width,"height":height})
         assert d.evaluate("el=>el.scrollWidth <= el.clientWidth + 1")
         expect(page.get_by_role("heading",name="Models & API",exact=True)).to_have_count(1)
-        boxes=[d.get_by_label(label,exact=True).bounding_box() for label in ("Provider","Model ID","API key")]
+        boxes=[d.get_by_label(label,exact=True).bounding_box() for label in ("Provider","Choose model","API key")]
         assert all(boxes) and boxes[0]["y"]<boxes[1]["y"]<boxes[2]["y"],boxes
         assert all(abs(box["width"]-boxes[0]["width"])<2 and abs(box["x"]-boxes[0]["x"])<2 for box in boxes),boxes
     expect(d.get_by_role("button",name="Save changes")).to_have_count(0)

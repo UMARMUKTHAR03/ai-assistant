@@ -171,7 +171,7 @@ body:has(#chat.has-messages:not([hidden])) #landing-disclosure {display:none}
 .plugin-detail-support a {display:inline-flex;align-items:center;min-height:44px}
 @media(max-width:540px){.plugin-detail-header{align-items:flex-start;flex-direction:column;gap:12px;margin-block-start:22px}}
 .directory-search { display:flex;align-items:center;width:min(100%,415px);margin:18px 0 0;border-radius:14px;background:var(--bg);border:1px solid var(--line) }
-.directory-search:focus-within { border-color:#5a87d9 }
+.directory-search:has(input:focus-visible) { border-color:var(--fg) }
 .directory-search input { min-width:0;flex:1;min-height:44px;border:0;border-radius:14px;padding:0 13px;background:none;color:var(--fg);font:inherit;font-size:14px;line-height:20px;font-weight:400;letter-spacing:-.15px }
 .directory-search input::-webkit-search-cancel-button { display:none }
 .directory-search button { margin-inline-end:1px }
@@ -682,7 +682,10 @@ body:not(:has(#composer.public-guest-composer)):has(#demo-account-actions > a[hr
 .image-example-card { min-width:0; }
 .image-example-card:focus-visible,.image-example-undo:focus-visible,.plugin-page .directory-card:focus-visible,.plugin-page .directory-search-action:focus-visible { outline:2px solid currentColor; outline-offset:2px; }
 .image-example-undo { margin-block-start:10px; min-height:44px; }
-.plugin-page .directory-search:focus-within { outline:2px solid var(--fg); outline-offset:2px; }
+/* The input and its search frame are one visible control. Focus on any
+   adjacent action still uses that action's own keyboard indicator. */
+.plugin-page .directory-search:has(input:focus-visible) { outline:2px solid var(--fg);outline-offset:-2px }
+.plugin-page .directory-search input:focus-visible { outline:none }
 @media(max-width:767px){
   .plugin-page .directory-search,.plugin-page .directory-search:has(.directory-clear-action:not([hidden])) { width:100%; box-sizing:border-box; min-height:46px; }
   .plugin-page .directory-search input { font-size:16px; min-height:44px; }

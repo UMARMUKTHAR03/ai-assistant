@@ -1730,7 +1730,7 @@ textarea {
     line-height: 1.45;
 }
 
-textarea:focus {
+textarea:focus:not(:focus-visible) {
     outline: none;
 }
 

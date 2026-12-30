@@ -163,7 +163,7 @@ def run():
                 expect(d.get_by_placeholder("Paste your API key")).to_be_visible()
                 expect(d.locator("summary").filter(has_text="More settings")).to_have_count(0)
                 expect(d.locator("summary").filter(has_text="Advanced voice settings")).to_have_count(0)
-                expect(d.get_by_label("Model ID",exact=True)).to_be_visible()
+                expect(d.get_by_label("Choose model",exact=True)).to_be_visible()
                 # Reload while the Model & API settings are still explicitly
                 # open: the durable Settings URL must remain supported.
                 assert parse_qs(urlsplit(p.url).query)=={"view":["settings"],"section":["provider"]}

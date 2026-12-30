@@ -201,7 +201,7 @@ try {
     try{await flow.resetPassword(input.value.trim());}
     catch{/* Do not disclose account status or provider errors. */}
     finally{
-      status.textContent="If an eligible account exists, check its inbox or spam folder for the reset link. After resetting, sign in to ChatTPG with your new password.";
+      status.textContent="If an account matches, check your inbox for a reset link.";
       if(returnHome)returnHome.hidden=false;
       checking=false;clearResetTimer();
       showResetCooldown(resetPassword,waitUntil,{later:(fn,ms)=>{resetTimer=setTimeout(fn,ms);}});
@@ -293,7 +293,10 @@ try {
   const unavailable=[];
   if(!qrPhone && apple.hidden)unavailable.push("Apple");
   if(!qrPhone && phone.hidden)unavailable.push("Phone");
-  providerAvailability.hidden=!unavailable.length;
+  // The two informative controls have explicit accessible availability
+  // labels and show the existing top notice when activated. Do not add an
+  // extra persistent visual availability paragraph in any chooser state.
+  providerAvailability.hidden=true;
   providerAvailability.textContent=unavailable.length?unavailable.join(" and ")+" sign-in unavailable.":"";
   const unavailableInfo=document.querySelector("#auth-unavailable-info");
   unavailableInfo.hidden=!unavailable.length;
@@ -512,7 +515,7 @@ try {
         form.toggleAttribute("data-protected-choices",show);
         mode.hidden=show;
         if(show){
-          providerAvailability.hidden=true; // each visible info row already states availability
+          providerAvailability.hidden=true; // only the activated top notice is visible
           if([google,apple,phone,qr].some(button=>!button.hidden)){
             apple.after(appleInfo);phone.after(phoneInfo);
             unavailableInfo.hidden=true;

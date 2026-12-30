@@ -151,7 +151,7 @@ def run():
                 assert_readable(page.locator("#reset-password"))
                 page.get_by_label("Email address").fill("synthetic@example.test")
                 page.locator("#reset-password").click()
-                expect(page.locator("#status")).to_contain_text("If an eligible account exists")
+                expect(page.locator("#status")).to_have_text("If an account matches, check your inbox for a reset link.")
                 assert_readable(page.locator("#status"))
                 assert page.evaluate("window.providerCalls")==1
                 page.goto(ORIGIN+"/auth/qr/approve#"+"a"*32)

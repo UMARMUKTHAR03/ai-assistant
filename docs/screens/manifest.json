@@ -3,7 +3,7 @@
   "source_tree": "3c50903eab3226a966f10b14776eade70b05f7ec",
   "capture_engine": "real Chromium headless-shell; actual app source; offline synthetic accounts and media only",
   "theme": "black via app appearance preference",
-  "source_note": "Integrated runtime code before documentation-only gallery commit. No private production identities, secrets, actual provider requests, or physical devices. Lossless WebP conversion only.",
+  "source_note": "Integrated runtime code before documentation-only gallery commit. No private production identities, secrets, actual provider requests, or physical devices. Lossless WebP conversion only. Entries with source_tree and source_commit carry their own later capture provenance; unmarked entries retain the original source above.",
   "assets": [
     {
       "file": "new16-01-before-login-mobile.webp",
@@ -32,8 +32,10 @@
       "theme": "black",
       "source": "local HTTPS unified guest / exact generated static",
       "evidence": "Actual generated before-login home; signed out, no authenticated data.",
-      "sha256": "e88f3be63c969eae5c9ff6744f0659bdccc52696f8b8cd12d3e3344b67e4d529",
-      "bytes": 12468
+      "sha256": "60e4f0e08f746a48773bb8351af0ddd1cb4265230a20845430ece2ca93f8f871",
+      "bytes": 12552,
+      "source_tree": "8bfb7db3a418671b80636dcbf0f76cb0274e6c02",
+      "source_commit": "c0a09482414bcb3bcc961cf1013f050f694406d0"
     },
     {
       "file": "new16-02-authentication-mobile.webp",
@@ -47,8 +49,10 @@
       "theme": "black",
       "source": "local HTTPS unified auth / existing synthetic Firebase bridge fixture",
       "evidence": "Actual intermediate auth method chooser, empty email; capability config and Firebase test bridge fixture, no sign-in or Firebase requests.",
-      "sha256": "006170125bdc9a4beb4c347cfede6e737a19457a75995822defc6b17d9f9a9c1",
-      "bytes": 18042
+      "sha256": "5bf86d0fc3e55b8aba043ee91f6710f15714795eb6fea6673f190b80f04c22c2",
+      "bytes": 16326,
+      "source_tree": "fd9893c7260d3d82df18e1919b6fc44281fcff61",
+      "source_commit": "b7a5f441f9ec3d2c3315c0e5953bffd46553f2bf"
     },
     {
       "file": "new16-02-authentication-desktop.webp",
@@ -62,8 +66,10 @@
       "theme": "black",
       "source": "local HTTPS unified auth / existing synthetic Firebase bridge fixture",
       "evidence": "Actual intermediate auth method chooser, empty email; capability config and Firebase test bridge fixture, no sign-in or Firebase requests.",
-      "sha256": "1c0f07f00a9e97cb15848750c2295f2895d791acdf6ebc655fb45ec70587e15a",
-      "bytes": 18834
+      "sha256": "5147b739aaae5d43970cec980f27585a7234d72a5ad1298a3a68a607b40f3a67",
+      "bytes": 16848,
+      "source_tree": "fd9893c7260d3d82df18e1919b6fc44281fcff61",
+      "source_commit": "b7a5f441f9ec3d2c3315c0e5953bffd46553f2bf"
     },
     {
       "file": "new16-03-workspace-mobile.webp",
@@ -107,8 +113,10 @@
       "theme": "black",
       "source": "local HTTPS hosted-mode capability fixture",
       "evidence": "Actual Model & API provider setup; synthetic verified local session capability and blank credential field, no catalog discovery or external provider requests.",
-      "sha256": "d885f207ecf0144bf6e89feefcc4a54c6e03c1281dd712558d3409a478529498",
-      "bytes": 16152
+      "sha256": "c6052628e5ad3573e2ba853cf500972e812963c2168d66cbe77a29256f80d436",
+      "bytes": 16292,
+      "source_tree": "8e043958261a843c701b30f43e2bcc29cee0eded",
+      "source_commit": "e7bb4b72dfc6970b35c709e72b013b384d58d22a"
     },
     {
       "file": "new16-04-models-api-desktop.webp",
@@ -122,8 +130,10 @@
       "theme": "black",
       "source": "local HTTPS hosted-mode capability fixture",
       "evidence": "Actual Model & API provider setup; synthetic verified local session capability and blank credential field, no catalog discovery or external provider requests.",
-      "sha256": "ed9ad60557c13713334c92342860c98e3c25d3611cd93124784384e090798f89",
-      "bytes": 25680
+      "sha256": "22dc4d439d26f11b996a039a4084ad1155d6d6484286e80228b590ffbdc0e861",
+      "bytes": 25772,
+      "source_tree": "8e043958261a843c701b30f43e2bcc29cee0eded",
+      "source_commit": "e7bb4b72dfc6970b35c709e72b013b384d58d22a"
     },
     {
       "file": "new16-05-tod-home-mobile.webp",
@@ -152,8 +162,10 @@
       "theme": "black",
       "source": "local authenticated fixture",
       "evidence": "Actual TOD home with empty synthetic account; no call or capture active.",
-      "sha256": "9e3f985a48493a9d210c86036d1d3ff240d81ff72fb67f09d2152bb453dc3c83",
-      "bytes": 19218
+      "sha256": "b9d25271b3014debc4a7dab9dfbf74e4f38a0cdd2d5610a4acb9e57ace46d4b3",
+      "bytes": 19092,
+      "source_tree": "8e043958261a843c701b30f43e2bcc29cee0eded",
+      "source_commit": "e7bb4b72dfc6970b35c709e72b013b384d58d22a"
     },
     {
       "file": "new16-06-tod-call-mobile.webp",
@@ -197,8 +209,10 @@
       "theme": "black",
       "source": "local authenticated fixture",
       "evidence": "Actual Sky Dive compact control with accessible X, no active microphone, no visual/browser/Windows execution; hosted browser availability unchanged.",
-      "sha256": "8133aac537ae64b704b1bd82f3b5cb70d3f0661bd0794f591ac4962dd6e128f0",
-      "bytes": 12204
+      "sha256": "20158c59e1c1a6cc3ad99d9a8745a9a0a747a6c5793cb9480b6c34ddacac4439",
+      "bytes": 11368,
+      "source_tree": "8e043958261a843c701b30f43e2bcc29cee0eded",
+      "source_commit": "e7bb4b72dfc6970b35c709e72b013b384d58d22a"
     },
     {
       "file": "new16-07-sky-dive-desktop.webp",

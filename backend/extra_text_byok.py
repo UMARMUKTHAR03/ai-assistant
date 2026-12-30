@@ -23,6 +23,14 @@ KNOWN_GROQ_TEXT = frozenset((
     "qwen/qwen3.8-27b",
 ))
 EXCLUDED = re.compile(r"embedding|speech|audio|tts|whisper|orpheus|moderation|guard|safety|compound|rerank|tool|ocr",re.I)
+# Published current Claude models think by default. Their documented low
+# effort is appropriate for the already bounded current-turn text pilot.
+# https://platform.claude.com/docs/en/build-with-claude/effort
+CLAUDE_LOW=frozenset(("claude-fable-5-2","claude-opus-5-6","claude-sonnet-5-6","claude-haiku-5-5"))
+
+class ProviderTextError(ModelError):
+    """Only fixed app-authored diagnostics; never raw upstream content."""
+
 
 
 def provider_name(provider):
@@ -84,9 +92,13 @@ def _compatible(provider,row,key):
 
 def _status(provider,response):
     if response.status_code in (401,403):
-        raise ModelError(provider_name(provider)+" authorization failed. Check the key and model access.")
+        raise ProviderTextError(provider_name(provider)+" authorization failed. Check the key and model access. No other provider was used.")
     if response.status_code==429:
-        raise ModelError(provider_name(provider)+" usage limit reached. Retry later or disconnect.")
+        raise ProviderTextError(provider_name(provider)+" usage limit reached (HTTP 429). Check this model's provider quota. No other provider was used.")
+    if response.status_code==400:
+        raise ProviderTextError(provider_name(provider)+" rejected this request (HTTP 400). Check the selected model's text-chat support. No other provider was used.")
+    if response.status_code==404:
+        raise ProviderTextError(provider_name(provider)+" model is unavailable for this API key (HTTP 404). Choose an available model. No other provider was used.")
     if response.status_code!=200:
         raise ModelError(_unavailable(provider))
 
@@ -186,6 +198,7 @@ def _claude(events,answer):
     started=False
     stopped=False
     block=None
+    block_kind=None
     next_block=0
     for name,raw in events:
         event=json.loads(raw)
@@ -203,23 +216,43 @@ def _claude(events,answer):
         elif kind=="content_block_start":
             index=event.get("index")
             content=event.get("content_block",{})
-            if block is not None or type(index) is not int or index!=next_block or content.get("type")!="text":
+            if block is not None or type(index) is not int or index!=next_block or not isinstance(content,dict):
                 raise ValueError
             block=index
-            answer.append(content.get("text",""))
+            block_kind=content.get("type")
+            # Current Claude streams include reasoning blocks even when the
+            # request does not ask for them. Discard only the documented
+            # shapes; never expose or keep reasoning or opaque signatures.
+            # https://platform.claude.com/docs/en/build-with-claude/streaming
+            if block_kind=="text":answer.append(content.get("text",""))
+            elif block_kind=="thinking":
+                if any(k not in ("type","thinking","signature") for k in content) or not all(
+                    isinstance(content.get(k,""),str) for k in ("thinking","signature")):raise ValueError
+            elif block_kind=="redacted_thinking":
+                if set(content)!={"type","data"} or not isinstance(content["data"],str):raise ValueError
+            else:raise ValueError
         elif kind=="content_block_delta":
             delta=event.get("delta",{})
-            if block is None or event.get("index")!=block or delta.get("type")!="text_delta":
+            if block is None or event.get("index")!=block or not isinstance(delta,dict):
                 raise ValueError
-            answer.append(delta.get("text"))
+            dtype=delta.get("type")
+            if block_kind=="text" and dtype=="text_delta":answer.append(delta.get("text"))
+            elif block_kind=="thinking" and dtype in ("thinking_delta","signature_delta"):
+                field="thinking" if dtype=="thinking_delta" else "signature"
+                if set(delta)!={"type",field} or not isinstance(delta[field],str):raise ValueError
+            else:raise ValueError
         elif kind=="content_block_stop":
             if block is None or event.get("index")!=block:
                 raise ValueError
             block=None
+            block_kind=None
             next_block+=1
         elif kind=="message_delta":
-            if block is not None or next_block<1 or event.get("delta",{}).get("stop_reason")!="end_turn":
-                raise ValueError
+            reason=event.get("delta",{}).get("stop_reason")
+            if block is not None or next_block<1:raise ValueError
+            if reason=="max_tokens":
+                raise ProviderTextError("Claude reached the response limit before completing. Try a shorter prompt or a lower-effort model. No other provider was used.")
+            if reason!="end_turn":raise ValueError
             stopped=True
         elif kind=="message_stop":
             if started and stopped and block is None:
@@ -269,6 +302,8 @@ def reply(conn,message,cancelled=None):
     deadline=bounds.monotonic()+bounds.DEADLINE
     body={"model":conn.model,"messages":[{"role":"user","content":message}],"stream":True}
     body["max_tokens" if provider=="anthropic" else "max_completion_tokens"]=bounds.MAX_TOKENS
+    if provider=="anthropic" and conn.model in CLAUDE_LOW:
+        body["output_config"]={"effort":"low"}
     path="/messages" if provider=="anthropic" else "/chat/completions"
     try:
         bounds._check(deadline,cancelled)
@@ -280,7 +315,7 @@ def reply(conn,message,cancelled=None):
             (_claude if provider=="anthropic" else _groq)(_events(response,deadline,cancelled),answer)
         bounds._check(deadline,cancelled)
         return answer.result(conn.key)
-    except ReplyCancelled:
+    except (ReplyCancelled,ProviderTextError):
         raise
     except (ModelError,httpx.HTTPError,ValueError,AttributeError,TypeError,KeyError,UnicodeError,RecursionError):
         raise ModelError(_unavailable(provider)) from None

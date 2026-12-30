@@ -134,7 +134,7 @@ def run_case(pw, hosted):
                 ready(p,"window.account && typeof chatReady!=='undefined' && chatReady && (document.querySelector('#message')?.disabled===false)")
                 d = open_settings(p)
                 d.get_by_label("Provider",exact=True).select_option(provider)
-                d.get_by_label("Model ID",exact=True).fill(first)
+                d.get_by_label("Choose model",exact=True).fill(first)
                 d.get_by_placeholder("Paste your API key").fill(key)
                 expect(d).to_contain_text("Connect verifies your key")
                 expect(d.get_by_role("checkbox")).to_have_count(0)

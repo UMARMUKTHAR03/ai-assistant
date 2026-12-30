@@ -142,3 +142,28 @@
 @media(pointer:coarse){#browser-stop-session{min-height:44px}}
 
 #browser-direct-link :is(a,button) {margin:.25rem .25rem .25rem 0}
+
+/* The browser only blocks the workspace at the mobile overlay breakpoint. */
+#browser-mobile-dialog:modal {
+  box-sizing:border-box;position:fixed;inset:0;width:100%;height:100%;height:100dvh;
+  max-width:none;max-height:none;margin:0;padding:0;border:0;border-radius:0;
+  display:flex;color:var(--ink);background:var(--chat-backdrop);
+}
+#browser-mobile-dialog #browser-pane {min-width:0}
+#browser-keyboard-help {
+  margin:.25rem auto;max-width:90%;text-align:center;color:var(--muted);
+  font-size:.8rem;line-height:1.4;
+}
+@media(max-width:42rem) {
+  #browser-form :is(button,input), #browser-takeover, #browser-options :is(summary,button,a),
+  #browser-stop-session, #browser-retry, #browser-type-form :is(input,button) {
+    box-sizing:border-box;min-height:44px;min-width:44px;
+  }
+  #browser-form .icon-btn {width:44px;height:44px}
+  #browser-options summary {display:grid;place-items:center}
+  /* A wrapped touch toolbar must not squeeze the actual page into a strip. */
+  #browser-pane #browser-viewport-wrap:has(#browser-live-img:not([hidden])) {
+    aspect-ratio:auto;margin-block-start:1rem;
+  }
+  #browser-live-img:not([hidden]) {flex:none;height:clamp(8rem,36dvh,18rem)}
+}

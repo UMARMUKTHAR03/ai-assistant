@@ -531,14 +531,14 @@ body.oxygen-auth:has(#auth-form[data-owned-password]:not([hidden])) .auth-column
 .oxygen-auth #auth-form :is(#apple-unavailable,#phone-unavailable),
 .oxygen-auth #auth-form[data-protected-choices] :is(#apple-unavailable,#phone-unavailable) {
   display:grid;
-  grid-template-columns:20px minmax(0,1fr) auto;
+  grid-template-columns:20px minmax(0,1fr);
   align-items:center;
   gap:10px;
   width:100%;
   min-height:52px;
   padding:.55rem .85rem;
-  border:1px dashed var(--auth-control-line);
-  border-radius:14px;
+  border:1px solid var(--auth-control-line);
+  border-radius:10px;
   background:transparent;
   color:var(--muted);
   text-align:start;
@@ -627,7 +627,7 @@ body.oxygen-auth.signin-page .auth-project { text-align:center; margin:.5rem aut
 body.oxygen-auth.signin-page #auth-form[data-owned-password] #auth-password-help {
   margin:.25rem 0 .45rem; text-align:start; font-size:.875rem; line-height:1.45;
 }
-body.oxygen-auth.signin-page #auth-form :is(.provider,#apple-unavailable,#phone-unavailable,input[type=email],input[type=password],input[name=password],button[type=submit]) {
+body.oxygen-auth.signin-page #auth-form :is(.provider,input[type=email],input[type=password],input[name=password],button[type=submit]) {
   border-radius:999px;
 }
 /* Only the visual shell changes during the same-origin handshake. Don't show
@@ -731,7 +731,7 @@ body.oxygen-auth.signin-page:has(#auth-form[data-owned-password]:not([hidden])) 
   width:min(100%,416px);
 }
 body.oxygen-auth.signin-page #auth-form :is(
-  .provider:not(#apple-login),#apple-unavailable,#phone-unavailable,
+  .provider:not(#apple-login),
   input[type=email],input[name=password],button[type=submit]) {
   border-radius:18px;
 }
@@ -758,4 +758,24 @@ body.oxygen-auth.signin-page #auth-form .auth-links {
     :is(.provider:not(#apple-login),#apple-unavailable,#phone-unavailable,button[type=submit]) {
     min-height:54px;
   }
+}
+
+
+/* Each credential field owns its focus indicator. Overlay its resting edge
+   instead of drawing a second, detached ring outside the rounded field.
+   The native outline remains available in forced-colors mode. */
+body.oxygen-auth.signin-page #auth-form :is(#auth-email,#auth-password):focus-visible {
+  outline-offset:-2px;
+}
+
+/* Hover emphasizes the reveal icon itself, not a second floating disc.
+   The full touch target, accessible state and visible keyboard focus remain. */
+body.oxygen-auth.signin-page #auth-password-toggle:hover {
+  background:transparent;
+  color:var(--ink);
+  opacity:1;
+}
+
+body.oxygen-auth.signin-page #auth-form :is(#apple-unavailable,#phone-unavailable):focus-visible {
+  outline:2px solid var(--action);outline-offset:-2px;
 }

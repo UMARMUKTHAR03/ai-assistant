@@ -80,6 +80,44 @@ def exercise(browser,origin,width,height):
         go(loc("#browser-expand"))
     go(loc("#browser-takeover"));expect(loc("#browser-control-label")).to_have_text("You have control")
     expect(loc("#browser-mode-note")).to_be_visible();expect(loc("#browser-type-form")).to_be_hidden()
+    # Tab and Shift+Tab still reach the controlled page; Escape is strictly
+    # local, returns to the toolbar, and neither ends nor hands back control.
+    live=loc("#browser-live-img")
+    expect(live).to_have_attribute("aria-describedby","browser-keyboard-help")
+    expect(loc("#browser-keyboard-help")).to_contain_text("Esc")
+    live.focus();keys=page.evaluate("fx.actions.filter(x=>x==='key').length")
+    page.keyboard.press("Tab");page.keyboard.press("Shift+Tab")
+    ready(page,f"fx.actions.filter(x=>x==='key').length==={keys+2}")
+    expect(live).to_be_focused();page.keyboard.press("Escape")
+    expect(loc("#browser-url")).to_be_focused()
+    assert page.evaluate("fx.actions.filter(x=>x==='key').length")==keys+2
+    expect(loc("#browser-control-label")).to_have_text("You have control")
+    if phone:
+        for selector in ("#browser-back","#browser-forward","#browser-reload","#browser-url",
+                         "#browser-search-submit","#browser-form button[type=submit]:not(#browser-search-submit)",
+                         "#browser-options summary","#browser-close","#browser-takeover","#browser-stop-session"):
+            box=loc(selector).bounding_box()
+            assert box and min(box["width"],box["height"])>=44,(width,selector,box)
+        # Focus cannot land on the covered chat composer. User agent browser
+        # chrome may briefly take focus. No covered application control may.
+        loc("#message").evaluate("e=>e.focus()")
+        expect(loc("#browser-url")).to_be_focused()
+        loc("#browser-close").focus()
+        for key in ["Tab"]*16+["Shift+Tab"]*16:
+            page.keyboard.press(key)
+            assert page.evaluate("document.activeElement===document.body || !!document.activeElement.closest('#browser-pane, #browser-mobile-dialog')")
+            # Escape the intentionally active remote key surface to keep walking.
+            if live.evaluate("e=>e===document.activeElement"):page.keyboard.press("Escape")
+        assert page.evaluate("document.documentElement.scrollWidth<=innerWidth")
+        assert live.bounding_box()["height"]>=128
+        if width==390:
+            page.set_viewport_size({"width":1363,"height":936})
+            ready(page,"!document.querySelector('#browser-mobile-dialog').open")
+            loc("#message").focus();expect(loc("#message")).to_be_focused()
+            page.set_viewport_size({"width":width,"height":height})
+            ready(page,"document.querySelector('#browser-mobile-dialog').matches(':modal')")
+            expect(loc("#browser-control-label")).to_have_text("You have control")
+            expect(loc("#browser-close")).to_be_focused()
     proof("browser-hosted-control")
     go(loc("#browser-takeover"));expect(loc("#browser-control-label")).to_have_text("Assistant mode")
     # A capable local fixture may expose text entry only while the owner has
@@ -93,8 +131,11 @@ def exercise(browser,origin,width,height):
     page.evaluate("fx.state.restricted=true");expect(loc("#browser-mode-note")).to_be_visible()
     go(loc("#browser-options summary"));expect(loc("#browser-save-frame")).to_be_enabled()
     assert not loc("#browser-save-frame").get_attribute("href")
+    page.keyboard.press("Escape");expect(loc("#browser-options")).not_to_have_attribute("open","")
+    expect(loc("#browser-options summary")).to_be_focused()
     go(loc("#browser-close"))
     expect(loc("#browser-pane")).to_be_hidden()
+    assert page.evaluate("!document.querySelector('#browser-mobile-dialog[open]')")
     assert loc("#browser-live-img").get_attribute("src") is None
     go(loc("#assistant-menu summary"));go(loc("#assistant-computer"))
     expect(loc("#browser-live-img")).to_be_visible()

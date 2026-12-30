@@ -126,6 +126,36 @@ class AdditionalTypedProviderTransportTests(unittest.TestCase):
                 self.assertEqual(progress[0]["fragment"],answer)
                 self.assertEqual(client.call_count,1)
 
+    def test_current_claude_default_thinking_is_discarded_without_increasing_budget(self):
+        start=claude_event("message_start",message={"type":"message","role":"assistant","content":[]})
+        thinking=(claude_event("content_block_start",index=0,content_block={"type":"thinking","thinking":"","signature":""})
+            +claude_event("content_block_delta",index=0,delta={"type":"thinking_delta","thinking":""})
+            +claude_event("content_block_delta",index=0,delta={"type":"signature_delta","signature":"private-signature"})
+            +claude_event("content_block_stop",index=0)
+            +claude_event("content_block_start",index=1,content_block={"type":"redacted_thinking","data":"opaque-private"})
+            +claude_event("content_block_stop",index=1))
+        answer=(claude_event("content_block_start",index=2,content_block={"type":"text","text":""})
+            +claude_event("content_block_delta",index=2,delta={"type":"text_delta","text":"Visible reply"})
+            +claude_event("content_block_stop",index=2)
+            +claude_event("message_delta",delta={"stop_reason":"end_turn"})
+            +claude_event("message_stop"))
+        for mid in ("claude-fable-5-2","claude-opus-5-6","claude-sonnet-5-6","claude-haiku-5-5"):
+            conn=providers.Connection("anthropic",CLAUDE_KEY,(mid,),model=mid,search="off")
+            def handler(req):
+                self.assertEqual(req.url.path,"/v1/messages")
+                self.assertEqual(req.headers["x-api-key"],CLAUDE_KEY)
+                self.assertEqual(json.loads(req.content),{"model":mid,"messages":[{"role":"user","content":"Hi"}],
+                    "stream":True,"max_tokens":bounds.MAX_TOKENS,"output_config":{"effort":"low"}})
+                return stream(start+thinking+answer)
+            with self.subTest(model=mid),patch.object(bounds,"_client",side_effect=lambda:self.client(handler)) as upstream:
+                self.assertEqual(api.reply(conn,"Hi"),"Visible reply")
+                upstream.assert_called_once()
+        # A tool or unexpected delta is not made safe by appearing in thinking.
+        poisoned=(start+claude_event("content_block_start",index=0,content_block={"type":"thinking","thinking":""})
+            +claude_event("content_block_delta",index=0,delta={"type":"input_json_delta","partial_json":"{}"}))
+        with patch.object(bounds,"_client",side_effect=lambda:self.client(lambda _:stream(poisoned))):
+            with self.assertRaises(ModelError):api.reply(conn,"Hi")
+
     def test_fail_closed_incomplete_tool_nonstop_and_cancel(self):
         for name,body in (
             ("anthropic",claude_reply("max_tokens")),("anthropic",claude_reply(delta_kind="input_json_delta")),

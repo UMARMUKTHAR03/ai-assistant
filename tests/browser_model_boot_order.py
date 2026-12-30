@@ -69,7 +69,7 @@ def run():
      d=p.get_by_role('dialog',name='Model & API')
      d.get_by_role('combobox').first.select_option('deepseek')
      d.get_by_placeholder('Paste your API key').fill('synthetic-key-only')
-     d.get_by_label('Model ID',exact=True).fill('deepseek-chat')
+     d.get_by_label('Choose model',exact=True).fill('deepseek-chat')
      expect(d.get_by_role('checkbox')).to_have_count(0)
      d.get_by_role('button',name='Connect',exact=True).click()
      ready(p,"window.personalProvider?.model==='deepseek-chat' && workspaceStatusResolved && !window.providerMutationBusy()")

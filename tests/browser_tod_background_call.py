@@ -85,6 +85,17 @@ def run():
                 def tod():
                     sidebar();act(l("#dot-mode-btn"))
                     ready(p,"activeThreadId==='dot' && !input.disabled && !document.querySelector('.chat').hidden")
+                # Ordinary local Voice never has TOD's background permission.
+                # Minimize is presentation only; leaving the tab ends this call.
+                act(l("#voice-shortcut"));ready(p,"activeCall?.mode==='voice' && activeCall.phase==='Listening'")
+                assert p.evaluate("!activeCall.sharedTOD && !activeCall.personalVoice && !activeCall.background")
+                stamp=p.evaluate("({id:activeCall.id,starts:fx.micStarts})")
+                act(l("#call-minimize"));expect(l("#call-bar")).to_be_visible()
+                assert p.evaluate("({id:activeCall.id,starts:fx.micStarts})")==stamp
+                p.evaluate("Object.defineProperty(document,'hidden',{configurable:true,get:()=>true});document.dispatchEvent(new Event('visibilitychange'))")
+                ready(p,"!activeCall && fx.micStarts===fx.micStops")
+                p.evaluate("delete document.hidden;document.dispatchEvent(new Event('visibilitychange'))")
+                assert not p.evaluate("!!activeCall") and not payloads
                 tod();expect(l("#tod-call-scope")).to_have_count(0);act(l("#call-open"))
                 ready(p,"activeCall?.connected && activeCall.background && activeCall.phase==='Listening'")
                 assert not dialogs and p.evaluate("fx.backgroundPrompts===1")
@@ -283,7 +294,20 @@ def run():
             a.bring_to_front();a.locator("#tod-away-controls button",has_text="End").click()
             ready(a,"!activeCall && probeTrack.readyState==='ended'")
             expect(a.locator("#sidebar-call-dot")).to_be_hidden()
-            a.evaluate("releaseProbe()");native.close()
+            a.evaluate("releaseProbe()")
+            # Keep production getUserMedia resolution, Worklet setup and release
+            # code intact. Deliver a synthetic native *late* permission grant.
+            a.evaluate("""()=>{const ac=new AudioContext({sampleRate:16000});
+                const stream=ac.createMediaStreamDestination().stream;
+                window.lateTrack=stream.getAudioTracks()[0];window.closeLate=()=>ac.close();
+                Object.defineProperty(navigator.mediaDevices,'getUserMedia',{configurable:true,
+                    value:()=>new Promise(resolve=>{window.grantLate=()=>resolve(stream);})});}""")
+            a.locator("#voice-shortcut").click();ready(a,"!!window.grantLate && activeCall?.mode==='voice'")
+            a.evaluate("Object.defineProperty(document,'hidden',{configurable:true,get:()=>true});document.dispatchEvent(new Event('visibilitychange'))")
+            ready(a,"!activeCall");a.evaluate("grantLate()");ready(a,"lateTrack.readyState==='ended'")
+            a.evaluate("delete document.hidden;document.dispatchEvent(new Event('visibilitychange'));closeLate()")
+            assert not a.evaluate("!!activeCall")
+            native.close()
             print("PASS browser-generated native audio input: AudioWorklet/track established, same unbroken track and call identity after New Chat and second tab; End releases track. No device/provider test.",flush=True)
             browser.close()
         finally:

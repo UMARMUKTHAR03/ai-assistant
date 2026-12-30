@@ -1,6 +1,7 @@
 """Local, private attachment validation and text extraction."""
 
 import io
+from contextlib import closing
 import ctypes
 import sys
 import math
@@ -22,12 +23,7 @@ import wave
 from pathlib import Path
 from time import monotonic
 
-import cv2
-import docx
-import openpyxl
-import pypdf
 from PIL import Image, UnidentifiedImageError
-from pptx import Presentation
 
 from backend import workspace_pdf
 from backend.transcribe import MIN_SIGNAL_PEAK, SAMPLE_RATE, TranscriptionError, WhisperAdapter
@@ -36,6 +32,13 @@ MAX_ATTACHMENTS = 5
 MAX_UPLOAD_BYTES = 25 * 1024 * 1024
 MAX_TEXT_PER_FILE = 16_000
 MAX_TOTAL_ATTACHMENT_BYTES = 48 * 1024
+
+XLSX_PREVIEW_SHEETS = 10
+XLSX_PREVIEW_ROWS = 200
+XLSX_PREVIEW_COLUMNS = 64
+MAX_IMAGE_PIXELS = 40_000_000
+HOSTED_OCR_PIXELS = 4_000_000
+MAX_VIDEO_PIXELS = 4096 * 2160
 
 TEXT_EXTENSIONS = {
     ".py", ".js", ".ts", ".jsx", ".tsx", ".css", ".sql", ".go", ".rs", ".java", ".c", ".cpp", ".h", ".sh",
@@ -357,6 +360,7 @@ def _extract_pdf(name, raw):
     if not raw.lstrip().startswith(b"%PDF-"):
         raise AttachmentError(f"{name} is not a valid PDF file.")
     try:
+        import pypdf
         reader = pypdf.PdfReader(io.BytesIO(raw))
         if reader.is_encrypted and reader.decrypt("") == 0:
             raise AttachmentError(f"{name} is password-protected and cannot be read.")
@@ -387,6 +391,7 @@ def _extract_pdf(name, raw):
 
 def _extract_docx(name, raw):
     try:
+        import docx
         document = docx.Document(io.BytesIO(raw))
         parts = [p.text.strip() for p in document.paragraphs if p.text and p.text.strip()]
         for table in document.tables:
@@ -401,28 +406,69 @@ def _extract_docx(name, raw):
     return _clip_text("\n".join(parts))
 
 
+def _xlsx_preview_tokens(book):
+    sheets = book.worksheets
+    range_limited = len(sheets) > XLSX_PREVIEW_SHEETS
+    unknown_dimensions = False
+    seen = False
+    for sheet in sheets[:XLSX_PREVIEW_SHEETS]:
+        # Normal streaming workbook writers can omit the dimension record.
+        # Do not scan the entire sheet just to determine a preview boundary.
+        unknown_dimensions |= sheet.max_row is None or sheet.max_column is None
+        range_limited |= ((sheet.max_row or 0) > XLSX_PREVIEW_ROWS or
+                          (sheet.max_column or 0) > XLSX_PREVIEW_COLUMNS)
+        first_row = True
+        for row in sheet.iter_rows(max_row=XLSX_PREVIEW_ROWS, max_col=XLSX_PREVIEW_COLUMNS,
+                                   values_only=True):
+            previous = None
+            for index, value in enumerate(row):
+                if value is None:
+                    continue
+                text = str(value).strip()
+                if not text:
+                    continue
+                if previous is None:
+                    if first_row:
+                        if seen:
+                            yield "\n\n"
+                        yield "[Sheet: "
+                        yield sheet.title
+                        yield "]\n"
+                        seen, first_row = True, False
+                    else:
+                        yield "\n"
+                yield " | " * (index - (previous or 0))
+                yield text
+                previous = index
+    if seen and (range_limited or unknown_dimensions):
+        yield "\n[Spreadsheet preview shows at most %d sheets, %d rows and %d columns per sheet.]" % (
+            XLSX_PREVIEW_SHEETS, XLSX_PREVIEW_ROWS, XLSX_PREVIEW_COLUMNS)
+
+
 def _extract_xlsx(name, raw):
+    out = io.StringIO()
+    clipped = False
     try:
-        wb = openpyxl.load_workbook(io.BytesIO(raw), read_only=True, data_only=True)
-        parts = []
-        for sheet in wb.worksheets[:10]:
-            rows_out = []
-            for row in sheet.iter_rows(max_row=200, values_only=True):
-                vals = ["" if v is None else str(v).strip() for v in row]
-                if any(vals):
-                    rows_out.append(" | ".join(vals))
-            if rows_out:
-                parts.append(f"[Sheet: {sheet.title}]\n" + "\n".join(rows_out))
-        wb.close()
+        import openpyxl
+        with closing(openpyxl.load_workbook(io.BytesIO(raw), read_only=True, data_only=True,
+                                            keep_links=False)) as wb:
+            for token in _xlsx_preview_tokens(wb):
+                remaining = MAX_TEXT_PER_FILE - out.tell()
+                out.write(token[:remaining])
+                if len(token) > remaining:
+                    clipped = True
+                    break
     except Exception as exc:
         raise AttachmentError(f"{name} could not be read as a valid .xlsx workbook.") from exc
-    if not parts:
-        raise AttachmentError(f"{name} contains no readable spreadsheet cells.")
-    return _clip_text("\n\n".join(parts))
+    text = _clip_text(out.getvalue())
+    if not text:
+        raise AttachmentError(f"{name} contains no readable spreadsheet cells within the preview range.")
+    return text + ("\n[Truncated]" if clipped else "")
 
 
 def _extract_pptx(name, raw):
     try:
+        from pptx import Presentation
         pres = Presentation(io.BytesIO(raw))
         parts = []
         for idx, slide in enumerate(pres.slides, 1):
@@ -455,12 +501,17 @@ def _extract_pptx(name, raw):
 def _extract_image(name, raw):
     try:
         with Image.open(io.BytesIO(raw)) as probe:
+            width, height = probe.size
+            if width <= 0 or height <= 0 or width * height > MAX_IMAGE_PIXELS:
+                raise AttachmentError(f"{name} has unsupported image dimensions.")
             probe.verify()
+            if workspace_pdf.hosted() and width * height > HOSTED_OCR_PIXELS:
+                return (f"[Image metadata: {probe.format or 'IMAGE'}, {width}x{height} px]\n"
+                        "[Text extraction skipped: image exceeds the hosted OCR pixel limit. "
+                        "Use a smaller image for text extraction.]")
         with Image.open(io.BytesIO(raw)) as img:
             fmt = img.format or "IMAGE"
             width, height = img.size
-            if width <= 0 or height <= 0 or width * height > 40_000_000:
-                raise AttachmentError(f"{name} has unsupported image dimensions.")
             rgb = img.convert("RGB")
             buf = io.BytesIO()
             rgb.save(buf, format="PNG")
@@ -531,6 +582,7 @@ def _extract_audio(name, raw, suffix, transcriber_adapter):
 
 
 def _extract_video(name, raw, suffix, transcriber_adapter):
+    import cv2
     with tempfile.TemporaryDirectory() as tmpdir:
         vid_path = Path(tmpdir) / f"video{suffix}"
         vid_path.write_bytes(raw)
@@ -542,10 +594,14 @@ def _extract_video(name, raw, suffix, transcriber_adapter):
             reported_count = cap.get(cv2.CAP_PROP_FRAME_COUNT) or 0.0
             frame_count = int(reported_count) if math.isfinite(reported_count) and reported_count > 0 else 0
             fps = float(cap.get(cv2.CAP_PROP_FPS) or 0.0)
-            width = int(cap.get(cv2.CAP_PROP_FRAME_WIDTH) or 0)
-            height = int(cap.get(cv2.CAP_PROP_FRAME_HEIGHT) or 0)
-            if width <= 0 or height <= 0:
+            width = cap.get(cv2.CAP_PROP_FRAME_WIDTH)
+            height = cap.get(cv2.CAP_PROP_FRAME_HEIGHT)
+            pixel_limit = HOSTED_OCR_PIXELS if workspace_pdf.hosted() else MAX_VIDEO_PIXELS
+            if not all(math.isfinite(v) and v >= 1 for v in (width, height)):
                 raise AttachmentError(f"{name} contains no readable video frames.")
+            if width * height > pixel_limit:
+                raise AttachmentError(f"{name} exceeds the supported video frame dimensions. Use a smaller video.")
+            width, height = int(width), int(height)
             fps = fps if math.isfinite(fps) and fps > 0 else 0.0
             duration = frame_count / fps if frame_count > 0 and fps else None
             sample_indices = (
@@ -560,6 +616,10 @@ def _extract_video(name, raw, suffix, transcriber_adapter):
                 ok, frame = cap.read()
                 if not ok or frame is None:
                     continue
+                # Native decoders may return frames with different dimensions.
+                if (len(frame.shape) < 2 or min(frame.shape[:2]) < 1 or
+                        int(frame.shape[0]) * int(frame.shape[1]) > pixel_limit):
+                    raise AttachmentError(f"{name} exceeds the supported video frame dimensions. Use a smaller video.")
                 # The requested seek is not necessarily what the decoder returned.
                 next_frame = cap.get(cv2.CAP_PROP_POS_FRAMES)
                 observed = int(next_frame) - 1 if math.isfinite(next_frame) and next_frame >= 1 else None

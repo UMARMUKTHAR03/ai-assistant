@@ -14,6 +14,13 @@ def exercise(page, width, height, touch):
         return page.locator(selector).evaluate("""e=>{const r=e.getBoundingClientRect(),c=getComputedStyle(e);return {x:r.x,y:r.y,w:r.width,h:r.height,font:c.fontSize,line:c.lineHeight,weight:c.fontWeight}}""")
     def near(item,target,keys="xywh",tol=1):
         for key,value in zip(keys,target):assert abs(item[key]-value)<=tol,(key,item,target)
+    # The editor and its surrounding shell expose just one continuous focus edge.
+    editor=page.locator("#message");editor.click()
+    expect(editor).to_have_css("outline-style","none")
+    box=page.locator(".composer-stack")
+    expect(box).to_have_css("outline-style","solid")
+    expect(box).to_have_css("outline-width","2px")
+    expect(box).to_have_css("outline-offset","-2px")
     rail()
     if not touch:
         for selector,x in (("#sidebar-search-btn",182),("#sidebar-close-btn",218)):
@@ -41,6 +48,12 @@ def exercise(page, width, height, touch):
     page.locator("#sidebar-space-btn").click()
     space=page.locator("#space-view")
     expect(space).to_be_visible()
+    search=space.locator(".ws-search-field input");search.click()
+    expect(search).to_have_css("outline-style","none")
+    frame=space.locator(".ws-search-field")
+    expect(frame).to_have_css("outline-style","solid")
+    expect(frame).to_have_css("outline-width","2px")
+    expect(frame).to_have_css("outline-offset","-2px")
     if not touch:
         print("Space",measure("#space-view header h2"),flush=True)
         near(measure("#space-view header h2"),(309,60),keys="xy",tol=2)
@@ -66,6 +79,10 @@ def exercise(page, width, height, touch):
     page.locator("#sidebar-plugins-btn").click()
     plugins=page.locator("#plugins-view")
     expect(plugins).to_be_visible()
+    search=plugins.locator("#plugins-search");search.click()
+    expect(search).to_have_css("outline-style","solid")
+    expect(search).to_have_css("outline-width","2px")
+    expect(search).to_have_css("outline-offset","-2px")
     if not touch:
         heading=measure("#plugins-view .space-header h2")
         print("Plugins heading",heading,flush=True)

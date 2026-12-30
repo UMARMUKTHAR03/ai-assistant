@@ -50,7 +50,7 @@ def run_case(browser,width,height):
         def mock_shared(prompt,turn,progress):
             turn.check();payloads.append(prompt);return {'reply':'Qwen fixture: '+prompt[-1]['content'],'model':MODEL}
         def mock_personal(_self,messages,**kw):
-            personal.append(messages);return 'Own fixture reply'
+            personal.append(messages);return 'Own fixture reply: '+messages[-1]['content']
         try:
             with patch('backend.storage.production_ready',return_value=True),patch.object(api.state.provider,'complete',side_effect=mock_shared),patch('backend.providers.discover',return_value=('deepseek-chat','deepseek-reasoner')),patch('backend.providers.PersonalAdapter.reply',autospec=True,side_effect=mock_personal):
                 server.shared_free_text=SharedFreeText.from_env(env,server.oxygen_unified,server.accounts)
@@ -109,15 +109,40 @@ def run_case(browser,width,height):
                 assert page.evaluate("async()=>{window.personalSpeech={stt:{revision:'fixture'}};try{await workspaceFetch('/api/transcribe',{method:'POST'});return false}catch(e){return e.message.includes('does not use your key')}finally{window.personalSpeech={}}}")
                 page.locator('#composer-model-pill').click();menu=page.locator('#configured-model-menu');expect(menu.get_by_role('button',name='Qwen · Free demo')).to_be_visible();expect(menu.get_by_label('Response effort')).to_have_count(0)
                 menu.get_by_role('button',name='Manage providers').click();d=page.get_by_role('dialog',name='Model & API');expect(d).to_be_visible()
-                d.get_by_label('Provider',exact=True).select_option('deepseek');d.get_by_label('Model ID',exact=True).fill('deepseek-chat');d.get_by_placeholder('Paste your API key').fill('synthetic-own-key');expect(d.get_by_role('checkbox')).to_have_count(0);expect(d.get_by_role('button',name='Get models',exact=True)).to_have_count(0);d.get_by_role('button',name='Connect',exact=True).click();ready(page,"window.personalProvider?.model==='deepseek-chat' && !window.sharedDemoSelected() && (document.querySelector('#message')?.disabled===false)");expect(d.get_by_text("Connected",exact=True)).to_be_visible();d.get_by_role('button',name='Close',exact=True).click()
+                d.get_by_label('Provider',exact=True).select_option('deepseek');d.get_by_label('Choose model',exact=True).fill('deepseek-chat');d.get_by_placeholder('Paste your API key').fill('synthetic-own-key');expect(d.get_by_role('checkbox')).to_have_count(0);expect(d.get_by_role('button',name='Get models',exact=True)).to_have_count(0);d.get_by_role('button',name='Connect',exact=True).click();ready(page,"window.personalProvider?.model==='deepseek-chat' && !window.sharedDemoSelected() && (document.querySelector('#message')?.disabled===false)");expect(d.get_by_text("Connected",exact=True)).to_be_visible();d.get_by_role('button',name='Close',exact=True).click()
                 rev=page.evaluate('window.personalProvider.revision')
                 page.locator('#composer-model-pill').click();expect(menu.locator('.compact-model-capability')).to_have_count(0);assert "Groq" not in menu.inner_text() and "public sources" not in menu.inner_text();menu.get_by_role('button',name='Qwen · Free demo').click();ready(page,'window.sharedDemoRetained()');assert page.evaluate('window.personalProvider.revision')==rev
+                # Re-select the already-connected own model via the actual
+                # settings form, without rediscovering or reusing another key.
+                page.locator('#composer-model-pill').click()
+                menu.get_by_role('button',name='Manage providers').click()
+                expect(d.get_by_role('button',name='Connect',exact=True)).to_be_visible()
+                expect(d.get_by_label('Choose model',exact=True)).to_have_value('deepseek-chat')
+                expect(d.get_by_text('Connected',exact=True)).to_be_visible()
+                n_posts=len(posts)
+                connect=d.get_by_role('button',name='Connect',exact=True)
+                connect.dispatch_event('click')  # not an explicit user choice
+                assert page.evaluate('window.sharedDemoSelected()') and len(posts)==n_posts
+                connect.click()
+                expect(d.get_by_role('status')).to_contain_text('Connected for this login.')
+                assert not page.evaluate('window.sharedDemoSelected()'), 'Own-model Connect incorrectly retains Shared Demo mode'
+                assert page.evaluate('window.personalProvider.revision')==rev
+                assert len(posts)==n_posts and len(payloads)==1 and not personal
+                d.get_by_role('button',name='Close',exact=True).click()
+                expect(page.locator('#composer-model-label')).to_have_text('deepseek-chat')
+                page.reload();ready(page,"!window.sharedDemoSelected() && window.personalProvider?.revision===%r && chatReady" %rev)
+                page.locator('#message').fill('Use retained key');page.locator('#send').click()
+                ready(page,"document.body.innerText.includes('Own fixture reply: Use retained key') && !pendingTextTurns.size")
+                reselected=[[{"role":"user","content":"Use retained key"}]]
+                assert personal==reselected and len(payloads)==1 and page.evaluate('activeThreadId')==thread
+                page.locator('#composer-model-pill').click();menu.get_by_role('button',name='Qwen · Free demo').click()
+                ready(page,'window.sharedDemoRetained()')
                 assert page.evaluate("async()=>{try{await workspaceFetch('/api/tts',{method:'POST',body:'{}'});return false;}catch(e){return e.message.includes('does not use your key')}}")
                 page.evaluate("callOpen.click()");assert page.evaluate("!activeCall && !pendingCallSetup")
                 # A passive loss, stale revision and reload never select the
                 # retained key. User must explicitly select a model again.
                 page.evaluate('window.updateSharedDemoStatus({})');assert page.evaluate('window.sharedDemoSelected()&&!window.sharedDemoReady()')
-                page.locator('#message').fill('Do not send');page.locator('#send').click();expect(page.locator('#message')).to_have_value('Do not send');assert len(payloads)==1 and not personal
+                page.locator('#message').fill('Do not send');page.locator('#send').click();expect(page.locator('#message')).to_have_value('Do not send');assert len(payloads)==1 and personal==reselected
                 general=server.general_free_text;server.general_free_text=None;page.reload();ready(page,'window.sharedDemoSelected()&&!window.sharedDemoReady()');expect(page.locator('#composer-model-label')).to_have_text('Qwen')
                 server.general_free_text=general;page.goto(origin+'?thread='+thread);ready(page,'window.sharedDemoReady()&&window.sharedDemoRetained()')
                 page.evaluate("window.setPersonalProvider({...window.personalProvider,revision:'stale-fixture'})");assert page.evaluate('window.sharedDemoSelected()&&!window.sharedDemoReady()')
@@ -127,10 +152,27 @@ def run_case(browser,width,height):
                 review.get_by_role('button',name='Cancel',exact=True).click();expect(page.locator('#message')).to_have_value(mixed);assert len(payloads)==1
                 page.locator('#send').click();review.get_by_role('button',name='Send message',exact=True).click();expect(review).to_have_count(0)
                 ready(page,"document.body.innerText.includes('Qwen fixture: Explain solar energy in three bullet points') && document.body.innerText.includes('no link was retrieved') && document.body.innerText.includes('no image was generated') && !pendingTextTurns.size")
-                assert page.evaluate('activeThreadId')==thread and payloads[-1][1:]==[{'role':'user','content':'Explain solar energy in three bullet points'}] and not personal
+                assert page.evaluate('activeThreadId')==thread and payloads[-1][1:]==[{'role':'user','content':'Explain solar energy in three bullet points'}] and personal==reselected
                 page.locator('#composer-model-pill').click();menu.get_by_role('button',name='deepseek-reasoner').click();ready(page,"!window.sharedDemoSelected() && window.personalProvider?.model==='deepseek-reasoner'");expect(page.locator('#composer-model-label')).to_have_text('deepseek-reasoner');expect(page.locator('#composer-model-pill')).to_have_attribute('aria-label','Choose DeepSeek model: deepseek-reasoner');assert page.evaluate('window.personalProvider.revision')!=rev
-                page.locator('#message').fill('Own typed');page.locator('#send').click();ready(page,"document.body.innerText.includes('Own fixture reply') && !pendingTextTurns.size")
-                assert personal==[[{"role":"user","content":"Own typed"}]] and len(payloads)==2 and page.evaluate('activeThreadId')==thread
+                page.locator('#message').fill('Own typed');page.locator('#send').click();ready(page,"document.body.innerText.includes('Own fixture reply: Own typed') && !pendingTextTurns.size")
+                assert personal==reselected+[[{"role":"user","content":"Own typed"}]] and len(payloads)==2 and page.evaluate('activeThreadId')==thread
+                if width>400:
+                    # Another tab changes the retained connection while this
+                    # form is open. Never clear Qwen based on its stale field.
+                    page.locator('#composer-model-pill').click();menu.get_by_role('button',name='Qwen · Free demo').click()
+                    ready(page,'window.sharedDemoRetained()')
+                    page.locator('#composer-model-pill').click();menu.get_by_role('button',name='Manage providers').click()
+                    expect(d.get_by_label('Choose model',exact=True)).to_have_value('deepseek-reasoner')
+                    previous=page.evaluate('window.personalProvider.revision')
+                    changed=ctx.request.post(origin+'/api/provider',
+                        headers={'Origin':origin,'X-Oxygen-Workspace-Context':page.evaluate('workspaceSessionContext')},
+                        data={'action':'select-model','activeRevision':previous,'model':'deepseek-chat'})
+                    assert changed.ok and changed.json()['personal']['revision']!=previous
+                    n_posts=len(posts);n_personal=len(personal)
+                    d.get_by_role('button',name='Connect',exact=True).click()
+                    expect(d.get_by_role('status')).to_contain_text('Refresh workspace before sending')
+                    assert page.evaluate('window.sharedDemoSelected() && !chatReady && !workspaceStatusResolved')
+                    assert len(posts)==n_posts and len(personal)==n_personal and len(payloads)==2
                 # A renewed account session cannot inherit the previous tab's
                 # review, even for the same owner/account. No request on Cancel.
                 next_token='v2.'+secrets.token_hex(32);next_session=digest(next_token)

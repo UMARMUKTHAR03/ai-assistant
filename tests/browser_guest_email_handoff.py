@@ -41,6 +41,10 @@ def run():
                 trigger=p.locator("#demo-account-actions a[href$='#signup']" if signup else "#demo-account-actions a:visible").first
             trigger.click();d=p.locator("#info.guest-auth-chooser");field=d.locator("#guest-auth-email");send=d.get_by_role("button",name="Continue with email")
             expect(field).to_be_visible();expect(send).to_be_visible()
+            field.click()
+            expect(field).to_have_css("outline-style","solid")
+            expect(field).to_have_css("outline-width","2px")
+            expect(field).to_have_css("outline-offset","-2px")
             assert d.locator("input").count()==1 and d.locator("input[type=password],input[name],textarea").count()==0
             for invalid in ("","bad","a@b"):
                 field.fill(invalid);send.click()

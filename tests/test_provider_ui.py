@@ -35,7 +35,7 @@ class ConnectionFlow(unittest.TestCase):
             page.get_by_role("button",name="Model & API settings",exact=False).first.tap()
             dialog = page.locator(".api-panel")
             key = secrets.token_urlsafe()
-            dialog.get_by_label("Model ID",exact=True).fill("gpt-4.1-mini")
+            dialog.get_by_label("Choose model",exact=True).fill("gpt-4.1-mini")
             dialog.get_by_label("API key",exact=True).fill(key)
             models = {"data":[{"id":"gpt-4.1-mini"},{"id":"gpt-4.1"}]}
             with patch("backend.providers.httpx.get",return_value=httpx.Response(200,json=models)):
@@ -60,11 +60,11 @@ class ConnectionFlow(unittest.TestCase):
             # Existing credentials need no rediscovery or key re-entry.
             expect(dialog.get_by_text("Connected",exact=True)).to_be_visible()
             active=page.evaluate("window.personalProvider.revision")
-            dialog.get_by_label("Model ID",exact=True).fill("gpt-4.1")
+            dialog.get_by_label("Choose model",exact=True).fill("gpt-4.1")
             dialog.get_by_role("button",name="Close",exact=True).click()
             page.click("#composer-model-pill")
             page.get_by_role("button",name="Model & API settings",exact=True).click()
-            expect(dialog.get_by_label("Model ID",exact=True)).to_have_value("gpt-4.1-mini")
+            expect(dialog.get_by_label("Choose model",exact=True)).to_have_value("gpt-4.1-mini")
             self.assertEqual(page.evaluate("window.personalProvider.revision"),active)
             dialog.get_by_role("button",name="Close",exact=True).click()
             # A changed session in another tab must not be silently adopted.
@@ -73,7 +73,7 @@ class ConnectionFlow(unittest.TestCase):
             page.click("#composer-model-pill")
             page.get_by_role("button",name="Model & API settings",exact=True).click()
             expect(dialog.get_by_role("button",name="Refresh workspace",exact=True)).to_be_visible()
-            expect(dialog.get_by_label("Model ID",exact=True)).to_have_count(0)
+            expect(dialog.get_by_label("Choose model",exact=True)).to_have_count(0)
             self.assertEqual(page.evaluate("window.personalProvider.revision"),active)
             page.unroute(status_route)
             dialog.get_by_role("button",name="Close",exact=True).click()

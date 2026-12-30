@@ -490,8 +490,8 @@ html.oxygen-research-keyboard #guest-brief-dialog[open] {position:fixed;inset:va
 /* The input and its shell are one editing surface: never draw a second box
    inside it. Keep a high-contrast, visible focus indicator on the shell. */
 #chat #composer #prompt:focus {outline:none}
-#chat #composer:has(#prompt:focus-visible) {border-color:var(--muted);box-shadow:0 0 0 1px var(--muted)}
-@media (forced-colors:active){#chat #composer:has(#prompt:focus-visible){outline:2px solid Highlight;outline-offset:2px}}
+#chat #composer:has(#prompt:focus-visible) {outline:2px solid var(--fg);outline-offset:-2px}
+@media (forced-colors:active){#chat #composer:has(#prompt:focus-visible){outline-color:Highlight}}
 
 /* One thread heading in the signed-out workspace; individual answers remain
    plain text with an accessible response label instead of a repeated wordmark. */
@@ -742,7 +742,7 @@ body[data-guest-auth] #chat #entry #starter > i {display:none}
 .guest-settings-page .settings-row>div {min-width:0;flex:1}
 .guest-settings-page .settings-row p {margin:3px 0 0;line-height:1.4}
 .guest-settings-page .settings-row select {min-height:44px}
-.guest-settings-page .settings-row select:focus-visible {outline:2px solid #5a87d9;outline-offset:1px}
+.guest-settings-page .settings-row select:focus-visible {outline:2px solid currentColor;outline-offset:-2px}
 .guest-settings-page .guest-language-reset {
   min-height:44px;margin:6px 0 0;padding:0 2px;text-decoration:underline;text-underline-offset:.18em;
   border:0;background:transparent;color:var(--fg);font-size:13px;font-weight:550;
@@ -1053,7 +1053,13 @@ body[data-guest-auth] #open-sidebar:focus-visible,
 body[data-guest-auth] #close-sidebar:focus-visible,
 body[data-guest-auth] #guest-brief-dialog :is(button,input,textarea):focus-visible,
 #info.guest-auth-chooser :is(button,a,input):focus-visible {
-  outline-color:var(--chattpg-accent);
+  outline-color:currentColor;
+}
+body[data-guest-auth] :is(button,select,input,textarea):focus-visible {
+  outline:2px solid currentColor;outline-offset:-2px;
+}
+body[data-guest-auth] .plugin-page .directory-search input:focus-visible {
+  outline:none; /* The containing search frame has the visible outline. */
 }
 body[data-guest-auth] .primary:hover,
 body[data-guest-auth] #guest-brief-dialog #guest-research-run.primary:hover:not(:disabled) {
@@ -1074,8 +1080,10 @@ body[data-guest-auth] #chat #entry #composer.public-guest-composer #voice:not(:d
   background:var(--chattpg-accent-hover);
 }
 body[data-guest-auth] #chat #entry #composer:has(#prompt:focus-visible) {
-  border-color:var(--chattpg-accent);
-  box-shadow:0 0 0 1px var(--chattpg-accent);
+  outline:2px solid var(--fg);outline-offset:-2px;
+}
+@media(forced-colors:active) {
+  body[data-guest-auth] #chat #entry #composer:has(#prompt:focus-visible){outline-color:Highlight}
 }
 body[data-guest-auth] #chat #entry #composer.public-guest-composer,
 body[data-guest-auth] #chat #entry #composer.search-preview,
@@ -1172,7 +1180,7 @@ body[data-guest-auth] #demo-account-actions > a.primary:hover {
 body[data-guest-auth] #demo-account-actions a:focus-visible,
 body[data-guest-auth] #demo-sidebar-account a:focus-visible,
 #info.guest-auth-chooser :is(button,a,input):focus-visible {
-  outline:2px solid var(--auth-neutral-action);outline-offset:2px;
+  outline:2px solid currentColor;outline-offset:-2px;
 }
 #info.guest-auth-chooser {
   border:1px solid var(--line);
@@ -1198,7 +1206,7 @@ body[data-guest-auth] #demo-sidebar-account a:focus-visible,
 #info.guest-auth-chooser:not(.guest-qr-mode) .guest-email-divider {margin-block:1px 0}
 #info.guest-auth-chooser .guest-email-entry input:focus-visible {
   outline:2px solid var(--auth-neutral-action);
-  outline-offset:1px;
+  outline-offset:-2px;
 }
 #info.guest-auth-chooser .guest-email-entry .guest-email-continue {
   background:var(--auth-neutral-action);
@@ -1398,6 +1406,13 @@ body[data-guest-auth] #sidebar .sidebar-account .pill:hover {
 }
 #info.guest-auth-chooser:not(.guest-qr-mode) .auth-method-unavailable {
   background:transparent;padding-inline:0;font-weight:500;
+}
+/* Informational rows are neither disabled-provider badges nor oval CTAs. */
+#info.guest-auth-chooser:not(.guest-qr-mode) button:is([data-auth-method="apple"],[data-auth-method="phone"])[data-unavailable="true"] {
+  border:1px solid var(--line);border-radius:10px;box-shadow:none;
+}
+#info.guest-auth-chooser:not(.guest-qr-mode) button:is([data-auth-method="apple"],[data-auth-method="phone"])[data-unavailable="true"]:focus-visible {
+  outline:2px solid var(--fg);outline-offset:-2px;
 }
 #info.guest-auth-chooser:not(.guest-qr-mode) .guest-email-entry label {
   position:absolute;inline-size:1px;block-size:1px;margin:-1px;padding:0;overflow:hidden;clip-path:inset(50%);white-space:nowrap;
