@@ -12,6 +12,8 @@ function between(a,b){
 const realCode=[
     between("const typedCallProviders=", "const personalVoiceThreadAllowed="),
     between("async function fetchServerTtsBlob(", "async function playTtsBlob("),
+    // Use the actual new operation-scope guard, never a substitute or no-op.
+    between("const mithiReadPlans=", "function selectedDeviceMithi("),
     between("async function speakCallSentence(", "function sharedTODPlaybackCurrent(")
 ].join("\n");
 function fixture(){
@@ -66,4 +68,37 @@ test("selection becoming unified during a legacy failed server attempt denies de
     };
     assert.equal(await f.run('speakCallSentence("fixture",voice,new AbortController().signal,()=>{})'),"connection");
     assert.deepEqual(f.calls,{server:1,network:0,device:0});
+});
+
+
+function mithiFixture(){
+    const f=fixture();let local=0;
+    f.window.personalProvider=null;f.window.personalSpeech=null;
+    f.window.prefs={speechLanguage:"en"};
+    f.context.voicePreference=()=>"mithi:satvik";
+    f.context.voice=f.voice;f.context.operation=new AbortController().signal;
+    f.window.mithiTTS={selected:value=>value==="mithi:satvik",speak:async(text,voice,signal)=>{
+        assert.equal(voice,"mithi:satvik");assert.equal(signal,f.context.operation);local++;return "";
+    }};
+    return {...f,local:()=>local};
+}
+
+test("Mithi operation refuses a changed language and never silently sends later text to another TTS",async()=>{
+    const f=mithiFixture();
+    assert.equal(await f.run('speakCallSentence("first",voice,operation,()=>{})'),"");
+    f.window.prefs.speechLanguage="ta";
+    assert.equal(await f.run('speakCallSentence("second",voice,operation,()=>{})'),"Device voice changed. Start speech again.");
+    assert.equal(f.local(),1);assert.deepEqual(f.calls,{server:0,network:0,device:0});
+});
+
+test("Mithi operation cannot switch to own-key TTS mid-read; fresh explicit API operation keeps no-fallback guard",async()=>{
+    const f=mithiFixture();
+    assert.equal(await f.run('speakCallSentence("first",voice,operation,()=>{})'),"");
+    f.window.personalProvider={provider:"gemini-typed",revision:"fixture-chat",unifiedSpeech:true};
+    f.window.personalSpeech={stt:{...f.linked,revision:"fixture-stt"},tts:f.linked};
+    assert.equal(await f.run('speakCallSentence("second",voice,operation,()=>{})'),"Device voice changed. Start speech again.");
+    assert.equal(f.local(),1);assert.deepEqual(f.calls,{server:0,network:0,device:0});
+    // New operation still respects a freshly selected explicit provider.
+    assert.equal(await f.run('speakCallSentence("fresh",voice,new AbortController().signal,()=>{})'),"connection");
+    assert.equal(f.local(),1);assert.deepEqual(f.calls,{server:1,network:0,device:0});
 });

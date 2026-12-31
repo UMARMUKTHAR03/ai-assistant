@@ -31,6 +31,7 @@ on:
       - 'tests/*tinyasr*'
       - 'tests/*mithi*'
       - 'tests/browser_combined_voice.py'
+      - 'tests/test_unified_voice_guard.mjs'
       - 'tests/fixtures/speech/**'
       - '.gitattributes'
 permissions:
@@ -71,6 +72,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
+          node --test tests/test_unified_voice_guard.mjs
           python -m unittest tests.test_mithi_assets tests.test_tinyasr_assets -v
           python -m tests.browser_tinyasr_delayed_grant
           python -m tests.browser_tinyasr_composer
