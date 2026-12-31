@@ -79,7 +79,7 @@ def run():
                 item=d.locator('button[data-auth-method="'+method+'"]')
                 expect(item).to_be_enabled()
                 label="Continue with Apple" if method=="apple" else "Continue with phone"
-                expect(item).to_have_text(label+(" · unavailable" if method=="apple" else ""))
+                expect(item).to_have_text(label)
                 expect(item).to_have_accessible_name(label+": currently unavailable")
                 expect(item.locator(".auth-method-unavailable")).to_have_count(0)
                 expect(item).to_have_attribute("title",label+": currently unavailable")
@@ -98,6 +98,8 @@ def run():
                     assert abs((emblem["x"]+name["x"]+name["width"])/2-(row["x"]+row["width"]/2))<=3
                 item.click()
                 expect(d.locator('[role="status"]')).to_contain_text("Service unavailable")
+                if method=="apple" and os.getenv("OXYGEN_VISUAL_CAPTURE"):
+                    p.screenshot(path=str(Path(os.environ["OXYGEN_VISUAL_CAPTURE"])/f"apple-toast-{width}-{theme}.png"))
                 assert not nav
                 item.focus();item.press("Enter")
                 expect(d.locator('[role="status"]')).to_contain_text("Apple sign-in" if method=="apple" else "Phone verification code sign-in")

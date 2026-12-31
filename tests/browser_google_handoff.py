@@ -10,8 +10,8 @@ from tests.browser_auth_reset import FILES,ORIGIN,ROOT
 APP=ORIGIN+"/chattpg/"
 LOGIN=ORIGIN+"/auth/firebase/login"
 BRIDGE=r"""export function createOxygenFirebaseBridge(cfg){
- return {googleLogin:async()=>{window.modeLog.push("popup");throw Error("fixture popup")},
-  ...(cfg.googleRedirectEnabled?{hasGoogleRedirect:()=>false,startGoogleRedirect:async()=>{window.modeLog.push("same-tab");await new Promise(resolve=>window.releaseGoogle=resolve);throw Error("fixture reviewed redirect")}}:{}),
+ return {googleLogin:async()=>{window.modeLog.push("popup");sessionStorage.setItem("qa:provider-mode","popup");throw Error("fixture popup")},
+  ...(cfg.googleRedirectEnabled?{hasGoogleRedirect:()=>false,startGoogleRedirect:async()=>{window.modeLog.push("same-tab");sessionStorage.setItem("qa:provider-mode","same-tab");await new Promise(resolve=>window.releaseGoogle=resolve);throw Error("fixture reviewed redirect")}}:{}),
   signup:async()=>{throw Error("no credentials in handoff fixture")},cancelVerification:async()=>{}};
 }"""
 def run():
@@ -57,25 +57,27 @@ def run():
                 expect(p.locator("#auth-form")).to_be_hidden()
                 expect(p.locator("#status")).to_contain_text("Opening Google in this tab")
                 p.evaluate("window.releaseGoogle()")
-                expect(p.locator("#google-login")).to_have_text("Continue with Google in a popup")
             else:
                 expect(p.locator("#google-login")).to_be_visible()
                 assert p.evaluate("modeLog")==[]
-            expect(p.get_by_label("ChatTPG password",exact=True)).to_be_hidden()
-            expect(p.locator("#auth-email")).to_be_hidden()
-            expect(p.locator("#qr-login")).to_be_hidden()
-            expect(p.get_by_role("link",name="Back to sign-in options")).to_be_visible()
-            p.locator("#google-login").click()
-            assert p.evaluate("modeLog")==(["same-tab","popup"] if reviewed else ["popup"])
-            # Reload or a direct URL is not an explicit guest provider choice.
-            p.reload();expect(p.locator("#google-login")).to_be_visible()
+                expect(p.get_by_label("ChatTPG password",exact=True)).to_be_hidden()
+                expect(p.locator("#auth-email")).to_be_hidden()
+                expect(p.locator("#qr-login")).to_be_hidden()
+                expect(p.get_by_role("link",name="Back to sign-in options")).to_be_visible()
+                p.locator("#google-login").click()
+            expect(p).to_have_url(APP);modal=p.locator("#info.guest-auth-chooser");expect(modal).to_be_visible()
+            expect(modal.locator('[role="status"]')).to_contain_text("Google sign-in was not completed")
+            expect(modal.locator('a[data-auth-method="google"]')).to_have_text("Continue with Google")
+            assert p.evaluate("sessionStorage.getItem('qa:provider-mode')")==("same-tab" if reviewed else "popup")
             assert p.evaluate("modeLog")==[]
-            expect(p.locator("#auth-email")).to_be_hidden();expect(p.locator("#auth-password")).to_be_hidden()
-            p.get_by_role("link",name="Back to sign-in options").click()
-            expect(p).to_have_url(APP);expect(p.locator("#info.guest-auth-chooser")).to_be_visible()
             expect(p.locator("#dialog-title")).to_have_text("Log in or sign up to ChatTPG")
             expect(p.locator("#guest-auth-email")).to_have_value("")
             p.keyboard.press("Escape")
+            # A direct URL/reload cannot replay the earlier provider choice.
+            p.goto(LOGIN+("#signup" if signup else ""));expect(p.locator("#google-login")).to_be_visible()
+            expect(p.locator("#auth-email")).to_be_visible();expect(p.locator("#auth-password")).to_be_hidden()
+            assert p.evaluate("modeLog")==[]
+            p.reload();expect(p.locator("#auth-email")).to_be_visible();assert p.evaluate("modeLog")==[]
             # Even a fresh UI hint without a distinct handoff may never auto-start.
             p.goto(APP)
             p.evaluate("""sessionStorage.setItem('oxygen.auth.method.v1',JSON.stringify({method:'google',signup:false,expiresAt:Date.now()+60000}))""")
@@ -119,8 +121,9 @@ def run():
                 p.wait_for_function("window.modeLog.join(',')==='same-tab'")
                 assert not p.evaluate("JSON.stringify(Object.values(sessionStorage)).includes('remembered@example.test')")
                 assert p.evaluate("sessionStorage.getItem('oxygen.auth.email-handoff.v1')") is None
-                p.evaluate("window.releaseGoogle()");expect(p.locator("#google-login")).to_have_text("Continue with Google in a popup")
-                p.get_by_role("link",name="Back to sign-in options").click();expect(modal).to_be_visible()
+                p.evaluate("window.releaseGoogle()");expect(p).to_have_url(APP);expect(modal).to_be_visible()
+                expect(modal.locator('a[data-auth-method="google"]')).to_have_text("Continue with Google")
+                expect(modal.locator('[role="status"]')).to_contain_text("Google sign-in was not completed")
                 p.keyboard.press("Escape")
                 p.goto(APP+"#?panel=settings");expect(toggle).to_have_attribute("aria-pressed","true")
                 toggle.click();expect(toggle).to_have_attribute("aria-pressed","false")

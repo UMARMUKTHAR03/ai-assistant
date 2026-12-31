@@ -576,8 +576,8 @@ body.chat-thread-mode .composer-stack:has(#message:focus-visible) {
 /* Chat and TOD share one focus edge: avoid a separate ring on the field
    inside the already outlined writing surface. */
 .composer-stack #message:focus-visible {outline:none}
-.composer-stack:has(#message:focus-visible) {outline:2px solid var(--ink);outline-offset:-2px}
-@media(forced-colors:active){.composer-stack:has(#message:focus-visible){outline:2px solid Highlight}}
+.composer .composer-stack:has(#message:focus-visible) {border-color:var(--ink);outline:none;box-shadow:none}
+@media(forced-colors:active){.composer .composer-stack:has(#message:focus-visible){border-color:Highlight;outline:2px solid Highlight;outline-offset:-2px}}
 
 
 .thread-more-btn .ui-icon {width:18px;height:18px;pointer-events:none}

@@ -116,7 +116,11 @@ def run():
                         expect(notice).to_have_css("box-shadow","none")
                         expect(notice).to_have_css("border-left-color","rgba(0, 0, 0, 0)")
                     for field in page.locator("#auth-email:visible,#auth-password:visible,#first-profile input[name=name]:visible,#first-profile input[name=birthday]:visible").all():
-                        expect(field).to_have_css("border-top-color","rgb(130, 130, 139)" if dark else "rgb(117, 117, 125)")
+                        credential_focus=field.evaluate("e=>e.matches('#auth-email:focus-visible,#auth-password:focus-visible')")
+                        expect(field).to_have_css("border-top-color",action if credential_focus else "rgb(130, 130, 139)" if dark else "rgb(117, 117, 125)")
+                        if credential_focus:
+                            expect(field).to_have_css("border-top-width","1px")
+                            expect(field).to_have_css("outline-style","none")
                 def compact():
                     expect(page.locator("#auth-project")).to_be_visible()
                     assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
@@ -172,7 +176,7 @@ def run():
                     detail=page.locator("#"+name+"-unavailable")
                     expect(detail).to_be_visible();expect(detail).to_be_enabled()
                     visible_label="Continue with Apple" if name=="apple" else "Continue with phone"
-                    expect(detail).to_have_text(visible_label+(" · unavailable" if name=="apple" else ""))
+                    expect(detail).to_have_text(visible_label)
                     expect(detail).to_have_accessible_name(visible_label+": currently unavailable")
                     expect(detail.locator(".unavailable-note")).to_have_count(0)
                     expect(detail).to_have_attribute("title",visible_label+": currently unavailable")
@@ -229,9 +233,22 @@ def run():
                     expect(page.get_by_role("heading",name="Guest return fixture")).to_be_visible();intent_is()
                     page.goto(ORIGIN+"/auth/firebase/login");expect(page.locator("#auth-form")).to_be_visible()
                     set_intent("gmail")
-                    page.locator("#google-login").click()
-                    expect(page.locator("#status")).to_contain_text("window closed")
-                    intent_is()
+                    # A user-closed popup is cancellation, not an auth
+                    # error. Return to the ordinary protected gate without
+                    # a provider-only retry or clearing its valid intent.
+                    with page.expect_navigation(wait_until="domcontentloaded"):
+                        page.locator("#google-login").click()
+                    expect(page).to_have_url(ORIGIN+"/auth/firebase/login")
+                    expect(page.locator("#auth-form")).to_have_attribute("data-protected-choices", "")
+                    expect(page.locator("#google-login")).to_have_text("Continue with Google")
+                    expect(page.get_by_role("button",name="Continue with Google in a popup")).to_have_count(0)
+                    expect(page.locator("#auth-email")).to_be_visible()
+                    expect(page.locator("#auth-email")).to_have_value("")
+                    expect(page.locator("#auth-password")).to_be_hidden()
+                    expect(page.locator("#auth-password")).to_have_value("")
+                    expect(page.locator("#status")).to_be_empty()
+                    intent_is("gmail")
+                    assert not calls and not off_origin
                     set_intent("google-drive")
                 page.locator("#auth-email").fill("fixture@example.test")
                 page.get_by_role("button",name="Continue with email",exact=True).click()
@@ -256,8 +273,9 @@ def run():
                 expect(page.locator("#auth-password")).to_have_css("border-radius","999px")
                 expect(page.locator("#auth-form button[type=submit]")).to_have_css("border-radius","999px")
                 neutral_auth()
-                expect(page.locator("#auth-password")).to_have_css("outline-color","rgb(32, 32, 32)")
-                expect(page.locator("#auth-password")).to_have_css("outline-width","2px")
+                expect(page.locator("#auth-password")).to_have_css("border-top-color","rgb(32, 32, 32)")
+                expect(page.locator("#auth-password")).to_have_css("border-top-width","1px")
+                expect(page.locator("#auth-password")).to_have_css("outline-style","none")
                 page.locator("#auth-password").fill("fixture-only-password")
                 page.locator("#auth-password-toggle").click()
                 expect(page.locator("#auth-password")).to_have_attribute("type", "text")

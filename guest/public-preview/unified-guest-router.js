@@ -129,7 +129,7 @@ function methodContent(item, method, label, available=false, checking=false){
       // explicit accessible status and a mouse tooltip; activation gives
       // the same concise transient notice without any credential prompt.
       const info=method==="apple"?"Continue with Apple":"Continue with phone";
-      text.textContent=method==="apple"?info+" · unavailable":info;
+      text.textContent=info;
       item.setAttribute("aria-label",info+": currently unavailable");
       item.title=info+": currently unavailable";
       item.removeAttribute("aria-disabled");
@@ -341,7 +341,18 @@ function guestEmailEntry(signup,target,status,rememberGoogleReady=false){
   });
   return {entry,input:email};
 }
+const googleReturnNotices=new Set([
+  "Google sign-in was not completed. Try again or use your original sign-in method.",
+  "Could not reach the sign-in service. Check your connection before trying again.",
+  "Too many sign-in attempts. Wait before trying again.",
+  "ChatTPG could not open your workspace right now. Try again later.",
+  "ChatTPG could not confirm your workspace session. Use your original sign-in method or contact support.",
+  "Google sign-in could not be confirmed. Choose a sign-in method and try again.",
+  "This browser could not open Google sign-in. Open ChatTPG directly in Safari or Chrome and try there."
+]);
+let nextGoogleReturnNotice="";
 async function paintMethods(signup){
+  const returnNotice=nextGoogleReturnNotice;nextGoogleReturnNotice="";
   const version=++chooserVersion;clearAuthMethod();
   const actions=$("dialog-actions"), title=$("dialog-title"), description=$("dialog-description");
   title.textContent=guestAuthTitle;
@@ -440,7 +451,7 @@ async function paintMethods(signup){
     for(const method of Object.keys(methodLinks)){
       if(methodLinks[method].isConnected&&!(method==="qr"&&available.qr&&target))methodContent(methodLinks[method],method,labels[method]);
     }
-    status.textContent=enabled?"":"Sign-in is currently unavailable.";
+    status.textContent=enabled?returnNotice:"Sign-in is currently unavailable.";
   }catch{if(version===chooserVersion&&modal.open){
     for(const method of Object.keys(methodLinks))methodContent(methodLinks[method],method,labels[method]);
     status.textContent="Sign-in availability could not be checked. Try again.";
@@ -560,13 +571,13 @@ controls();
 // not credentials or provider authority. Once the real chooser is ready,
 // prefer the most recent explicit choice over an older return hint.
 const earlyAccountChoice=window.chatTPGGuestAuthStartup?.take();
-let returnSignup=null;
+let returnSignup=null,returnNotice="";
 try{
   const key="oxygen.auth.return-picker.v1",raw=sessionStorage.getItem(key);sessionStorage.removeItem(key);
   if(raw){
-    const v=JSON.parse(raw),age=Date.now()-v.issuedAt;
-    if(Object.keys(v).sort().join(",")==="issuedAt,signup"&&typeof v.signup==="boolean"&&Number.isSafeInteger(v.issuedAt)&&age>=0&&age<=30000)
-      returnSignup=v.signup;
+    const v=JSON.parse(raw),age=Date.now()-v.issuedAt,keys=Object.keys(v).sort().join(",");
+    if(["issuedAt,signup","issuedAt,notice,signup"].includes(keys)&&typeof v.signup==="boolean"&&Number.isSafeInteger(v.issuedAt)&&age>=0&&age<=30000&&
+        (keys==="issuedAt,signup"||googleReturnNotices.has(v.notice))){returnSignup=v.signup;returnNotice=v.notice||"";}
   }
 }catch{}
 if(!earlyAccountChoice?.cancelled&&(earlyAccountChoice||returnSignup!==null)){
@@ -576,6 +587,8 @@ if(!earlyAccountChoice?.cancelled&&(earlyAccountChoice||returnSignup!==null)){
   const visibleLink=earlyAccountChoice?.link;
   const trigger=visibleLink?.isConnected&&!visibleLink.closest("[hidden],[inert]")&&visibleLink.getClientRects().length
     ?visibleLink:document.querySelector(signup?"#demo-account-actions a[href$='#signup']:not([hidden])":"#demo-account-actions a[href='/auth/firebase/login']:not([hidden])");
+  if(!earlyAccountChoice&&returnSignup!==null)nextGoogleReturnNotice=returnNotice;
   trigger?.click(); // opens own methods only; never launches a provider
+  nextGoogleReturnNotice="";
   }
 }

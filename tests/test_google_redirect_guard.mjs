@@ -47,7 +47,13 @@ test("verified redirect requires one tab marker and exchanges only verified SDK 
   assert.deepEqual(calls.at(-1),["replace","/"]);
   assert.equal(await flow.finishGoogleRedirect(),"no_redirect");
 });
-for (const [name,opts] of [["missing SDK result",{result:null}],["wrong provider",{provider:"apple.com"}],["unverified email",{unverified:true}]]){
+test("missing SDK result consumes redirect marker without session or provider retry",async()=>{
+  const {flow,store,calls}=fixture({result:null});store.set(key,String(Date.now()));
+  assert.equal(await flow.finishGoogleRedirect(),"redirect_incomplete");
+  assert.ok(!store.has(key));assert.equal(calls.filter(c=>["request","replace","popup","remember"].includes(c[0])).length,0);
+  assert.equal(calls.filter(c=>c[0]==="signout").length,1);
+});
+for (const [name,opts] of [["wrong provider",{provider:"apple.com"}],["unverified email",{unverified:true}]]){
   test("redirect rejects "+name,async()=>{
     const {flow,store,calls}=fixture(opts);store.set(key,String(Date.now()));
     await assert.rejects(flow.finishGoogleRedirect());

@@ -6,7 +6,7 @@ from tests.browser_auth_reset import FILES, ORIGIN, ROOT
 from backend.guest_static import GuestStatic
 
 BRIDGE = """export function createOxygenFirebaseBridge(){
-return {login:async()=>{throw Error('No actual login requested')},signup:async()=>{},googleLogin:async()=>{window.mockGoogleCalls++;throw Error('fixture popup failure')},
+return {login:async()=>{throw Error('No actual login requested')},signup:async()=>{},googleLogin:async()=>{sessionStorage.setItem("qa:popup-count",String(Number(sessionStorage.getItem("qa:popup-count")||0)+1));throw Error('fixture popup failure')},
 cancelVerification:async()=>{},resetPassword:async()=>{}};
 }"""
 
@@ -53,12 +53,11 @@ def run():
             print(width,"idle status:",page.locator("#status").inner_text(),flush=True)
             expect(page.locator("#status")).to_be_empty()
             button.click()
-            expect(button).to_be_enabled()
-            assert page.evaluate("window.mockGoogleCalls")==1
-            assert page.locator("#status").inner_text().strip()
-            page.get_by_role("link",name="Back to sign-in options").click()
             expect(page).to_have_url(ORIGIN+"/chattpg/")
             expect(modal.locator("#guest-auth-email")).to_be_visible()
+            expect(modal.locator("[role=status]")).to_contain_text("Google sign-in was not completed")
+            assert page.evaluate("sessionStorage.getItem('qa:popup-count')")=="1"
+            expect(modal.locator('a[data-auth-method="google"]')).to_have_text("Continue with Google")
             assert page.evaluate("document.documentElement.scrollWidth<=innerWidth")
             assert not denied and not errors,(denied,errors)
             ctx.close();print(f"PASS {width}x{height}: guest Google ready state quiet, actual fixture error announced, return to picker",flush=True)

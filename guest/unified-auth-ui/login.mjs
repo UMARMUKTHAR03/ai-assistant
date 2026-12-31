@@ -52,7 +52,7 @@ function showUnavailableNotice(label){
 // changing a supported fragment rather than reuse handlers closed over the
 // old signup/login mode. Never treat an arbitrary fragment as a reset or a
 // provider launch, and never carry an address/password into the new mode.
-const authIntentKeys=["oxygen.auth.method.v1","oxygen.auth.email-handoff.v1","oxygen.auth.google-handoff.v1"];
+const authIntentKeys=["oxygen.auth.method.v1","oxygen.auth.email-handoff.v1","oxygen.auth.google-handoff.v1","oxygen.auth.return-picker.v1"];
 const validModeHashes=["","#signup","#qr-phone","#qr-phone-signup","#auth0-link","#reset"];
 function clearModeHandoffs(){
   try{
@@ -117,6 +117,18 @@ try{
 // and browser Back must not rehydrate the general chooser, a private address,
 // or an automatic provider launch. The actual SDK/session remains authoritative.
 const ownAuthViewRoute=location.pathname==="/auth/firebase/login"&&!location.search&&["","#signup"].includes(location.hash);
+// One-use, bounded UI-only return notice. No account data or provider/session
+// authority is carried through history or browser storage.
+const returnPickerKey="oxygen.auth.return-picker.v1";
+const googleReturnNotices=new Set([
+  "Google sign-in was not completed. Try again or use your original sign-in method.",
+  "Could not reach the sign-in service. Check your connection before trying again.",
+  "Too many sign-in attempts. Wait before trying again.",
+  "ChatTPG could not open your workspace right now. Try again later.",
+  "ChatTPG could not confirm your workspace session. Use your original sign-in method or contact support.",
+  "Google sign-in could not be confirmed. Choose a sign-in method and try again.",
+  "This browser could not open Google sign-in. Open ChatTPG directly in Safari or Chrome and try there."
+]);
 function rememberAuthView(method){
   if(!ownAuthViewRoute||!["email","google"].includes(method))return;
   try{const old=history.state;history.replaceState({...((old&&typeof old==="object"&&!Array.isArray(old))?old:{}),
@@ -132,6 +144,14 @@ if(ownAuthViewRoute){
     else history.replaceState({...((history.state&&typeof history.state==="object")?history.state:{}),oxygenAuthEntry:authEntry},"",location.href);
   }catch{}
 }
+let standardGoogleNotice="";
+if(ownAuthViewRoute&&!selectedMethod&&authEntry==="protected")try{
+  const raw=sessionStorage.getItem(returnPickerKey);sessionStorage.removeItem(returnPickerKey);
+  if(raw){const v=JSON.parse(raw),age=Date.now()-v.issuedAt;
+    if(Object.keys(v).sort().join(",")==="issuedAt,notice,signup"&&v.signup===(location.hash==="#signup")&&
+        Number.isSafeInteger(v.issuedAt)&&age>=0&&age<=30000&&googleReturnNotices.has(v.notice))standardGoogleNotice=v.notice;
+  }
+}catch{}
 
 
 // Hash navigation and browser Back/Forward deliberately use a fresh form.
@@ -237,28 +257,43 @@ try {
   form.addEventListener("oxygen:qr-phone-ready",showPhoneReady);
   const google=document.querySelector("#google-login");
   google.hidden=typeof flow.googleLogin!=="function";
-  let useRedirect=typeof flow.startGoogleRedirect==="function";
-  const describeGoogle=()=>{const note=useRedirect?"Google opens in this tab.":"Google opens in a separate window.";google.title=note;google.setAttribute("aria-description",note);};
-  describeGoogle();
-  const offerPopup=()=>{useRedirect=false;describeGoogle();google.querySelector(".provider-label").textContent="Continue with Google in a popup";};
+  const useRedirect=typeof flow.startGoogleRedirect==="function";
+  const googleModeNote=useRedirect?"Google opens in this tab.":"Google opens in a separate window.";
+  google.title=googleModeNote;google.setAttribute("aria-description",googleModeNote);
   // A cancelled navigation may restore this page from bfcache with the old tap still pending.
   window.addEventListener("pageshow",event=>{if(event.persisted && useRedirect && flow.hasGoogleRedirect?.())location.reload();});
+  function finishIncompleteGoogle(error=null){
+    // No credential or account result: return to the original guest landing
+    // for Back/close, or the normal protected gate. Genuine failures reopen
+    // the ordinary chooser with only the existing safe, concise message.
+    const quiet=error===null||["auth/popup-closed-by-user","auth/cancelled-popup-request"].includes(error?.code);
+    if(quiet&&authEntry==="guest")clearConnectorIntent();
+    let notice="";
+    if(!quiet){showLoginFailure(status,error,"google");if(googleReturnNotices.has(status.textContent))notice=status.textContent;}
+    document.body.removeAttribute("data-auth-settling");
+    if(ownAuthViewRoute&&!qrPhone&&!emailLinkMode){returnGuestMethods({reopen:!quiet,notice});return "returned";}
+    // QR phone and explicit hosted linking have their own protected intent;
+    // never turn a cancelled provider into a different sign-in or QR approval.
+    form.hidden=false;status.textContent=notice;google.focus({preventScroll:false});return "stayed";
+  }
   const launchGoogle=async(automatic=false)=>{
     if(checking||google.disabled||form.getAttribute("aria-busy")==="true"||typeof flow.googleLogin!=="function")return;
     // No programmatic popup. Only the reviewed, explicit guest handoff may
     // start a same-tab SDK redirect before displaying the full form again.
     if(automatic&&!useRedirect)return;
     checking=true;google.disabled=true;form.setAttribute("aria-busy","true");hidePassword();form.elements.password.value="";status.textContent=useRedirect?"Opening Google in this tab…":"Opening the Google sign-in window…";
+    let failure=null;
     try{
       if(useRedirect&&ownAuthViewRoute){
         try{sessionStorage.setItem("oxygen.auth.redirect-view.v1",JSON.stringify({entry:authEntry,signup:location.hash==="#signup",issuedAt:Date.now()}));}catch{}
       }
       const result=useRedirect ? await flow.startGoogleRedirect() : await flow.googleLogin();
       if(result==="onboarding_required")showSetup();else if(result==="signed_in_for_qr")showPhoneReady();
-      else if(automatic){offerPopup();status.textContent="If Google did not open, continue with the Google popup.";}
+      else if(result!=="signed_in")failure=Object.assign(Error("Provider did not navigate."),{code:useRedirect?"oxygen/redirect":"oxygen/session"});
     }
-    catch(error){try{sessionStorage.removeItem("oxygen.auth.redirect-view.v1");}catch{}if(["auth/popup-closed-by-user","auth/cancelled-popup-request"].includes(error?.code))clearConnectorIntent();if(useRedirect)offerPopup();showLoginFailure(status,error,"google");}
+    catch(error){failure=error||Error("Google sign-in did not finish.");}
     finally{checking=false;google.disabled=false;form.removeAttribute("aria-busy");}
+    if(failure){try{sessionStorage.removeItem("oxygen.auth.redirect-view.v1");}catch{}return finishIncompleteGoogle(failure);}
   };
   google.addEventListener("click",()=>launchGoogle());
   const apple=document.querySelector("#apple-login");
@@ -434,15 +469,16 @@ try {
   window.addEventListener("focus",()=>{if(autoCheck)void verify();});
   window.addEventListener("pagehide",()=>{clearResetTimer();flow.cancelOnboarding?.();clearPhoneUI();clearQR();profileForm.reset();hidePassword();form.elements.password.value="";form.elements.email.value="";void flow.cancelVerification().catch(()=>{});});
   window.addEventListener("pageshow",event=>{if(event.persisted&&selectedMethod==="email")location.reload();});
-  const returnGuestMethods=()=>{
+  const returnGuestMethods=({reopen=true,notice=""}={})=>{
     if(checking||form.getAttribute("aria-busy")==="true")return;
     hidePassword();form.elements.password.value=form.elements.email.value="";
+    const safeNotice=googleReturnNotices.has(notice)?notice:"";
     try{
-      for(const key of ["oxygen.auth.method.v1","oxygen.auth.google-handoff.v1","oxygen.auth.email-handoff.v1"])sessionStorage.removeItem(key);
-      sessionStorage.setItem("oxygen.auth.return-picker.v1",JSON.stringify({signup:signupMode,issuedAt:Date.now()}));
+      for(const key of ["oxygen.auth.method.v1","oxygen.auth.google-handoff.v1","oxygen.auth.email-handoff.v1","oxygen.auth.redirect-view.v1",returnPickerKey])sessionStorage.removeItem(key);
+      if(reopen||safeNotice)sessionStorage.setItem(returnPickerKey,JSON.stringify({signup:signupMode,issuedAt:Date.now(),...(safeNotice?{notice:safeNotice}:{})}));
     }catch{}
     if(authEntry==="protected"&&ownAuthViewRoute){
-      try{sessionStorage.removeItem("oxygen.auth.return-picker.v1");history.replaceState({oxygenAuthEntry:"protected"},"",location.href);}catch{}
+      try{if(!safeNotice)sessionStorage.removeItem(returnPickerKey);history.replaceState({oxygenAuthEntry:"protected"},"",location.href);}catch{}
       location.reload();
     }else location.replace("/chattpg/");
   };
@@ -471,21 +507,23 @@ try {
   }else{try{sessionStorage.removeItem("oxygen.auth.redirect-view.v1");}catch{}}
   const googleOnly=selectedMethod==="google"&&!google.hidden&&!qrPhone;
   if(googleOnly){
-    // Returning from a cancelled reviewed provider attempt must also keep
-    // this same purpose-specific Google surface, not reveal other fields.
+    // Keep only the intended Google action while the SDK is pending or waiting
+    // for an explicit popup-only click. Cancellation returns the normal gate.
     for(const item of form.querySelectorAll(".provider-list > button:not(#google-login),.auth-divider,#auth-email-mode,.auth-field,#auth-password-help,#auth-provider-availability,#auth-unavailable-info,#signup-notice,.auth-links > *,button[type=submit]"))item.hidden=true;
     form.elements.email.disabled=form.elements.password.disabled=true;
     backToMethods();
   }
   if(returningGoogle){
     status.textContent="Checking sign-in…";
-    let result;
+    let result,failure=null;
     try {result=await flow.finishGoogleRedirect();}
-    catch(error){document.body.removeAttribute("data-auth-settling");form.hidden=false;offerPopup();showLoginFailure(status,error,"google");}
+    catch(error){failure=error||Error("Google sign-in was not completed.");}
     if(result!=="signed_in")document.body.removeAttribute("data-auth-settling");
-    if(result==="onboarding_required")showSetup();
+    if(failure)finishIncompleteGoogle(failure);
+    else if(result==="onboarding_required")showSetup();
     else if(result==="signed_in_for_qr")showPhoneReady();
-    else if(result==="no_redirect"){form.hidden=false;offerPopup();status.textContent="Choose a sign-in method to continue.";}
+    else if(result==="no_redirect"||result==="redirect_incomplete")finishIncompleteGoogle();
+    else if(result!=="signed_in")finishIncompleteGoogle(Object.assign(Error("Unconfirmed provider result."),{code:"oxygen/redirect"}));
   }else{
     // This is an interactive auth step, not a pending callback.
     document.body.removeAttribute("data-auth-settling");
@@ -495,9 +533,9 @@ try {
         // remains in place to run Firebase's reviewed redirect implementation.
         document.title="Connecting to Google · ChatTPG";
         document.body.setAttribute("data-auth-settling","");
-        try{await launchGoogle(true);}finally{document.body.removeAttribute("data-auth-settling");}
-        document.title=signupMode?"Create a password · ChatTPG":"Log in or sign up to ChatTPG";
-        form.hidden=false;
+        let result;
+        try{result=await launchGoogle(true);}finally{document.body.removeAttribute("data-auth-settling");}
+        if(result!=="returned"){document.title=signupMode?"Create a password · ChatTPG":"Log in or sign up to ChatTPG";form.hidden=false;}
       }else{
         // Ready state is not an announcement: the focused Google button and
         // account heading already describe the action. Keep the live region
@@ -605,6 +643,7 @@ try {
         document.title="Reset your ChatTPG password";
         status.textContent="Enter your email address, then choose Send reset link to request a reset link.";
       }else first(!gateChoices);
+      if(standardGoogleNotice){status.textContent=standardGoogleNotice;standardGoogleNotice="";}
     }
     const target=selectedMethod==="google"?document.querySelector("#google-login"):selectedMethod==="qr"?document.querySelector("#qr-login"):selectedMethod==="apple"?document.querySelector("#apple-login"):selectedMethod==="phone"?document.querySelector("#phone-login"):null;
     if(target&&!target.hidden&&!target.disabled)target.focus({preventScroll:false});

@@ -18,9 +18,15 @@ def exercise(page, width, height, touch):
     editor=page.locator("#message");editor.click()
     expect(editor).to_have_css("outline-style","none")
     box=page.locator(".composer-stack")
-    expect(box).to_have_css("outline-style","solid")
-    expect(box).to_have_css("outline-width","2px")
-    expect(box).to_have_css("outline-offset","-2px")
+    expect(box).to_have_css("outline-style","none")
+    expect(box).to_have_css("border-top-width","1px")
+    expect(box).to_have_css("border-top-color",editor.evaluate("e=>getComputedStyle(e).color"))
+    expect(box).to_have_css("box-shadow","none")
+    page.locator("#attach").focus();page.keyboard.press("Shift+Tab");expect(editor).to_be_focused()
+    expect(box).to_have_css("border-top-color",editor.evaluate("e=>getComputedStyle(e).color"))
+    page.emulate_media(forced_colors="active")
+    expect(box).to_have_css("outline-style","solid");expect(box).to_have_css("outline-width","2px")
+    page.emulate_media(forced_colors="none");expect(box).to_have_css("outline-style","none")
     rail()
     if not touch:
         for selector,x in (("#sidebar-search-btn",182),("#sidebar-close-btn",218)):
@@ -105,7 +111,20 @@ def exercise(page, width, height, touch):
     plugins.get_by_role("tab",name="Skills",exact=True).click()
     expect(plugins.get_by_role("searchbox",name="Search skills")).to_be_visible()
     assert page.evaluate("document.documentElement.scrollWidth<=innerWidth")
-    print(f"PASS {width}x{height}: measured shared surfaces, local navigation, truthful directory",flush=True)
+    # TOD reuses the actual workspace composer; check it directly instead of
+    # assuming the guest/ordinary chat CSS applies in that mode.
+    if touch:
+        page.locator("#plugins-view-back").click()
+        expect(page.locator(".chat")).to_be_visible()
+    rail();page.locator("#dot-mode-btn").click()
+    expect(page.locator(".chat")).to_have_attribute("aria-label","TOD chat")
+    expect(editor).to_be_visible();editor.click();expect(editor).to_be_focused()
+    tod_box=page.locator(".composer-stack")
+    expect(tod_box).to_have_css("outline-style","none");expect(tod_box).to_have_css("border-top-width","1px")
+    expect(tod_box).to_have_css("border-top-color",editor.evaluate("e=>getComputedStyle(e).color"))
+    page.emulate_media(forced_colors="active");expect(tod_box).to_have_css("outline-style","solid");expect(tod_box).to_have_css("outline-width","2px")
+    page.emulate_media(forced_colors="none");expect(tod_box).to_have_css("outline-style","none")
+    print(f"PASS {width}x{height}: measured shared surfaces, local navigation, truthful directory, TOD composer focus",flush=True)
 
 
 if __name__ == "__main__":

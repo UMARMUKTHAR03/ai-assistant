@@ -761,11 +761,14 @@ body.oxygen-auth.signin-page #auth-form .auth-links {
 }
 
 
-/* Each credential field owns its focus indicator. Overlay its resting edge
-   instead of drawing a second, detached ring outside the rounded field.
-   The native outline remains available in forced-colors mode. */
-body.oxygen-auth.signin-page #auth-form :is(#auth-email,#auth-password):focus-visible {
-  outline-offset:-2px;
+/* Focus changes the existing credential border without a second ring.
+   Preserve the visible validation state and high-contrast OS outline. */
+body.oxygen-auth.signin-page #auth-form :is(#auth-email,#auth-password):focus-visible {outline:none;box-shadow:none}
+body.oxygen-auth.signin-page #auth-form :is(#auth-email,#auth-password):focus-visible:not([aria-invalid="true"]) {border-color:var(--action)}
+body.oxygen-auth.signin-page #auth-form #auth-email[aria-invalid="true"] {border-color:#be6666}
+body.oxygen-auth.signin-page #auth-form #auth-email[aria-invalid="true"]:focus-visible {border-color:light-dark(#450606,#ffe7e7)}
+@media(forced-colors:active) {
+  body.oxygen-auth.signin-page #auth-form :is(#auth-email,#auth-password):focus-visible {outline:2px solid Highlight;outline-offset:-2px}
 }
 
 /* Hover emphasizes the reveal icon itself, not a second floating disc.

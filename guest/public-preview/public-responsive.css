@@ -490,8 +490,8 @@ html.oxygen-research-keyboard #guest-brief-dialog[open] {position:fixed;inset:va
 /* The input and its shell are one editing surface: never draw a second box
    inside it. Keep a high-contrast, visible focus indicator on the shell. */
 #chat #composer #prompt:focus {outline:none}
-#chat #composer:has(#prompt:focus-visible) {outline:2px solid var(--fg);outline-offset:-2px}
-@media (forced-colors:active){#chat #composer:has(#prompt:focus-visible){outline-color:Highlight}}
+#chat #composer:has(#prompt:focus-visible) {border-color:var(--fg);outline:none}
+@media (forced-colors:active){#chat #composer:has(#prompt:focus-visible){border-color:Highlight;outline:2px solid Highlight;outline-offset:-2px}}
 
 /* One thread heading in the signed-out workspace; individual answers remain
    plain text with an accessible response label instead of a repeated wordmark. */
@@ -660,7 +660,7 @@ body[data-guest-auth] #chat #entry #starter > i {display:none}
 #info.guest-auth-chooser .guest-email-entry label {font-size:13px;font-weight:550;color:var(--ink);margin:0}
 #info.guest-auth-chooser .guest-email-entry input {box-sizing:border-box;width:100%;min-width:0;min-height:48px;padding:10px 12px;border:1px solid var(--line);border-radius:12px;background:var(--bg);color:var(--ink);font:inherit;font-size:16px}
 #info.guest-auth-chooser .guest-email-entry input:focus-visible {outline:2px solid #478691;outline-offset:1px}
-#info.guest-auth-chooser .guest-email-entry input[aria-invalid="true"] {border-color:#a84545}
+#info.guest-auth-chooser .guest-email-entry input[aria-invalid="true"] {border-color:#be6666}
 #info.guest-auth-chooser .guest-email-entry .guest-email-continue {justify-content:center;min-height:48px;background:#296a73;color:#fff;border:1px solid #296a73;font-weight:600}
 
 /* Provider-reported completion limit is separate from selected/copyable reply text. */
@@ -1080,10 +1080,10 @@ body[data-guest-auth] #chat #entry #composer.public-guest-composer #voice:not(:d
   background:var(--chattpg-accent-hover);
 }
 body[data-guest-auth] #chat #entry #composer:has(#prompt:focus-visible) {
-  outline:2px solid var(--fg);outline-offset:-2px;
+  border-color:var(--fg);outline:none;
 }
 @media(forced-colors:active) {
-  body[data-guest-auth] #chat #entry #composer:has(#prompt:focus-visible){outline-color:Highlight}
+  body[data-guest-auth] #chat #entry #composer:has(#prompt:focus-visible){border-color:Highlight;outline:2px solid Highlight;outline-offset:-2px}
 }
 body[data-guest-auth] #chat #entry #composer.public-guest-composer,
 body[data-guest-auth] #chat #entry #composer.search-preview,
@@ -1204,9 +1204,12 @@ body[data-guest-auth] #demo-sidebar-account a:focus-visible,
 #info.guest-auth-chooser:not(.guest-qr-mode) .dialog-actions {gap:5px}
 #info.guest-auth-chooser:not(.guest-qr-mode) .guest-email-entry {gap:4px}
 #info.guest-auth-chooser:not(.guest-qr-mode) .guest-email-divider {margin-block:1px 0}
-#info.guest-auth-chooser .guest-email-entry input:focus-visible {
-  outline:2px solid var(--auth-neutral-action);
-  outline-offset:-2px;
+#info.guest-auth-chooser .guest-email-entry input:focus-visible {outline:none;}
+#info.guest-auth-chooser .guest-email-entry input:focus-visible:not([aria-invalid="true"]) {border-color:var(--auth-neutral-action)}
+/* Validation keeps a single red edge, with a distinct >3:1 focus change. */
+#info.guest-auth-chooser .guest-email-entry input[aria-invalid="true"]:focus-visible {border-color:light-dark(#450606,#ffe7e7)}
+@media(forced-colors:active) {
+  #info.guest-auth-chooser .guest-email-entry input:focus-visible {outline:2px solid Highlight;outline-offset:-2px;}
 }
 #info.guest-auth-chooser .guest-email-entry .guest-email-continue {
   background:var(--auth-neutral-action);

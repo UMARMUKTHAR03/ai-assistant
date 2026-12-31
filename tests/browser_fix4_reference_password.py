@@ -62,7 +62,9 @@ def run():
                 page.locator(".auth-brand a").focus()
                 expect(password).not_to_be_focused()
                 assert label.bounding_box()["y"]>focus_label+10
-                password.focus();expect(password).to_have_css("outline-width","2px")
+                password.focus();expect(password).to_have_css("outline-style","none")
+                expect(password).to_have_css("border-top-width","1px")
+                expect(password).to_have_css("border-top-color","rgb(32, 32, 32)" if theme=="light" else "rgb(245, 245, 245)")
                 password.fill("fixture-pass")
                 page.locator(".auth-brand a").focus()
                 assert abs(label.bounding_box()["y"]-focus_label)<=2

@@ -21,7 +21,7 @@
   body.phone-home.is-empty-home:not(.editing-draft) #temp-chat-btn,
   body.phone-home.is-empty-home.editing-draft #phone-voice {display:none}
   .phone-home.is-empty-home .composer-stack {
-    background:var(--float);color:var(--ink);box-shadow:0 5px 24px #0001,0 0 0 1px var(--border);border-radius:1.65rem
+    background:var(--float);color:var(--ink);box-shadow:0 5px 24px #0001;border-radius:1.65rem
   }
   body:not(.chat-thread-mode,.call-active,.editing-draft) .composer-wrap,
   body.is-empty-home:not(.editing-draft,.call-active) .composer-wrap {padding-bottom:calc(var(--mobile-bottom-inset) + .45rem)}

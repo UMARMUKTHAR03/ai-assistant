@@ -24,7 +24,7 @@ export function showLoginFailure(status, error, method) {
   else if (code==="oxygen/session")
     message="ChatTPG could not confirm your workspace session. Use your original sign-in method or contact support.";
   else if (code==="oxygen/redirect")
-    message="Same-tab Google sign-in did not finish. You can use the Google popup instead.";
+    message="Google sign-in could not be confirmed. Choose a sign-in method and try again.";
   else if (method==="google") {
     if (code==="auth/popup-closed-by-user" || code==="auth/cancelled-popup-request")
       message="The Google window closed before sign-in completed. You’re still on the ChatTPG login page.";
@@ -147,6 +147,9 @@ export function nativeFirebaseFlow({ enabled = false, expectedOrigin, auth, sdk,
       try{
         // Do not use currentUser, callback parameters, or a stored token as a substitute.
         const result=await sdk.getRedirectResult(other);
+        // A Back/cancel or missing redirect result is never a session.
+        // Quietly restore the original chooser rather than force a popup.
+        if(result===null)return "redirect_incomplete";
         if(result?.operationType!=="signIn"||result.providerId!=="google.com"||!result.user)throw sessionFailure("oxygen/redirect");
         await sdk.reload(result.user);
         if(result.user.emailVerified!==true)throw sessionFailure("oxygen/redirect");
