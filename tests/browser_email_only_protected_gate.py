@@ -50,7 +50,7 @@ def run():
             page.locator("#auth-email").fill("fixture@example.test")
             page.get_by_role("button",name="Continue with email",exact=True).click()
             expect(page.locator("#auth-password")).to_be_focused()
-            expect(page.locator("#auth-password-help")).to_be_visible()
+            expect(page.locator("#auth-password-help")).to_be_hidden()
             expect(page.locator("#status")).to_be_empty()
             page.get_by_role("button",name="Edit email").click()
             expect(page.locator("#auth-email")).to_be_focused()

@@ -56,7 +56,7 @@ def run():
             expect(button).to_be_enabled()
             assert page.evaluate("window.mockGoogleCalls")==1
             assert page.locator("#status").inner_text().strip()
-            page.get_by_role("button",name="Other sign-in methods").click()
+            page.get_by_role("link",name="Back to sign-in options").click()
             expect(page).to_have_url(ORIGIN+"/chattpg/")
             expect(modal.locator("#guest-auth-email")).to_be_visible()
             assert page.evaluate("document.documentElement.scrollWidth<=innerWidth")

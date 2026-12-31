@@ -136,6 +136,7 @@ def run(expiry_only=False):
                 p.set_default_timeout(18000);p.on("pageerror",lambda err:errors.append(str(err)))
             desktop.goto(origin+"/")
             expect(desktop).to_have_url(origin+"/chattpg/")
+            desktop.evaluate("sessionStorage.setItem('chattpg.google-remember-hint.v1','fixture-match')")
             desktop.locator("#demo-account-actions a:visible").first.click()
             def make(page=desktop):
                 with page.expect_response(lambda r:r.url==origin+"/auth/qr/create") as resp:
@@ -229,6 +230,7 @@ def run(expiry_only=False):
             expect(phone.locator("#qr-status")).to_contain_text("Approved.")
             expect(desktop).to_have_url(origin+"/")
             expect(desktop.locator(".chat")).to_be_visible()
+            assert desktop.evaluate("sessionStorage.getItem('chattpg.google-remember-hint.v1')") is None
             cookie=next(c for c in desktop_ctx.cookies() if c["name"]=="bot_session")
             assert cookie["secure"] and cookie["httpOnly"] and cookie["value"]!=direct
             with closing(storage.connect(server.accounts.db)) as cn:

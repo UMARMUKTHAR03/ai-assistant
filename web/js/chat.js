@@ -80,6 +80,12 @@ let assistantGeneration = 0;
 let workspaceSessionBlocked = false;
 const workspaceSessionAbort = new AbortController();
 const workspaceSessionContext = window.account?.sessionContext;
+// The verified Auth0/phone account bootstrap is a different actual sign-in
+// method. Retire the prior optional Google match only after that session
+// exists, never on a failed/cancelled provider attempt.
+if(workspaceSessionContext&&["email-code","phone"].includes(window.account?.signInMethod)){
+    try{sessionStorage.removeItem("chattpg.google-remember-hint.v1");}catch{}
+}
 // Only explicitly submitted plain text in a normal saved/draft thread can
 // have a short-lived, same-tab recovery offer. Never store provider tokens,
 // file bytes, quotes, call context, or Temporary Chat in it.
@@ -712,6 +718,7 @@ function submitTextTurn(turn) {
     turn.sharedDemo=window.sharedDemoSelected();
     if(turn.sharedDemo){
         if(!window.sharedDemoReady()){showTurnStatus("Qwen shared demo is unavailable. Recheck the model or explicitly choose your connected provider.",true);return false;}
+        if(turn.threadId==="dot"){showSharedTodChoice();return false;}
         if(turn.message.trim().length>500 || !turn.message.trim() || turn.attachments?.length || turn.reuseAttachmentsFrom || turn.editMessageId || turn.studyMode || turn.planOnly || ["dot","__temp__"].includes(turn.threadId) || window.draftProject && window.draftProject!=="General"){
             showTurnStatus("Qwen free demo supports short typed messages in an ordinary chat only (500 characters).",true);return false;
         }
@@ -2470,6 +2477,17 @@ function showTurnStatus(message, error = false) {
     turnStatus.textContent = message;
     turnStatus.classList.toggle("error", error);
 }
+function showSharedTodChoice() {
+    // The already-reviewed shared demo is ordinary-chat only. Do not
+    // send the current draft to a different recipient or auto-select a key.
+    showTurnStatus("Qwen’s shared free demo is for ordinary chat. For TOD, explicitly select a compatible connected model. Free access depends on its provider limits.",true);
+    const picker=document.querySelector("#composer-model-pill");
+    if(!picker||picker.disabled||picker.hidden)return;
+    const action=document.createElement("button");
+    action.type="button";action.className="turn-model-action";action.textContent="Choose model";
+    action.addEventListener("click",event=>{if(!event.isTrusted||picker.disabled||picker.hidden)return;picker.click();});
+    turnStatus.append(" ",action);
+}
 
 // Clipboard content stays in-memory with this draft until the normal Send path.
 const pastedFiles = new WeakMap();
@@ -2878,6 +2896,7 @@ form.addEventListener("submit", async (event) => {
     // Reject before quote concatenation, task offers or attachment extraction/upload.
     if(window.sharedDemoSelected()){
         if(!window.sharedDemoReady()){showTurnStatus("Qwen shared demo unavailable. Choose a model explicitly; your draft is retained.",true);return;}
+        if(activeThreadId==="dot"){showSharedTodChoice();return;}
         if(!rawMessage || rawMessage.length>500 || files.length || activeReplyQuote || ["dot","__temp__"].includes(activeThreadId) ||
                 (window.draftProject&&window.draftProject!=="General") || window.studyForThisTurn?.() || window.planForThisTurn?.()){
             showTurnStatus("Qwen free demo accepts only your current typed message (500 characters) in an ordinary chat. Remove files/quotes or choose another model.",true);return;

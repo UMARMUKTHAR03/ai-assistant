@@ -79,7 +79,7 @@ def run():
             expect(p).to_have_url(LOGIN+("#signup" if signup else ""))
             email=p.locator("#auth-email");pwd=p.get_by_label("ChatTPG password",exact=True)
             expect(email).to_have_value(ADDRESS);expect(email).not_to_be_editable();expect(pwd).to_be_focused()
-            expect(p.locator("#auth-password-help")).to_be_visible();assert p.evaluate("document.referrer")==ORIGIN+"/"
+            expect(p.locator("#auth-password-help")).to_be_hidden();assert p.evaluate("document.referrer")==ORIGIN+"/"
             expect(p.locator("#auth-form")).to_have_attribute("data-owned-password","")
             expect(p.locator(".auth-field:has(#auth-email) .auth-edit-address")).to_be_visible()
             expect(p.locator("#status")).to_have_text("")
@@ -92,9 +92,10 @@ def run():
             assert not posts
             p.reload();expect(email).to_be_visible();expect(email).to_have_value("");expect(pwd).to_be_hidden()
             expect(p.locator("#google-login")).to_be_hidden()
-            expect(p.get_by_role("button",name="Other sign-in methods")).to_be_hidden()
+            expect(p.get_by_role("link",name="Back to sign-in options")).to_be_visible()
+            expect(p.get_by_role("button",name="Other sign-in methods")).to_have_count(0)
             email.fill(ADDRESS);email.press("Enter");expect(pwd).to_be_focused()
-            p.get_by_role("button",name="Other sign-in methods").click()
+            p.get_by_role("link",name="Back to sign-in options").click()
             expect(p).to_have_url(APP)
             expect(p.locator("#info.guest-auth-chooser")).to_be_visible()
             expect(p.locator("#dialog-title")).to_have_text("Log in or sign up to ChatTPG")

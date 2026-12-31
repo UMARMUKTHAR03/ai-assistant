@@ -75,7 +75,7 @@ def run():
             expect(p.locator("#qr-login")).to_be_hidden()
             assert p.evaluate("window.launches")==0  # Back never launches provider again.
             # Explicit other methods returns to the same guest picker and intent.
-            p.get_by_role("button",name="Other sign-in methods").click()
+            p.get_by_role("link",name="Back to sign-in options").click()
             expect(p).to_have_url(APP);expect(d.locator("#guest-auth-email")).to_be_visible()
             assert layout()==initial,(layout(),initial)
             expect(d.locator("#guest-auth-email")).to_have_value("")

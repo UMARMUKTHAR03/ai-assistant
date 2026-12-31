@@ -104,6 +104,12 @@ def run_case(browser,width,height):
                 before=len(posts);page.locator('#message').fill('Keep draft');page.locator('#attachments').set_input_files({'name':'private.txt','mimeType':'text/plain','buffer':b'PRIVATE'});page.evaluate('form.requestSubmit()');expect(page.locator('#message')).to_have_value('Keep draft');assert len(posts)==before
                 page.evaluate("clearAttachments();activeReplyQuote='Private prior quote';form.requestSubmit()");expect(page.locator('#message')).to_have_value('Keep draft');assert len(posts)==before
                 page.evaluate("clearReplyQuote();window.offerDotTask=()=>{window.taskOffered=true;return true};window.taskOffered=false;activeThreadId='dot';form.requestSubmit()");assert not page.evaluate('window.taskOffered');assert len(posts)==before
+                expect(page.locator('#turn-status')).to_contain_text("For TOD")
+                expect(page.locator('#message')).to_have_value('Keep draft')
+                page.locator('#turn-status').get_by_role('button',name='Choose model').click()
+                expect(page.locator('#configured-model-menu')).to_be_visible()
+                assert page.evaluate('window.sharedDemoSelected()') and len(posts)==before
+                page.locator('#composer-model-pill').click()
                 page.evaluate(f"activeThreadId='{thread}'");page.locator('#message').fill('')
                 # Independent audio overrides are never implicitly used.
                 assert page.evaluate("async()=>{window.personalSpeech={stt:{revision:'fixture'}};try{await workspaceFetch('/api/transcribe',{method:'POST'});return false}catch(e){return e.message.includes('does not use your key')}finally{window.personalSpeech={}}}")

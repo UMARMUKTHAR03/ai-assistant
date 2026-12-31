@@ -238,6 +238,7 @@ def configured_entry(root, accounts, env=None):
         "/auth/firebase/login.js": ("text/javascript; charset=utf-8", (login / "login.mjs").read_bytes()),
         "/auth/firebase/bridge.mjs": ("text/javascript; charset=utf-8", (dist / "native-firebase.bundle.mjs").read_bytes()),
         "/auth/firebase/flow.mjs": ("text/javascript; charset=utf-8", (login / "native-firebase-flow.mjs").read_bytes()),
+        "/auth/firebase/remember-google.mjs": ("text/javascript; charset=utf-8", (login / "remember-google.mjs").read_bytes()),
         "/auth/firebase/config": ("application/json; charset=utf-8", json.dumps({
             "enabled":True, "expectedOrigin":origin, "emailActionReturnEnabled":email_action_return, "verificationMail":mail is not None, "signupEnabled":signup is not None, "googleEnabled":signup is not None and signup.google_enabled, "appleEnabled":signup is not None and signup.apple_enabled, "phoneEnabled":signup is not None and signup.phone_enabled, "qrEnabled":signup is not None and signup.qr_enabled, "googleRedirectEnabled":redirect_mode=="redirect", "publicConfig":{
             "projectId":project, "appId":app_id, "apiKey":api_key,

@@ -877,20 +877,11 @@ body.oxygen-auth.signin-page[data-link-verification] :is(#send-verification,#sen
 }
 body.oxygen-auth #auth-form #phone-unavailable,
 body.oxygen-auth #auth-form[data-protected-choices] #phone-unavailable {display:flex;justify-content:center;align-items:center;gap:8px}
+/* Unavailable Apple action is plain, neutral informational UI. The
+   genuine branded artwork is reserved for enabled Apple sign-in. */
 body.oxygen-auth.signin-page #auth-form #apple-unavailable,
 body.oxygen-auth.signin-page #auth-form[data-protected-choices] #apple-unavailable {
-  display:flex;justify-content:center;align-items:center;background:light-dark(#fff,#000);padding:.15rem .7rem
-}
-body.oxygen-auth.signin-page #auth-form #apple-unavailable .auth-apple-art {display:block;width:min(190px,100%);min-width:0;flex:none}
-body.oxygen-auth.signin-page #auth-form #apple-unavailable .auth-apple-art img {
-  display:block;width:100%;height:auto;object-fit:contain;filter:none
-}
-body.oxygen-auth.signin-page #auth-form #apple-unavailable .auth-apple-art img.auth-apple-white {display:none}
-:root:is([data-theme="dark"],[data-theme="black"],[data-auth-theme="dark"],[data-auth-theme="black"]) body.oxygen-auth.signin-page #auth-form #apple-unavailable .auth-apple-art img.auth-apple-black {display:none}
-:root:is([data-theme="dark"],[data-theme="black"],[data-auth-theme="dark"],[data-auth-theme="black"]) body.oxygen-auth.signin-page #auth-form #apple-unavailable .auth-apple-art img.auth-apple-white {display:block}
-@media(prefers-color-scheme:dark){
-  :root:is([data-theme="system"],[data-auth-theme="system"]) body.oxygen-auth.signin-page #auth-form #apple-unavailable .auth-apple-art img.auth-apple-black {display:none}
-  :root:is([data-theme="system"],[data-auth-theme="system"]) body.oxygen-auth.signin-page #auth-form #apple-unavailable .auth-apple-art img.auth-apple-white {display:block}
+  display:flex;justify-content:center;align-items:center;gap:8px
 }
 
 /* Only an empty, unfocused owned input has its label inside the field.
@@ -898,3 +889,6 @@ body.oxygen-auth.signin-page #auth-form #apple-unavailable .auth-apple-art img.a
 body.oxygen-auth.signin-page #auth-form[data-owned-password] .auth-field:has(input:placeholder-shown):not(:focus-within)>label {
   inset-block-start:1.75rem;font-size:1rem;padding:0;background:transparent
 }
+
+/* Do not reserve an empty legacy-method footer on ordinary credential views. */
+.oxygen-auth #auth-form .auth-links:not(:has(> :not([hidden]))) {display:none}

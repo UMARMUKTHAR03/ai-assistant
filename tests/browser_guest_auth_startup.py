@@ -63,13 +63,13 @@ async def run():
             await d.locator('a[data-auth-method="google"]').click()
             await expect(p).to_have_url(ORIGIN+"/fixture-provider-return",timeout=20000)
             await p.go_back(wait_until="domcontentloaded")
-            await expect(p.get_by_role("button",name="Other sign-in methods")).to_be_visible(timeout=20000)
+            await expect(p.get_by_role("link",name="Back to sign-in options")).to_be_visible(timeout=20000)
             # Returning from the genuine owned route (simulated SDK cancellation).
             # Queue a manual signup while the guest router is held, replacing
             # the existing programmatic login-return hint only after ready.
             hold=True;held=asyncio.Event();release=asyncio.Event()
             count=paths.count("/auth/firebase/login")
-            await p.get_by_role("button",name="Other sign-in methods").click()
+            await p.get_by_role("link",name="Back to sign-in options").click()
             await queued(signup)
             assert paths.count("/auth/firebase/login")==count
             hold=False;release.set();await visible(True)
@@ -78,7 +78,7 @@ async def run():
             await d.locator('a[data-auth-method="google"]').click()
             await expect(p).to_have_url(ORIGIN+"/fixture-provider-return",timeout=20000)
             await p.go_back(wait_until="domcontentloaded")
-            await expect(p.get_by_role("button",name="Other sign-in methods")).to_be_visible(timeout=20000)
+            await expect(p.get_by_role("link",name="Back to sign-in options")).to_be_visible(timeout=20000)
             hold=True;held=asyncio.Event();release=asyncio.Event()
             count=paths.count("/auth/firebase/login")
             await p.go_back(wait_until="commit")

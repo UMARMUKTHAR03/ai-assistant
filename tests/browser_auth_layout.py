@@ -172,19 +172,19 @@ def run():
                     detail=page.locator("#"+name+"-unavailable")
                     expect(detail).to_be_visible();expect(detail).to_be_enabled()
                     visible_label="Continue with Apple" if name=="apple" else "Continue with phone"
-                    expect(detail).to_have_text(visible_label)
+                    expect(detail).to_have_text(visible_label+(" · unavailable" if name=="apple" else ""))
                     expect(detail).to_have_accessible_name(visible_label+": currently unavailable")
                     expect(detail.locator(".unavailable-note")).to_have_count(0)
                     expect(detail).to_have_attribute("title",visible_label+": currently unavailable")
-                    if name=="apple":expect(detail.locator("img:visible")).to_have_count(1)
-                    else:expect(detail.locator("img")).to_have_count(0)
+                    expect(detail.locator("img")).to_have_count(0)
                     expect(detail).to_have_css("border-top-style","solid")
                     expect(detail).to_have_css("border-radius","999px")
                     expect(detail).to_have_css("box-shadow","none")
                     expect(page.locator("#auth-provider-availability")).to_be_hidden()
                     if name=="apple":
-                        emblem=detail.locator("img:visible").bounding_box();row=detail.bounding_box()
+                        emblem=detail.locator("span").bounding_box();row=detail.bounding_box()
                         assert abs((emblem["x"]+emblem["width"]/2)-(row["x"]+row["width"]/2))<=4
+                        expect(detail).to_have_css("background-color",page.locator("#phone-unavailable").evaluate("e=>getComputedStyle(e).backgroundColor"))
                     else:
                         icon=detail.locator("svg.unavailable-mark");expect(icon).to_be_visible()
                         emblem=icon.bounding_box();row=detail.bounding_box();name_box=detail.locator("span").bounding_box()
@@ -211,7 +211,7 @@ def run():
                 expect(page.locator("#auth-password")).to_be_hidden()
                 expect(page.locator("#auth-form .auth-links")).to_be_hidden()
                 expect(page.locator(".auth-footer")).to_be_hidden()
-                expect(page.locator("#auth-password-help")).to_contain_text("Use only your ChatTPG password, not a password from another service.")
+                expect(page.locator("#auth-password-help")).to_contain_text("Do not enter a password from another service.")
                 capture("login")
                 if width==390 and theme=="light":
                     key="oxygen:connector-intent:v1"
@@ -241,7 +241,7 @@ def run():
                 expect(page.locator("#auth-form")).to_have_attribute("data-owned-password","")
                 expect(page.locator("#auth-email")).not_to_be_editable()
                 expect(page.locator(".auth-field:has(#auth-email) .auth-edit-address")).to_be_visible()
-                expect(page.locator("#auth-form .auth-links")).to_be_visible()
+                expect(page.locator("#auth-form .auth-links")).to_be_hidden()
                 expect(page.locator(".auth-footer")).to_be_visible()
                 expect(page.locator("#status")).to_have_text("")
                 capture("password")
@@ -251,7 +251,7 @@ def run():
                     actual=page.locator(selector).bounding_box()
                     assert actual["height"]>=height_min and abs(actual["width"]-second["width"])<1,(selector,actual,second)
                 assert page.locator(".auth-edit-address").bounding_box()["height"]>=44
-                expect(page.locator("#auth-password-help")).to_have_css("border-radius","0px")
+                expect(page.locator("#auth-password-help")).to_be_hidden()
                 expect(page.locator("label[for=auth-password]")).to_have_text("ChatTPG password")
                 expect(page.locator("#auth-password")).to_have_css("border-radius","999px")
                 expect(page.locator("#auth-form button[type=submit]")).to_have_css("border-radius","999px")
@@ -261,7 +261,7 @@ def run():
                 page.locator("#auth-password").fill("fixture-only-password")
                 page.locator("#auth-password-toggle").click()
                 expect(page.locator("#auth-password")).to_have_attribute("type", "text")
-                page.get_by_role("button",name="Other sign-in methods").click()
+                page.get_by_role("link",name="Back to sign-in options").click()
                 expect(page.locator("#auth-password")).to_be_hidden();expect(page.locator("#auth-password")).to_have_value("")
                 expect(page.locator("#auth-form")).not_to_have_attribute("data-owned-password","")
                 expect(page.locator(".auth-edit-address")).to_be_hidden()
@@ -274,7 +274,15 @@ def run():
                 compact()
                 expect(page.locator("#qr-code")).to_have_text("12345678")
                 capture("qr")
-                page.locator("#qr-cancel").click()
+                # Cancel is intentionally blocked during a redeem request;
+                # a slow fixture can reach that state after the layout checks.
+                # Follow the actual retry instruction, without changing the
+                # app guard or allowing a duplicate cancel request.
+                for attempt in range(8):
+                    page.locator("#qr-cancel").click()
+                    if not page.locator("#qr-panel").is_visible():break
+                    expect(page.locator("#status")).to_have_text("Checking approval. Try cancel again in a moment.")
+                    page.wait_for_timeout(250)
                 expect(page.locator("#auth-form")).to_be_visible()
                 expect(page.locator("#qr-panel")).to_be_hidden()
                 expect(page.locator("#qr-code")).to_have_text("")

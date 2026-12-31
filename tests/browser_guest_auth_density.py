@@ -119,7 +119,7 @@ def run():
                 assert page.locator("#google-login").bounding_box()["height"]>=52
             address.fill("density-fixture@example.test");f.locator("button[type=submit]").click()
             expect(page.locator("#auth-password")).to_be_focused()
-            expect(page.locator("#auth-password-help")).to_contain_text("Use only your ChatTPG password")
+            expect(page.locator("#auth-password-help")).to_contain_text("Do not enter a password from another service.")
             assert page.locator("#auth-password-toggle").bounding_box()["height"]>=44
             page.goto(app);page.goto(login+"#signup");expect(f).to_be_visible()
             if short:

@@ -117,17 +117,17 @@ def run():
                     page.get_by_role("button",name="Continue with email",exact=True).click()
                     expect(page.locator("#auth-password")).to_have_accessible_name("ChatTPG password")
                     expect(page.locator("#auth-password")).to_have_attribute("aria-describedby", "auth-password-help")
-                    expect(page.locator("#auth-password-help")).to_be_visible()
-                    expect(page.locator("#auth-password-help")).to_contain_text("Use only your ChatTPG password, not a password from another service.")
+                    expect(page.locator("#auth-password-help")).to_be_hidden()
+                    expect(page.locator("#auth-password-help")).to_contain_text("Do not enter a password from another service.")
                     assert_readable(page.locator("#auth-project"))
                     assert_readable(page.locator("#auth-project a"))
                     expect(page.locator("#auth-email-mode")).to_be_hidden()
                     assert_readable(page.locator('label[for="auth-password"]'))
-                    assert_readable(page.locator("#auth-password-help"),14)
+                    expect(page.locator("#auth-password")).to_have_accessible_description("Do not enter a password from another service.")
                     assert page.locator("#auth-password-help").evaluate("(e)=>Boolean(e.compareDocumentPosition(document.querySelector('#auth-password'))&Node.DOCUMENT_POSITION_FOLLOWING)")
                     assert page.locator("#auth-password-toggle").bounding_box()["height"]>=44
 
-                    page.get_by_role("button",name="Other sign-in methods").click()
+                    page.get_by_role("link",name="Back to sign-in options").click()
                     for btn in ("google", "qr"):
                         expect(page.locator("#"+btn+"-login")).to_be_visible()
                     for btn in ("apple", "phone"):

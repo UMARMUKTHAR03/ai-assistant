@@ -160,7 +160,10 @@ def run():
                 assert not provider_visits
                 # Enabled entry path, with no provider call until explicit
                 # own consent and actual existing account reauthentication.
-                configure(True);p.goto(origin+"/chattpg/")
+                # The fixture asserts the actual hydrated chooser below. Waiting for
+                # all image/resource load events when swapping synthetic config
+                # can stall locally even after the document is ready.
+                configure(True);p.goto(origin+"/chattpg/",wait_until="domcontentloaded",timeout=45000)
                 p.locator("#demo-account-actions a:visible").first.click()
                 expect(d.get_by_role("button",name="Use an email code (Auth0)")).to_have_count(0)
                 expect(d.locator("input[type=email]")).to_have_count(1)
@@ -179,14 +182,15 @@ def run():
                 expect(p.locator("#auth-email")).to_have_value(EMAIL)
                 expect(p.locator("#auth-password")).to_be_visible()
                 expect(p.locator("#auth-title")).to_have_text("Enter your password")
-                expect(p.locator(".auth-code-divider")).to_be_visible()
-                expect(p.locator(".auth-code-divider")).to_have_text("OR")
-                expect(p.locator(".auth-password-choice")).to_have_css("border-radius","999px")
+                expect(p.locator(".auth-code-divider")).to_have_count(0)
+                expect(p.locator(".auth-password-choice")).to_have_count(0)
+                expect(p.get_by_role("button",name="Use an email code (existing accounts)",exact=True)).to_have_count(0)
+                expect(p.get_by_role("heading",name="Confirm your existing account")).to_have_count(0)
                 screen(p,f"pilot-choice-{w}.png")
                 expect(p.locator("#auth-email")).not_to_be_editable()
                 expect(p.locator("input[autocomplete=one-time-code]:visible")).to_have_count(0)
                 assert not provider_visits
-                p.get_by_role("button",name="Use an email code (existing accounts)",exact=True).click()
+                p.goto(origin+"/auth/auth0/email")  # Explicit restricted pilot entry only; not ordinary login.
                 expect(p).to_have_url(origin+"/auth/auth0/email")
                 expect(p.get_by_role("heading",name="Sign in with an email code")).to_be_visible()
                 assert not provider_visits
@@ -225,17 +229,17 @@ def run():
                 p.get_by_label("Email address",exact=True).fill(EMAIL)
                 expect(p.locator("#status")).to_be_empty()
                 p.get_by_role("button",name="Continue with email",exact=True).click()
-                expect(p.get_by_role("button",name="Use an email code (existing accounts)",exact=True)).to_be_visible()
+                expect(p.get_by_role("button",name="Use an email code (existing accounts)",exact=True)).to_have_count(0)
                 expect(p.locator("#auth-password")).to_be_visible()
                 assert len(provider_visits)==1
                 p.get_by_role("button",name="Edit email",exact=True).click()
                 expect(p.locator("#auth-password")).to_be_visible()
                 expect(p.locator("#auth-password")).to_have_value("")
-                expect(p.get_by_role("button",name="Use an email code (existing accounts)",exact=True)).to_be_visible()
+                expect(p.get_by_role("button",name="Use an email code (existing accounts)",exact=True)).to_have_count(0)
                 expect(p.locator(".auth-email-provider-note")).to_have_count(0)
                 p.get_by_role("button",name="Done editing email").click()
-                expect(p.get_by_role("button",name="Use an email code (existing accounts)",exact=True)).to_be_visible()
-                p.get_by_role("button",name="Use an email code (existing accounts)",exact=True).click()
+                expect(p.get_by_role("button",name="Use an email code (existing accounts)",exact=True)).to_have_count(0)
+                p.goto(origin+"/auth/auth0/email")  # Explicit restricted pilot entry only; not ordinary login.
                 expect(p).to_have_url(origin+"/auth/auth0/email")
                 p.get_by_role("button",name="Continue to Auth0").click()
                 expect(p.get_by_role("heading",name="Synthetic authorization; no email sent")).to_be_visible()
@@ -243,9 +247,13 @@ def run():
                 expect(p).to_have_url(origin+"/auth/auth0/continue")
                 assert not any(c["name"]=="bot_session" for c in ctx.cookies())
                 screen(p,f"final-consent-{w}.png")
+                # A prior opt-in Google routing datum survives a pending
+                # consent but not a successful different-method session.
+                p.evaluate("sessionStorage.setItem('chattpg.google-remember-hint.v1','fixture-match')")
                 p.get_by_role("button",name="Continue to ChatTPG",exact=True).click()
                 expect(p).to_have_url(origin+"/")
                 p.wait_for_function("() => window.account?.signInMethod==='email-code'")
+                p.wait_for_function("sessionStorage.getItem('chattpg.google-remember-hint.v1')===null")
                 assert next(c["value"] for c in ctx.cookies() if c["name"]=="bot_session").startswith("a0.")
                 assert p.evaluate("!account.driveOAuth&&!account.openRouterOAuth&&!account.hostedVerifiedTextBYOK&&!account.hostedPersonalAPI")
                 assert not denied and not errors,(denied,errors)

@@ -7,7 +7,7 @@ ARG OXYGEN_GUEST_SEARCH=
 ARG OXYGEN_GUEST_IMAGES=
 COPY guest/unified-auth-ui/package.json guest/unified-auth-ui/package-lock.json guest/unified-auth-ui/
 RUN npm ci --prefix guest/unified-auth-ui --ignore-scripts --no-audit --no-fund
-COPY guest/unified-auth-ui/native-firebase-entry.mjs guest/unified-auth-ui/native-firebase-flow.mjs guest/unified-auth-ui/
+COPY guest/unified-auth-ui/native-firebase-entry.mjs guest/unified-auth-ui/native-firebase-flow.mjs guest/unified-auth-ui/remember-google.mjs guest/unified-auth-ui/
 COPY scripts/build_unified_guest.mjs scripts/
 COPY guest/before-login/ guest/before-login/
 COPY guest/oxygen-private-preview/ui/ guest/oxygen-private-preview/ui/
@@ -41,7 +41,7 @@ COPY --chown=10001:10001 backend/ backend/
 COPY --chown=10001:10001 web/ web/
 COPY --from=oxygen_assets --chown=10001:10001 /build/oxygen/public-preview-dist/ public-preview-dist/
 COPY --chown=10001:10001 guest/unified-auth-ui/provider-art/ guest/unified-auth-ui/provider-art/
-COPY --chown=10001:10001 guest/unified-auth-ui/login.html guest/unified-auth-ui/login.mjs guest/unified-auth-ui/native-firebase-flow.mjs guest/unified-auth-ui/qr-approve.html guest/unified-auth-ui/qr-approve.mjs guest/unified-auth-ui/
+COPY --chown=10001:10001 guest/unified-auth-ui/login.html guest/unified-auth-ui/login.mjs guest/unified-auth-ui/native-firebase-flow.mjs guest/unified-auth-ui/remember-google.mjs guest/unified-auth-ui/qr-approve.html guest/unified-auth-ui/qr-approve.mjs guest/unified-auth-ui/
 COPY --chown=10001:10001 guest/public-text-backend/ guest/public-text-backend/
 COPY --chown=10001:10001 guest/oxygen-private-preview/chat-backend/groq_adapter.py guest/oxygen-private-preview/chat-backend/
 COPY --chown=10001:10001 guest/oxygen-private-preview/hosted-pilot/live_mic.py guest/oxygen-private-preview/hosted-pilot/sample_mic.py guest/oxygen-private-preview/hosted-pilot/

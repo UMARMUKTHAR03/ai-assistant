@@ -94,6 +94,7 @@ function paintGoogleMark(badge){
   image.decode().then(()=>badge.replaceChildren(image)).catch(()=>{});
 }
 function methodContent(item, method, label, available=false, checking=false){
+  delete item.dataset.appleArt;
   const badge=document.createElement("span");badge.className="auth-method-icon";badge.setAttribute("aria-hidden","true");
   if(method==="google"&&available){
     paintGoogleMark(badge);
@@ -104,7 +105,8 @@ function methodContent(item, method, label, available=false, checking=false){
     badge.innerHTML='<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">'+glyph+'</svg>';
   }
   const text=document.createElement("span");text.className="auth-method-label";text.textContent=label;
-  if(method==="apple"){
+  if(method==="apple"&&available){
+    // Only a real enabled sign-in can display branded button artwork.
     // The repository already contains intact official web-button assets.
     // Do not crop, recolor or trace their icon; maintain their aspect ratio.
     const art=document.createElement("span");art.className="auth-apple-art";
@@ -118,7 +120,8 @@ function methodContent(item, method, label, available=false, checking=false){
       if(text.parentNode!==item)return;
       item.prepend(art);item.dataset.appleArt="";text.classList.add("auth-art-label");
     }).catch(()=>{});
-  }else item.replaceChildren(badge,text);
+  }else if(method==="apple")item.replaceChildren(text);
+  else item.replaceChildren(badge,text);
   if(!available&&!checking){
     item.dataset.unavailable="true";
     if(method==="apple"||method==="phone"){
@@ -126,7 +129,7 @@ function methodContent(item, method, label, available=false, checking=false){
       // explicit accessible status and a mouse tooltip; activation gives
       // the same concise transient notice without any credential prompt.
       const info=method==="apple"?"Continue with Apple":"Continue with phone";
-      text.textContent=info;
+      text.textContent=method==="apple"?info+" · unavailable":info;
       item.setAttribute("aria-label",info+": currently unavailable");
       item.title=info+": currently unavailable";
       item.removeAttribute("aria-disabled");
@@ -189,6 +192,8 @@ async function guestQRPoll(run){
     if(!guestQRActive(run))return;
     if(result.ok&&result.data?.state==="approved"){
       guestQRStopClock(run);run.grant=null;run.picture.removeAttribute("src");run.code.textContent="";
+      // A confirmed different sign-in method retires a remembered Google match.
+      try{sessionStorage.removeItem("chattpg.google-remember-hint.v1");}catch{}
       run.status.textContent="Approval confirmed. Opening ChatTPG…";location.replace("/");return;
     }
     if(!result.ok||result.data?.state!=="pending"){
@@ -260,7 +265,7 @@ window.addEventListener("pageshow",event=>{
 });
 // Address-only guest form. No password, OTP, account lookup or provider call
 // occurs here. The actual credential flow remains on ChatTPG's auth document.
-function guestEmailEntry(signup,target,status){
+function guestEmailEntry(signup,target,status,rememberGoogleReady=false){
   const entry=document.createElement("form");entry.className="guest-email-entry";entry.dataset.authMethod="email";
   entry.setAttribute("aria-label","Continue with your ChatTPG email");entry.noValidate=true;
   const divider=document.createElement("div");divider.className="guest-email-divider";divider.textContent="OR";
@@ -273,9 +278,32 @@ function guestEmailEntry(signup,target,status){
   const send=document.createElement("button");send.type="submit";send.className="pill primary guest-email-continue";
   send.textContent="Continue";send.setAttribute("aria-label","Continue with email");
   entry.append(divider,emailField,send);
-  email.addEventListener("input",()=>{email.removeAttribute("aria-invalid");status.textContent="";delete status.dataset.emailValidation;});
+  let checkVersion=0, pendingRememberCheck=0, remembered=null;
+  const resetRemembered=()=>{
+    remembered=null;send.textContent="Continue";send.setAttribute("aria-label","Continue with email");
+  };
+  email.addEventListener("input",async()=>{
+    email.removeAttribute("aria-invalid");status.textContent="";delete status.dataset.emailValidation;
+    const version=++checkVersion,address=email.value.trim();resetRemembered();pendingRememberCheck=0;send.disabled=false;
+    if(signup||!rememberGoogleReady||!address||!email.validity.valid)return;
+    try{
+      // Do not load the optional module or inspect a hint before opt-in.
+      const expiry=Number(sessionStorage.getItem("chattpg.google-remember-opt.v1"));
+      if(!Number.isSafeInteger(expiry)||expiry<=Date.now()||expiry>Date.now()+30*60*1000){
+        sessionStorage.removeItem("chattpg.google-remember-opt.v1");sessionStorage.removeItem("chattpg.google-remember-hint.v1");return;
+      }
+      pendingRememberCheck=version;send.disabled=true;
+      const m=await import("/auth/firebase/remember-google.mjs");
+      const proof=await m.matchRememberedGoogle(sessionStorage,address);
+      if(!proof||version!==checkVersion||!entry.isConnected||!modal.open||email.value.trim()!==address)return;
+      remembered={address,proof,m};
+      send.textContent="Continue with Google";send.setAttribute("aria-label","Continue with Google for this email");
+    }catch{/* Explicit Google and password paths remain unchanged. */}
+    finally{if(pendingRememberCheck===version){pendingRememberCheck=0;send.disabled=false;}}
+  });
   entry.addEventListener("submit",event=>{
     event.preventDefault();
+    if(pendingRememberCheck)return;
     const address=email.value.trim();
     if(!address||address.length>254||!/^[\x21-\x7e]+$/.test(address)||!/^\S+@[^\s@]+\.[^\s@]+$/.test(address)||!email.validity.valid){
       email.setAttribute("aria-invalid","true");status.dataset.emailValidation="true";
@@ -286,7 +314,18 @@ function guestEmailEntry(signup,target,status){
       status.textContent="This sign-in route is unavailable.";return;
     }
     clearAuthMethod();
-    try{
+    // A remembered match is only a routing hint and the visible button
+    // explicitly names Google. Never launch from a stale/forged synthetic
+    // action, guess from the email suffix, or convert a signup to Google.
+    if(remembered){
+      try{
+        if(!event.isTrusted||signup||remembered.address!==address||!remembered.m.hintStillCurrent(sessionStorage,remembered.proof))throw Error();
+        sessionStorage.setItem(authMethodKey,JSON.stringify({method:"google",signup:false,expiresAt:Date.now()+120000}));
+        sessionStorage.setItem(googleHandoffKey,JSON.stringify({issuedAt:Date.now(),signup:false}));
+      }catch{
+        clearAuthMethod();resetRemembered();status.textContent="Remembered sign-in expired. Choose Google or continue with email.";return;
+      }
+    }else try{
       sessionStorage.setItem(authMethodKey,JSON.stringify({method:"email",signup,expiresAt:Date.now()+120000}));
       if(event.isTrusted){
         const value=JSON.stringify({address,signup,issuedAt:Date.now()});
@@ -372,7 +411,7 @@ async function paintMethods(signup){
         continue;
       }
       if(method==="email"){
-        const {entry,input}=guestEmailEntry(signup,target,status);
+        const {entry,input}=guestEmailEntry(signup,target,status,enabled&&config.googleEnabled===true&&config.googleRedirectEnabled===true);
         const focused=document.activeElement===methodLinks[method];
         methodLinks[method].replaceWith(entry);
         if(focused)input.focus({preventScroll:true});

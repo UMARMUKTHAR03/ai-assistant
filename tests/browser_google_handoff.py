@@ -32,6 +32,8 @@ def run():
                         mime,payload=guest.assets[leaf]
                         return r.fulfill(content_type=mime,body=payload,headers={"referrer-policy":"no-referrer"})
                 if u.path=="/auth/firebase/config":return r.fulfill(json=cfg)
+                if u.path=="/auth/firebase/remember-google.mjs":
+                    return r.fulfill(path=ROOT/"guest/unified-auth-ui/remember-google.mjs",content_type="text/javascript")
                 if u.path=="/auth/firebase/bridge.mjs":
                     return r.fulfill(content_type="text/javascript",body=BRIDGE)
                 if u.path in ("/auth/firebase/art/google-g.png","/auth/firebase/art/apple-black.png","/auth/firebase/art/apple-white.png"):
@@ -62,14 +64,14 @@ def run():
             expect(p.get_by_label("ChatTPG password",exact=True)).to_be_hidden()
             expect(p.locator("#auth-email")).to_be_hidden()
             expect(p.locator("#qr-login")).to_be_hidden()
-            expect(p.get_by_role("button",name="Other sign-in methods")).to_be_visible()
+            expect(p.get_by_role("link",name="Back to sign-in options")).to_be_visible()
             p.locator("#google-login").click()
             assert p.evaluate("modeLog")==(["same-tab","popup"] if reviewed else ["popup"])
             # Reload or a direct URL is not an explicit guest provider choice.
             p.reload();expect(p.locator("#google-login")).to_be_visible()
             assert p.evaluate("modeLog")==[]
             expect(p.locator("#auth-email")).to_be_hidden();expect(p.locator("#auth-password")).to_be_hidden()
-            p.get_by_role("button",name="Other sign-in methods").click()
+            p.get_by_role("link",name="Back to sign-in options").click()
             expect(p).to_have_url(APP);expect(p.locator("#info.guest-auth-chooser")).to_be_visible()
             expect(p.locator("#dialog-title")).to_have_text("Log in or sign up to ChatTPG")
             expect(p.locator("#guest-auth-email")).to_have_value("")
@@ -95,6 +97,38 @@ def run():
                     assert p.evaluate("modeLog")==[],(issued,flag,ref,query)
                     assert p.evaluate("sessionStorage.getItem('oxygen.auth.google-handoff.v1')") is None
                 print("PASS stale/future, mismatched intent, wrong referrer and query cannot launch",flush=True)
+                # Explicit Settings opt-in then a synthetic verified callback
+                # (Node guard independently tests that real server success is required).
+                p.goto(APP+"#?panel=settings")
+                toggle=p.locator("#guest-remember-google")
+                expect(toggle).to_have_attribute("aria-pressed","false")
+                toggle.click();expect(toggle).to_have_attribute("aria-pressed","true")
+                assert p.evaluate("""async()=>{const m=await import('/auth/firebase/remember-google.mjs');return m.rememberVerifiedGoogle(sessionStorage,'remembered@example.test');}""")
+                assert not p.evaluate("JSON.stringify(Object.values(sessionStorage)).includes('remembered@example.test')")
+                p.goto(APP);p.locator("#demo-account-actions a:visible").first.click()
+                modal=p.locator("#info.guest-auth-chooser");field=modal.get_by_label("Email address")
+                field.fill("unknown@gmail.com")
+                expect(modal.get_by_role("button",name="Continue with email",exact=True)).to_be_enabled()
+                assert p.evaluate("modeLog")==[]
+                field.fill("remembered@example.test")
+                action=modal.get_by_role("button",name="Continue with Google for this email",exact=True)
+                expect(action).to_be_visible();expect(action).to_be_enabled()
+                assert p.evaluate("modeLog")==[]
+                action.click()
+                expect(p).to_have_url(LOGIN)
+                p.wait_for_function("window.modeLog.join(',')==='same-tab'")
+                assert not p.evaluate("JSON.stringify(Object.values(sessionStorage)).includes('remembered@example.test')")
+                assert p.evaluate("sessionStorage.getItem('oxygen.auth.email-handoff.v1')") is None
+                p.evaluate("window.releaseGoogle()");expect(p.locator("#google-login")).to_have_text("Continue with Google in a popup")
+                p.get_by_role("link",name="Back to sign-in options").click();expect(modal).to_be_visible()
+                p.keyboard.press("Escape")
+                p.goto(APP+"#?panel=settings");expect(toggle).to_have_attribute("aria-pressed","true")
+                toggle.click();expect(toggle).to_have_attribute("aria-pressed","false")
+                p.goto(APP);p.locator("#demo-account-actions a:visible").first.click();field.fill("remembered@example.test")
+                expect(modal.get_by_role("button",name="Continue with email",exact=True)).to_be_enabled()
+                expect(modal.get_by_role("button",name="Continue with Google for this email",exact=True)).to_have_count(0)
+                assert p.evaluate("modeLog")==[]
+                print("PASS opted-in verified same-tab Google hint, explicit provider action, no raw address, forget and unknown Gmail fallback",flush=True)
             assert not errors and not off,(errors,off)
             ctx.close();print("PASS explicit Google handoff" if reviewed else "PASS no automatic popup without reviewed same-tab mode", "signup" if signup else "login",flush=True)
         browser.close()

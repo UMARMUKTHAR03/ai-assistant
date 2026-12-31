@@ -2,6 +2,7 @@
 import {initializeApp} from "firebase/app";
 import * as sdk from "firebase/auth";
 import {nativeFirebaseFlow} from "./native-firebase-flow.mjs";
+import {rememberVerifiedGoogle,forgetRememberedGoogle} from "./remember-google.mjs";
 
 export function createOxygenFirebaseBridge({enabled = false, expectedOrigin, publicConfig, verificationMail=false, signupEnabled=false, googleEnabled=false, googleRedirectEnabled=false, emailActionReturnEnabled=false, appleEnabled=false, phoneEnabled=false, auth0EmailEnabled=false} = {}) {
   if (enabled !== true || typeof expectedOrigin !== "string" || window.location.origin !== expectedOrigin ||
@@ -20,5 +21,7 @@ export function createOxygenFirebaseBridge({enabled = false, expectedOrigin, pub
         "oxygen-google-redirect"), {persistence:sdk.inMemoryPersistence,popupRedirectResolver:sdk.browserPopupRedirectResolver})
     : null;
   return nativeFirebaseFlow({auth0EmailEnabled,emailActionReturnEnabled,getRedirectAuth,redirectProject:projectId,enabled,expectedOrigin,auth,sdk,verificationMail,signupEnabled,googleEnabled,appleEnabled,phoneEnabled,location:window.location,
-    request:window.fetch.bind(window)});
+    request:window.fetch.bind(window),
+    rememberGoogle:email=>rememberVerifiedGoogle(window.sessionStorage,email),
+    forgetGoogle:()=>forgetRememberedGoogle(window.sessionStorage)});
 }

@@ -1531,7 +1531,7 @@ body[data-guest-auth] #sidebar .sidebar-account .pill:hover {
 
 /* Fix4: adjacent phone icon and centered intact Apple web-button artwork.
    Preserve the guest chooser's original dimensions and all other methods. */
-#info.guest-auth-chooser:not(.guest-qr-mode) button[data-auth-method="phone"][data-unavailable="true"] {
+#info.guest-auth-chooser:not(.guest-qr-mode) button:is([data-auth-method="apple"],[data-auth-method="phone"])[data-unavailable="true"] {
   display:flex;justify-content:center;align-items:center;gap:8px
 }
 #info.guest-auth-chooser:not(.guest-qr-mode) :is(button,a)[data-auth-method="apple"][data-apple-art] {

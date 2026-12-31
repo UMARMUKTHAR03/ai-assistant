@@ -47,7 +47,7 @@ export function showResetCooldown(button, until, {now=Date.now, later=setTimeout
   };
   render();
 }
-export function nativeFirebaseFlow({ enabled = false, expectedOrigin, auth, sdk, location, request, verificationMail=false, signupEnabled=false, googleEnabled=false, appleEnabled=false, phoneEnabled=false, getRedirectAuth=null, redirectProject="", getTabStorage=()=>window.sessionStorage, emailActionReturnEnabled=false,auth0EmailEnabled=false }) {
+export function nativeFirebaseFlow({ enabled = false, expectedOrigin, auth, sdk, location, request, verificationMail=false, signupEnabled=false, googleEnabled=false, appleEnabled=false, phoneEnabled=false, getRedirectAuth=null, redirectProject="", getTabStorage=()=>window.sessionStorage, emailActionReturnEnabled=false,auth0EmailEnabled=false,rememberGoogle=()=>{},forgetGoogle=()=>{} }) {
   if (enabled !== true || !validOrigin(expectedOrigin, location) || !auth || !sdk || typeof request !== "function")
     return null;
   const emailLinkMode=auth0EmailEnabled===true&&location.pathname==="/auth/firebase/login"&&!location.search&&location.hash==="#auth0-link";
@@ -69,8 +69,8 @@ export function nativeFirebaseFlow({ enabled = false, expectedOrigin, auth, sdk,
     if (signupEnabled===true && path==="/auth/firebase/session" && res.status===409 && body?.next==="onboarding")return "setup";
     if (!res.ok || body?.ok!==true) throw sessionFailure("oxygen/session");
   };
-  let busy = false, waiting = null, timer = null, setupToken=null,setupTimer=null, resetAfter=0;
-  const clearSetup=()=>{setupToken=null;clearTimeout(setupTimer);setupTimer=null;};
+  let busy = false, waiting = null, timer = null, setupToken=null,setupGoogleEmail=null,setupTimer=null, resetAfter=0;
+  const clearSetup=()=>{setupToken=setupGoogleEmail=null;clearTimeout(setupTimer);setupTimer=null;};
   const maxWait = 240000;
   let phoneChallenge=null,phoneNumber=null,phoneUntil=0,phoneAttempts=0,phoneAfter=0,phoneTimer=null;
   const clearPhone=()=>{phoneChallenge=phoneNumber=null;phoneUntil=phoneAttempts=0;clearTimeout(phoneTimer);phoneTimer=null;};
@@ -91,12 +91,20 @@ export function nativeFirebaseFlow({ enabled = false, expectedOrigin, auth, sdk,
       return "signed_in_for_qr";
     location.replace(emailLinkMode?"/auth/auth0/link":"/");return "signed_in";
   };
-  const exchangeToken = async token => {
+  const rememberMethod=async email=>{
+    if(location.pathname!=="/auth/firebase/login"||location.search)return;
+    try{
+      if(!emailLinkMode&&["","#signup"].includes(location.hash)&&typeof email==="string")await rememberGoogle(email);
+      else await forgetGoogle();
+    }catch{/* Preference cannot prevent sign-in. */}
+  };
+  const exchangeToken = async (token,googleEmail=null) => {
     if(emailLinkMode&&(location.hash!=="#auth0-link"||location.pathname!=="/auth/firebase/login"||location.search))
       throw sessionFailure("oxygen/session");
     const result=await submit("/auth/firebase/session", emailLinkMode?{idToken:token,emailLink:true}:{idToken:token});
     if(result==="invalid_setup")throw sessionFailure("oxygen/session");
-    if(result==="setup"){setupToken=token;setupTimer=setTimeout(clearSetup,maxWait);return "onboarding_required";}
+    if(result==="setup"){setupToken=token;setupGoogleEmail=googleEmail;setupTimer=setTimeout(clearSetup,maxWait);return "onboarding_required";}
+    await rememberMethod(googleEmail);
     return signedIn();
   };
   const run = async fn => {
@@ -135,18 +143,18 @@ export function nativeFirebaseFlow({ enabled = false, expectedOrigin, auth, sdk,
       if(!Number.isSafeInteger(stamp)||age<0||age>redirectTTL||location.pathname!=="/auth/firebase/login"||
           location.search||!["","#signup","#qr-phone","#qr-phone-signup"].includes(location.hash))throw sessionFailure("oxygen/redirect");
       const returnHash=location.hash;
-      const other=getRedirectAuth();let token;
+      const other=getRedirectAuth();let token,googleEmail=null;
       try{
         // Do not use currentUser, callback parameters, or a stored token as a substitute.
         const result=await sdk.getRedirectResult(other);
         if(result?.operationType!=="signIn"||result.providerId!=="google.com"||!result.user)throw sessionFailure("oxygen/redirect");
         await sdk.reload(result.user);
         if(result.user.emailVerified!==true)throw sessionFailure("oxygen/redirect");
-        token=await getToken(result.user,"google.com");
+        token=await getToken(result.user,"google.com");googleEmail=result.user.email;
       }finally{await sdk.signOut(other);}
       if(location.hash!==returnHash||location.search||location.pathname!=="/auth/firebase/login")
         throw sessionFailure("oxygen/redirect");
-      return exchangeToken(token);
+      return exchangeToken(token,googleEmail);
     })
   }:{};
   return Object.freeze({
@@ -174,16 +182,16 @@ export function nativeFirebaseFlow({ enabled = false, expectedOrigin, auth, sdk,
         // On a normal tap, call the popup SDK before yielding the activation event.
         if(waiting)await stopWaiting();
         clearSetup();clearPhone();
-        let token;
+        let token,googleEmail=null;
         try{
           const provider=new sdk.GoogleAuthProvider();
           provider.setCustomParameters({prompt:"select_account"});
           const {user}=await sdk.signInWithPopup(auth,provider);
           await sdk.reload(user);
           if(user.emailVerified!==true)throw Error("Google account not verified.");
-          token=await getToken(user,"google.com");
+          token=await getToken(user,"google.com");googleEmail=user.email;
         }finally{await sdk.signOut(auth);}
-        return exchangeToken(token);
+        return exchangeToken(token,googleEmail);
       })
     }:{}),
     ...(signupEnabled===true&&appleEnabled===true?{
@@ -267,7 +275,7 @@ export function nativeFirebaseFlow({ enabled = false, expectedOrigin, auth, sdk,
         const result=await submit("/auth/firebase/session",{idToken:setupToken,onboarding:values});
         if(result==="invalid_setup")return result;
         if(result==="setup")throw Error("Could not confirm your profile.");
-        clearSetup();return signedIn();
+        const googleEmail=setupGoogleEmail;clearSetup();await rememberMethod(googleEmail);return signedIn();
       }),
       resetPassword:(email)=>run(async()=>{
         // Firebase's own reset action handler and expiry are deliberately unchanged.

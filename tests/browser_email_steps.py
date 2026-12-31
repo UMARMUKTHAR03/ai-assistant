@@ -26,7 +26,7 @@ def run():
             expect(email).to_be_focused();expect(pwd).to_be_hidden();expect(pwd).to_be_disabled()
             email.fill("wrong");email.press("Enter");expect(pwd).to_be_hidden()
             email.fill("first@example.test");email.press("Enter");expect(pwd).to_be_focused()
-            expect(page.locator("#auth-password-help")).to_be_visible()
+            expect(page.locator("#auth-password-help")).to_be_hidden()
             pwd.fill("fixture-only");page.get_by_role("button",name="Edit email").click()
             expect(email).to_be_editable();expect(pwd).to_have_value("");expect(pwd).to_be_visible()
             email.fill("second@example.test");page.get_by_role("button",name="Done editing email").click();expect(email).not_to_be_editable();expect(pwd).to_be_focused()

@@ -79,20 +79,18 @@ def run():
                 item=d.locator('button[data-auth-method="'+method+'"]')
                 expect(item).to_be_enabled()
                 label="Continue with Apple" if method=="apple" else "Continue with phone"
-                expect(item).to_have_text(label)
+                expect(item).to_have_text(label+(" · unavailable" if method=="apple" else ""))
                 expect(item).to_have_accessible_name(label+": currently unavailable")
                 expect(item.locator(".auth-method-unavailable")).to_have_count(0)
                 expect(item).to_have_attribute("title",label+": currently unavailable")
-                if method=="apple":
-                    expect(item.locator("img:visible")).to_have_count(1)
-                    expect(item.locator("img:visible")).to_have_attribute("src","/auth/firebase/art/apple-"+("white" if theme=="dark" else "black")+".png")
-                else:expect(item.locator("img")).to_have_count(0)
+                expect(item.locator("img")).to_have_count(0)
                 expect(item).to_have_css("border-top-style","solid")
                 expect(item).to_have_css("border-radius","999px")
                 expect(item).to_have_css("box-shadow","none")
                 if method=="apple":
-                    emblem=item.locator("img:visible").bounding_box();row=item.bounding_box()
+                    emblem=item.locator(".auth-method-label").bounding_box();row=item.bounding_box()
                     assert abs((emblem["x"]+emblem["width"]/2)-(row["x"]+row["width"]/2))<=3
+                    expect(item).to_have_css("background-color",d.locator('button[data-auth-method="phone"]').evaluate("e=>getComputedStyle(e).backgroundColor"))
                 else:
                     icon=item.locator(".auth-method-icon svg");expect(icon).to_be_visible()
                     emblem=icon.bounding_box();row=item.bounding_box();name=item.locator(".auth-method-label").bounding_box()
@@ -164,6 +162,9 @@ def run():
                 expect(d.locator('a[data-auth-method="apple"]')).to_have_attribute("href","/auth/firebase/login")
                 expect(d.locator('a[data-auth-method="phone"]')).to_have_attribute("href","/auth/firebase/login")
                 expect(d.locator('a[data-auth-method="apple"]')).to_have_accessible_name("Continue with Apple")
+                mark=d.locator('a[data-auth-method="apple"] img:visible')
+                expect(mark).to_have_count(1)
+                assert mark.evaluate("img=>img.complete&&img.naturalWidth>0")
                 expect(d.locator('a[data-auth-method="phone"]')).to_have_accessible_name("Continue with phone")
                 assert len(nav)==1
             assert not errors,errors

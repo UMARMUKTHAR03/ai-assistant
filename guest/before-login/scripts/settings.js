@@ -217,6 +217,32 @@ function guestSettings(panel) {
     }
     sideAction(data,action,data.querySelector("h3"),data.querySelector("p"),status);
     sideAction(about,privacy,textNode("h3",uiText("Privacy and model processing")),textNode("p",uiText("See what stays in this tab and what is sent.")));
+    // Default off; explicitly opt in on this trusted browser tab. Nothing
+    // is sent to Google or stored here until a genuine successful sign-in.
+    const remembered=document.createElement("div"),rememberButton=textNode("button","");
+    remembered.className="settings-note";rememberButton.type="button";rememberButton.className="pill";rememberButton.id="guest-remember-google";
+    const rememberStatus=textNode("p","");rememberStatus.className="panel-note settings-feedback";rememberStatus.setAttribute("role","status");
+    const optKey="chattpg.google-remember-opt.v1";
+    let opted=false;
+    const refreshRemember=()=>{
+      try{const expiry=Number(sessionStorage.getItem(optKey));opted=Number.isSafeInteger(expiry)&&expiry>Date.now()&&expiry<=Date.now()+30*60*1000;if(!opted){sessionStorage.removeItem(optKey);sessionStorage.removeItem("chattpg.google-remember-hint.v1");}}catch{opted=false;}
+      rememberButton.textContent=opted?"Forget sign-in method":"Remember in this tab";
+      rememberButton.setAttribute("aria-pressed",String(opted));
+    };
+    refreshRemember();
+    rememberButton.onclick=async event=>{
+      if(!event.isTrusted||rememberButton.disabled)return;
+      const forgetting=opted;rememberButton.disabled=true;
+      try{
+        const m=await import("/auth/firebase/remember-google.mjs");
+        if(forgetting){m.disableRememberGoogle(sessionStorage);rememberStatus.textContent="Remembered sign-in method cleared.";}
+        else if(m.enableRememberGoogle(sessionStorage)){rememberStatus.textContent="Use Continue with Google once. This preference expires in 30 minutes.";}
+        else rememberStatus.textContent="This browser cannot remember a sign-in method. Choose Google explicitly.";
+      }catch{rememberStatus.textContent="Could not update this preference. Choose Google explicitly.";}
+      finally{refreshRemember();rememberButton.disabled=false;}
+    };
+    sideAction(remembered,rememberButton,textNode("h3","Remember Google sign-in"),textNode("p","Optional on a trusted device. Remembers a successful Google sign-in in this tab for up to 30 minutes. Stores a salted match, not your email text or password."),rememberStatus);
+    controls.append(remembered);
     group(general);group(controls);
     account.classList.add("guest-settings-account","guest-settings-action-row");
     const accountCopy=document.createElement("div");accountCopy.className="guest-settings-action-copy";

@@ -3058,3 +3058,5 @@ dialog[aria-label="Export chat text"] a[download] {color:var(--ink);text-decorat
 
 /* Compact disclosure for the verified shared main-composer route. */
 /* Shared recipient information is shown in the model picker or one-time review. */
+
+.turn-status .turn-model-action {display:inline;padding:.2rem .35rem;border:1px solid currentColor;border-radius:.4rem;color:inherit;background:transparent;font:inherit;text-decoration:underline;cursor:pointer}
