@@ -253,7 +253,7 @@ def run():
                 p.get_by_role("button",name="Continue to ChatTPG",exact=True).click()
                 expect(p).to_have_url(origin+"/")
                 p.wait_for_function("() => window.account?.signInMethod==='email-code'")
-                p.wait_for_function("sessionStorage.getItem('chattpg.google-remember-hint.v1')===null")
+                p.wait_for_function("() => sessionStorage.getItem('chattpg.google-remember-hint.v1')===null")
                 assert next(c["value"] for c in ctx.cookies() if c["name"]=="bot_session").startswith("a0.")
                 assert p.evaluate("!account.driveOAuth&&!account.openRouterOAuth&&!account.hostedVerifiedTextBYOK&&!account.hostedPersonalAPI")
                 assert not denied and not errors,(denied,errors)
