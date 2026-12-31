@@ -20,7 +20,7 @@
     window.sharedVoiceBusy = () => Boolean(openTurn);
     const sameSession = turn => window.account?.storageKey === turn.owner &&
         workspaceSessionContext === turn.context && window.account?.sessionContext === turn.context && !workspaceSessionBlocked && !window.personalProvider;
-    const valid = turn => openTurn === turn && configured() && sameSession(turn) &&
+    const valid = turn => openTurn === turn && configured() && !window.tinyAsrAutoSelected?.() && sameSession(turn) &&
         window.account === turn.account && activeThreadId === turn.thread && threadEpoch === turn.epoch &&
         assistantGeneration === turn.generation && !assistantPaused && !document.hidden &&
         !activeCall && !pendingCallSetup && !capture && !window.skydiveMicActive?.() && !chatSurface.hidden &&
@@ -120,6 +120,7 @@
     }
     async function record(turn) {
         if (!valid(turn) || turn.stage !== "idle" || !micSupported) return;
+        if(window.tinyAsrAutoSelected?.()){blip(turn,"Choose the configured service explicitly for this shared recording. Automatic device dictation uses the chat composer. No audio was sent.");return;}
         if (!window.confirm("Allow this one recording to be transcribed by shared Groq speech? No audio is sent until you stop and choose Transcribe. Shared limits apply.")) {
             blip(turn,"Not approved. Microphone and shared provider were not contacted."); return;
         }
@@ -146,14 +147,18 @@
                 for (const sample of part) session.peak = Math.max(session.peak,Math.abs(Number.isFinite(sample)?sample:0));
                 session.chunks.push(part); session.frames+=part.length;
                 if (session.frames >= turn.seconds*MIC_SAMPLE_RATE) hold(turn);
-            },()=>{if (captureCurrent()) close();},{requireSelectedDevice:true});
+            },error=>{
+                if(!captureCurrent())return;
+                release(turn);stage(turn,"idle");
+                blip(turn,(micCaptureMessage(error) || "Microphone disconnected. Check your input device, then retry.")+" No audio was sent.");
+            },{requireSelectedDevice:true});
             if (!captureCurrent()) { releaseMic(session); return; }
             stage(turn,"capturing"); blip(turn,"Microphone active. Stop & transcribe when ready, or Cancel without sending.");
             turn.timer = setTimeout(()=>hold(turn),turn.seconds*1000);
-        } catch {
+        } catch(error) {
             if (valid(turn)) {
                 release(turn); finishOp(turn,check); stage(turn,"idle");
-                blip(turn,"Could not start this reviewed recording. No audio was sent; no automatic retry.");
+                blip(turn,(micCaptureMessage(error) || "Could not start this reviewed recording.")+" No audio was sent; no automatic retry.");
             }
         }
     }
@@ -248,6 +253,7 @@
         }
     }
     function open(options) {
+        if(window.tinyAsrAutoSelected?.()){showTurnStatus("Automatic private dictation uses the composer. Choose the configured speech service explicitly before shared voice.",true);return;}
         if (openTurn || !configured() || document.hidden || activeCall || pendingCallSetup || capture || assistantPaused ||
             !micSupported || chatSurface.hidden || window.skydiveMicActive?.()) return;
         if (options.scope==="tod" && activeThreadId!=="dot")return;
@@ -299,6 +305,7 @@
         turn.guard=setInterval(()=>{if(!valid(turn))close(false);},200);
     }
     window.openSharedVoice=open;
+    window.addEventListener("prefchange",()=>{if(openTurn&&window.tinyAsrAutoSelected?.())close(false);});
     window.addEventListener("threadchange",()=>close(false));
     window.addEventListener("pagehide",()=>close(false));
     window.addEventListener("storage",event=>{if(event.key==="chattpg-workspace-changed")close(false,false);});

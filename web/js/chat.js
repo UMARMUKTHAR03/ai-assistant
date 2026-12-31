@@ -2944,17 +2944,34 @@ window.addEventListener("threadchange", () => {
 
 function fitComposerToViewport() {
     const viewport = window.visualViewport;
+    const root = document.documentElement;
     const narrow = matchMedia("(max-width: 42rem)").matches;
-    if (narrow && viewport?.scale === 1 && form.contains(document.activeElement)) {
-        document.documentElement.style.setProperty("--chat-viewport", `${viewport.height}px`);
+    const fitted = root.classList.contains("composer-viewport-fit");
+    // iOS can pan the *visual* viewport while the layout viewport remains
+    // full size. Keep the workspace aligned to both its height and its top,
+    // including the brief period after blur before the keyboard slides away.
+    const keyboardStillVisible = viewport && (innerHeight - viewport.height > 1 || viewport.offsetTop > 1);
+    const shouldFit = narrow && !workspaceSessionBlocked && !chatRootEl.hidden &&
+        viewport?.scale === 1 && Number.isFinite(viewport.height) && viewport.height > 0 &&
+        Number.isFinite(viewport.offsetTop) &&
+        (form.contains(document.activeElement) || (fitted && keyboardStillVisible));
+    root.classList.toggle("composer-viewport-fit", Boolean(shouldFit));
+    if (shouldFit) {
+        root.style.setProperty("--chat-viewport", `${viewport.height}px`);
+        root.style.setProperty("--chat-viewport-top", `${Math.max(0, viewport.offsetTop)}px`);
     } else {
-        document.documentElement.style.removeProperty("--chat-viewport");
+        root.style.removeProperty("--chat-viewport");
+        root.style.removeProperty("--chat-viewport-top");
     }
     resizeComposer();
 }
 
 window.visualViewport?.addEventListener("resize", fitComposerToViewport);
-window.addEventListener("resize", resizeComposer);
+// The keyboard pan can occur in a scroll-only visualViewport event.
+window.visualViewport?.addEventListener("scroll", () => {
+    if (document.documentElement.classList.contains("composer-viewport-fit")) fitComposerToViewport();
+});
+window.addEventListener("resize", fitComposerToViewport);
 form.addEventListener("focusin", fitComposerToViewport);
 form.addEventListener("focusout", () => requestAnimationFrame(fitComposerToViewport));
 

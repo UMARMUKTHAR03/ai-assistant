@@ -20,7 +20,7 @@ PCM=Path(os.environ['TINYASR_TEST_EN_PCM']).read_bytes()
 CLIP=wave([v[0] for v in struct.iter_unpack('<f',PCM)])
 REMOTE={v['url']:(k,v) for k,v in CAT['assets'].items() if 'file' not in v}
 def body(k):
-    return (ASR/k.rsplit('/',1)[-1]).read_bytes() if k.startswith('/tinyasr/') else (MITHI/k.removeprefix('/mithi/')).read_bytes()
+    return (ASR/k.rsplit('/',1)[-1]).read_bytes() if k.startswith(('/tinyasr/','/voice-install/lid-assets/')) else (MITHI/k.removeprefix('/mithi/')).read_bytes()
 def wait(p,s,timeout=60000):
     until=time.monotonic()+timeout/1000
     while time.monotonic()<until:

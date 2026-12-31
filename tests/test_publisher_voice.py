@@ -41,6 +41,45 @@ class PublisherVoice(unittest.TestCase):
             for method,path,status in [('POST','/voice-install/installer.js',405),('GET','/voice-install/installer.js?x=1',404),('GET','/voice-install/seed/unknown',404)]:
                 h=Handler(path,method);v.handle(h);self.assertEqual(h.status,status)
             h=Handler('/voice-install/installer.js');h.headers['Origin']='https://example.invalid';v.handle(h);self.assertEqual(h.status,403)
+    def test_tinylid_pins_and_origin_disabled(self):
+        assets=v.DOC['assets']
+        lid={k:m for k,m in assets.items() if m['group']=='lid'}
+        self.assertEqual(len(lid),4)
+        self.assertEqual(lid['/voice-install/lid-assets/tinylid.bin.gz']['bytes'],3878012)
+        self.assertEqual(lid['/voice-install/lid-assets/tinylid.bin.gz']['sha256'],'3c5a84e8ef21c8245f07a9fe1f3ea2c0bf1366b2a2db7ecc26668d491ecf8e79')
+        self.assertLess(sum(m['bytes'] for m in lid.values()),7*1024*1024)
+        with patch.object(v,'enabled',return_value=True):
+            for path in lid:
+                h=Handler(path,'HEAD');self.assertTrue(v.handle(h));self.assertEqual(h.status,404)
+            h=Handler('/voice-install/seed/lid-worker');self.assertTrue(v.handle(h));self.assertEqual(h.status,200)
+            self.assertIn("default-src 'none'",h.out['Content-Security-Policy'])
+    def test_unchanged_groups_keep_exact_legacy_namespace(self):
+        import copy,zipfile
+        fixture=v.ROOT/"tests/fixtures/speech/legacy-public-voice-cache.zip"
+        with zipfile.ZipFile(fixture) as z:
+            names=("manifest.json","common.js","installer.js","sw.js")
+            self.assertEqual(set(z.namelist()),set(names))
+            self.assertEqual(hashlib.sha256(b"".join(z.read(name) for name in names)).hexdigest(),v.LEGACY_NAMESPACE)
+            old=json.loads(z.read("manifest.json"))
+            self.assertEqual(v.group_fingerprint(old,"asr"),v.LEGACY_GROUPS["asr"])
+            self.assertEqual(v.group_fingerprint(old,"mithi"),v.LEGACY_GROUPS["mithi"])
+        self.assertEqual(v.group_fingerprint(v.DOC,"asr"),v.LEGACY_GROUPS["asr"])
+        self.assertEqual(v.group_fingerprint(v.DOC,"mithi"),v.LEGACY_GROUPS["mithi"])
+        self.assertEqual(v.GROUP_VERSIONS["asr"],v.LEGACY_NAMESPACE)
+        self.assertEqual(v.GROUP_VERSIONS["mithi"],v.LEGACY_NAMESPACE)
+        self.assertNotEqual(v.GROUP_VERSIONS["lid"],v.LEGACY_NAMESPACE)
+        self.assertNotEqual(v.VERSION,v.LEGACY_NAMESPACE)
+        changed=copy.deepcopy(v.DOC)
+        path=next(k for k,m in changed["assets"].items() if m["group"]=="lid")
+        changed["assets"][path]["sha256"]="0"*64
+        self.assertEqual(v.group_version(changed,"asr"),v.LEGACY_NAMESPACE)
+        self.assertEqual(v.group_version(changed,"mithi"),v.LEGACY_NAMESPACE)
+        self.assertNotEqual(v.group_version(changed,"lid"),v.GROUP_VERSIONS["lid"])
+        path=next(k for k,m in changed["assets"].items() if m["group"]=="asr")
+        changed["assets"][path]["sha256"]="0"*64
+        self.assertNotEqual(v.group_version(changed,"asr"),v.LEGACY_NAMESPACE)
+        self.assertEqual(v.group_version(changed,"mithi"),v.LEGACY_NAMESPACE)
+        self.assertIn(b"const VOICE_GROUP_VERSIONS=",v.JS_BASE)
     def test_exact_redirect_scope(self):
         self.assertTrue(any('/api/resolve-cache/models/Oomni/mithi-tiny/' in x for x in v.REMOTE_SOURCES))
         self.assertTrue(any('/api/resolve-cache/spaces/Oomni/mithi-tiny-demo/' in x for x in v.REMOTE_SOURCES))

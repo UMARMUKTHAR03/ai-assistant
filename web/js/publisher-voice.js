@@ -13,13 +13,14 @@
     async function have(group,lang){
         if(!enabled)return false;
         const s=await status();if(!s?.[group])return false;
-        if(group==="mithi")return s.mithi==="all";
+        if(group==="mithi"||group==="lid")return s[group]==="all";
         try{return (await window.getTinyAsrCatalog()).languageToPack[lang]===s.asr;}catch{return false;}
     }
     async function purge(group){
         if(active?.group===group){active.abort();}
         if(group==="mithi"){try{if(window.mithiTTS?.busy()){stopReading();if(activeCall)endCall(false,false);window.closeSkydive?.();window.closeSharedVoice?.();}window.mithiTTS?.forget?.();}catch{}}
-        if(group==="asr"){try{if(capture?.tiny)cancelMic("Device model removed.",false);if(activeCall?.tinyASR)endCall(false,false);window.closeSkydive?.();}catch{}}
+        if(group==="lid"){try{if(capture?.autoTiny)cancelMic("Language detector removed.",false);}catch{}}
+        if(group==="asr"){try{if(typeof forgetAutoSpeechHint==="function")forgetAutoSpeechHint();if(capture?.tiny)cancelMic("Device model removed.",false);if(activeCall?.tinyASR)endCall(false,false);window.closeSkydive?.();}catch{}}
         if(!navigator.locks)return false;
         try{await navigator.locks.request("chattpg-public-voice-install-v1",async()=>{
             for(const n of await caches.keys())if(n.startsWith("chattpg-public-voice-v1-")&&(n.endsWith("-"+group)||n.includes("-"+group+"-")))await caches.delete(n);
@@ -46,7 +47,7 @@
             }
         });
     }
-    async function install(group,lang,file,progress){
+    async function install(group,lang,file,progress,enableAuto=false){
         if(!enabled||active||activeCall||capture||assistantPaused||document.hidden||workspaceSessionBlocked||!navigator.locks||!navigator.serviceWorker?.controller)throw Error("Close active media, reload the workspace, then try installation.");
         const account=window.account,context=workspaceSessionContext,generation=assistantGeneration;
         const ctrl=new AbortController(),attempt={group,id:crypto.randomUUID(),abort:()=>ctrl.abort()};active=attempt;
@@ -86,25 +87,28 @@
                 }catch{finish(Error("Publisher installer unavailable."));}
             });
             if(!await verify()||!valid()||!await have(group,lang)||!valid())throw Error("Verified pack or current workspace unavailable.");
-            if(group==="asr"){await savePreferences({tinyAsrRememberModel:true});if(!valid())throw Error("Installation cancelled.");}
+            if(group==="asr"||group==="lid"&&enableAuto){await savePreferences(group==="lid"?{sttEngine:"tinyasr-auto",deviceDictationChoice:"auto",tinyAsrRememberModel:true}:{tinyAsrRememberModel:true},valid);if(!valid())throw Error("Installation cancelled.");}
             return true;
         }catch(e){if(worker)try{await discardAttempt(attempt);}catch{}throw e;}
         finally{clearInterval(monitor);window.removeEventListener("pagehide",attempt.abort);window.removeEventListener("storage",logout);document.removeEventListener("visibilitychange",changed);if(active===attempt)active=null;}
     }
-    async function dialog(group){
-        const lang=window.prefs?.tinyAsrLanguage;
+    async function dialog(group,{lang:detected,enableAuto=false,source="detected"}={}){
+        const lang=detected||window.prefs?.tinyAsrLanguage;
         if(group==="asr"&&!lang){showTurnStatus("Choose a TinyASR language in Voice settings first.",true);return;}
         if(!enabled)return;
-        const dlg=prefDialog(group==="asr"?"Install TinyASR model":"Install Mithi Tiny voice");
-        dlg.append(prefNode("p",group==="asr"?"Download one selected 31–41 MB model from the pinned open-source TinyASR publisher on GitHub.":"Download about 43 MB of pinned Mithi Tiny, Pyodide and ONNX Runtime public assets from their publishers on Hugging Face and jsDelivr."));
+        const scope={account:window.account,context:workspaceSessionContext,generation:assistantGeneration,thread:activeThreadId,epoch:threadEpoch};
+        const stillCurrent=()=>scope.account===window.account&&scope.context===workspaceSessionContext&&scope.generation===assistantGeneration&&scope.thread===activeThreadId&&scope.epoch===threadEpoch&&!document.hidden&&!workspaceSessionBlocked&&!assistantPaused;
+        const dlg=prefDialog(group==="lid"?"Enable automatic private speech":group==="asr"?"Install TinyASR model":"Install Mithi Tiny voice");
+        dlg.append(prefNode("p",group==="lid"?"Download about 6.7 MB of verified open-source TinyLID language-detection assets. Your speech stays on this device. After you speak, a matching language model is installed only with your consent. Short, unclear or mixed speech may need a retry. Automatic mode currently covers normal and TOD chat dictation. Calls and Sky Dive need an explicitly selected supported engine; managed shared calls keep their required audio workflow.":group==="asr"?((detected?(source==="chosen"?"Selected language: ":"Detected language: ")+autoDisplayLanguage(detected)+". ":"")+"Download one selected 31–41 MB model from the pinned open-source TinyASR publisher on GitHub. Only one ASR pack is retained; a different language family replaces it. Automatic dictation remembers this explicitly installed language code in this tab to prepare the model before recording, then independently detects your speech."):"Download about 43 MB of pinned Mithi Tiny, Pyodide and ONNX Runtime public assets from their publishers on Hugging Face and jsDelivr."));
         dlg.append(prefNode("p","This explicit install retains verified public model bytes on this browser. Publisher requests can reveal your IP, this site’s origin and the selected model, but no chat text, microphone recording, cookies or API keys. No paid service or automatic retry. Up to three attempted publisher installs per browser in 15 minutes; existing verified packs and manual imports do not use the download budget. Mobile data charges may apply. Remove the pack from Voice settings at any time."));
         const message=prefNode("p","Choose download, or install an exact matching package from your device.");
         const picker=document.createElement("input");picker.type="file";picker.accept=".chattpg-voicepack";picker.setAttribute("aria-label","Choose verified model package");
         let busy=false;
         const close=prefButton("Close",()=>dlg.close());
-        const run=async(file)=>{if(busy)return;busy=true;download.disabled=manual.disabled=picker.disabled=true;
-            try{await install(group,lang,file,(done,total)=>{message.textContent="Verifying public assets ("+done+"/"+total+")…";});
-                message.textContent="Verified model installed. You can select it in Voice settings.";
+        const run=async(file)=>{if(busy||!stillCurrent()){if(dlg.open)dlg.close();return;}busy=true;download.disabled=manual.disabled=picker.disabled=true;
+            try{await install(group,lang,file,(done,total)=>{message.textContent="Verifying public assets ("+done+"/"+total+")…";},enableAuto);
+                if(group==="asr"&&detected&&stillCurrent()&&typeof rememberAutoSpeechHint==="function")rememberAutoSpeechHint(lang);
+                message.textContent=group==="lid"&&enableAuto?"Automatic language detection enabled. Close this dialog and tap the microphone to speak.":group==="asr"&&detected?"Detected-language model installed. Close and tap the microphone to speak again.": "Verified model installed. You can select it in Voice settings.";
                 if(!fullSettingsViewEl.hidden&&activeSettingsCat==="voice")void renderFullSettings("voice");
             }catch(e){message.textContent=e.message;}
             finally{busy=false;download.disabled=manual.disabled=picker.disabled=false;}
@@ -112,7 +116,8 @@
         const download=prefButton("Download & install",()=>{void run(null);});
         const manual=prefButton("Install selected file",()=>{const f=picker.files?.[0];if(f)void run(f);else message.textContent="Choose an exact model pack file first.";});
         dlg.append(message,download,picker,manual,close);
-        dlg.addEventListener("close",()=>{if(busy&&active?.group===group)active.abort();},{once:true});
+        const watch=setInterval(()=>{if(!stillCurrent()&&dlg.open)dlg.close();},250);
+        dlg.addEventListener("close",()=>{clearInterval(watch);if(busy&&active?.group===group)active.abort();},{once:true});
     }
     let before;
     window.addEventListener("prefchange",()=>{

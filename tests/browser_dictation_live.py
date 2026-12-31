@@ -29,7 +29,7 @@ window.AudioContext=class {
     async resume(){} async close(){this.state='closed';}
 };
 window.AudioWorkletNode=class extends AudioLink {
-    constructor(){super();this.port={onmessage:null,close(){}};fx.node=this;}
+    constructor(){super();this.port={onmessage:null,close(){this.onmessage=null;}};fx.node=this;setTimeout(()=>this.port.onmessage?.({data:new Float32Array(128)}),0);}
 };
 Object.defineProperty(navigator.mediaDevices,'getUserMedia',{configurable:true,value:async()=>{
     const track={stopped:false,stop(){this.stopped=true;},addEventListener(){}};

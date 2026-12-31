@@ -6,6 +6,15 @@
 #mobile-profile .profile-tabs button {min-height:2.75rem}
 .phone-intro,#phone-voice {display:none}
 @media(max-width:42rem) {
+  /* While the mobile composer owns focus, anchor the workspace to the
+     visible keyboard viewport rather than the larger layout viewport.
+     Do not constrain browser pinch zoom or the locked-session page. */
+  html.composer-viewport-fit:not(.workspace-session-required) {
+    overflow:hidden;overscroll-behavior:none
+  }
+  html.composer-viewport-fit:not(.workspace-session-required) body {
+    position:fixed;inset-inline:0;top:var(--chat-viewport-top,0px)
+  }
   body {--mobile-bottom-inset:env(safe-area-inset-bottom,0px);--float:light-dark(#fff,#1d1d1e)}
   .phone-action {
     display:flex;justify-content:center;align-items:center;padding:0;background:none;color:var(--ink);

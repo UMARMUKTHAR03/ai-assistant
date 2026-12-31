@@ -34,7 +34,7 @@ const SHARED_TOD="/api/shared-tod-call/";
 const sharedTODAvailable=()=>Boolean((activeThreadId==="dot" || window.sharedDemoSelected?.() && personalVoiceThreadAllowed(activeThreadId,true)) && window.account && workspaceSessionContext &&
     micConfig?.sharedTODCallConfigured && !window.personalProvider && !window.personalSpeech?.stt && !window.personalSpeech?.tts && !workspaceSessionBlocked);
 const tinyCallSelection=()=>window.tinyAsrSelected?.()===true;
-const tinyCallSettingsMatch=call=>Boolean(call.tinyASR)===tinyCallSelection() &&
+const tinyCallSettingsMatch=call=>!window.tinyAsrAutoSelected?.() && Boolean(call.tinyASR)===tinyCallSelection() &&
     (!call.tinyASR || (call.tinyLang===window.tinyAsrLanguage?.() && call.tinyRemember===(window.prefs?.tinyAsrRememberModel===true)));
 const tinyLoadNotice="Microphone paused. Unmute to load the language model for another turn.";
 const tinyFailureText="On-device transcription stopped. No microphone audio was uploaded. Check Voice settings or choose your configured speech engine.";
@@ -853,7 +853,7 @@ function selectedDeviceMithi(){
     return Boolean(!window.personalProvider?.unifiedSpeech && !window.personalProvider?.speech && !window.personalSpeech?.tts && window.mithiTTS?.selected(voicePreference()));
 }
 function syncVoiceMonitor(call) {
-    if (!callMediaAllowed(call) || call.sharedTOD || call.mithiStart || selectedDeviceMithi() || window.mithiTTS?.busy() || (call.tinyASR && !call.tinyRemember) || !window.prefs?.handsFree || call.muted || call.phase !== "Speaking" || !call.work?.abort) {
+    if (!callMediaAllowed(call) || call.captureFault || call.sharedTOD || call.mithiStart || selectedDeviceMithi() || window.mithiTTS?.busy() || (call.tinyASR && !call.tinyRemember) || !window.prefs?.handsFree || call.muted || call.phase !== "Speaking" || !call.work?.abort) {
         stopVoiceMonitor(call);
         return;
     }
@@ -881,21 +881,28 @@ function syncVoiceMonitor(call) {
         interruptVoice(call);
         if(call.tinyASR && !feedTinyCallAudio(call,recording,[]))return;
         showCall(call,"Listening");
-    }, () => {
-        if (call.device === monitor) callMicFailed(call, "Check your microphone and retry.");
-        else stopVoiceMonitor(call);
+    }, (error) => {
+        if (!current()) return;
+        callCaptureFailed(call, micCaptureMessage(error) || "Check your microphone and retry.");
     }, {verifyGrant:call.tinyASR?()=>confirmTinyCallAccount(call,recording):null});
     if(call.tinyASR)monitor.tinyRec=recording;
-    (call.tinyASR ? prepareTinyCallTurn(call,recording).then(()=>current() && open()) : open()).catch(() => {
+    (call.tinyASR ? prepareTinyCallTurn(call,recording).then(()=>current() && open()) : open()).catch(error => {
         if(current()) {
-            if(call.tinyASR)stopTinyCallFailure(call,recording);
-            else stopVoiceMonitor(call);
+            const message=micCaptureMessage(error);
+            if(message)callCaptureFailed(call,message);
+            else if(call.tinyASR)stopTinyCallFailure(call,recording);
+            else callCaptureFailed(call,"Could not start the microphone. Check your input device, then retry.");
         }
     });
 }
 window.addEventListener("prefchange", () => {
+    if(window.tinyAsrAutoSelected?.()&&pendingCallSetup)clearCallSetup(pendingCallSetup);
     if (activeCall) {
-        if(activeCall.tinyASR && !callOwnerCurrent(activeCall)){endCall(false,false);return;}
+        if(!tinyCallSettingsMatch(activeCall)||activeCall.tinyASR && !callOwnerCurrent(activeCall)){
+            const visible=callViewVisible(activeCall);endCall(false,false);
+            if(visible)showTurnStatus("Speech settings changed. Call ended; no automatic speech provider switch.",true);
+            return;
+        }
         if(activeCall.mithiStart && (!selectedDeviceMithi()||voicePreference()!==activeCall.mithiStart.voice||(window.prefs?.speechLanguage||"")!==activeCall.mithiStart.language)){
             endCall(false,false);showTurnStatus("Device voice changed. Start a new call to use it.");return;
         }
@@ -923,6 +930,8 @@ function nextCallStep(call) {
         sendCallText(call, message);
     } else if (call.muted) {
         showCall(call, "Muted", call.notice);
+    } else if (call.captureFault) {
+        showCall(call,"Microphone unavailable",call.captureFault);
     } else if (call.recording?.full) {
         completeCallRecording(call, false);
     } else if (!call.device) {
@@ -931,6 +940,7 @@ function nextCallStep(call) {
 }
 
 async function listenToCall(call) {
+    if (call.captureFault) return;
     // A cancelled partial, typed interruption or unapproved TOD view change must
     // not silently re-download the model either. A new explicit tap re-arms it.
     if(call.tinyASR && !call.tinyRemember){
@@ -954,19 +964,9 @@ async function listenToCall(call) {
             if(!current())return;
         }
         await openMicrophone(device, current, (samples) => callSamples(call, recording, samples),
-            () => {
+            error => {
                 if (!current()) return;
-                closeTinyCallTurn(call,recording);
-                stopCallMic(call);
-                call.recording = null;
-                if(call.mode==="dot" && call.connected){
-                    const visible=callViewVisible(call);endCall(false);
-                    if(visible)showTurnStatus("TOD call ended: microphone disconnected.",true);
-                    return;
-                }
-                showCall(call, "Reconnecting", "Microphone disconnected.");
-                call.retries = 1;
-                call.retryTimer = setTimeout(() => nextCallStep(call), 1200);
+                callCaptureFailed(call, micCaptureMessage(error) || "Microphone disconnected. Check your input device, then retry.");
             }, {verifyGrant:call.tinyASR?()=>confirmTinyCallAccount(call,recording):null});
         if (current()) {
             call.retries = 0;
@@ -983,11 +983,11 @@ async function listenToCall(call) {
                 if(visible)showTurnStatus("TOD call ended: microphone access is no longer available.",true);
                 return;
             }
-            callMicFailed(call, error.name === "NotAllowedError"
+            callCaptureFailed(call, micCaptureMessage(error) || (error.name === "NotAllowedError"
                 ? "Allow microphone access in your browser settings, then retry."
                 : error.name === "NotFoundError" || error.name === "DevicesNotFoundError"
                     ? "No microphone found. Connect an input device, then retry."
-                    : "Check your input device, then retry.");
+                    : "Check your input device, then retry."));
         }
     }
 }
@@ -1064,6 +1064,25 @@ function callMicFailed(call, message) {
     stopCallMic(call);
     call.recording = null;
     showCall(call, "Microphone unavailable", message);
+}
+// A device/graph failure is not permission to acquire a new stream. Keep a
+// background TOD session with its existing sanitized unavailable badge; the
+// owning view exposes an explicit Retry. During an already authorized reply,
+// finish without monitoring; nextCallStep retains the device fault.
+function callCaptureFailed(call,message) {
+    if (!callMediaAllowed(call)) return;
+    call.captureFault=message;
+    clearTimeout(call.retryTimer);
+    stopVoiceMonitor(call);
+    closeTinyCallTurn(call);
+    stopCallMic(call);
+    call.recording=null;
+    if (call.work) {
+        call.notice=message;
+        if(callViewVisible(call))callDetail.textContent=message;
+        return;
+    }
+    callMicFailed(call,message);
 }
 
 function callSamples(call, recording, samples) {
@@ -1945,6 +1964,7 @@ callOpen.addEventListener("click", async () => {
         showTurnStatus("Wait for the current conversation and model connection before calling.",true);
         return;
     }
+    if(!activeCall&&window.tinyAsrAutoSelected?.()){showTurnStatus("Automatic private speech currently supports chat and TOD dictation. For a managed call, explicitly choose the configured speech service in Voice settings; no audio was sent.",true);return;}
     const tinyASR=tinyCallSelection(),tinyLang=tinyASR ? window.tinyAsrLanguage?.() : "",tinyRemember=window.prefs?.tinyAsrRememberModel===true;
     if(!activeCall && tinyASR && (!tinyLang || typeof window.openTinyAsrSession!=="function")){
         showTurnStatus("Choose an available on-device transcription language in Voice settings before calling.",true);return;
@@ -2488,8 +2508,9 @@ callMute.addEventListener("click", toggleCallMute);
 barMute.addEventListener("click", toggleCallMute);
 callManual.addEventListener("click", () => completeCallRecording(activeCall));
 callRetry.addEventListener("click", () => {
-    if (activeCall) {
+    if (activeCall && callMediaAllowed(activeCall) && activeCall.phase === "Microphone unavailable" && !activeCall.muted && !activeCall.work) {
         if(activeCall.tinyASR)activeCall.tinyLoadPermit=true;
+        activeCall.captureFault=null;
         activeCall.retries = 1;
         nextCallStep(activeCall);
     }

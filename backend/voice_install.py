@@ -13,8 +13,27 @@ DOC=json.loads(MANIFEST.read_text(encoding='utf-8'))
 PREFIX='/voice-install/'
 SEEDS={d['url']:(ROOT/d['file'],d) for d in DOC['assets'].values() if 'file' in d}
 JS_META='const VOICE_MANIFEST='+json.dumps(DOC,ensure_ascii=True,separators=(',',':'))+';\n'
-VERSION=hashlib.sha256(MANIFEST.read_bytes()+b"".join((DIR/n).read_bytes() for n in ("common.js","installer.js","sw.js"))).hexdigest()
-JS_BASE=(JS_META+'const VOICE_VERSION='+json.dumps(VERSION)+';\n').encode()+(DIR/'common.js').read_bytes()
+# Keep the exact previously published cache namespace only when every
+# group byte/path/source pin (and the ASR language map) still matches.
+# A new unrelated asset, installer code, or protocol version must not force
+# redistributing unchanged public model weights. The global status version
+# remains independent and continues to invalidate an old online worker.
+LEGACY_NAMESPACE="e6320893d1c3bae4d29d31cf4fa48ca2b9475cfe7edc729d1eb7aee6b47215ea"
+LEGACY_GROUPS={
+    "asr":"d1b11aaca1c03eb01d6afc54738be6bdcaa481504e1c090d94f46ad9f5ca6675",
+    "mithi":"e3d51140fc0b44ac5cd34b631f3e1c9447ec99069819c83a8a04257643b03f0d",
+}
+def group_fingerprint(doc,group):
+    payload={"group":group,"assets":{k:m for k,m in doc["assets"].items() if m["group"]==group}}
+    if group=="asr":payload.update(languageToPack=doc["languageToPack"],revision=doc["revision"])
+    return hashlib.sha256(json.dumps(payload,sort_keys=True,separators=(",",":"),ensure_ascii=True).encode()).hexdigest()
+def group_version(doc,group):
+    digest=group_fingerprint(doc,group)
+    return LEGACY_NAMESPACE if LEGACY_GROUPS.get(group)==digest else digest
+GROUP_VERSIONS={group:group_version(DOC,group) for group in ("asr","mithi","lid")}
+GROUP_META=json.dumps(GROUP_VERSIONS,sort_keys=True,separators=(",",":"))
+VERSION=hashlib.sha256(MANIFEST.read_bytes()+b"".join((DIR/n).read_bytes() for n in ("common.js","installer.js","sw.js"))+GROUP_META.encode()).hexdigest()
+JS_BASE=(JS_META+'const VOICE_VERSION='+json.dumps(VERSION)+';\nconst VOICE_GROUP_VERSIONS='+GROUP_META+';\n').encode()+(DIR/'common.js').read_bytes()
 ASR_REV=DOC['revision']
 REMOTE_SOURCES=(
     f'https://raw.githubusercontent.com/dkaraush/tinyasr/{ASR_REV}/models/',

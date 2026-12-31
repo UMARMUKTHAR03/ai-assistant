@@ -107,7 +107,7 @@ PLUGIN_REFERENCE_ASSETS = {
 
 # Keep public URLs stable. Only serve these bundled scripts and styles.
 for folder, assets in {
-    "js": ("appearance-bootstrap", "drive-picker", "account", "chat", "mic", "mic-capture", "mithi", "publisher-voice", "call", "profile", "memory",
+    "js": ("appearance-bootstrap", "drive-picker", "account", "chat", "mic", "mic-auto", "mic-capture", "mithi", "publisher-voice", "call", "profile", "memory",
            "space", "browser", "shell", "login", "runner", "mobile", "providers", "platform", "vision", "sky-companion", "skydive", "shared-voice", "owner-shared-text", "general-free-text", "shared-image", "media-diagnostics", "dot", "study", "reply-tools"),
     "css": ("styles", "profile", "voice", "space", "browser", "shell", "login", "mobile", "platform", "skydive"),
 }.items():

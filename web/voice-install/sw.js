@@ -3,6 +3,7 @@ const viPolicy="default-src 'none'; frame-ancestors 'none'; base-uri 'none'; for
 function viResponse(path,bytes){
     const ext=path.split(".").at(-1),type=ext==="js"||ext==="mjs"?"text/javascript; charset=utf-8":ext==="wasm"?"application/wasm":ext==="json"?"application/json":"application/octet-stream";
     let csp=viPolicy;
+    if(path==="/voice-install/lid-worker.js")csp+="; script-src 'wasm-unsafe-eval'; worker-src 'none'; connect-src "+self.location.origin+"/voice-install/lid-assets/";
     if(path==="/tinyasr/worker.js")csp+="; script-src 'wasm-unsafe-eval'; worker-src 'none'; connect-src "+self.location.origin+"/tinyasr/assets/"+VOICE_MANIFEST.revision+"/";
     if(path==="/mithi/worker.mjs"||path==="/mithi/decoder_worker.mjs"){const src=self.location.origin+"/mithi/";csp+="; script-src "+src+" 'wasm-unsafe-eval'; worker-src "+src+"; connect-src "+src;}
     return new Response(bytes,{headers:{"Content-Type":type,"Content-Length":String(bytes.length),"Cache-Control":"no-store","Content-Security-Policy":csp,"X-Content-Type-Options":"nosniff","Cross-Origin-Resource-Policy":"same-origin","Permissions-Policy":"microphone=(), camera=()","Referrer-Policy":"no-referrer"}});
@@ -41,8 +42,8 @@ function handleInstalledVoice(event){
 self.addEventListener("message",event=>{
     if(event.data?.type!=="chattpg:publisher-status"||!event.ports?.[0]||!event.source?.url||new URL(event.source.url).origin!==self.location.origin)return;
     const port=event.ports[0];event.waitUntil((async()=>{
-        const state={version:VOICE_VERSION,enabled:false,asr:null,mithi:null};
-        try{if(!await viEnabledNow())return;state.enabled=true;for(const group of ["asr","mithi"]){const active=await viActive(group);state[group]=active?.marker.pack||null;}}
+        const state={version:VOICE_VERSION,enabled:false,asr:null,mithi:null,lid:null};
+        try{if(!await viEnabledNow())return;state.enabled=true;for(const group of ["asr","mithi","lid"]){const active=await viActive(group);state[group]=active?.marker.pack||null;}}
         catch{}finally{port.postMessage(state);port.close();}
     })());
 });

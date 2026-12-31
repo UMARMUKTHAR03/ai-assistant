@@ -8,7 +8,7 @@ root=Path(__file__).resolve().parents[1]
 manifest=json.loads((root/'web/voice-install/manifest.json').read_bytes())
 def main():
     p=argparse.ArgumentParser()
-    p.add_argument('--group',choices=('asr','mithi'),required=True)
+    p.add_argument('--group',choices=('asr','mithi','lid'),required=True)
     p.add_argument('--language',help='Exact ASR catalog variant, e.g. en or ta')
     p.add_argument('--assets',type=Path,required=True,help='Directory of already staged exact public runtime assets')
     p.add_argument('--output',type=Path,required=True)
@@ -19,7 +19,7 @@ def main():
     entries=[]
     for path,meta in manifest['assets'].items():
         if meta['group']!=a.group or (a.group=='asr' and path.endswith('.tzf.gz') and not path.endswith('/'+pack)):continue
-        f=root/meta['file'] if 'file' in meta else a.assets/(path.rsplit('/',1)[-1] if a.group=='asr' else path.removeprefix('/mithi/'))
+        f=root/meta['file'] if 'file' in meta else a.assets/(path.rsplit('/',1)[-1] if a.group in ('asr','lid') else path.removeprefix('/mithi/'))
         if not f.is_file() or f.is_symlink():raise ValueError('Missing expected public asset')
         with f.open('rb') as fp:data=fp.read(meta['bytes']+1)
         if len(data)!=meta['bytes'] or hashlib.sha256(data).hexdigest()!=meta['sha256']:raise ValueError('Public asset integrity mismatch: '+path)

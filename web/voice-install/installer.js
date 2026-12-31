@@ -46,6 +46,12 @@ async function reuse(active,pack,entries){
         return true;
     }catch{return false;}
 }
+// Called under the cross-tab install lock; never remove unrelated groups,
+ // the active index, or the committed stage. Only exact public cache names.
+async function pruneGroup(group,keep){
+    const name=viName(group),pattern=new RegExp("^chattpg-public-voice-v1-[0-9a-f]{64}-"+group+"(?:-[0-9a-f-]{36})?$");
+    for(const old of await caches.keys())if(pattern.test(old)&&old!==name&&old!==keep)try{await caches.delete(old);}catch{}
+}
 let waitingPermit=null;
 function askPermit(stage,signal){
     if(signal.aborted)throw Error("Installation stopped");
@@ -61,14 +67,14 @@ function askPermit(stage,signal){
 }
 async function install(m){
     if(used)throw Error("One explicit installation only");used=true;
-    const group=m.group,pack=group==="mithi"?"all":VOICE_MANIFEST.languageToPack[m.lang];
-    if(!viId(m.id)||(group!=="asr"&&group!=="mithi")||(group==="asr"&&!viValidPack(pack))||!navigator.locks||!self.caches)throw Error("Device pack installation unavailable");
+    const group=m.group,pack=group==="mithi"||group==="lid"?"all":VOICE_MANIFEST.languageToPack[m.lang];
+    if(!viId(m.id)||(!["asr","mithi","lid"].includes(group))||(group==="asr"&&!viValidPack(pack))||!navigator.locks||!self.caches)throw Error("Device pack installation unavailable");
     const entries=viPaths(group,pack);
     if(!entries.length||entries.length>50||entries.reduce((n,[,x])=>n+x.bytes,0)>50*1024*1024)throw Error("Pack exceeds bounded size");
     const controller=new AbortController(),timeout=setTimeout(()=>controller.abort(),210000);
     try{await navigator.locks.request(viLock,{signal:controller.signal},async()=>{
         const previous=await viActive(group);
-        if(!m.file&&await reuse(previous,pack,entries))return;
+        if(!m.file&&await reuse(previous,pack,entries)){await pruneGroup(group,viStage(group,previous.marker.id));return;}
         if(!m.file)await reservePublisherDownload();
         // Drop only orphaned attempts. The prior committed pack remains
         // untouched until the new pointer atomically replaces it.
@@ -89,7 +95,7 @@ async function install(m){
             }
             await askPermit("commit",controller.signal);
             if(controller.signal.aborted)throw Error("Installation cancelled");
-            const marker=JSON.stringify({version:VOICE_VERSION,pack,id:m.id});
+            const marker=JSON.stringify({version:viGroupVersion(group),pack,id:m.id});
             await cache.put(viMarker(group),new Response(marker));
             const index=await caches.open(viName(group));
             await index.put(viMarker(group),new Response(marker));committed=true;
@@ -99,7 +105,7 @@ async function install(m){
         if(previous&&previous.marker.id!==m.id)try{await caches.delete(viStage(group,previous.marker.id));}catch{}
         // A successful new version can reclaim its previous version's public
         // model caches. Never delete a competing same-version active pointer.
-        for(const old of await caches.keys())if(old.startsWith("chattpg-public-voice-v1-")&&!old.startsWith("chattpg-public-voice-v1-"+VOICE_VERSION+"-")&&(old.endsWith("-"+group)||old.includes("-"+group+"-")))try{await caches.delete(old);}catch{}
+        await pruneGroup(group,name);
     });}finally{clearTimeout(timeout);}
     postMessage({type:"installed",group,pack});close();
 }

@@ -1441,7 +1441,7 @@ const prefPost = (path, values) => request(path, {
 });
 window.prefs = {
     skyKey:"Space",skyRules:"",skySpeech:false,classicTabs:false, autoEffort:true, turnPause:"Natural", handsFree:false, suggestions:true, sendShortcut:"Enter", workspace:"Chat", theme:validTheme(savedTheme)?savedTheme:"light", accent:"Blue",
-    language:"", voice:"", dotVoice:"", activityOrder:"status", nickname:"", speechLanguage:"", dictation:true, liveTranscript:true, microphone:"", speaker:"", sttEngine:"configured", tinyAsrLanguage:"", tinyAsrRememberModel:false,
+    language:"", voice:"", dotVoice:"", activityOrder:"status", nickname:"", speechLanguage:"", dictation:true, liveTranscript:true, microphone:"", speaker:"", sttEngine:"configured", deviceDictationChoice:"ask", tinyAsrLanguage:"", tinyAsrRememberModel:false,
     contrast:"System", background:"", foreground:"", typeface:"System", motion:true, messageSize:"Default", codeSize:"Default", memory:true, personality:"Default", communication:"Default", replyLanguage:"Auto detect", skills:[], mobileTabs:null, compactMobileTabs:false, hideProjectRecents:false, temporaryPersonalized:false, customInstructionsEnabled:true, warmth:"Default", enthusiasm:"Default", structure:"Default", emojis:"Default",
 };
 const prefAccents = {Blue:"#039de4",Green:"#10825a",Purple:"#7951ce",Orange:"#ce6016",Pink:"#ca3881",Red:"#d43e43"};
@@ -1486,7 +1486,8 @@ function applySavedPreferences(saved) {
     }
     // An older/missing preference must never inherit a different account's
     // on-device selection or model-retention choice.
-    window.prefs.sttEngine=saved.sttEngine==="tinyasr"?"tinyasr":"configured";
+    window.prefs.sttEngine=["tinyasr","tinyasr-auto"].includes(saved.sttEngine)?saved.sttEngine:"configured";
+    window.prefs.deviceDictationChoice=["auto","configured"].includes(saved.deviceDictationChoice)?saved.deviceDictationChoice:"ask";
     window.prefs.tinyAsrLanguage=typeof saved.tinyAsrLanguage==="string"?saved.tinyAsrLanguage:"";
     window.prefs.tinyAsrRememberModel=saved.tinyAsrRememberModel===true;
     if(Object.hasOwn(saved,"theme"))accountTheme=validTheme(saved.theme)?saved.theme:"light";
@@ -1509,7 +1510,8 @@ window.addEventListener("chattpg:appearancechange",()=>{
     document.querySelectorAll("select[data-browser-theme]").forEach(select=>select.value=window.prefs.theme);
 });
 let prefQueue = Promise.resolve();
-async function savePreferences(changes) {
+async function savePreferences(changes,guard=()=>true) {
+    if(!guard())throw Error("Preference selection changed.");
     // A user-selected theme is immediately a same-browser visual preference.
     // The existing explicit patch still updates only the current account.
     // Hydration/response callbacks must not overwrite a more recent choice.
@@ -1522,12 +1524,14 @@ async function savePreferences(changes) {
     }
     const save = prefQueue.then(async () => {
         await window.prefsReady;
+        if(!guard())throw Error("Preference selection changed.");
         const {config} = await prefPost("/api/settings", {ui_prefs_patch:changes});
+        if(!guard())throw Error("Preference selection changed.");
         applySavedPreferences(JSON.parse(config.ui_prefs || "{}"));
         applyPreferences();
     });
     prefQueue = save.catch(err => {
-        if(!workspaceSessionBlocked) prefDialog("Could not save preferences").append(prefNode("p", err.message));
+        if(!workspaceSessionBlocked&&guard()) prefDialog("Could not save preferences").append(prefNode("p", err.message));
     });
     return save;
 }
@@ -1544,7 +1548,10 @@ function prefSelect(key, options, customChange) {
     select.onchange=async()=>{
         const desired=select.value;select.disabled=true;
         try {if(customChange) await customChange(desired);else await savePreferences({[key]:desired});
-            committed=customChange?desired:window.prefs[key];select.value=committed;
+            // STT's automatic selection opens a consent/install dialog rather
+            // than committing a preference. Display the persisted value until
+            // successful installation explicitly saves it and re-renders Voice.
+            committed=customChange&&key!=="sttEngine"?desired:window.prefs[key];select.value=committed;
         } catch(err){select.value=committed;if(customChange&&!workspaceSessionBlocked)prefDialog("Could not save preferences").append(prefNode("p",err.message));}
         finally {select.disabled=false;}
     };
@@ -2483,8 +2490,8 @@ async function renderFullSettings(cat = activeSettingsCat, options={}) {
             }
             row("Speech language",prefSelect("speechLanguage",[["","Auto detect"],["en-US","English (US)"],["en-GB","English (UK)"],["ta-IN","Tamil"],["hi-IN","Hindi"],["bn-IN","Bengali"],["gu-IN","Gujarati"],["kn-IN","Kannada"],["ml-IN","Malayalam"],["mr-IN","Marathi"],["or-IN","Odia"],["pa-IN","Punjabi"],["te-IN","Telugu"],["es-ES","Spanish"],["fr-FR","French"],["de-DE","German"]]));
             row("Speech-to-text engine",prefSelect("sttEngine",[
-                ["configured","Configured speech service (default)"],["tinyasr","TinyASR (on-device trial)"]
-            ]),"Choose independently of the chat and reply voice provider. TinyASR never sends recorded audio to another speech service if it fails.");
+                ["configured","Configured speech service (limited)"],["tinyasr","TinyASR (selected language)"],...(window.publisherVoice?.enabled||window.tinyAsrAutoSelected?.()?[["tinyasr-auto","Automatic on-device dictation"]]:[])
+            ],async desired=>{if(desired==="tinyasr-auto"){window.publisherVoice?.dialog("lid",{enableAuto:true});return;}await savePreferences({sttEngine:desired,deviceDictationChoice:desired==="configured"?"configured":"ask"});}),"Choose independently of the chat and reply voice provider. Automatic speech covers normal and TOD chat dictation for now; calls and Sky Dive need an explicitly selected supported engine. TinyASR never sends recorded audio to another speech service if it fails.");
             const tinyOptions=[["","Choose language"]];
             let tinyCatalog=null;
             try{tinyCatalog=await window.getTinyAsrCatalog();}catch{}
@@ -2512,6 +2519,8 @@ async function renderFullSettings(cat = activeSettingsCat, options={}) {
                 group("Install device models once");
                 await window.publisherVoice.status();
                 if(!page.isConnected||activeSettingsCat!==cat||fullSettingsViewEl.hidden)return;
+                row("Automatic language detection",prefButton("Enable automatic speech",()=>window.publisherVoice.dialog("lid",{enableAuto:true})),"Detect supported spoken language on this device; a matching ASR model needs explicit installation.");
+                row("Remove language detector",prefButton("Remove detector",async()=>{const ok=await window.publisherVoice.purge("lid");showTurnStatus(ok?"Language detector removed.":"Could not remove language detector.",!ok);}));
                 row("TinyASR selected language",prefButton("Install model",()=>window.publisherVoice.dialog("asr")),"Install only the selected public pack on this browser. No speech leaves your device.");
                 row("Mithi Tiny voices",prefButton("Install voice pack",()=>window.publisherVoice.dialog("mithi")),"Install both local voices and all 11 supported languages; no subscription or API key.");
                 row("Remove installed model",prefButton("Remove ASR model",async()=>{const ok=await window.publisherVoice.purge("asr");showTurnStatus(ok?"Public ASR model removed.":"Could not remove the public model from this browser.",!ok);}));

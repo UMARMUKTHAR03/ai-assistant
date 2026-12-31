@@ -1,5 +1,6 @@
 /* Shared only by isolated installer and same-origin service worker. */
-const viName=group=>"chattpg-public-voice-v1-"+VOICE_VERSION+"-"+group;
+const viGroupVersion=group=>VOICE_GROUP_VERSIONS[group];
+const viName=group=>"chattpg-public-voice-v1-"+viGroupVersion(group)+"-"+group;
 const viStage=(group,id)=>viName(group)+"-"+id;
 const viId=id=>typeof id==="string"&&/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(id);
 const viMarker=group=>new URL("/voice-install/marker/"+group,self.location.origin);
@@ -23,7 +24,7 @@ async function viMarkerValue(cache,group){
     try{while(true){const {done,value}=await reader.read();if(done)break;if(offset+value.length>out.length)return null;out.set(value,offset);offset+=value.length;}}
     finally{try{await reader.cancel();}catch{}reader.releaseLock();}
     let m;try{m=JSON.parse(new TextDecoder().decode(out.subarray(0,offset)));}catch{return null;}
-    return m?.version===VOICE_VERSION&&viId(m.id)&&(group==="asr"?viValidPack(m.pack):m.pack==="all")?m:null;
+    return m?.version===viGroupVersion(group)&&viId(m.id)&&(group==="asr"?viValidPack(m.pack):m.pack==="all")?m:null;
 }
 
 // A small active pointer is committed only after all bytes are verified and

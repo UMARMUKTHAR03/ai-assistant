@@ -149,7 +149,7 @@ def exercise(browser,origin,width,height):
 # Exercise the actual openMicrophone/AudioWorklet path, not an override of
 # openMicrophone. All APIs and tracks below are synthetic and deterministic.
 WALL_MEDIA = r"""
-fx.pendingPermissions=[];fx.pendingWorklets=[];fx.stallWorklet=false;fx.contextCloses=0;fx.nodes=0;
+fx.pendingPermissions=[];fx.pendingWorklets=[];fx.stallWorklet=false;fx.initialPCM=true;fx.contextCloses=0;fx.nodes=0;
 Object.defineProperty(navigator.mediaDevices,'getUserMedia',{configurable:true,value:()=>new Promise(resolve=>{
   fx.pendingPermissions.push(()=>{
     fx.micStarts++;
@@ -166,7 +166,7 @@ window.AudioContext=class {
   createMediaStreamSource(){return {connect:node=>node};}
 };
 window.AudioWorkletNode=class {
-  constructor(){fx.nodes++;fx.node=this;this.port={onmessage:null,close(){this.onmessage=null;}};}
+  constructor(){fx.nodes++;fx.node=this;this.port={onmessage:null,close(){this.onmessage=null;}};if(fx.initialPCM)setTimeout(()=>this.port.onmessage?.({data:new Float32Array(128)}),0);}
   connect(){return this;}
   disconnect(){}
 };
@@ -220,8 +220,16 @@ def exercise_deadlines_and_cookie(browser,origin,width,height):
         expect(field).to_have_value("")
         expect(result.get_by_role("link")).to_have_count(0)
     def cap():
-        p.clock.fast_forward(20100)
+        # Keep a healthy active graph delivering small quiet callbacks until
+        # the independent consent wall cap. No invented voiced samples.
+        quiet=0
+        for _ in range(20):
+            if p.evaluate("()=>{if(!fx.node.port.onmessage)return false;fx.node.port.onmessage({data:new Float32Array(128)});return true;}"):
+                quiet+=128
+            p.clock.run_for(1000)
+        p.clock.run_for(100)
         expect(result).to_contain_text("20-second limit reached")
+        return quiet
     p.evaluate("fx.originalAccount=window.account;window.account={...window.account,sessionContext:'mismatched-fixture'}")
     go(mic);expect(result).to_contain_text("Sign in and open Skydive")
     assert p.evaluate("fx.pendingPermissions.length===0&&!window.skydiveMicActive()")
@@ -236,19 +244,22 @@ def exercise_deadlines_and_cookie(browser,origin,width,height):
     # Grant before timeout, but stall the worklet (track acquired, zero PCM).
     p.evaluate("fx.stallWorklet=true");pending();grant();ready(p,"fx.micStarts===2&&fx.pendingWorklets.length===1")
     assert p.evaluate("fx.micStops===1")
-    cap();idle();assert not uploads
+    p.clock.run_for(5100);expect(result).to_contain_text("audio setup timed out");idle();assert not uploads
     p.evaluate("fx.pendingWorklets.shift()();fx.stallWorklet=false")
     ready(p,"fx.nodes===0&&fx.contextCloses===2")
-    # Fully ready, absolutely no PCM frames, no spontaneous transcription.
-    start();cap();idle();assert not uploads
+    # No PCM callback is not a ready mic. Close before the consent cap.
+    p.evaluate("fx.initialPCM=false");pending();grant();ready(p,"fx.nodes===1")
+    expect(sky).to_have_attribute("data-mic-state","permission")
+    p.clock.run_for(5100);expect(result).to_contain_text("No audio data reached");idle();assert not uploads
+    p.evaluate("fx.initialPCM=true")
     # A sub-cap amount of valid PCM is reviewable only after explicit user Stop.
-    start();sample();cap();expect(sky).to_have_attribute("data-mic-state","held")
+    start();sample();quiet=cap();expect(sky).to_have_attribute("data-mic-state","held")
     assert not uploads and p.evaluate("fx.micStarts===fx.micStops")
     expect(field).to_have_value("")
     before=len(sessions)
     go(mic);expect(field).to_have_value("Open YouTube")
     expect(result.get_by_role("link")).to_be_visible()
-    assert uploads==[(16044,False)] and 200 in sessions[before:],(uploads,sessions)
+    assert uploads==[(16044+quiet*2,False)] and 200 in sessions[before:],(uploads,sessions)
     go(result.get_by_role("button",name="Cancel action"));field.fill("")
     # Held audio's monotonic expiry discards it, with no implicit upload or review.
     start();sample();cap();expect(sky).to_have_attribute("data-mic-state","held")

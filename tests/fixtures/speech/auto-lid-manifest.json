@@ -1,0 +1,32 @@
+[
+  {
+    "language": "ta",
+    "id": "ta-test-10555982178268372892",
+    "source_url": "https://huggingface.co/datasets/google/fleurs/resolve/70bb2e84b976b7e960aa89f1c648e09c59f894dd/data/ta_in/audio/test.tar.gz",
+    "fixture": "tests/fixtures/speech/auto-ta.f32",
+    "wav_sha256": "dd28911b9cc43137ae0171a5ca6eec0c61df1e22a259017f5de803912d26e78a",
+    "text": "ஒரு வெடிகுண்டு, ஆளுனர் அதிகாரி அலுவலகத்தின் வெளியே வெடித்தது.",
+    "seconds": 5.88,
+    "license": "CC BY 4.0 FLEURS Google Research 2022, re-encoded by sulabhkatiyar/indic-tts-preparation-pilot",
+    "pcm_sha256": "727abb1877d51b037f621d2211cfc53e998de1341923cda7ab53e3e82ee89c02",
+    "dataset": "FLEURS, Google Research (2022), CC BY 4.0 https://huggingface.co/datasets/google/fleurs",
+    "prepared_source": "https://huggingface.co/datasets/sulabhkatiyar/indic-tts-preparation-pilot/tree/c3a1db75913298f7e812f08fb1973e690c22c9ea",
+    "transformation": "Prepared exact WAV verified by source SHA, resampled/converted via FFmpeg to mono 16kHz little-endian float32. Repeat or concatenate only in local tests.",
+    "license_url": "https://creativecommons.org/licenses/by/4.0/"
+  },
+  {
+    "language": "en",
+    "id": "en-test-10492135991603561867",
+    "source_url": "https://huggingface.co/datasets/google/fleurs/resolve/70bb2e84b976b7e960aa89f1c648e09c59f894dd/data/en_us/audio/test.tar.gz",
+    "fixture": "tests/fixtures/speech/auto-en.f32",
+    "wav_sha256": "4474304761819edbfa603c0660c6d4ec71d0552083f1db36578180f67d50ad91",
+    "text": "In some areas boiling water for a minute is enough, in others several minutes are needed.",
+    "seconds": 5.64,
+    "license": "CC BY 4.0 FLEURS Google Research 2022, re-encoded by sulabhkatiyar/indic-tts-preparation-pilot",
+    "pcm_sha256": "386ce2e233cec31de453cce7b6c65f15b151356f8c1f6ec238bdd7a74ebf10f8",
+    "dataset": "FLEURS, Google Research (2022), CC BY 4.0 https://huggingface.co/datasets/google/fleurs",
+    "prepared_source": "https://huggingface.co/datasets/sulabhkatiyar/indic-tts-preparation-pilot/tree/c3a1db75913298f7e812f08fb1973e690c22c9ea",
+    "transformation": "Prepared exact WAV verified by source SHA, resampled/converted via FFmpeg to mono 16kHz little-endian float32. Repeat or concatenate only in local tests.",
+    "license_url": "https://creativecommons.org/licenses/by/4.0/"
+  }
+]

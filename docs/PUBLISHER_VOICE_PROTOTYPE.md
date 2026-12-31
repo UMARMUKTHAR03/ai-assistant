@@ -47,3 +47,44 @@ Optional downloads use [jsDelivr](https://www.jsdelivr.com/) public open-source 
 No account/API/paid service is necessary to fetch these public files, but publishers
 can change service limits or block requests. Existing host egress/charges are not
 eliminated by this feature. Default-off remains until verified separately.
+
+### Guarded automatic language detection (composer pilot)
+
+The normal-chat and TOD **dictation composers** can opt into automatic
+on-device speech from the first microphone prompt or the shared-speech quota
+notice. The explicit initial ~6.7 MB TinyLID+WASM+Silero download contains
+public model assets only; no microphone is opened during setup. A later
+microphone tap captures bounded PCM locally. Confidence must be sufficiently high and stable across different voiced observations before the decoder receives audio. A first strong candidate can prewarm its already installed verified model in parallel, without sending PCM or downloading another pack; disagreement cancels it. After an explicit detected-language pack install, only that selected language code is remembered in account-scoped tab storage as a startup hint, allowing the next mic tap to prepare the retained decoder before opening the microphone. The detector still independently confirms actual spoken language; the hint is never sent to a provider or saved on the server. Slow devices may pause at a bounded local buffer limit and show a locally processed partial with the microphone off; choose Stop or Cancel. This is distinct from live text during speech; unclear or unsupported speech is not sent to a different provider.
+At Stop a strong final classification can select the decoder, or the user
+can retry or pick a language for that recording only. No automatic translated
+text, message send, paid fallback or provider retry.
+
+TinyLID has 78 spoken-language classes plus an 'other' class. The frozen
+TinyASR catalog's 94 language/script/dialect codes map 74 identifiable
+classes with explicit aliases. The four unmatched languages and 'other'
+are not silently mapped. The ASR models are separate; a detected language
+family not already installed requires explicit 31–41 MB download confirmation.
+The first sample is discarded, and the user speaks again after installation.
+Only one ASR pack is retained; switching language family replaces it, so
+frequent cross-family switching may require another explicit download within
+publisher limits. More storage/repeated downloads are not implicit. The public-cache namespace is stable per exact asset group. The previous installed TinyASR and Mithi groups retain their exact verified cache namespace when unchanged, avoiding another download after a detector/software update. Each served asset remains length- and SHA-256-checked; mismatched or corrupted bytes fail closed. A changed asset group can require one explicit reinstall; no automatic download. Dominant
+language recognition does not guarantee natural code-switch/Tanglish or
+instant live text for a short or unclear phrase. Known local-only offline
+usage still depends on retained assets and browser capability; hosted sessions
+remain subject to authenticated boundaries.
+
+Switching the saved engine to automatic mode cancels any current configured call, voice recording, or pending voice-derived Sky Dive action without sending more speech. The editable draft and separately reviewed typed or visual actions are not converted into speech or executed. Automatic mode does not control a managed hosted voice call, which requires
+its authorized WAV receipt; ordinary-call and Sky Dive automatic integration
+are separate work. The same prior configured/manual selected-language modes
+remain available through explicit settings. No silently selected service.
+The local test used six real CC BY 4.0 FLEURS-derived evaluation clips for
+language ID and two reproducible licensed Tamil/English clips for actual
+automatic composer inference (see tests/fixtures/speech/auto-lid-manifest.json
+for attribution and hashes); these limited samples are not a population
+accuracy benchmark or a physical iPhone test.
+
+The TinyLID binary and WASM are from the exact upstream TinyASR revision
+linked above (Apache-2.0; reused Silero VAD retains MIT). For offline manual
+import, use the pack_publisher_voice.py helper with --group lid, --assets
+pointing to verified public models, and --output language.chattpg-voicepack.
+Publish only as separately authorized, versioned software artifacts with notices.

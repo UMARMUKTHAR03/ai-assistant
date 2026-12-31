@@ -258,6 +258,7 @@ window.showVoiceHistory = function() {
 function showMicError(message = "") {
     micStatus.textContent = message;
     micStatus.classList.toggle("error", Boolean(message));
+    if(typeof autoQuotaAction==="function")autoQuotaAction(message);
 }
 function showMicNotice(message = "") {
     micStatus.textContent = message;
@@ -299,11 +300,11 @@ window.getTinyAsrCatalog=async(signal)=>{
 // Dedicated worker session, shared by dictation / explicitly opted-in call and Sky Dive surfaces.
 // No capture, preferences, provider calls, or consent is implicit here.
 let tinyAsrLease=null;
-window.openTinyAsrSession=async({lang,mode="stream",onPreview=()=>{},onError=()=>{},isCurrent=()=>true,abortSignal,rememberModel=false}={})=>{
+window.openTinyAsrSession=async({lang,mode="stream",onPreview=()=>{},onError=()=>{},isCurrent=()=>true,abortSignal,rememberModel=false,autoScope=false}={})=>{
     if(tinyAsrLease)throw Error("Another on-device speech session is active.");
     if(!["file","stream"].includes(mode))throw Error("Unknown on-device speech operation.");
     const retained=rememberModel===true&&window.prefs?.tinyAsrRememberModel===true;
-    const selected=()=>window.tinyAsrSelected()&&window.tinyAsrLanguage()===lang&&
+    const selected=()=>((autoScope&&window.tinyAsrAutoSelected?.())||(!autoScope&&window.tinyAsrSelected()&&window.tinyAsrLanguage()===lang))&&
         (window.prefs?.tinyAsrRememberModel===true)===retained;
     const allowed=()=>{try{return !abortSignal?.aborted&&selected()&&isCurrent();}catch{return false;}};
     if(!allowed())throw Error("On-device speech selection or session changed.");
@@ -435,7 +436,7 @@ function showPreviewIssue(session, message, seconds=0) {
 function syncDictationUI() {
     const active = capture !== null;
     const transcribing = capture?.phase === "transcribing";
-    const ready = Boolean(canStartWorkspaceCapture() && (window.tinyAsrSelected() || micConfig?.ready || sharedDictationAvailable() || ownerDictationConfigured()) && micSupported);
+    const ready = Boolean(canStartWorkspaceCapture() && (window.tinyAsrSelected() || window.tinyAsrAutoSelected?.() || micConfig?.ready || sharedDictationAvailable() || ownerDictationConfigured()) && micSupported);
     dictationBar.hidden = !active;
     mic.hidden = active || window.prefs?.dictation === false;
     // A stopped recording no longer has a waveform. Keep one genuine
@@ -510,17 +511,49 @@ function drawWaveform(levels) {
     }
 }
 
+// Capturing a live stream does not prove its PCM is flowing. Browsers may
+// grant a muted track or interrupt the Web Audio graph (e.g. another call).
+// Treat empty callbacks differently from ordinary silent audio; never lower
+// the speech threshold or automatically reacquire another microphone.
+const MIC_CAPTURE_START_MS = 5000;
+const MIC_CAPTURE_STALL_MS = 5000;
+const MIC_CAPTURE_STATE_GRACE_MS = 2500;
+function micCaptureError(reason) {
+    const messages = {
+        muted: "Microphone input is muted or interrupted. Close other apps or calls using the microphone, then retry.",
+        context: "Browser audio is interrupted. Close other apps or calls using the microphone, then retry.",
+        stalled: "No audio data reached the microphone recorder. Check the input device and browser, then retry.",
+        ended: "Microphone disconnected. Check your input device, then retry.",
+        setup: "Microphone audio setup timed out. Close other apps or calls using the microphone, then retry.",
+    };
+    const error = new Error(messages[reason] || messages.stalled);
+    error.name = "MicCaptureError";
+    return error;
+}
+function micCaptureMessage(error) {
+    return error?.name === "MicCaptureError" ? error.message : "";
+}
 function releaseMic(session) {
-    session.stream?.getTracks().forEach((track) => track.stop());
-    if (session.node) {
-        session.node.port.onmessage = null;
-        session.node.port.close();
-        session.node.disconnect();
+    const cleanup = session.micCleanup;
+    session.micCleanup = null;
+    // Detach ownership first. Cleanup is idempotent even when a native device
+    // is already gone or the browser has closed its audio context.
+    const {stream, source, node, context} = session;
+    session.stream = session.source = session.node = session.context = null;
+    try { cleanup?.(); } catch {}
+    closeMicResources(stream,source,node,context);
+}
+function closeMicResources(stream,source,node,context) {
+    for (const track of stream?.getTracks() || []) { try { track.stop(); } catch {} }
+    try { source?.disconnect?.(); } catch {}
+    if (node) {
+        node.port.onmessage = null;
+        try { node.port.close(); } catch {}
+        try { node.disconnect(); } catch {}
     }
-    if (session.context && session.context.state !== "closed") {
-        session.context.close().catch(() => {});
+    if (context && context.state !== "closed") {
+        try { Promise.resolve(context.close()).catch(() => {}); } catch {}
     }
-    session.stream = session.node = session.context = null;
 }
 
 async function openMicrophone(session, current, onSamples, onEnded, {requireSelectedDevice = false, verifyGrant = null} = {}) {
@@ -528,68 +561,171 @@ async function openMicrophone(session, current, onSamples, onEnded, {requireSele
     try { context = new AudioContextClass({sampleRate:MIC_SAMPLE_RATE}); }
     catch { context = new AudioContextClass(); }
     session.context = context;
-    const permission = navigator.mediaDevices.getUserMedia({ audio: {
-        echoCancellation: true,
-        noiseSuppression: true,
-        deviceId: window.prefs?.microphone ? (requireSelectedDevice ? {exact: window.prefs.microphone} : {ideal: window.prefs.microphone}) : undefined,
-    } }).then((stream) => {
-        if (current()) {
-            session.stream = stream;
-        } else {
-            stream.getTracks().forEach((track) => track.stop());
-        }
-    });
-    await Promise.all([context.resume(), permission, context.audioWorklet.addModule("/mic-capture.js")]);
-    // A permission prompt can outlive the signed-in cookie. A TinyASR caller
-    // supplies a fresh-account gate; no stream node is attached and no PCM
-    // can reach any callback until the post-grant check succeeds.
-    if (!current()) { releaseMic(session); return; }
-    if (verifyGrant) {
-        let confirmed=false;
-        try { confirmed=await verifyGrant(); } catch {}
-        if(!confirmed || !current()) {
-            releaseMic(session);
-            throw new Error("Microphone account could not be confirmed after permission.");
-        }
+    const control = new AbortController();
+    const owns = () => session.context === context && !control.signal.aborted && current();
+    const cancelled = () => new DOMException("Microphone setup canceled.", "AbortError");
+    const deferred = () => {
+        let resolve, reject;
+        const promise = new Promise((a,b) => {resolve=a;reject=b;});
+        void promise.catch(() => {});
+        return {promise,resolve,reject};
+    };
+    const stopped = deferred(), setupDeadline = deferred(), firstPCM = deferred();
+    let setupTimer, firstTimer, healthTimer, stream, track, source, node, ready = false,
+        hasFrames = false, lastFrameAt = 0, badSince = null;
+    const listeners = [];
+    function watch(target, name, handler) {
+        target.addEventListener?.(name, handler);
+        listeners.push(() => target.removeEventListener?.(name, handler));
     }
-    const node = new AudioWorkletNode(context, "mic-capture", {
-        channelCount: 1, channelCountMode: "explicit",
-    });
-    session.node = node;
-    // Some mobile browsers ignore the requested 16kHz context sample rate.
-    // Resample continuously, including the fractional remainder across packets,
-    // so the WAV header always matches the actual samples.
-    const rate = context.sampleRate || MIC_SAMPLE_RATE;
-    const ratio = rate / MIC_SAMPLE_RATE;
-    let phase = 0, sum = 0, weight = 0;
-    node.port.onmessage = ({ data }) => {
-        if (!current() || !(data instanceof Float32Array)) return;
-        if (rate === MIC_SAMPLE_RATE) return onSamples(data);
-        const converted = [];
-        for (const sample of data) {
-            let remaining = 1;
-            while (remaining > 1e-8) {
-                const part = Math.min(remaining, ratio - phase);
-                sum += sample * part;
-                weight += part;
-                phase += part;
-                remaining -= part;
-                if (phase >= ratio - 1e-8) {
-                    converted.push(sum / weight);
-                    phase = sum = weight = 0;
-                }
+    function cleanupOperation() {
+        if (control.signal.aborted) return;
+        control.abort();
+        clearTimeout(setupTimer);
+        clearTimeout(firstTimer);
+        clearInterval(healthTimer);
+        for (const remove of listeners) remove();
+        stopped.reject(cancelled());
+    }
+    session.micCleanup = cleanupOperation;
+    function retireIfUnowned() {
+        if (owns()) return false;
+        // Release only this operation. A stale timer never clears a newer
+        // device stored in a reused session object, but must still stop its
+        // own old track/graph and settle the pending first-PCM promise.
+        if (!control.signal.aborted) {
+            if (session.context === context) releaseMic(session);
+            else {
+                cleanupOperation();
+                closeMicResources(stream,source,node,context);
             }
         }
-        if (converted.length) onSamples(Float32Array.from(converted));
-    };
-    const track = session.stream.getAudioTracks()[0];
-    track.addEventListener("ended", () => {
-        if (current()) {
-            onEnded();
+        return true;
+    }
+    function healthReason() {
+        if (track?.readyState === "ended") return "ended";
+        if (track?.muted === true || track?.enabled === false) return "muted";
+        if (context.state !== "running") return "context";
+        return "";
+    }
+    function failed(reason) {
+        if (retireIfUnowned()) return;
+        const error = micCaptureError(reason);
+        if (!ready) { firstPCM.reject(error); return; }
+        releaseMic(session);
+        // Health faults are terminal for this explicit capture; no automatic
+        // getUserMedia retry, provider fallback, or stale PCM callback.
+        onEnded(error);
+    }
+    function healthCheck() {
+        if (retireIfUnowned() || !ready) return;
+        const reason = healthReason(), now = performance.now();
+        if (reason) {
+            badSince ??= now;
+            if (reason === "ended" || now-badSince >= MIC_CAPTURE_STATE_GRACE_MS) failed(reason);
+        } else {
+            badSince = null;
+            if (now-lastFrameAt >= MIC_CAPTURE_STALL_MS) failed("stalled");
         }
-    });
-    context.createMediaStreamSource(session.stream).connect(node).connect(context.destination);
-    return track;
+    }
+    try {
+        const permission = navigator.mediaDevices.getUserMedia({ audio: {
+            echoCancellation: true,
+            noiseSuppression: true,
+            deviceId: window.prefs?.microphone ? (requireSelectedDevice ? {exact: window.prefs.microphone} : {ideal: window.prefs.microphone}) : undefined,
+        } }).then((grantedStream) => {
+            if (!owns()) {
+                grantedStream.getTracks().forEach((track) => track.stop());
+                throw cancelled();
+            }
+            stream = session.stream = grantedStream;
+            track = stream.getAudioTracks()[0];
+            if (!track || track.readyState === "ended") throw micCaptureError("ended");
+            // Do not count the browser's native permission prompt against the
+            // audio setup deadline. Cancel still releases a late grant.
+            setupTimer = setTimeout(() => setupDeadline.reject(micCaptureError(healthReason() || "setup")), MIC_CAPTURE_START_MS);
+            // Check exact ownership as soon as a track exists, including while
+            // post-grant verification and first PCM are still pending.
+            healthTimer = setInterval(healthCheck, 500);
+        });
+        const setup = Promise.all([context.resume(), permission, context.audioWorklet.addModule("/mic-capture.js")]);
+        await Promise.race([setup, setupDeadline.promise, stopped.promise]);
+        clearTimeout(setupTimer);
+        if (!owns()) throw cancelled();
+        // A permission prompt can outlive the signed-in cookie. A TinyASR
+        // caller still supplies a fresh-account gate before any PCM callback.
+        if (verifyGrant) {
+            let confirmed = false;
+            try { confirmed = await Promise.race([verifyGrant(), stopped.promise]); } catch {}
+            if (!confirmed || !owns()) throw new Error("Microphone account could not be confirmed after permission.");
+        }
+        track = session.stream.getAudioTracks()[0];
+        if (!track || track.readyState === "ended") throw micCaptureError("ended");
+        node = new AudioWorkletNode(context, "mic-capture", {
+            channelCount: 1, channelCountMode: "explicit",
+        });
+        session.node = node;
+        // Some mobile browsers ignore the requested 16 kHz context sample rate.
+        // Resample continuously including the fractional remainder.
+        const rate = context.sampleRate || MIC_SAMPLE_RATE, ratio = rate / MIC_SAMPLE_RATE;
+        let phase = 0, sum = 0, weight = 0;
+        node.port.onmessage = ({data}) => {
+            if (retireIfUnowned() || !(data instanceof Float32Array) || !data.length || healthReason()) return;
+            if (!data.every(Number.isFinite)) return;
+            lastFrameAt = performance.now();
+            badSince = null;
+            if (!hasFrames) {
+                // A single valid frame proves the graph is delivering PCM;
+                // quiet PCM is valid. No samples enter the recognizer until
+                // the caller's UI and session have completed setup.
+                hasFrames = true;
+                firstPCM.resolve();
+                return;
+            }
+            if (!ready) return;
+            if (rate === MIC_SAMPLE_RATE) return onSamples(data);
+            const converted = [];
+            for (const sample of data) {
+                let remaining = 1;
+                while (remaining > 1e-8) {
+                    const part = Math.min(remaining, ratio - phase);
+                    sum += sample * part;
+                    weight += part;
+                    phase += part;
+                    remaining -= part;
+                    if (phase >= ratio - 1e-8) {
+                        converted.push(sum / weight);
+                        phase = sum = weight = 0;
+                    }
+                }
+            }
+            if (converted.length) onSamples(Float32Array.from(converted));
+        };
+        watch(track, "ended", () => failed("ended"));
+        watch(track, "mute", healthCheck);
+        watch(track, "unmute", healthCheck);
+        watch(context, "statechange", healthCheck);
+        watch(node, "processorerror", () => failed("stalled"));
+        source = session.source = context.createMediaStreamSource(stream);
+        source.connect(node).connect(context.destination);
+        firstTimer = setTimeout(() => failed(healthReason() || "stalled"), MIC_CAPTURE_START_MS);
+        await Promise.race([firstPCM.promise, stopped.promise]);
+        clearTimeout(firstTimer);
+        if (!owns()) throw cancelled();
+        const reason = healthReason();
+        if (reason) throw micCaptureError(reason);
+        ready = true;
+        return track;
+    } catch (error) {
+        // A released older setup must not stop a successor using a different
+        // device/session. Its delayed native grant is independently stopped.
+        if (session.context === context) releaseMic(session);
+        else if (!control.signal.aborted) {
+            cleanupOperation();
+            closeMicResources(stream,source,node,context);
+        }
+        throw error;
+    }
 }
 
 function encodeWav(session, frames = session.frames, startFrame = session.frames - frames) {
@@ -671,9 +807,11 @@ function revertDictationDraft(session) {
 function renderDictationDraft(session) {
     // While Stop resolves the final chunk, the committed text is still
     // private to this session until the last account/context verification.
-    // Only live previews during active recording may update the composer;
-    // finishMic publishes the final draft after clearing capture.
-    if (capture !== session || session.phase !== "recording" || !session.liveEnabled || dictationDraftChanged(session)) {
+    // A bounded auto-held microphone is already OFF; locally decoded partial
+    // text may still appear after the exact account check. No final or server
+    // preview is published in held/transcribing state; Stop commits the draft.
+    const autoHeld=session.autoTiny&&session.phase==="held"&&session.tinyEngine&&tinyCurrent(session);
+    if (capture !== session || (session.phase !== "recording"&&!autoHeld) || !session.liveEnabled || dictationDraftChanged(session)) {
         return;
     }
     const draft = joinDraftParts(session.baseDraft, [...session.segments, ...session.previewParts, session.livePreview]);
@@ -929,6 +1067,7 @@ function holdOwnerRecording(session) {
 }
 
 function closeTinyCapture(s){
+    if(s.autoTiny)autoClear(s);
     clearTimeout(s.tinyPreviewTimer);s.tinyEngine?.cancel();s.tinyEngine=null;
     s.tinyLatest="";
 }
@@ -936,18 +1075,19 @@ function tinyStopCapture(s,message){
     if(capture===s)cancelMic(message??"On-device dictation stopped. No audio was uploaded.",false);
 }
 function tinyCurrent(s){
-    return dictationContextCurrent(s)&&window.tinyAsrSelected()&&window.tinyAsrLanguage()===s.tinyLang&&
+    return dictationContextCurrent(s)&&(s.autoTiny?window.tinyAsrAutoSelected?.():window.tinyAsrSelected()&&window.tinyAsrLanguage()===s.tinyLang)&&
         (window.prefs?.tinyAsrRememberModel===true)===s.tinyRemember;
 }
 function askTinyPreview(s){
-    if(s.tinyChecking||s.tinyPreviewTimer||!s.liveEnabled||s.phase!=="recording"||dictationDraftChanged(s))return;
+    const previewPhase=()=>s.phase==="recording"||s.autoTiny&&s.phase==="held"&&s.tinyEngine;
+    if(s.tinyChecking||s.tinyPreviewTimer||!s.liveEnabled||!previewPhase()||dictationDraftChanged(s))return;
     s.tinyPreviewTimer=setTimeout(async()=>{
         s.tinyPreviewTimer=null;
-        if(!tinyCurrent(s)||s.phase!=="recording"||!s.liveEnabled||dictationDraftChanged(s))return;
+        if(!tinyCurrent(s)||!previewPhase()||!s.liveEnabled||dictationDraftChanged(s))return;
         s.tinyChecking=true;
         try{
             if(!await verifyDictationContext(s,s.abort.signal)){tinyStopCapture(s,"Dictation session could not be confirmed.");return;}
-            if(tinyCurrent(s)&&s.phase==="recording"&&s.liveEnabled&&!dictationDraftChanged(s)){
+            if(tinyCurrent(s)&&previewPhase()&&s.liveEnabled&&!dictationDraftChanged(s)){
                 s.livePreview=s.tinyLatest;renderDictationDraft(s);
             }
         }finally{s.tinyChecking=false;}
@@ -958,7 +1098,7 @@ function tinyHold(s){
     if(s.phase!=="recording"){tinyStopCapture(s);return;}
     clearTimeout(s.ownerTimer);releaseMic(s);s.phase="held";syncDictationUI();
     showMicNotice("60-second limit. Mic off. Choose Stop or Cancel.");
-    s.ownerHoldTimer=setTimeout(()=>tinyStopCapture(s),20000);
+    s.ownerHoldTimer=setTimeout(()=>tinyStopCapture(s,s.autoTiny?"Microphone was paused at the local limit. The unconfirmed recording was discarded. Tap to retry; no audio was uploaded.":undefined),20000);
 }
 function tinySamples(s,data){
     if(!tinyCurrent(s)){tinyStopCapture(s);return;}
@@ -985,7 +1125,7 @@ async function beginTinyCapture(s){
         if(!await verifyDictationContext(s,s.abort.signal)||!tinyCurrent(s)){tinyStopCapture(s);return;}
         s.ownerTimer=setTimeout(()=>tinyHold(s),60000);showMicNotice("");
         await openMicrophone(s,()=>tinyCurrent(s),data=>{if(tinyCurrent(s)&&s.phase==="recording")tinySamples(s,data);},
-            ()=>tinyStopCapture(s,"Microphone disconnected. No audio was uploaded."),{verifyGrant:()=>verifyDictationContext(s,s.abort.signal)});
+            (error)=>tinyStopCapture(s,(micCaptureMessage(error) || "Microphone disconnected.")+" No audio was uploaded."),{verifyGrant:()=>verifyDictationContext(s,s.abort.signal)});
         // The physical permission prompt can outlive the verified cookie.
         // The capture callback discards all arriving PCM while phase=starting.
         if(!tinyCurrent(s)||!await verifyDictationContext(s,s.abort.signal)||!tinyCurrent(s)){
@@ -996,7 +1136,7 @@ async function beginTinyCapture(s){
 }
 
 async function startMic() {
-    const tinySelected=window.tinyAsrSelected(),tinyLang=window.tinyAsrLanguage();
+    const autoSelected=window.tinyAsrAutoSelected?.()===true,tinySelected=window.tinyAsrSelected()||autoSelected,tinyLang=window.tinyAsrLanguage();
     if(!capture&&!canStartWorkspaceCapture()){showTurnStatus("Wait for the current conversation and model connection before using the microphone.",true);return;}
     if(!tinySelected&&window.sharedDemoSelected?.()&&!capture&&(window.sharedDemoAudioLocked?.()||!ownerDictationConfigured())){showTurnStatus("Select your connected model for microphone access. Shared demo text does not use your key.",true);return;}
     if(window.providerMutationBusy?.() && !capture){showTurnStatus("Wait for the model connection to finish changing.",true);return;}
@@ -1018,7 +1158,8 @@ async function startMic() {
         return;
     }
 
-    if(tinySelected&&!tinyLang){showMicError("Choose an on-device speech language in Voice settings. No other speech service was used.");return;}
+    if(!tinySelected&&offerAutoDictation())return;
+    if(tinySelected&&!autoSelected&&!tinyLang){showMicError("Choose an on-device speech language in Voice settings. No other speech service was used.");return;}
     const sharedFree = !tinySelected && !window.sharedDemoSelected?.() && sharedDictationAvailable() && consentSharedDictation();
     const ownerCandidate=!tinySelected&&ownerDictationConfigured()&&!sharedFree;
     if (!tinySelected && !sharedFree && !micConfig?.ready && !ownerCandidate) {
@@ -1068,10 +1209,10 @@ async function startMic() {
         segments: [],
         queue: Promise.resolve(),
     };
-    if(tinySelected){session.tiny=true;session.tinyLang=tinyLang;session.tinyRemember=window.prefs?.tinyAsrRememberModel===true;session.liveEnabled=livePreference();}
+    if(tinySelected){session.tiny=true;session.autoTiny=autoSelected;session.tinyLang=autoSelected?"":tinyLang;session.tinyRemember=window.prefs?.tinyAsrRememberModel===true;session.liveEnabled=livePreference();}
     setCapture(session);
     drawWaveform(session.levels);
-    if(tinySelected){await beginTinyCapture(session);return;}
+    if(tinySelected){await (autoSelected?beginAutoTinyCapture(session):beginTinyCapture(session));return;}
     try {
         if(ownerCandidate){
             const eligible=await ownerSpeechEligible(session,session.abort.signal);
@@ -1175,7 +1316,7 @@ async function startMic() {
             } else if (session.liveEnabled && now - session.lastPreviewAt >= PREVIEW_INTERVAL_MS) {
                 scheduleDictationPreview(session);
             }
-        }, () => cancelMic("Microphone disconnected. Check your input device."));
+        }, (error) => cancelMic(micCaptureMessage(error) || "Microphone disconnected. Check your input device.", false));
         if (capture !== session) {
             return;
         }
@@ -1191,9 +1332,9 @@ async function startMic() {
         clearTimeout(session.ownerTimer);clearTimeout(session.ownerHoldTimer);
         releaseMic(session);
         setCapture(null);
-        const message = error.name === "NotAllowedError"
+        const message = micCaptureMessage(error) || (error.name === "NotAllowedError"
             ? "Microphone permission denied. Allow access in your browser."
-            : "Could not start the microphone. Check your input device.";
+            : "Could not start the microphone. Check your input device.");
         showMicError(message);
     }
 }
@@ -1221,7 +1362,7 @@ async function finishMic(session) {
         if(session.ownerShared)await session.queue;
         if(capture!==session)return;
         if(session.tiny){
-            const recognized=await session.tinyEngine.finish();
+            const recognized=await (session.autoTiny?finishAutoTiny(session):session.tinyEngine.finish());
             if(capture!==session || !tinyCurrent(session)){tinyStopCapture(session);return;}
             session.segments=[recognized];closeTinyCapture(session);
         }else{
@@ -1255,7 +1396,7 @@ async function finishMic(session) {
         setCapture(null);
         if (!session.anySignal) {
             revertDictationDraft(session);
-            showMicError("No usable microphone signal. Check your input device.");
+            showMicError("No usable microphone signal. Check your input device and volume. If another app or call is using the microphone, close it and retry.");
             return;
         }
         if (!text) {
@@ -1454,12 +1595,12 @@ async function setupMic() {
         window.syncSharedVoiceEntry?.();
         micDiagnostic.textContent = !micSupported
             ? "Microphone capture is unavailable in this browser. Check browser permission and use a supported HTTPS page."
-            : window.tinyAsrSelected() ? "On-device TinyASR selected. Audio stays on this device."
+            : window.tinyAsrAutoSelected?.()?"Automatic on-device language detection selected. Audio stays on this device.":window.tinyAsrSelected() ? "On-device TinyASR selected. Audio stays on this device."
             : micConfig.sharedSpeechPilotConfigured ? "Verified owner dictation may offer shared Groq Whisper after consent. One short live segment and remaining audio have shared limits; no duplicate uploads. " + micConfig.message
             : micConfig.sharedFreeDictation ? "Normal chat can use Groq shared free dictation after consent. Calls and TOD retain their separately configured speech service. " + micConfig.message
             : micConfig.test ? "Test adapter. " + micConfig.message : micConfig.message;
-        mic.title = micSupported && (window.tinyAsrSelected() || micConfig.ready || sharedDictationAvailable() || ownerDictationConfigured()) ? "Dictate" : micDiagnostic.textContent;
-        if (!micSupported || (!window.tinyAsrSelected() && !micConfig.ready && !sharedDictationAvailable() && !ownerDictationConfigured())) showMicError(micDiagnostic.textContent);
+        mic.title = micSupported && (window.tinyAsrSelected() || window.tinyAsrAutoSelected?.() || micConfig.ready || sharedDictationAvailable() || ownerDictationConfigured()) ? "Dictate" : micDiagnostic.textContent;
+        if (!micSupported || (!window.tinyAsrSelected() && !window.tinyAsrAutoSelected?.() && !micConfig.ready && !sharedDictationAvailable() && !ownerDictationConfigured())) showMicError(micDiagnostic.textContent);
         syncDictationUI();
     } catch {
         if (revision!==micSetupRevision) return;
@@ -1469,7 +1610,7 @@ async function setupMic() {
 }
 
 window.addEventListener("prefchange", () => {
-    if(capture && (Boolean(capture.tiny)!==window.tinyAsrSelected() || capture.tiny && !tinyCurrent(capture))){
+    if(capture && (Boolean(capture.tiny)!==(window.tinyAsrSelected()||window.tinyAsrAutoSelected?.()===true) || capture.tiny && !tinyCurrent(capture))){
         cancelMic("Speech selection changed. Your typed draft was kept.",false);return;
     }
     if (capture?.liveEnabled && window.prefs?.liveTranscript === false) {
@@ -1479,7 +1620,7 @@ window.addEventListener("prefchange", () => {
         if(capture.ownerShared){capture.previewParts=[];}
         revertDictationDraft(capture);
     }
-    if(!capture&&window.tinyAsrSelected()&&micSupported){
+    if(!capture&&(window.tinyAsrSelected()||window.tinyAsrAutoSelected?.())&&micSupported){
         micDiagnostic.textContent="On-device TinyASR selected. Audio stays on this device.";mic.title="Dictate";
         showMicError("");
     }

@@ -27,7 +27,7 @@ window.AudioContext=class {
  async resume(){} async close(){if(this.state!=='closed')fx.counts.closed++;this.state='closed';}
 };
 window.AudioWorkletNode=class extends FakeLink{
- constructor(){super();this.port={onmessage:null,close(){}};fx.counts.nodes++;fx.devices.push(this);}
+ constructor(){super();this.port={onmessage:null,close(){this.onmessage=null;}};fx.counts.nodes++;fx.devices.push(this);setTimeout(()=>this.port.onmessage?.({data:new Float32Array(128)}),0);}
 };
 Object.defineProperty(navigator.mediaDevices,'getUserMedia',{configurable:true,value:()=>new Promise(resolve=>{
  fx.counts.requested++;

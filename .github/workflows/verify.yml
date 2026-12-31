@@ -48,6 +48,7 @@ jobs:
       - name: Verify end-to-end signed-in functional journeys
         run: |
           python -m tests.browser_after_login_journeys
+          python -m tests.browser_mobile_composer_viewport
       - name: Check signed-in navigation, providers, Space, Settings and TOD entry
         run: |
           python -m tests.browser_native_navigation
@@ -108,6 +109,7 @@ jobs:
           python -m tests.browser_tod_recap_status
           python -m tests.browser_local_voice_privacy
           python -m tests.browser_dictation_live
+          python -m tests.browser_mic_capture_lifecycle
           python -m tests.browser_workspace_dictation_shared
           python -m tests.browser_owner_dictation_live
           python -m tests.browser_dod_persistent_call

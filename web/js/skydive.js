@@ -700,7 +700,7 @@
         return heardSpeech ? "Waiting for more input or a pause to review." : "Input quiet. Speak near the selected microphone.";
     }
     function voiceContextCurrent(session) {
-        return (session.tiny ? tinyScope(session) && !assistantPaused && session.tinyGeneration===assistantGeneration : !onDeviceChosen()) && !workspaceSessionBlocked && !document.hidden && !host.hidden &&
+        return !window.tinyAsrAutoSelected?.() && (session.tiny ? tinyScope(session) && !assistantPaused && session.tinyGeneration===assistantGeneration : !onDeviceChosen()) && !workspaceSessionBlocked && !document.hidden && !host.hidden &&
             !activeCall && host.classList.contains("mini") === session.compact && window.account === session.account &&
             session.ownerContext === workspaceSessionContext && session.ownerContext === window.account?.sessionContext &&
             session.owner === window.account?.storageKey &&
@@ -978,6 +978,7 @@
         if(window.providerMutationBusy?.()){
             result.textContent="Wait for the model connection to finish changing.";return;
         }
+        if(window.tinyAsrAutoSelected?.()){result.textContent="Automatic private speech currently supports chat dictation. Choose the selected-language device mode for Sky Dive, or type an action for review. No audio was sent.";return;}
         const tiny=onDeviceChosen(), language=tiny?window.tinyAsrLanguage?.():"";
         if(tiny && assistantPaused){
             result.textContent="The assistant is paused. Choose Resume before using on-device speech.";return;
@@ -1077,10 +1078,10 @@
                 session,
                 () => recordingCurrent(session),
                 (samples) => voiceSamples(session, samples),
-                () => {
+                error => {
                     if (recording === session && !session.held) {
                         cancel();
-                        result.textContent = "Microphone stopped. Tap Speak to record again.";
+                        result.textContent = (micCaptureMessage(error) || "Microphone stopped. Tap Speak to record again.") + " No instruction was sent.";
                     }
                 },
                 {requireSelectedDevice: true,verifyGrant:tiny?()=>verifyVoiceSession(session,session.tinyController,()=>recordingCurrent(session)):null},
@@ -1095,7 +1096,8 @@
         } catch (e) {
             if (recording === session && !session.held) {
                 cancel();
-                result.textContent = e.name === "NotAllowedError" ? "Allow microphone access to speak." :
+                result.textContent = micCaptureMessage(e) ? micCaptureMessage(e)+" No instruction was sent." :
+                    e.name === "NotAllowedError" ? "Allow microphone access to speak." :
                     tiny ? "On-device speech could not start. Check the chosen model in Settings > Voice. No audio was uploaded." :
                     sharedSpeech && (e.status === 403 || e.status === 404 || e.status === 503 || e.status === 429) ?
                         "Shared speech is unavailable or limited. No audio sent; type an instruction instead." :
@@ -1271,9 +1273,9 @@
     }
     function reviewCommand(command,question,spoken = false,notice = "",externalOnly=false) {
         lastAction=null;
-        const proposed=reviewedCommand={command,question,...scopedAccount(),draft:field.value};
+        const proposed=reviewedCommand={command,question,spoken,...scopedAccount(),draft:field.value};
         const current=()=>reviewedCommand===proposed && !workspaceSessionBlocked && window.account &&
-            sameScope(proposed) && field.value===proposed.draft &&
+            sameScope(proposed) && (!spoken||!window.tinyAsrAutoSelected?.()) && field.value===proposed.draft &&
             !document.hidden && !host.hidden && !activeCall && !source.mode;
         result.textContent=(notice?notice+" ":"")+"Review action: "+command.title+"."+(spoken?" Check the editable words.":"");
         if (command.url) {
@@ -1590,7 +1592,17 @@
     }
     window.addEventListener("prefchange", () => {
         syncLauncherShortcut();
-        if((tinyOwner && !tinyScope(tinyOwner)) || (recording && !recording.tiny && onDeviceChosen())){
+        if(window.tinyAsrAutoSelected?.()&&(recording||speechWork||tinyOwner||reviewedCommand?.spoken)){
+            // Only retire the speech operation. Do not stop an independently
+            // authorized visual source or erase the user's editable draft.
+            const held=recording;recording=null;
+            if(held){clearTimeout(held.holdTimer);releaseSkyMic(held);for(const chunk of held.chunks||[])chunk.fill(0);held.chunks=[];}
+            releaseTiny(tinyOwner);
+            if(speechWork){const op=speechWork;speechWork=null;if(active===op)active=null;op.abort();}
+            if(reviewedCommand?.spoken)reviewedCommand=null;
+            if(held&&!workspaceSessionBlocked)syncDictationUI();
+            syncMicButton();result.textContent="Speech settings changed. Microphone and speech review stopped. Your editable draft was kept.";
+        }else if((tinyOwner && !tinyScope(tinyOwner)) || (recording && !recording.tiny && onDeviceChosen())){
             cancel();result.textContent="Speech settings changed. Recording canceled.";
         }
     });

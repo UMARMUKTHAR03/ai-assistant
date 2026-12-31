@@ -436,6 +436,31 @@
       "group": "asr",
       "sha256": "ca750cde7ceb6385a6c392335422cd6197585ca2186689be1eb9647464662d8b",
       "url": "/voice-install/seed/tiny-worker"
+    },
+    "/voice-install/lid-assets/silero_vad.onnx.gz": {
+      "bytes": 1936861,
+      "group": "lid",
+      "sha256": "4f4fd094f7d05a852d037c5c190c91fd2c0b87047f4f788da63ad7322e7fbc13",
+      "url": "https://raw.githubusercontent.com/dkaraush/tinyasr/c2e03f26442ab2e4b9e14c3919a85eede2f86d84/models/silero_vad.onnx.gz"
+    },
+    "/voice-install/lid-assets/tinyasr.wasm": {
+      "bytes": 885977,
+      "group": "lid",
+      "sha256": "feaf674f85b66ff80243397f3c10f103d5eef92ffae277490601ea45af2eb0e7",
+      "url": "https://raw.githubusercontent.com/dkaraush/tinyasr/c2e03f26442ab2e4b9e14c3919a85eede2f86d84/web/tinyasr.wasm"
+    },
+    "/voice-install/lid-assets/tinylid.bin.gz": {
+      "bytes": 3878012,
+      "group": "lid",
+      "sha256": "3c5a84e8ef21c8245f07a9fe1f3ea2c0bf1366b2a2db7ecc26668d491ecf8e79",
+      "url": "https://raw.githubusercontent.com/dkaraush/tinyasr/c2e03f26442ab2e4b9e14c3919a85eede2f86d84/models/tinylid.bin.gz"
+    },
+    "/voice-install/lid-worker.js": {
+      "bytes": 4172,
+      "file": "web/voice-install/seed/lid-worker.js",
+      "group": "lid",
+      "sha256": "09ef9ed256007530ca3c50a0b6d7a809d438e03776d58b2316aa9dfb826cc7d2",
+      "url": "/voice-install/seed/lid-worker"
     }
   },
   "languageToPack": {
@@ -502,7 +527,7 @@
     "ms": "id-ms.tzf.gz",
     "my": "my.tzf.gz",
     "nl": "nl-sv-no-da-is-af.tzf.gz",
-    "no-Bokmål": "nl-sv-no-da-is-af.tzf.gz",
+    "no-Bokm\u00e5l": "nl-sv-no-da-is-af.tzf.gz",
     "no-Nynorsk": "nl-sv-no-da-is-af.tzf.gz",
     "or": "gu-bn-pa-si-or-as.tzf.gz",
     "pa": "gu-bn-pa-si-or-as.tzf.gz",
