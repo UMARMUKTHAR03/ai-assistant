@@ -66,6 +66,7 @@ jobs:
           python -m tests.browser_chat_text_export
           python -m tests.browser_space_scheduled_refine
           python -m tests.browser_space_create_reference
+          python -m tests.browser_file_edit_copy
           python -m tests.browser_space_recent
           python -m tests.browser_workspace_pdf_preview
           python -m tests.browser_local_image_conversion

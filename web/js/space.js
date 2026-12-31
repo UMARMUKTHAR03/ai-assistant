@@ -658,6 +658,126 @@ async function pageFamily(f,previewDialog){
     }else el('p','Another child cannot be added here.',d);
     btn(d,'Done',()=>d.close());
 }
+const editCopyAllowed=()=>!workspaceSessionBlocked && (Boolean(window.account) ||
+    (["127.0.0.1","localhost","[::1]"].includes(location.hostname)&&!workspaceSessionContext&&workspaceStatusResolved));
+window.fileEditCopyAllowed=editCopyAllowed;
+const editCopySupported=f=>/^(docx|xlsx|pptx|txt|md|csv|tsv|json)$/.test(ext(f)) &&
+    typeof f.id==="string" && editCopyAllowed();
+window.fileEditCopySupported=editCopySupported;
+// A modal is tied to the workspace/view in which the person opened it.
+// A same-account switch into Temporary chat must not inherit a persistent
+// upload or pending review, even if an in-flight response arrives later.
+function fileEditScope(d,composerOnly=false){
+    const owner=window.account,context=workspaceSessionContext,generation=assistantGeneration;
+    const thread=activeThreadId,epoch=threadEpoch,view=workspaceViewEpoch;
+    const current=()=>d.open&&editCopyAllowed()&&owner===window.account&&context===workspaceSessionContext&&
+        generation===assistantGeneration&&thread===activeThreadId&&epoch===threadEpoch&&view===workspaceViewEpoch&&
+        (!composerOnly||activeThreadId!=="__temp__"&&space.hidden);
+    const changed=()=>{if(d.open&&!current())d.close();};
+    window.addEventListener("threadchange",changed);
+    // Also close if a same-thread full-page surface change invalidates view.
+    const watcher=setInterval(changed,200);
+    d.addEventListener("close",()=>{clearInterval(watcher);window.removeEventListener("threadchange",changed);},{once:true});
+    return current;
+}
+async function fileEditCopy(f) {
+    if(!editCopySupported(f)||activeThreadId==="__temp__"&&space.hidden)throw Error("Choose a saved file in a normal workspace or Space.");
+    const d=modal("Edit copy — "+f.name);d.classList.add("file-edit-copy");
+    const live=fileEditScope(d,space.hidden);
+    el("p","Edit files up to 1 MiB using one explicit literal replacement. Review the result before saving a separate private copy. The original stays unchanged. No AI provider receives your file. General rewrites are not supported; PDF and images can be downloaded or created anew, not edited here.",d);
+    if(["docx","pptx"].includes(ext(f)))el("small","The phrase must be unique within a supported text field. Existing formatting remains in the copied Office package. Changes may reflow text; open the result to check layout.",d);
+    if(ext(f)==="xlsx")el("small","Replace a single supported text or number cell. Formula editing and automatic recalculation are not supported.",d);
+    const mode=el("select",null,d);mode.setAttribute("aria-label","Edit input type");
+    mode.add(new Option("Describe a literal replacement","request"));
+    mode.add(new Option("Enter exact values","fields"));
+    const field=(label,max,parent=d)=>{
+        const l=el("label",label,parent),a=el("textarea",null,l);
+        a.setAttribute("aria-label",label);a.rows=2;a.maxLength=max;a.style.height="auto";
+        return a;
+    };
+    const requestPanel=el("section",null,d),fieldsPanel=el("section",null,d);fieldsPanel.hidden=true;
+    const requestText=field("Edit request",2200,requestPanel);
+    requestText.placeholder=ext(f)==="xlsx"?'In "Sheet1!A2", replace "10" with "20"':'Replace "old text" with "new text"';
+    el("small","Use quoted text exactly as it appears in the file. For other edits, use the exact values option.",requestPanel);
+    const find=field("Find exact text or value",500,fieldsPanel), replace=field("Replacement",1200,fieldsPanel);
+    let loc=null;
+    if(ext(f)==="xlsx"){
+        const l=el("label","Sheet and cell (optional, e.g. Sheet1!A2)",fieldsPanel);
+        loc=el("input",null,l);loc.setAttribute("aria-label","Sheet and cell");loc.maxLength=120;
+    }
+    const status=el("p","",d);status.setAttribute("role","status");
+    const review=el("div",null,d);review.hidden=true;
+    const controls=el("nav",null,d);
+    let token=null, busy=false;
+    const invalidate=()=>{token=null;review.hidden=true;review.replaceChildren();save.disabled=true;};
+    const data=()=>({...fileKey(f),...(mode.value==="request"?{request:requestText.value}:{find:find.value,replace:replace.value,location:loc?.value||""})});
+    const freeze=flag=>{busy=flag;requestText.disabled=mode.disabled=find.disabled=replace.disabled=previewButton.disabled=flag;
+        if(loc)loc.disabled=flag;save.disabled=flag||!token;cancel.disabled=flag;
+        d.querySelector("header button").disabled=flag;};
+    const previewButton=btn(controls,"Review change",async()=>{
+        if(busy||!live())return;
+        invalidate();freeze(true);status.textContent="Checking exact match…";
+        try{
+            const result=await api("edit-copy-preview",data());
+            if(!live())return;
+            token=result.token;
+            el("strong",result.location,review);el("small","Copy: "+result.name+(result.folder?" · "+result.folder:" · Space"),review);
+            el("small","Before",review);el("pre",result.before,review);
+            el("small","After",review);el("pre",result.after,review);review.hidden=false;
+            status.textContent="Review the exact change. No edited file has been saved. Review expires in 10 minutes.";
+        }catch(e){if(live())status.textContent=e.message;}
+        finally{if(live())freeze(false);}
+    });
+    const save=btn(controls,"Save edited copy",async()=>{
+        if(busy||!live()||!token)return;
+        freeze(true);status.textContent="Saving private copy…";
+        try{
+            const result=await api("edit-copy-save",{...data(),token,confirm:true});
+            if(!live())return;
+            token=null;
+            status.textContent="Edited copy saved in Space. Original unchanged.";
+            const link=el("a","Download "+result.file.name,d);
+            link.href="/api/files/"+encodeURIComponent(result.file.id);link.download=result.file.name;
+            controls.hidden=true;mode.disabled=requestText.disabled=find.disabled=replace.disabled=true;if(loc)loc.disabled=true;
+            d.querySelector("header button").disabled=false;
+            btn(d,"Done",()=>d.close());
+            if(!space.hidden)void changed().catch(()=>{});
+        }catch(e){if(live()){invalidate();status.textContent=e.message;freeze(false);}}
+    });
+    save.classList.add("ws-primary");save.disabled=true;
+    const cancel=btn(controls,"Cancel",()=>d.close());
+    for(const input of [requestText,find,replace,loc].filter(Boolean))input.addEventListener("input",invalidate);
+    mode.addEventListener("change",()=>{invalidate();requestPanel.hidden=mode.value!=="request";fieldsPanel.hidden=mode.value!=="fields";});
+    d.addEventListener("cancel",event=>{if(busy)event.preventDefault();});
+    requestText.focus();
+}
+window.openFileEditCopy=guard(fileEditCopy);
+window.uploadFileForEdit=guard(async()=>{
+    if(!editCopyAllowed()||activeThreadId==="__temp__"||!space.hidden)throw Error("Open a normal chat or choose a saved file explicitly in Space.");
+    const d=modal("Edit a file");
+    const current=fileEditScope(d,true);
+    el("p","Select a supported file up to 1 MiB. Uploading saves it privately in Space for this edit only; it is not sent to your chat model. You can cancel before uploading.",d);
+    const input=el("input",null,d);input.type="file";input.accept=".docx,.xlsx,.pptx,.txt,.md,.csv,.tsv,.json";
+    input.setAttribute("aria-label","File to edit");
+    const status=el("p","",d);status.setAttribute("role","status");
+    const start=btn(d,"Upload to Space and edit",async()=>{
+        const f=input.files?.[0];
+        if(!current()||!f||!editCopySupported({id:"pending",name:f.name})||f.size<1||f.size>1024*1024){
+            status.textContent="Choose a supported, nonempty file up to 1 MiB.";return;
+        }
+        start.disabled=input.disabled=cancel.disabled=true;d.querySelector("header button").disabled=true;
+        status.textContent="Uploading private file…";
+        try{
+            const data=await new Promise((resolve,reject)=>{const reader=new FileReader();reader.onload=()=>resolve(String(reader.result).split(",")[1]);reader.onerror=reject;reader.readAsDataURL(f);});
+            if(!current())return;
+            const result=await api("upload",{name:f.name,data,folder:""});
+            if(!current())return;
+            d.close();await fileEditCopy({id:result.id,name:f.name,source:"generated",folder:""});
+        }catch(e){if(current()){status.textContent=e.message;start.disabled=input.disabled=cancel.disabled=false;d.querySelector("header button").disabled=false;}}
+    });
+    const cancel=btn(d,"Cancel",()=>d.close());
+    d.addEventListener("cancel",event=>{if(start.disabled)event.preventDefault();});
+});
 async function preview(f,optionsOnly=false){
     const d=modal(f.name),owner=window.account?.storageKey,context=window.account?.sessionContext;
     const current=()=>d.open && !workspaceSessionBlocked && owner===window.account?.storageKey &&
@@ -694,6 +814,7 @@ async function preview(f,optionsOnly=false){
     let originalButton=null;
     const addOriginal=()=>{if(!originalButton)originalButton=btn(bar,'Edit original',()=>{d.close();return draftEditor(f)});};
     if(f.editable)addOriginal();
+    if(editCopySupported(f))btn(bar,'Edit copy',()=>{d.close();return fileEditCopy(f);});
     btn(bar,'Download',async()=>{const source=await get();if(!source||!current())return;const a=el('a');a.href=source;a.download=f.name;a.click()});
     btn(bar,'Rename',async()=>{
         const name=prompt('Rename file',f.name);
@@ -729,8 +850,7 @@ async function preview(f,optionsOnly=false){
         body.textContent=res.text;
         if(res.editable)addOriginal();
         if(res.privatePage)btn(bar,'Page navigation',()=>pageFamily(f,d));
-        if(['xlsx','docx','pptx','md','txt','html','json','csv'].includes(ext(f)))
-            btn(bar,'Edit copy',()=>{d.close();editor(ext(f),f.name,res.text)});
+        if(ext(f)==='html')btn(bar,'Create new HTML from preview',()=>{d.close();editor(ext(f),f.name,res.text)});
     }
 }
 window.previewSpaceFile=guard(preview);

@@ -1753,6 +1753,18 @@ function replyToMessage(text, selected = false) {
     input.focus();
 }
 
+function addFileEditControl(parent,file) {
+    if(activeThreadId==="__temp__"||!window.fileEditCopySupported?.(file))return;
+    const button=document.createElement("button");
+    button.type="button";button.textContent="Edit copy";
+    button.setAttribute("aria-label","Edit copy of "+file.name);
+    button.addEventListener("click",()=>window.openFileEditCopy?.(file));
+    parent.append(button);
+}
+document.querySelector("#menu-edit-file")?.addEventListener("click",()=>{
+    setAttachmentMenu(false);
+    if(window.fileEditCopyAllowed?.() && activeThreadId!=="__temp__")void window.uploadFileForEdit?.();
+});
 function renderGeneratedFiles(files) {
     const container = document.createElement("div");
     container.className = "generated-files";
@@ -1789,6 +1801,7 @@ function renderGeneratedFiles(files) {
         link.append(svg, dlLabel);
 
         header.append(meta, link);
+        addFileEditControl(header,{...file,source:"generated"});
         card.append(header);
 
         if (file.mime?.startsWith("audio/")) {
@@ -2000,9 +2013,10 @@ function messageElement(message, index) {
         const list = document.createElement("ul");
         list.className = "sent-attachments";
         list.setAttribute("aria-label", "Sent attachments");
-        list.replaceChildren(...attachments.map(({ name }) => {
+        list.replaceChildren(...attachments.map(({ name, blobId }) => {
             const file = document.createElement("li");
             file.textContent = name;
+            if(id!=null && blobId)addFileEditControl(file,{name,id:blobId,source:"uploaded"});
             return file;
         }));
         item.append(list);
@@ -2672,6 +2686,8 @@ function setAttachmentMenu(open) {
     if (open) {
         window.resetAdditionalTools?.();
         window.syncAttachmentChoices?.();
+        const editRow=document.querySelector("#menu-edit-file");
+        if(editRow)editRow.hidden=!window.fileEditCopyAllowed?.()||activeThreadId==="__temp__";
         window.syncComposerConnectorRows?.();
         window.fitTools?.(attachmentMenu);
         attachmentMenu.scrollTop = 0;

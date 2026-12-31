@@ -1131,7 +1131,7 @@
         attachmentMenu.append(item);
         return item;
     }
-    const createImage = $("#menu-create-image");
+    const createImage = $("#menu-create-image"), editFileButton = $("#menu-edit-file");
     attachmentMenu.replaceChildren();
     tool("Add photos & files", "Upload from computer", "plus", null, attachFiles);
     attachFiles.append(make("kbd",modifier + "+U"));
@@ -1156,6 +1156,7 @@
     window.syncAttachmentChoices();
     window.addEventListener("threadchange", window.syncAttachmentChoices);
     window.addEventListener("resize", window.syncAttachmentChoices);
+    tool("Edit a file", "Review a literal change and save a private copy", "edit", null, editFileButton);
     tool("Add Space files", "Browse and search your files", "sidebar-space-stack", pick);
     const projectFileTool = tool("Project files", "Link, remove or attach files in this project", "space", () => {
         const project=activeProject(), epoch=threadEpoch, thread=activeThreadId;

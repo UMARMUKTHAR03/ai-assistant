@@ -777,7 +777,7 @@ class AssistantState:
             connection.execute("DELETE FROM conversations WHERE id != 'dot'")
             connection.execute("UPDATE conversations SET title = ? WHERE id = 'dot'", (DEFAULT_NAME,))
             for extra_table in ("attachment_blobs", "generated_files", "message_versions",
-                                "space_page_links", "space_meta", "space_folders", "space_recent", "space_favorites", "space_trash", "space_draft_versions", "space_draft_notes", "task_runs", "scheduled_tasks", "chat_project_files", "chat_file_origins", "chat_projects"):
+                                "space_page_links", "space_meta", "space_folders", "space_recent", "space_favorites", "space_trash", "space_draft_versions", "space_draft_notes", "space_edit_reviews", "task_runs", "scheduled_tasks", "chat_project_files", "chat_file_origins", "chat_projects"):
                 if connection.execute(
                     "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?", (extra_table,)
                 ).fetchone():

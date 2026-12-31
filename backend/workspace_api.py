@@ -6,10 +6,10 @@ import mimetypes
 import os
 import re
 import sqlite3
-from backend import storage, file_privacy, file_trash, space_drafts, space_pages, workspace_pdf
+from backend import storage, file_privacy, file_trash, space_drafts, space_pages, workspace_pdf, file_edits
 import subprocess
 from contextlib import closing
-from datetime import datetime, timezone
+from datetime import datetime, timezone, timedelta
 from pathlib import Path
 from uuid import uuid4
 
@@ -257,6 +257,58 @@ def space(chat, d):
             else:
                 db.execute("DELETE FROM space_favorites WHERE source=? AND id=?",(source,fid))
             return {"favorite":flag}
+        if action in {"edit-copy-preview","edit-copy-save"}:
+            check(isinstance(fid,str) and 0<len(fid)<=64,"Choose a saved file.")
+            meta=db.execute(f"SELECT filename,length(data) FROM {table} WHERE id=?",(fid,)).fetchone()
+            check(meta and 0<meta[1]<=file_edits.MAX_INPUT,"Choose an available file up to 1 MiB.")
+            origin=db.execute("""SELECT o.thread_id,c.locked FROM chat_file_origins o
+                LEFT JOIN conversations c ON c.id=o.thread_id WHERE o.source=? AND o.file_id=?""",(source,fid)).fetchone()
+            check(not origin or not origin[1],"Unlock the original chat before making an edited copy.")
+            name,raw=db.execute(f"SELECT filename,data FROM {table} WHERE id=?",(fid,)).fetchone()
+            fields=file_edits.edit_fields(d)
+            original_folder=db.execute("SELECT folder FROM space_meta WHERE id=?",(fid,)).fetchone()
+            edit_folder=(original_folder[0] if original_folder and original_folder[0] and
+                         db.execute("SELECT 1 FROM space_folders WHERE name=?", (original_folder[0],)).fetchone() else "")
+            result,review=file_edits.prepare(name,raw,*fields)
+            digest=file_edits.token(source,fid,name,raw,*fields,result,edit_folder)
+            # Short-lived account-local review receipt. Only a digest and
+            # opaque IDs are retained, never the request or document content.
+            # A single receipt may commit at most one copy.
+            db.execute("""CREATE TABLE IF NOT EXISTS space_edit_reviews(
+                token TEXT PRIMARY KEY, digest TEXT NOT NULL, expires TEXT NOT NULL,
+                saved_id TEXT)""")
+            db.execute("DELETE FROM space_edit_reviews WHERE expires<=?",(now,))
+            if action=="edit-copy-preview":
+                check(db.execute("SELECT count(*) FROM space_edit_reviews").fetchone()[0]<100,
+                      "Too many recent file reviews. Wait for earlier reviews to expire.")
+                token=uuid4().hex
+                expires=(datetime.now(timezone.utc)+timedelta(minutes=10)).isoformat()
+                db.execute("INSERT INTO space_edit_reviews VALUES(?,?,?,NULL)",(token,digest,expires))
+                return {**review,"token":token,"folder":edit_folder,"expiresAt":expires}
+            token=d.get("token")
+            check(isinstance(token,str) and re.fullmatch("[a-f0-9]{32}",token) and d.get("confirm") is True,
+                  "Review the current change before saving a copy.")
+            receipt=db.execute("SELECT digest,saved_id FROM space_edit_reviews WHERE token=?",(token,)).fetchone()
+            check(receipt and receipt[0]==digest,"Review expired or the original or requested change changed. Review again.")
+            if receipt[1]:
+                copy_id=receipt[1]
+                check(not file_privacy.hidden(db,"generated",copy_id),"The saved copy is unavailable.")
+                existing=db.execute("SELECT filename,mime_type,size_bytes FROM generated_files WHERE id=?",(copy_id,)).fetchone()
+                check(existing,"The saved copy is unavailable. Review again to create another.")
+                return {"file":{"id":copy_id,"name":existing[0],"mime":existing[1],"size":existing[2],
+                                "source":"generated","url":"/api/files/"+copy_id},"alreadySaved":True}
+            # Use authoritative source provenance so a chat-origin edit remains
+            # protected by the same lock. The original bytes never change and
+            # project links are not automatically granted to a new copy.
+            mime=validate(review["name"],result)
+            storage.check_blob(db,len(result))
+            check(storage.retained_file_bytes(db,"generated")+len(result)<=512*1024**2,
+                  "Storage limit reached.")
+            item=chat._store_generated_files(db,[(review["name"],mime,result)],
+                    origin_thread=origin[0] if origin else None)[0]
+            db.execute("INSERT INTO space_meta VALUES(?,?,?,NULL)",(item["id"],edit_folder,now))
+            db.execute("UPDATE space_edit_reviews SET saved_id=? WHERE token=?",(item["id"],token))
+            return {"file":{**item,"source":"generated","url":"/api/files/"+item["id"]},"alreadySaved":False}
         row = db.execute(f"SELECT filename,data FROM {table} WHERE id=?", (fid,)).fetchone()
         check(row, "File no longer exists.")
         name, raw = row
@@ -382,7 +434,7 @@ def handle(handler):
         # Bounded expensive file work even for small but highly compressed
         # documents. Ordinary lists, navigation and metadata remain responsive.
         heavy = is_code or data.get("action") in {"create","upload","project-file-upload","project-file-save-response",
-                                                 "preview","project-file-preview","draft-save","page-create-child"}
+                                                 "preview","project-file-preview","draft-save","page-create-child", "edit-copy-preview","edit-copy-save"}
         slot = getattr(handler.server,"expensive_work_slot",None) if heavy else None
         if slot is not None and not slot.acquire(blocking=False):
             return handler._json(429, {"error":"Hosted file processing is busy. Try again shortly."})
