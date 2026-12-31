@@ -139,7 +139,7 @@ def run_case(pw, hosted):
                 d.get_by_label("Choose model",exact=True).fill(first)
                 d.get_by_placeholder("Paste your API key").fill(key)
                 expect(d.locator("#provider-catalog-note")).to_have_text(
-                    "Published model suggestions. Connect checks the models listed for your key.")
+                    "Published examples, not account access. Leave model blank and Connect to list models with your key.")
                 assert not calls  # Published suggestions are not a key or generation check.
                 expect(d.get_by_role("checkbox")).to_have_count(0)
                 with p.expect_response(lambda r:r.url==origin+"/api/provider" and r.request.method=="POST" and r.request.post_data_json.get("action")=="connect",timeout=20000) as connected:

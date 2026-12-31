@@ -33,7 +33,7 @@ def run(groups):
                         mime,body=guest.assets[key];return r.fulfill(body=body,content_type=mime)
                 if u.path=="/auth/firebase/config":return r.fulfill(json={"enabled":True,"expectedOrigin":ORIGIN,"signupEnabled":True,"googleEnabled":True,"qrEnabled":True})
                 if u.path=="/auth/firebase/bridge.mjs":return r.fulfill(content_type="text/javascript",body=BRIDGE)
-                if u.path=="/auth/firebase/art/google-g.png":return r.fulfill(path=ROOT/"guest/unified-auth-ui/provider-art/google-g.png",content_type="image/png")
+                if u.path in ("/auth/firebase/art/google-g.png","/auth/firebase/art/apple-black.png","/auth/firebase/art/apple-white.png"):return r.fulfill(path=ROOT/"guest/unified-auth-ui/provider-art"/u.path.rsplit("/",1)[-1],content_type="image/png")
                 if u.path in FILES:
                     mime,body=FILES[u.path];return r.fulfill(body=body,content_type=mime)
                 return r.abort()

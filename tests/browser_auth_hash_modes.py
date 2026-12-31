@@ -31,7 +31,7 @@ def run():
             p.goto(LOGIN)
             email=p.locator("#auth-email");password=p.locator("#auth-password");title=p.locator("#auth-title")
             def check(signup):
-                expect(title).to_have_text("Create your ChatTPG account" if signup else "Log in to ChatTPG")
+                expect(title).to_have_text("Log in or sign up to ChatTPG")
                 expect(email).to_be_visible();expect(email).to_have_value("")
                 expect(password).to_have_value("");expect(password).to_be_hidden()
                 expect(password).to_have_attribute("autocomplete","new-password" if signup else "current-password")
@@ -47,7 +47,7 @@ def run():
             p.evaluate("location.hash='#signup'");check(True);assert_clean()
             dirty();p.go_back();check(False)
             p.go_forward();check(True)
-            dirty();p.locator("#return-login").click();check(False)
+            dirty();p.evaluate("location.hash=''");check(False)
             # Unknown or reset-looking fragments don't bypass address-first,
             # request an email, or launch an OAuth provider.
             dirty();p.evaluate("location.hash='#forgot'");check(False)

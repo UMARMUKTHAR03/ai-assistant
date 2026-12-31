@@ -26,8 +26,8 @@ def run():
                         mime,body=guest.assets[key];return r.fulfill(content_type=mime,body=body,headers={"referrer-policy":"no-referrer"})
                 if u.path=="/auth/firebase/config":
                     return r.fulfill(json={"enabled":True,"expectedOrigin":ORIGIN,"signupEnabled":True,"googleEnabled":True,"qrEnabled":True})
-                if u.path=="/auth/firebase/art/google-g.png":
-                    return r.fulfill(path=ROOT/"guest/unified-auth-ui/provider-art/google-g.png",content_type="image/png")
+                if u.path in ("/auth/firebase/art/google-g.png","/auth/firebase/art/apple-black.png","/auth/firebase/art/apple-white.png"):
+                    return r.fulfill(path=ROOT/"guest/unified-auth-ui/provider-art"/u.path.rsplit("/",1)[-1],content_type="image/png")
                 if u.path=="/auth/firebase/bridge.mjs":return r.fulfill(content_type="text/javascript",body=BRIDGE)
                 if u.path in FILES:
                     mime,data=FILES[u.path];return r.fulfill(content_type=mime,body=data)
@@ -84,11 +84,11 @@ def run():
             expect(p.locator(".auth-field:has(#auth-email) .auth-edit-address")).to_be_visible()
             expect(p.locator("#status")).to_have_text("")
             assert p.evaluate("sessionStorage.getItem('oxygen.auth.email-handoff.v1')") is None and not posts
-            p.get_by_role("button",name="Change email").click()
-            expect(email).to_be_editable();expect(pwd).to_be_hidden();expect(email).to_be_focused()
-            expect(p.locator("#auth-form")).not_to_have_attribute("data-owned-password","")
-            expect(p.locator(".auth-edit-address")).to_be_hidden()
-            email.fill("changed@example.test");email.press("Enter");expect(pwd).to_be_focused()
+            p.get_by_role("button",name="Edit email").click()
+            expect(email).to_be_editable();expect(pwd).to_be_visible();expect(email).to_be_focused()
+            expect(p.locator("#auth-form")).to_have_attribute("data-owned-password","")
+            expect(p.locator(".auth-edit-address")).to_be_visible()
+            email.fill("changed@example.test");p.get_by_role("button",name="Done editing email").click();expect(pwd).to_be_focused()
             assert not posts
             p.reload();expect(email).to_be_visible();expect(email).to_have_value("");expect(pwd).to_be_hidden()
             expect(p.locator("#google-login")).to_be_hidden()

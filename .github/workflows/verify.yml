@@ -154,6 +154,7 @@ jobs:
           python -m tests.browser_auth_password_focus
           python -m tests.browser_protected_auth
           python -m tests.browser_email_steps
+          python -m tests.browser_fix4_reference_password
           python -m tests.browser_guest_email_handoff
           python -m tests.browser_auth0_email
           python -m tests.browser_email_journey

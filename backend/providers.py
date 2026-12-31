@@ -9,6 +9,7 @@ from time import perf_counter
 from urllib.parse import urlsplit
 
 import httpx
+from backend import catalog_view
 
 from backend.model import (DELIBERATE, ModelError, ReplyCancelled, VoiceTurnCancelled, prepare_prompt,
                            provider_error, vision_inputs)
@@ -70,6 +71,65 @@ def discover(provider, key, cancelled=None):
         return verified_og_text.discover(provider,key,cancelled)
     if provider not in ("openai", "gemini") or not isinstance(key, str) or not re.fullmatch(r"[!-~]{12,512}", key):
         raise ValueError("Choose OpenAI or Gemini and enter a valid API key.")
+    if not catalog_view.capturing():
+        return _legacy_chat_list(provider,key)
+    # Same bounded, authenticated transport as the typed adapters, without
+    # changing this legacy adapter's independent chat compatibility guard.
+    label = "OpenAI" if provider=="openai" else "Google Gemini"
+    base = OPENAI if provider=="openai" else GEMINI
+    names=set()
+    if not deepseek_byok.SLOTS.acquire(False):
+        raise ModelError("Model discovery is busy. Try later.")
+    try:
+        deadline=deepseek_byok.monotonic()+deepseek_byok.DEADLINE
+        left=deepseek_byok.MAX_CATALOG_BYTES
+        cursor=None;seen=set()
+        with deepseek_byok._client() as client:
+            for _ in range(100):
+                deepseek_byok._check(deadline,(lambda:cancelled(True)) if cancelled else None)
+                params={"limit":100} if provider=="openai" else {"pageSize":100}
+                if cursor:params["after" if provider=="openai" else "pageToken"]=cursor
+                with client.stream("GET",base+"/models",params=params,
+                                   headers={**api_headers(provider,key),"Accept-Encoding":"identity"}) as response:
+                    catalog_view.status(label,response.status_code)
+                    raw=b"".join(deepseek_byok._chunks(response,left,deadline,cancelled))
+                if key.encode() in raw:raise ValueError
+                left-=len(raw)
+                data=verified_og_text._json(raw)
+                rows=data.get("data" if provider=="openai" else "models")
+                if not isinstance(rows,list) or len(rows)>100:raise ValueError
+                catalog_view.record(provider,rows,key)
+                for row in rows:
+                    if not isinstance(row,dict):continue
+                    if provider=="openai":
+                        mid=row.get("id")
+                    else:
+                        name=row.get("name")
+                        methods=row.get("supportedGenerationMethods")
+                        if not isinstance(name,str) or not name.startswith("models/") or not isinstance(methods,list) or "generateContent" not in methods:continue
+                        mid=name[7:]
+                    if isinstance(mid,str) and key not in mid and supports_chat(provider,mid):names.add(mid)
+                if provider=="openai":
+                    more=data.get("has_more",False)
+                    if type(more) is not bool:raise ValueError
+                    if not more:break
+                    cursor=data.get("last_id")
+                    if not rows or not isinstance(rows[-1],dict) or rows[-1].get("id")!=cursor:raise ValueError
+                else:
+                    cursor=data.get("nextPageToken")
+                    if cursor in (None,""):break
+                if not isinstance(cursor,str) or not re.fullmatch(r"[A-Za-z0-9._~+:/=-]{1,512}",cursor) or key in cursor or cursor in seen or left<=0:raise ValueError
+                seen.add(cursor)
+            else:raise ValueError
+    except (httpx.HTTPError,ValueError,KeyError,TypeError,AttributeError,RecursionError):
+        raise ModelError("Couldn't fetch a complete model catalog. No other provider was used.") from None
+    finally:deepseek_byok.SLOTS.release()
+    if not names and not catalog_view.has_rows():
+        raise ModelError("This key did not list any supported chat models.")
+    return tuple(sorted(names,key=lambda m:(bool(re.search(r"preview|experimental|\d{4}-\d{2}-\d{2}",m)),m)))
+
+
+def _legacy_chat_list(provider,key):
     url = (OPENAI if provider == "openai" else GEMINI) + "/models"
     names = set()
     try:
@@ -110,11 +170,13 @@ class Connection:
     credential_id: str = field(default_factory=lambda: secrets.token_hex(16), repr=False)
     free_credit_only: bool = False
     unified_speech: bool = False
+    catalog: tuple = ()  # sanitized display metadata; not a dispatch allowlist
 
     def public(self):
         from backend.personal_audio import linkable_slots, auto_slots
         from backend.gemini_context import SUPPORTED_PROVIDERS
         return {"provider": self.provider, "model": self.model, "models": self.models,
+                **({"listedCatalog":self.catalog} if self.catalog else {}),
                 "search": self.search, "speech": self.speech, "revision": self.revision,
                 "linkedSpeechSlots": linkable_slots(self.provider),"autoSpeechSlots":auto_slots(self.provider),
                 **({"unifiedSpeech":True} if self.unified_speech else {}),
@@ -371,9 +433,13 @@ class SessionConnections:
                 # An already dispatched catalog GET is not recallable. Stop
                 # reading and never start another page after marker/session
                 # revoke. Keep the existing advanced owner interface unchanged.
-                models=(discover(provider,key,cancelled) if isinstance(provider,str) and provider in TEXT_PILOTS
-                        and (local_text or verified_text or owner_router) else discover(provider,key))
-                conn = Connection(provider, key, models, search="off" if strict else "auto", free_credit_only=provider=="agentrouter",
+                with catalog_view.capture(data.get("unifiedSpeech") is True) as listed:
+                    models=(discover(provider,key,cancelled) if isinstance(provider,str) and (catalog_view.capturing() and provider in ("openai","gemini") or provider in TEXT_PILOTS
+                            and (local_text or verified_text or owner_router)) else discover(provider,key))
+                    # Media-only models may be visible, never routed to text.
+                    models=tuple(m for m in models if not listed.get(m) or "text" in listed[m])
+                    catalog=catalog_view.public(listed,set(models)) if data.get("unifiedSpeech") is True else ()
+                conn = Connection(provider, key, models, catalog=catalog, search="off" if strict else "auto", free_credit_only=provider=="agentrouter",
                                   **({"credential_id":source.credential_id} if source else {}))
                 check_current()
                 with self.lock:

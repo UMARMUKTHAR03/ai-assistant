@@ -695,27 +695,38 @@
     };
 
 
-    // Published general-purpose text-model suggestions, checked against the
-    // official catalogs on 2026-12-30. This is not an account entitlement list.
-    // No key, anonymous API call, or default model is chosen here. After
-    // Connect the user's authenticated compatible model list replaces it.
-    const openaiCandidates=["gpt-6.3-astra","gpt-6.2-sol","gpt-6.1-terra","gpt-6-luna"];
-    const geminiCandidates=["gemini-4-carbon","gemini-4-neon","gemini-helium","gemini-4-hydrogen",
-        "gemini-3.8-flash","gemini-3.6-flash","gemini-3.5-flash-lite","gemini-3.1-flash-lite"];
+    // Public, pre-key browsing only (official directories checked 2026-12-31).
+    // Snapshot names do not authorize calls and cannot override the keyed list.
+    const openaiCandidates=("gpt-6.3-astra gpt-6.2-astra gpt-6.2-sol gpt-6.1-terra gpt-6-luna gpt-6-astra gpt-6.1-sol gpt-6-sol gpt-5.6-sol gpt-5.6-terra gpt-5.6-luna gpt-5.5 gpt-5.5-pro gpt-5.4 gpt-5.4-pro gpt-5.4-mini gpt-5.2 gpt-5.2-pro chat-latest").split(" ");
+    const geminiCandidates=("gemini-4-carbon gemini-4-neon gemini-helium gemini-4-hydrogen gemini-3.8-flash gemini-3.6-flash gemini-3.5-flash-lite gemini-3.1-flash-lite").split(" ");
     const connectionCandidates=Object.freeze({
-        // https://developers.openai.com/api/docs/models (4o mini deprecated)
-        "openai":openaiCandidates,"openai-typed":openaiCandidates,
-        // https://ai.google.dev/gemini-api/docs/models (stable text models)
-        "gemini":geminiCandidates,"gemini-typed":geminiCandidates,
-        // https://api-docs.deepseek.com/quick_start/pricing/
-        "deepseek":["deepseek-flash","deepseek-v4-pro"],
-        // https://platform.claude.com/docs/en/models/overview
-        "anthropic":["claude-fable-5-2","claude-opus-5-6","claude-sonnet-5-6","claude-haiku-5-5"],
-        // https://console.groq.com/docs/models (text, excluding enterprise-only and safety/audio models)
-        "groq":["openai/gpt-oss-120b","openai/gpt-oss-20b","qwen/qwen3.8-27b"],
-        // https://openrouter.ai/openrouter/free; actual free variants depend on the key
+        openai:openaiCandidates,"openai-typed":openaiCandidates,gemini:geminiCandidates,"gemini-typed":geminiCandidates,
+        deepseek:["deepseek-flash","deepseek-v4-pro"],
+        anthropic:("claude-fable-5-2 claude-fable-5-1 claude-fable-5 claude-opus-5-6 claude-opus-5-5 claude-opus-5 claude-opus-4-8 claude-opus-4-7 claude-opus-4-6 claude-sonnet-5-6 claude-sonnet-5-5 claude-sonnet-5 claude-sonnet-4-6 claude-haiku-5-5 claude-haiku-4-5-20251001 claude-mythos-5-2 claude-mythos-5-1 claude-mythos-5").split(" "),
+        groq:["openai/gpt-oss-120b","openai/gpt-oss-20b","qwen/qwen3.8-27b","llama-3.1-8b-instant","llama-3.3-70b-versatile","minimaxai/minimax-m2.7","meta-models/muse-spark-open"],
         "openrouter-free-key":["openrouter/free"]
     });
+    const catalogHome=Object.freeze({
+        openai:"https://developers.openai.com/api/docs/models/all",gemini:"https://aistudio.google.com/docs/models",
+        anthropic:"https://platform.claude.com/docs/en/models/overview",groq:"https://console.groq.com/docs/models",
+        deepseek:"https://api-docs.deepseek.com/quick_start/pricing/", "openrouter-free-key":"https://openrouter.ai/models",
+        agentrouter:"https://agentrouter.org/"
+    });
+    const publicSpecialties={
+        openai:{retiredVideo:"sora-2 sora-2-pro",image:"gpt-image-2.6-sunburst gpt-image-2.6-flare gpt-image-2.5-sunburst gpt-image-2.5-flare",
+            realtime:"gpt-live-1.2 gpt-live-1.1 gpt-realtime-2.1 gpt-realtime-2.1-mini gpt-realtime-translate gpt-realtime-1.5",
+            transcription:"gpt-live-transcribe gpt-realtime-whisper gpt-transcribe",audio:"gpt-audio-1.5",
+            embedding:"text-embedding-3-large text-embedding-3-small text-embedding-ada-002",moderation:"omni-moderation-latest"},
+        gemini:{realtime:"gemini-live-1 gemini-live-duplex-1 gemini-4-live gemini-4-live-translate gemini-3.8-live gemini-3.8-live-extended-thinking",
+            speech:"gemini-3.8-flash-tts gemini-3.8-flash-lite-tts",transcription:"gemini-transcribe-1 gemini-transcribe-live-1 gemini-3.5-transcribe gemini-3.5-transcribe-live",
+            image:"gemini-nano-banana-3 gemini-nano-banana-2.1 gemini-3.1-flash-image gemini-3.1-flash-lite-image gemini-3-pro-image",
+            video:"gemini-omni-1.2-flash",embedding:"gemini-embedding-2 gemini-embedding-001",world:"genie-4"},
+        groq:{transcription:"whisper-large-v3 whisper-large-v3-turbo",speech:"canopylabs/orpheus-arabic-saudi canopylabs/orpheus-v1-english",
+            moderation:"meta-llama/llama-prompt-guard-2-22m meta-llama/llama-prompt-guard-2-86m openai/gpt-oss-safeguard-20b"}
+    };
+    const catalogKind={text:"Text",audio:"Audio",image:"Image",video:"Video",speech:"Speech synthesis",
+        retiredVideo:"Video (retired September 2026)",transcription:"Transcription",realtime:"Realtime",embedding:"Embeddings",moderation:"Moderation",rerank:"Reranking",world:"World model",unknown:"Type not supplied"};
+    const baseProvider=id=>id.replace(/-typed$/,"");
     async function openCompactConnection(mount,startChange,scope){
         const {hosted,verifiedText,ownerRouter,publicPersonal,localText,strict}=scope;
         const panel=modelPanel("Model & API",false,"chat",mount);
@@ -774,34 +785,46 @@
             const status=prefNode("span","","api-connection-state");
             const check=caption("API key, not your account password.");
             const consent=caption("");
-            const updateCandidates=(values,confirmed)=>{
-                const isAgent=provider.select.value==="agentrouter";
-                const wantedTag=isAgent?"SELECT":"INPUT";
+            const directory=prefNode("a","Official model directory");
+            directory.target="_blank";directory.rel="noopener noreferrer";
+            function updateCandidates(values,confirmed,rows=[]){
+                const id=provider.select.value,base=baseProvider(id),isAgent=id==="agentrouter";
+                const kinds=new Map();
+                for(const [type,names] of Object.entries(publicSpecialties[base]||{}))
+                    for(const name of names.split(" "))kinds.set(name,type);
+                const display=confirmed?new Map(rows):new Map(kinds);
+                for(const value of values)if(!display.has(value))display.set(value,kinds.get(value)||"text");
+                const selectable=new Set(values);
+                const wantedTag=(isAgent||confirmed)?"SELECT":"INPUT";
                 const oldValue=model.value;
                 if(model.tagName!==wantedTag){
                     const control=prefNode(wantedTag.toLowerCase());
-                    if(!isAgent)configureModelInput(control);
+                    if(wantedTag==="INPUT")configureModelInput(control);
                     model.replaceWith(control);model=control;wireModel();
                 }
-                // There is no verified pre-key catalog for the fixed
-                // promotional AgentRouter host. After discovery use a real
-                // select populated only by the authenticated returned IDs.
-                if(isAgent){
-                    model.replaceChildren(new Option(values.length?"Choose a model":"Discover from AgentRouter",""),
-                        ...[...new Set(values)].map(id=>new Option(id,id)));
-                    if(values.includes(oldValue))model.value=oldValue;
+                const options=()=>Array.from(display,([mid,kind])=>{
+                    const active=selectable.has(mid);
+                    const tag=kind==="unknown"&&kinds.has(mid)?kinds.get(mid):kind;
+                    const label=String(tag).split(",").map(k=>catalogKind[k]||"Type not supplied").join("/");
+                    const tier=window.providerModelTier(id,mid)||(!confirmed&&base==="anthropic"&&mid.startsWith("claude-mythos-")?"Restricted access":
+                        !confirmed&&base==="groq"&&["llama-3.1-8b-instant","llama-3.3-70b-versatile","minimaxai/minimax-m2.7","meta-models/muse-spark-open"].includes(mid)?"Enterprise access":"");
+                    const o=new Option(mid+(active?"":" · "+label+" · not selectable for chat")+(tier?" · "+tier:""),mid);
+                    o.label=o.text;o.disabled=confirmed&&!active;
+                    return o;
+                });
+                const readable=options();
+                if(wantedTag==="SELECT"){
+                    const placeholder=isAgent&&!confirmed?"Discover from AgentRouter":confirmed?"Choose a model":"Choose or discover models";
+                    model.replaceChildren(new Option(placeholder,""),...readable);
+                    model.value=selectable.has(oldValue)?oldValue:"";
                 }
-                list.replaceChildren(...[...new Set(values)].map(id=>{
-                    const option=new Option(id,id);
-                    const tier=window.providerModelTier(provider.select.value,id);
-                    option.label=tier? id+" · "+tier:id;
-                    return option;
-                }));
-                candidateNote.textContent=confirmed?"Models previously listed for the saved key. Quota and new-key access not verified.":
-                    values.length?"Published model suggestions. Connect checks the models listed for your key.":
-                    isAgent?"Add your key and Connect to discover the models listed for your key. No generation.":
-                    "Enter a model from your provider account. Connect checks the models listed for your key.";
-            };
+                list.replaceChildren(...options());
+                const official=catalogHome[base]||catalogHome[id];
+                directory.hidden=!official;if(official)directory.href=official;else directory.removeAttribute("href");
+                candidateNote.textContent=confirmed?
+                    "Models listed for this connection. Chat access, billing and quota are not verified.":
+                    "Published examples, not account access. Leave model blank and Connect to list models with your key.";
+            }
             const same=()=>active&&provider.select.value===active.provider;
             const needsAuto=()=>Boolean(same()&&window.account?.personalAudioBYOK&&(localText||ownerRouter||publicPersonal)&&
                 active.autoSpeechSlots?.some(slot=>!window.personalSpeech?.[slot]?.linked));
@@ -827,14 +850,19 @@
             }
             wireModel();
             key.addEventListener("input",()=>{
-                if(!busy&&provider.select.value==="agentrouter"){
+                if(!busy){
                     if(key.value.trim()){
-                        discard();updateCandidates([],false);
+                        const hadCatalog=Boolean(pending||same()&&model.tagName==="SELECT");
+                        if(pending)discard();
+                        if(hadCatalog){
+                            updateCandidates(connectionCandidates[provider.select.value]||[],false);
+                            model.value="";
+                        }
                         status.textContent=active?"Current connection retained until Connect":"Not connected";
                         status.dataset.connected="false";
                         key.placeholder="Paste your API key";info.textContent="";
                     }else if(!pending&&same()){
-                        updateCandidates(active.models||[],true);model.value=active.model;
+                        updateCandidates(active.models||[],true,active.listedCatalog||[]);model.value=active.model;
                         status.textContent="Connected";status.dataset.connected="true";
                         key.placeholder="•••••••• · Saved for this login";
                     }
@@ -843,7 +871,7 @@
             });
             const sync=({keepModel=false}={})=>{
                 const id=provider.select.value,matching=same();
-                updateCandidates(matching?active.models||[]:connectionCandidates[id]||[],Boolean(matching));
+                updateCandidates(matching?active.models||[]:connectionCandidates[id]||[],Boolean(matching),matching?active.listedCatalog||[]:[]);
                 if(!keepModel)model.value=matching?active.model:"";
                 key.value="";
                 key.placeholder=matching?"•••••••• · Saved for this login":"Paste your API key";
@@ -858,8 +886,8 @@
                 if(!event?.isTrusted||!current()||busy||modelWorkBusy())return;
                 const selectedProvider=provider.select.value,selectedModel=model.value.trim(),newKey=key.value.trim();
                 const isAgent=selectedProvider==="agentrouter";
-                const usePending=Boolean(isAgent&&!newKey&&pending?.provider===selectedProvider&&pending.freeCreditOnly===true);
-                const listOnly=Boolean(isAgent&&!selectedModel&&!pending&&(newKey||same()));
+                const usePending=Boolean(!newKey&&pending?.provider===selectedProvider&&(!isAgent||pending.freeCreditOnly===true));
+                const listOnly=Boolean(!selectedModel&&!pending&&(newKey||same()));
                 if(!selectedModel&&!listOnly){if(usePending||same())model.focus();else key.focus();return;}
                 if(!newKey&&!same()&&!usePending){key.focus();return;}
                 const previous=active;
@@ -888,7 +916,7 @@
                 const attestation=selectedProvider==="agentrouter"?{freeCreditOnly:true}:{};
                 const search=textOnlyProviders.has(selectedProvider)||strict?"off":"auto";
                 busy=true;++panelMutations;panel.setLocked(true);close.disabled=true;syncSendButton();
-                info.textContent=listOnly?"Discovering AgentRouter models…":newKey?"Verifying key and selected model…":"Updating selected model…";
+                info.textContent=listOnly?"Discovering provider models…":newKey?"Verifying key and selected model…":"Updating selected model…";
                 let committed=false,keepPending=false;
                 const connectPending=async()=>{
                     if(!pending?.models?.includes(selectedModel))throw Error("Choose a model listed for this key.");
@@ -910,20 +938,19 @@
                         pending=found.pending;
                         if(!pending?.revision||!Array.isArray(pending.models)||pending.provider!==selectedProvider)throw Error("Provider catalog was not verified.");
                         if(!valid()){discard();await restorePrevious();return;}
-                        if(listOnly){
+                        if(listOnly||!pending.models.includes(selectedModel)){
                             // Catalog visibility cannot establish protocol
                             // compatibility or free-credit balance. Keep the
                             // server's five-minute pending connection, not the
                             // raw key, and require a deliberate model choice.
-                            if(pending.freeCreditOnly!==true||!pending.models.length)throw Error("AgentRouter catalog was not verified.");
+                            if(isAgent&&pending.freeCreditOnly!==true)throw Error("AgentRouter catalog was not verified.");
                             const verified=await restorePrevious();
                             if(!valid()||!verified)throw Error("Connection changed. Refresh workspace.");
-                            updateCandidates(pending.models,true);model.value="";
-                            candidateNote.textContent="Models listed by AgentRouter. Model access, credit balance and generation are not verified.";
+                            updateCandidates(pending.models,true,pending.listedCatalog||[]);model.value="";
                             key.placeholder="•••••••• · Key checked";
                             status.textContent=active?"Model selection pending · current connection retained":"Not connected yet";
                             status.dataset.connected="false";
-                            info.textContent="Choose a listed model, then Connect before the key check expires (up to five minutes). No generation was sent.";
+                            info.textContent=(!pending.models.length?"Provider catalog loaded; none are supported by this chat adapter.":(!listOnly?"That model is not available for chat with this key. ":"")+"Choose a listed chat model, then Connect within five minutes.")+" No generation was sent.";
                             keepPending=true;
                             const revision=pending.revision;
                             pendingExpiry=setTimeout(()=>{
@@ -932,11 +959,6 @@
                                 if(current()&&formGeneration===generation){sync();info.textContent="Model selection expired. Enter your key and Connect again.";}
                             },295000);
                             syncConsent();return;
-                        }
-                        if(!pending.models.includes(selectedModel)){
-                            updateCandidates(pending.models,true);
-                            candidateNote.textContent=newKey?"Models listed by this key. Choose a listed ID, enter the key again, and Connect.":"Models listed by this saved key. Choose a listed ID and Connect.";
-                            throw Error("The selected model is not available in this key’s supported catalog.");
                         }
                         result=await connectPending();
                     }else{
@@ -1009,7 +1031,7 @@
             });
             dlg.addEventListener("close",()=>{key.value="";},{once:true});
             const footer=actions(...(active?[disconnect]:[]),connectButton);footer.classList.add("api-form-footer");
-            content.replaceChildren(provider.label,field,candidateNote,modelTier,label,status,capabilityStatus,check,consent,footer);
+            content.replaceChildren(provider.label,field,candidateNote,modelTier,label,status,capabilityStatus,check,consent,directory,footer);
             sync({keepModel:true});model.value=modelValue;syncConsent();
             // A genuine existing OAuth connection remains separately managed
             // by its sanctioned OAuth path, not a guessed or pasted key.

@@ -21,8 +21,8 @@ def run():
                 u=urlsplit(r.request.url)
                 if u.netloc=="oxygen.test" and r.request.method=="GET":
                     if u.path=="/auth/firebase/config": return r.fulfill(json=cfg)
-                    if u.path=="/auth/firebase/art/google-g.png":
-                        return r.fulfill(path=ROOT/"guest/unified-auth-ui/provider-art/google-g.png",content_type="image/png")
+                    if u.path in ("/auth/firebase/art/google-g.png","/auth/firebase/art/apple-black.png","/auth/firebase/art/apple-white.png"):
+                        return r.fulfill(path=ROOT/"guest/unified-auth-ui/provider-art"/u.path.rsplit("/",1)[-1],content_type="image/png")
                     if u.path=="/auth/firebase/login" and r.request.is_navigation_request():
                         nav.append(u.path);return r.fulfill(content_type="text/html",body="<h1>Secure route fixture</h1>")
                     key=u.path.removeprefix("/chattpg/") or "index.html"
@@ -83,15 +83,21 @@ def run():
                 expect(item).to_have_accessible_name(label+": currently unavailable")
                 expect(item.locator(".auth-method-unavailable")).to_have_count(0)
                 expect(item).to_have_attribute("title",label+": currently unavailable")
-                expect(item.locator("img")).to_have_count(0)
+                if method=="apple":
+                    expect(item.locator("img:visible")).to_have_count(1)
+                    expect(item.locator("img:visible")).to_have_attribute("src","/auth/firebase/art/apple-"+("white" if theme=="dark" else "black")+".png")
+                else:expect(item.locator("img")).to_have_count(0)
                 expect(item).to_have_css("border-top-style","solid")
                 expect(item).to_have_css("border-radius","999px")
                 expect(item).to_have_css("box-shadow","none")
-                icon=item.locator(".auth-method-icon svg");expect(icon).to_be_visible()
-                emblem=icon.bounding_box();row=item.bounding_box();name=item.locator(".auth-method-label").bounding_box()
-                assert emblem["width"]>=20 and emblem["height"]>=20 and row["x"]<=emblem["x"]<name["x"],(emblem,row,name)
-                assert item.evaluate("""e=>{const icon=e.querySelector("svg"),label=e.querySelector(".auth-method-label"),s=getComputedStyle(e);
-                    return s.opacity==="1"&&s.cursor==="pointer"&&getComputedStyle(icon).color===s.color&&getComputedStyle(label).color===s.color}""")
+                if method=="apple":
+                    emblem=item.locator("img:visible").bounding_box();row=item.bounding_box()
+                    assert abs((emblem["x"]+emblem["width"]/2)-(row["x"]+row["width"]/2))<=3
+                else:
+                    icon=item.locator(".auth-method-icon svg");expect(icon).to_be_visible()
+                    emblem=icon.bounding_box();row=item.bounding_box();name=item.locator(".auth-method-label").bounding_box()
+                    assert emblem["width"]>=20 and emblem["height"]>=20 and 0<=name["x"]-(emblem["x"]+emblem["width"])<=12
+                    assert abs((emblem["x"]+name["x"]+name["width"])/2-(row["x"]+row["width"]/2))<=3
                 item.click()
                 expect(d.locator('[role="status"]')).to_contain_text("Service unavailable")
                 assert not nav

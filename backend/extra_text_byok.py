@@ -7,6 +7,7 @@ import json
 import re
 
 import httpx
+from backend import catalog_view
 
 from backend import deepseek_byok as bounds
 from backend.model import ModelError, ReplyCancelled
@@ -14,7 +15,7 @@ from backend.model import ModelError, ReplyCancelled
 NAMES = {"anthropic":"Claude", "groq":"Groq"}
 BASE = {"anthropic":"https://api.anthropic.com/v1",
         "groq":"https://api.groq.com/openai/v1"}
-MAX_CATALOG_PAGES = 5
+MAX_CATALOG_PAGES = 100  # bounded by bytes and deadline
 # Capability allowlist only, never display a model absent from the caller's
 # authenticated catalog. Current official Groq Docs: /docs/models.
 KNOWN_GROQ_TEXT = frozenset((
@@ -119,14 +120,15 @@ def discover(provider,key,cancelled=None):
                 params={"limit":100} if provider=="anthropic" else {}
                 if cursor:params["after_id"]=cursor
                 with client.stream("GET",BASE[provider]+"/models",headers=headers,params=params) as response:
-                    _status(provider,response)
+                    catalog_view.status(provider_name(provider),response.status_code)
                     raw=b"".join(bounds._chunks(response,remaining,deadline,cancelled))
                 remaining-=len(raw)
                 body=json.loads(raw)
                 if not isinstance(body,dict) or not isinstance(body.get("data"),list) or len(body["data"])>128:
                     raise ModelError(_unavailable(provider))
-                if provider=="groq" and body.get("object")!="list":
+                if provider=="groq" and (body.get("object")!="list" or body.get("has_more",False) is not False or body.get("nextPageToken")):
                     raise ModelError(_unavailable(provider))
+                catalog_view.record(provider,body["data"],key)
                 ids.update(row["id"] for row in body["data"] if _compatible(provider,row,key))
                 if provider=="groq":
                     break
@@ -143,10 +145,10 @@ def discover(provider,key,cancelled=None):
                 seen.add(cursor)
             else:
                 raise ModelError(_unavailable(provider))  # incomplete catalog, no fake list
-        if not ids:
+        if not ids and not catalog_view.has_rows():
             raise ModelError(_unavailable(provider))
         return tuple(sorted(ids))
-    except ReplyCancelled:raise
+    except (ReplyCancelled,catalog_view.CatalogStatusError):raise
     except (ModelError,httpx.HTTPError,ValueError,TypeError,KeyError,UnicodeError,RecursionError):
         raise ModelError("Could not list compatible "+provider_name(provider)+" models. Check your key and retry.") from None
     finally:

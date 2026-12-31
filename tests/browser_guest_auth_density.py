@@ -46,6 +46,8 @@ def run():
                 "/auth/firebase/login.js":(UI/"login.mjs","text/javascript"),
                 "/auth/firebase/flow.mjs":(UI/"native-firebase-flow.mjs","text/javascript"),
                 "/auth/firebase/art/google-g.png":(UI/"provider-art/google-g.png","image/png"),
+                "/auth/firebase/art/apple-black.png":(UI/"provider-art/apple-black.png","image/png"),
+                "/auth/firebase/art/apple-white.png":(UI/"provider-art/apple-white.png","image/png"),
                 "/login.css":(ROOT/"web/css/login.css","text/css"),
             }
             def route(r):

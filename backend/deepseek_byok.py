@@ -9,6 +9,7 @@ import threading
 from time import monotonic
 
 import httpx
+from backend import catalog_view
 
 from backend.model import ModelError, ReplyCancelled
 
@@ -33,8 +34,10 @@ def model_id(value):
 def _catalog(raw, key):
     document = json.loads(raw)
     if (not isinstance(document, dict) or document.get("object") != "list"
+            or document.get("has_more",False) is not False or document.get("nextPageToken")
             or not isinstance(document.get("data"), list) or len(document["data"]) > 128):
         raise ModelError(UNAVAILABLE)
+    catalog_view.record("deepseek", document["data"], key)
     models = set()
     for row in document["data"]:
         if not isinstance(row,dict) or row.get("object")!="model":
@@ -59,7 +62,7 @@ def _catalog(raw, key):
                 compatible &= type(value) is int and value >= minimum
         if compatible:
             models.add(name)
-    if not models:
+    if not models and not catalog_view.has_rows():
         raise ModelError("DeepSeek did not list a compatible chat model for this key.")
     return tuple(sorted(models))
 
@@ -112,6 +115,7 @@ def discover(key,cancelled=None):
     try:
         _check(deadline,(lambda:cancelled(True)) if cancelled is not None else None)
         with _client() as client, client.stream("GET",BASE+"/models",headers=headers) as response:
+            catalog_view.status("DeepSeek",response.status_code)
             return _catalog(b"".join(_chunks(response,MAX_CATALOG_BYTES,deadline,cancelled)),key)
     except (httpx.HTTPError,ValueError,TypeError,KeyError,UnicodeError,RecursionError):
         raise ModelError("Could not list DeepSeek models. Check the key and try again.") from None

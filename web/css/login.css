@@ -827,3 +827,74 @@ body.oxygen-auth.signin-page #auth-form:not([data-owned-password]) .auth-field:h
 
 .oxygen-auth.managed-email-page .auth-column>p>a {display:inline-flex;align-items:center;min-height:44px;color:var(--ink);text-underline-offset:.2em}
 .oxygen-auth.managed-email-page :is(input,button,a):focus-visible {outline:2px solid var(--action);outline-offset:-2px;box-shadow:none}
+
+/* Fix4: one ChatTPG-owned password step, with an editable address and
+   floating field labels. Actual provider pages and OTP are not restyled. */
+body.oxygen-auth.signin-page #auth-form[data-owned-password] {
+  gap:clamp(.75rem,2vh,1.25rem)
+}
+body.oxygen-auth.signin-page #auth-form[data-owned-password] .auth-field:has(#auth-email),
+body.oxygen-auth.signin-page #auth-form[data-owned-password] .auth-field:has(#auth-password) {
+  position:relative;display:block;min-width:0
+}
+body.oxygen-auth.signin-page #auth-form[data-owned-password] .auth-field>label {
+  position:absolute;z-index:1;inset-block-start:0;inset-inline-start:1rem;transform:translateY(-50%);
+  background:var(--bg);color:var(--muted);padding:0 .3rem;line-height:1.2;
+}
+body.oxygen-auth.signin-page #auth-form[data-owned-password] .auth-field:focus-within>label {color:var(--ink)}
+body.oxygen-auth.signin-page #auth-form[data-owned-password] :is(#auth-email,#auth-password) {
+  border-radius:999px;background:transparent;margin:0;min-height:56px;
+}
+body.oxygen-auth.signin-page #auth-form[data-owned-password] #auth-email {padding-inline-end:5rem}
+body.oxygen-auth.signin-page #auth-form[data-owned-password] .auth-edit-address {
+  position:absolute;z-index:1;inset-inline-end:.6rem;inset-block-start:50%;transform:translateY(-50%);
+  color:var(--ink);min-width:54px;min-height:44px;text-decoration:none
+}
+body.oxygen-auth.signin-page #auth-form[data-owned-password] .auth-password-toggle {inset-inline-end:.45rem}
+body.oxygen-auth.signin-page #auth-form[data-owned-password] button[type=submit] {
+  border-radius:999px!important;min-height:54px
+}
+body.oxygen-auth.signin-page #auth-form[data-owned-password] #auth-password-help {
+  margin:0;text-align:center;font-size:.875rem;border:0 solid transparent;background:none;color:var(--muted)
+}
+body.oxygen-auth.signin-page #auth-form[data-owned-password] .auth-code-divider {display:flex;margin:0}
+body.oxygen-auth.signin-page #auth-form[data-owned-password] .auth-password-choice {
+  width:100%;min-height:48px;border:1px solid var(--line);border-radius:999px;color:var(--ink);font-weight:500
+}
+body.oxygen-auth.signin-page[data-link-verification] #verification-return {
+  display:grid;gap:.9rem;border:0;background:transparent;padding:0
+}
+body.oxygen-auth.signin-page[data-link-verification] #verification-return h2 {font-size:clamp(24px,5vw,30px);font-weight:550;margin:.4rem 0}
+body.oxygen-auth.signin-page[data-link-verification] #verification-instructions {text-align:center;margin:0;color:var(--ink)}
+body.oxygen-auth.signin-page[data-link-verification] #check-verification {
+  min-height:54px;border-radius:999px;background:var(--action);color:var(--action-ink);font-weight:550
+}
+body.oxygen-auth.signin-page[data-link-verification] #check-verification:hover:not(:disabled) {
+  background:var(--action-hover);color:var(--action-ink)
+}
+body.oxygen-auth.signin-page[data-link-verification] :is(#send-verification,#send-default-verification) {
+  min-height:44px;border:1px solid var(--line);border-radius:999px
+}
+body.oxygen-auth #auth-form #phone-unavailable,
+body.oxygen-auth #auth-form[data-protected-choices] #phone-unavailable {display:flex;justify-content:center;align-items:center;gap:8px}
+body.oxygen-auth.signin-page #auth-form #apple-unavailable,
+body.oxygen-auth.signin-page #auth-form[data-protected-choices] #apple-unavailable {
+  display:flex;justify-content:center;align-items:center;background:light-dark(#fff,#000);padding:.15rem .7rem
+}
+body.oxygen-auth.signin-page #auth-form #apple-unavailable .auth-apple-art {display:block;width:min(190px,100%);min-width:0;flex:none}
+body.oxygen-auth.signin-page #auth-form #apple-unavailable .auth-apple-art img {
+  display:block;width:100%;height:auto;object-fit:contain;filter:none
+}
+body.oxygen-auth.signin-page #auth-form #apple-unavailable .auth-apple-art img.auth-apple-white {display:none}
+:root:is([data-theme="dark"],[data-theme="black"],[data-auth-theme="dark"],[data-auth-theme="black"]) body.oxygen-auth.signin-page #auth-form #apple-unavailable .auth-apple-art img.auth-apple-black {display:none}
+:root:is([data-theme="dark"],[data-theme="black"],[data-auth-theme="dark"],[data-auth-theme="black"]) body.oxygen-auth.signin-page #auth-form #apple-unavailable .auth-apple-art img.auth-apple-white {display:block}
+@media(prefers-color-scheme:dark){
+  :root:is([data-theme="system"],[data-auth-theme="system"]) body.oxygen-auth.signin-page #auth-form #apple-unavailable .auth-apple-art img.auth-apple-black {display:none}
+  :root:is([data-theme="system"],[data-auth-theme="system"]) body.oxygen-auth.signin-page #auth-form #apple-unavailable .auth-apple-art img.auth-apple-white {display:block}
+}
+
+/* Only an empty, unfocused owned input has its label inside the field.
+   Prefilled email and focused/typed fields keep the floating label. */
+body.oxygen-auth.signin-page #auth-form[data-owned-password] .auth-field:has(input:placeholder-shown):not(:focus-within)>label {
+  inset-block-start:1.75rem;font-size:1rem;padding:0;background:transparent
+}

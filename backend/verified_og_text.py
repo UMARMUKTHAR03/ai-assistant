@@ -4,13 +4,14 @@ import re
 from datetime import date
 
 import httpx
+from backend import catalog_view
 from backend import deepseek_byok as bounds, extra_text_byok as framing
 from backend.model import ModelError, ReplyCancelled
 
 NAMES={"openai-typed":"OpenAI","gemini-typed":"Google Gemini"}
 BASE={"openai-typed":"https://api.openai.com/v1","gemini-typed":"https://generativelanguage.googleapis.com/v1beta"}
 EXCLUDED=re.compile(r"embedding|audio|speech|voice|whisper|nano[-_]?banana|omni|lyria|veo|realtime|image|video|tts|transcribe|moderation|guard|computer-use|deep-research|codex|live-|search|rerank|tool|robotics",re.I)
-MAX_PAGES=5
+MAX_PAGES=100  # byte, time and concurrency limits still apply
 PAGE_SIZE=100
 MAX_CURSOR=512
 # Google documents these retired IDs as transparently redirected or unavailable.
@@ -44,7 +45,7 @@ class DirectTextError(ModelError):
 
 def _id(provider,value):
     if not isinstance(value,str) or not re.fullmatch(r"[A-Za-z0-9._-]{2,128}",value) or EXCLUDED.search(value):return False
-    if provider=="openai-typed":return not re.search(r"cyber|daybreak|rosalind",value,re.I) and bool(re.match(r"^(?:gpt-4o(?:[.\-]|$)|gpt-[4-9](?:[.\-]|$)|o[134](?:[.\-]|$))",value))
+    if provider=="openai-typed":return not re.search(r"cyber|daybreak|rosalind|^gpt-5\.(?:2|4|5)-pro(?:-|$)",value,re.I) and (value=="chat-latest" or bool(re.match(r"^(?:gpt-4o(?:[.\-]|$)|gpt-[4-9](?:[.\-]|$)|o[134](?:[.\-]|$))",value)))
     return provider=="gemini-typed" and bool(re.fullmatch(
         r"gemini-(?:[2-9](?:\.[0-9]+)?-(?:flash(?:-lite)?|pro|ultra|neon|carbon|hydrogen|helium)(?:[.-][a-z0-9]+)*|(?:flash(?:-lite)?|pro)-latest|helium)",value))
 
@@ -120,6 +121,7 @@ def discover(provider,key,cancelled=None):
                 if cursor:params["after" if openai else "pageToken"]=cursor
                 bounds._check(deadline,(lambda:cancelled(True)) if cancelled is not None else None)
                 with client.stream("GET",BASE[provider]+"/models",headers=headers,params=params) as response:
+                    catalog_view.status(NAMES[provider],response.status_code)
                     if response.headers.get("Content-Type","").split(";",1)[0].strip().lower()!="application/json":raise ValueError
                     raw=b"".join(bounds._chunks(response,remaining,deadline,cancelled))
                 # Never return reflected key or unbounded provider metadata.
@@ -127,6 +129,7 @@ def discover(provider,key,cancelled=None):
                 remaining-=len(raw);data=_json(raw)
                 rows=data.get("data" if openai else "models")
                 if not isinstance(rows,list) or len(rows)>PAGE_SIZE or (openai and data.get("object")!="list"):raise ValueError
+                catalog_view.record(provider,rows,key)
                 for row in rows:
                     if not isinstance(row,dict):continue
                     if openai:
@@ -158,9 +161,9 @@ def discover(provider,key,cancelled=None):
                 if len(cursor)>MAX_CURSOR or key in cursor or cursor in seen or remaining<=0:raise ValueError
                 seen.add(cursor)
             else:raise ValueError
-        if not ids:raise ValueError
+        if not ids and not catalog_view.has_rows():raise ValueError
         return tuple(sorted(ids))
-    except ReplyCancelled:raise
+    except (ReplyCancelled,catalog_view.CatalogStatusError):raise
     except (httpx.HTTPError,ValueError,TypeError,KeyError,AttributeError,UnicodeError,RecursionError,ModelError):
         raise ModelError("Could not list compatible "+NAMES[provider]+" models. Check your key and retry.") from None
     finally:bounds.SLOTS.release()

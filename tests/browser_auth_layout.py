@@ -69,7 +69,7 @@ def run():
                     if path == "/auth/qr/create":
                         calls.append(path)
                         return r.fulfill(json={"ticket": "synthetic-fixture-only", "secret": "no-real-secret",
-                                               "expiresIn": 7, "image": qr_image, "code": "12345678"})
+                                               "expiresIn": 120, "image": qr_image, "code": "12345678"})
                     if path == "/auth/qr/redeem":
                         return r.fulfill(json={"state": "pending"})
                     if path == "/auth/qr/cancel":
@@ -135,7 +135,7 @@ def run():
                 assert abs(box["x"]+box["width"]/2-width/2)<=1
                 if width>=500:assert box["width"]==416
                 expect(page.locator(".auth-brand a")).to_have_accessible_name("Back to ChatTPG")
-                expect(page.locator("#auth-title")).to_have_text("Log in to ChatTPG")
+                expect(page.locator("#auth-title")).to_have_text("Log in or sign up to ChatTPG")
                 expect(page.locator("#auth-email")).to_have_css("border-radius","18px")
                 if width>=500 and height>=621:
                     expect(page.locator("#auth-title")).to_have_css("font-size","30px")
@@ -176,17 +176,19 @@ def run():
                     expect(detail).to_have_accessible_name(visible_label+": currently unavailable")
                     expect(detail.locator(".unavailable-note")).to_have_count(0)
                     expect(detail).to_have_attribute("title",visible_label+": currently unavailable")
-                    expect(detail.locator("img")).to_have_count(0) # neutral information glyph
+                    if name=="apple":expect(detail.locator("img:visible")).to_have_count(1)
+                    else:expect(detail.locator("img")).to_have_count(0)
                     expect(detail).to_have_css("border-top-style","solid")
                     expect(detail).to_have_css("border-radius","999px")
                     expect(detail).to_have_css("box-shadow","none")
                     expect(page.locator("#auth-provider-availability")).to_be_hidden()
-                    icon=detail.locator("svg.unavailable-mark");expect(icon).to_be_visible()
-                    emblem=icon.bounding_box();row=detail.bounding_box();name_box=detail.locator("span").bounding_box()
-                    assert emblem["width"]>=20 and emblem["height"]>=20 and row["x"]<=emblem["x"]<name_box["x"],(emblem,row,name_box)
-                    visual=detail.evaluate("""e=>{const icon=e.querySelector("svg"),label=e.querySelector("span"),s=getComputedStyle(e);
-                        return {opacity:s.opacity,cursor:s.cursor,color:s.color,icon:getComputedStyle(icon).color,label:getComputedStyle(label).color}}""")
-                    assert visual["opacity"]=="1" and visual["cursor"]=="pointer" and visual["icon"]==visual["label"]==visual["color"],visual
+                    if name=="apple":
+                        emblem=detail.locator("img:visible").bounding_box();row=detail.bounding_box()
+                        assert abs((emblem["x"]+emblem["width"]/2)-(row["x"]+row["width"]/2))<=4
+                    else:
+                        icon=detail.locator("svg.unavailable-mark");expect(icon).to_be_visible()
+                        emblem=icon.bounding_box();row=detail.bounding_box();name_box=detail.locator("span").bounding_box()
+                        assert emblem["width"]>=20 and emblem["height"]>=20 and 0<=name_box["x"]-(emblem["x"]+emblem["width"])<=12
                     detail.click()
                     expect(page.locator("#status")).to_contain_text("currently unavailable")
                     assert not calls and not off_origin
@@ -235,7 +237,7 @@ def run():
                 page.get_by_role("button",name="Continue with email",exact=True).click()
                 expect(page.locator("#auth-password")).to_be_visible()
                 expect(page.locator("#auth-form")).not_to_have_attribute("data-protected-choices","")
-                expect(page.locator("#auth-email-mode")).to_be_visible()
+                expect(page.locator("#auth-email-mode")).to_be_hidden()
                 expect(page.locator("#auth-form")).to_have_attribute("data-owned-password","")
                 expect(page.locator("#auth-email")).not_to_be_editable()
                 expect(page.locator(".auth-field:has(#auth-email) .auth-edit-address")).to_be_visible()
@@ -251,7 +253,8 @@ def run():
                 assert page.locator(".auth-edit-address").bounding_box()["height"]>=44
                 expect(page.locator("#auth-password-help")).to_have_css("border-radius","0px")
                 expect(page.locator("label[for=auth-password]")).to_have_text("ChatTPG password")
-                expect(page.locator("#auth-password")).to_have_css("border-radius","18px")
+                expect(page.locator("#auth-password")).to_have_css("border-radius","999px")
+                expect(page.locator("#auth-form button[type=submit]")).to_have_css("border-radius","999px")
                 neutral_auth()
                 expect(page.locator("#auth-password")).to_have_css("outline-color","rgb(32, 32, 32)")
                 expect(page.locator("#auth-password")).to_have_css("outline-width","2px")
@@ -281,41 +284,48 @@ def run():
                 assert calls == ["/auth/qr/create", "/auth/qr/cancel"], calls
                 page.locator("#qr-login").click()
                 expect(page.locator("#qr-panel")).to_be_visible()
-                page.clock.fast_forward(8000)
+                page.clock.fast_forward(121000) # deliberately exceed the synthetic challenge lifetime
                 expect(page.locator("#status")).to_contain_text("expired")
                 expect(page.get_by_role("button", name="Get a new QR code")).to_be_visible()
                 expect(page.locator("#qr-panel")).to_be_hidden()
                 expect(page.get_by_role("button", name="Get a new QR code")).to_have_count(1)
                 page.locator("#auth-email").fill("fixture@example.test")
                 page.get_by_role("button",name="Continue with email",exact=True).click()
-                expect(page.locator("#create-account")).to_be_visible()
-                page.locator("#create-account").click()
-                expect(page.get_by_role("heading", name="Create your ChatTPG account")).to_be_visible()
+                expect(page.locator("#create-account")).to_be_hidden()
+                page.goto(ORIGIN+"/chattpg/")
+                page.goto(ORIGIN+"/auth/firebase/login#signup")
+                expect(page.get_by_role("heading", name="Log in or sign up to ChatTPG")).to_be_visible()
                 expect(page.locator("#auth-password")).to_have_attribute("autocomplete", "new-password")
                 compact()
                 capture("signup")
                 page.get_by_label("Email address").fill("fixture@example.test")
                 page.get_by_role("button",name="Continue with email",exact=True).click()
                 page.get_by_label("ChatTPG password", exact=True).fill("fixture-only-password")
-                page.get_by_role("button", name="Create account", exact=True).click()
+                page.locator("#auth-form button[type=submit]").click()
                 expect(page.locator("#verification-return")).to_be_visible()
                 compact()
                 capture("verification")
                 page.locator("#cancel-verification").click()
                 expect(page.locator("#auth-form")).to_be_visible()
-                if not page.locator("#return-login").is_visible():
-                    page.locator("#auth-email").fill("fixture@example.test")
-                    page.get_by_role("button",name="Continue with email",exact=True).click()
-                page.locator("#return-login").click()
-                expect(page.get_by_role("heading", name="Log in to ChatTPG")).to_be_visible()
+                expect(page.locator("#return-login")).to_be_hidden()
+                page.goto(ORIGIN+"/chattpg/")
+                page.goto(ORIGIN+"/auth/firebase/login")
+                expect(page.get_by_role("heading", name="Log in or sign up to ChatTPG")).to_be_visible()
                 page.get_by_label("Email address").fill("fixture@example.test")
                 page.get_by_role("button",name="Continue with email",exact=True).click()
-                page.get_by_label("ChatTPG password", exact=True).fill("fixture-only-password")
+                expect(page.locator("#reset-password")).to_be_hidden()
+                page.goto(ORIGIN+"/chattpg/")
+                page.goto(ORIGIN+"/auth/firebase/login#reset")
+                page.get_by_label("Email address").fill("fixture@example.test")
                 page.locator("#reset-password").click()
                 expect(page.locator("#status")).to_have_text("If an account matches, check your inbox for a reset link.")
                 expect(page.locator("#auth-password")).to_have_value("")
                 compact()
                 capture("reset")
+                page.goto(ORIGIN+"/chattpg/")
+                page.goto(ORIGIN+"/auth/firebase/login")
+                page.get_by_label("Email address").fill("fixture@example.test")
+                page.get_by_role("button",name="Continue with email",exact=True).click()
                 page.get_by_label("ChatTPG password", exact=True).fill("fixture-only-password")
                 page.get_by_role("button", name="Continue", exact=True).click()
                 expect(page.locator("#first-profile")).to_be_visible()

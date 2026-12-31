@@ -7,6 +7,7 @@ import json
 import re
 
 import httpx
+from backend import catalog_view
 
 from backend import deepseek_byok as bounds
 from backend.model import ModelError, ReplyCancelled
@@ -15,6 +16,8 @@ BASE = "https://agentrouter.org/v1"
 ATTESTATION = "Confirm this personal AgentRouter account uses promotional credits only, has no payment method or paid funds, and will not top up. Free balance is not independently verified."
 TEXT_ONLY = "AgentRouter supports only the current typed text message with an attested free-credit account. No automatic fallback, voice, tools, files, or web."
 GENERATION_ERROR = "AgentRouter did not return a complete supported response. No other provider was used. Check the official dashboard."
+CLIENT_ACCESS_ERROR = "AgentRouter reported that ChatTPG is not an authorized client. The key itself was not verified. Contact AgentRouter about approved web-app API access; no other provider was used."
+MAX_ERROR_BYTES = 8 * 1024
 # Fixed user-facing categories only: never reflect status values, URLs,
 # exception messages, upstream content, headers, model lists or credentials.
 _CATALOG_DIAGNOSTICS = {
@@ -50,6 +53,30 @@ def _json(raw):
     return json.loads(raw, object_pairs_hook=unique)
 
 
+def _client_denied(response, key, check):
+    """Recognize only the provider's fixed error code; never expose its body."""
+    if (response.headers.get("Content-Type", "").split(";", 1)[0].strip().lower() != "application/json"
+            or response.headers.get("Content-Encoding", "identity").lower() != "identity"):
+        check()
+        return False
+    try:
+        raw=bytearray()
+        for chunk in response.iter_raw():
+            check()
+            if len(raw)+len(chunk)>MAX_ERROR_BYTES:return False
+            raw.extend(chunk)
+        check()
+        if key.encode() in raw:return False
+        obj=_json(raw)
+        if not isinstance(obj,dict):return False
+        error=obj.get("error")
+        return obj.get("type")=="unauthorized_client_error" or (
+            isinstance(error,dict) and error.get("type")=="unauthorized_client_error")
+    except (httpx.HTTPError,ValueError,TypeError,UnicodeError,RecursionError):
+        check()
+        return False
+
+
 def _model_id(name):
     # Only named text-model candidates, not generic router/auto aliases or
     # obviously non-text endpoints. Authenticated listing is still required;
@@ -73,6 +100,7 @@ def _catalog(raw, key):
         raise _catalog_failure("shape")
     if len(rows) > 128 or data.get("has_more", False) is not False:
         raise _catalog_failure("bounds")
+    catalog_view.record("agentrouter",rows,key)
     ids = set()
     for row in rows:
         if not isinstance(row, dict) or row.get("object") != "model":
@@ -82,7 +110,7 @@ def _catalog(raw, key):
             # A catalog entry is not an assertion about capability, price,
             # protocol compatibility or entitlement.
             ids.add(name)
-    if not ids:
+    if not ids and not catalog_view.has_rows():
         raise _catalog_failure("empty")
     return tuple(sorted(ids))
 
@@ -104,13 +132,14 @@ def discover(key, cancelled=None):
         with bounds._client() as client, client.stream("GET", BASE + "/models", headers=headers) as response:
             status=response.status_code
             if status in (401, 403):
-                raise _catalog_failure("access")
+                diagnosis=CLIENT_ACCESS_ERROR if _client_denied(response,key,check) else _CATALOG_DIAGNOSTICS["access"]
+                raise catalog_view.CatalogStatusError(diagnosis+f" (HTTP {status}). No generation was sent.")
             if 300 <= status < 400:
                 raise _catalog_failure("redirect")
             if status == 402:
                 raise _catalog_failure("billing")
             if status == 429:
-                raise _catalog_failure("rate")
+                raise catalog_view.CatalogStatusError(_CATALOG_DIAGNOSTICS["rate"]+" (HTTP 429). No generation was sent.")
             if 400 <= status < 500:
                 raise _catalog_failure("request")
             if status != 200:
@@ -161,7 +190,8 @@ def reply(conn, message, cancelled=None):
                  "stream":False,"max_tokens":bounds.MAX_TOKENS}
         with bounds._client() as client, client.stream("POST",BASE+"/chat/completions",headers=headers,json=payload) as response:
             if response.status_code in (401,403):
-                raise ModelError("AgentRouter authorization or access failed. Check the personal key and model. No other provider was used.")
+                diagnosis=CLIENT_ACCESS_ERROR if _client_denied(response,conn.key,check) else "AgentRouter authorization or access failed. Check the personal key and model. No other provider was used."
+                raise ModelError(diagnosis+f" (HTTP {response.status_code}).")
             if response.status_code in (402,429):
                 raise ModelError("AgentRouter credit or usage limit reached. Check the official dashboard; do not add paid credits. No other provider was used.")
             if response.status_code!=200 or response.headers.get("Content-Type","").split(";",1)[0].strip().lower()!="application/json" or response.headers.get("Content-Encoding","identity").lower()!="identity":

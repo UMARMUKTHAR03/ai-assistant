@@ -48,7 +48,7 @@ def run():
                     if mode=="reset":
                         page.evaluate("""()=>sessionStorage.setItem('oxygen.auth.method.v1',JSON.stringify({
                           method:'reset',signup:false,expiresAt:Date.now()+60000}))""")
-                    target=ORIGIN+"/auth/firebase/login"+("#signup" if mode=="signup" else "")
+                    target=ORIGIN+"/auth/firebase/login"+("#signup" if mode=="signup" else "#reset" if mode=="reset" else "")
                     # Enter from a fresh document, not a same-page hash switch.
                     # Hash switches deliberately clear stale sign-in markers.
                     page.goto("about:blank");page.goto(target)
@@ -59,7 +59,7 @@ def run():
                     else:
                         expect(btn).to_be_hidden()
                     if mode=="signup":
-                        expect(page.locator("#auth-title")).to_have_text("Create your ChatTPG account")
+                        expect(page.locator("#auth-title")).to_have_text("Log in or sign up to ChatTPG")
                     expect(page.locator("html")).to_have_attribute("data-auth-theme",theme)
                     email=page.locator("#auth-email")
                     page.locator(".auth-brand a").focus();email.hover()
@@ -82,7 +82,7 @@ def run():
             expect(page.locator("#status")).to_have_text("If an account matches, check your inbox for a reset link.")
             page.clock.fast_forward(61_000)
             expect(btn).to_be_enabled()
-            expect(btn).to_have_text("Forgot password?")
+            expect(btn).to_have_text("Send reset link")
             assert page.evaluate("window.providerCalls")==1
             context.close()
         browser.close()

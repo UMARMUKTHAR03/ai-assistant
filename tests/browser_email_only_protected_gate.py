@@ -30,8 +30,8 @@ def run():
                     return r.fulfill(json={"enabled":True,"expectedOrigin":ORIGIN,"signupEnabled":True,"googleEnabled":False,"qrEnabled":False})
                 if u.path=="/auth/firebase/bridge.mjs":
                     return r.fulfill(content_type="text/javascript",body=BRIDGE)
-                if u.path=="/auth/firebase/art/google-g.png":
-                    return r.fulfill(path=ROOT/"guest/unified-auth-ui/provider-art/google-g.png",content_type="image/png")
+                if u.path in ("/auth/firebase/art/google-g.png","/auth/firebase/art/apple-black.png","/auth/firebase/art/apple-white.png"):
+                    return r.fulfill(path=ROOT/"guest/unified-auth-ui/provider-art"/u.path.rsplit("/",1)[-1],content_type="image/png")
                 if u.path in FILES:
                     mime,data=FILES[u.path];return r.fulfill(content_type=mime,body=data)
                 return r.abort()
@@ -52,7 +52,7 @@ def run():
             expect(page.locator("#auth-password")).to_be_focused()
             expect(page.locator("#auth-password-help")).to_be_visible()
             expect(page.locator("#status")).to_be_empty()
-            page.get_by_role("button",name="Change email").click()
+            page.get_by_role("button",name="Edit email").click()
             expect(page.locator("#auth-email")).to_be_focused()
             expect(page.locator(".auth-divider")).to_be_hidden()
             assert page.evaluate("document.documentElement.scrollWidth<=innerWidth")

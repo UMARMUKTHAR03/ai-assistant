@@ -4,6 +4,7 @@ from decimal import Decimal
 from backend import deepseek_byok as bounds
 from backend.model import ModelError,ReplyCancelled
 import httpx
+from backend import catalog_view
 BASE="https://openrouter.ai/api/v1"
 ID=re.compile(r"[A-Za-z0-9][A-Za-z0-9._/-]{0,125}:free")
 
@@ -25,6 +26,8 @@ def zero(value):
 def request(client,method,path,key,deadline,cancelled,limit,**kw):
     bounds._check(deadline,cancelled)
     with client.stream(method,BASE+path,headers=headers(key),**kw) as response:
+        if path in ("/models/user","/key") and catalog_view.capturing():
+            catalog_view.status("OpenRouter",response.status_code)
         if response.status_code==402:raise FreeSafetyError("OpenRouter rejected this request because of a credit or add-on limit. No paid retry or fallback.")
         if response.status_code in (401,403):raise ModelError("OpenRouter key or model authorization failed.")
         if response.status_code==429:raise ModelError("OpenRouter free limit reached. No paid fallback.")
@@ -57,20 +60,25 @@ def discover(key,cancelled=None):
             auth=request(client,"GET","/key",key,deadline,cancelled,32768)
             if not _ordinary_free_personal(auth.get("data")):raise FreeSafetyError(FREE_ACCOUNT_REQUIRED)
             if cancelled is not None:bounds._check(deadline,lambda:cancelled(True))
-            body=request(client,"GET","/models",key,deadline,cancelled,2*1024*1024,params={"output_modalities":"text"})
+            body=request(client,"GET","/models/user" if catalog_view.capturing() else "/models",key,deadline,cancelled,2*1024*1024,params={"output_modalities":"all" if catalog_view.capturing() else "text"})
             rows=body["data"]
             if not isinstance(rows,list) or len(rows)>5000:raise ValueError
+            catalog_view.record("openrouter-free-key",rows,key)
             ids=set()
             for row in rows:
                 if not isinstance(row,dict):continue
                 model=row.get("id")
                 if not allowed_model(model) or key in model:continue
                 if model=="openrouter/free":ids.add(model);continue
+                if catalog_view.capturing():
+                    arch=row.get("architecture")
+                    modes=arch.get("output_modalities") if isinstance(arch,dict) else None
+                    if not isinstance(modes,list) or "text" not in modes:continue
                 p=row.get("pricing")
                 if isinstance(p,dict) and zero(p.get("prompt")) and zero(p.get("completion")) and zero(p.get("request","0")):ids.add(model)
-            if not ids:raise ValueError
+            if not ids and not catalog_view.has_rows():raise ValueError
             return tuple(sorted(ids))
-    except (ReplyCancelled,FreeSafetyError):raise
+    except (ReplyCancelled,FreeSafetyError,catalog_view.CatalogStatusError):raise
     except (ValueError,KeyError,TypeError,httpx.HTTPError,ModelError,RecursionError):raise ModelError("Couldn't validate key and list OpenRouter free models.") from None
     finally:bounds.SLOTS.release()
 def _free_preflight(client,key,deadline,cancelled):

@@ -106,7 +106,7 @@ def run():
                 for signup in (False, True):
                     if signup:
                         page.goto(ORIGIN+"/auth/firebase/login#signup")
-                        expect(page.locator("#auth-title")).to_have_text("Create your ChatTPG account")
+                        expect(page.locator("#auth-title")).to_have_text("Log in or sign up to ChatTPG")
                     expect(page.locator('meta[name="google-site-verification"]')).to_have_count(0)
                     expect(page.locator("#auth-project")).to_be_visible()
                     expect(page.locator("#auth-project")).to_contain_text("not an OpenAI service")
@@ -121,7 +121,7 @@ def run():
                     expect(page.locator("#auth-password-help")).to_contain_text("Use only your ChatTPG password, not a password from another service.")
                     assert_readable(page.locator("#auth-project"))
                     assert_readable(page.locator("#auth-project a"))
-                    assert_readable(page.locator("#auth-email-mode"))
+                    expect(page.locator("#auth-email-mode")).to_be_hidden()
                     assert_readable(page.locator('label[for="auth-password"]'))
                     assert_readable(page.locator("#auth-password-help"),14)
                     assert page.locator("#auth-password-help").evaluate("(e)=>Boolean(e.compareDocumentPosition(document.querySelector('#auth-password'))&Node.DOCUMENT_POSITION_FOLLOWING)")
@@ -150,6 +150,10 @@ def run():
                 expect(page.locator("#reset-password")).to_be_hidden()
                 page.get_by_label("Email address").fill("synthetic@example.test")
                 page.get_by_role("button",name="Continue with email",exact=True).click()
+                expect(page.locator("#reset-password")).to_be_hidden()
+                page.goto(ORIGIN+"/auth/firebase/login#reset")
+                expect(page.get_by_role("heading",name="Reset your ChatTPG password")).to_be_visible()
+                page.get_by_label("Email address").fill("synthetic@example.test")
                 expect(page.locator("#reset-password")).to_be_visible()
                 assert_readable(page.locator("#reset-password"))
                 page.locator("#reset-password").click()

@@ -53,7 +53,7 @@ function showUnavailableNotice(label){
 // old signup/login mode. Never treat an arbitrary fragment as a reset or a
 // provider launch, and never carry an address/password into the new mode.
 const authIntentKeys=["oxygen.auth.method.v1","oxygen.auth.email-handoff.v1","oxygen.auth.google-handoff.v1"];
-const validModeHashes=["","#signup","#qr-phone","#qr-phone-signup","#auth0-link"];
+const validModeHashes=["","#signup","#qr-phone","#qr-phone-signup","#auth0-link","#reset"];
 function clearModeHandoffs(){
   try{
     for(const key of authIntentKeys)sessionStorage.removeItem(key);
@@ -75,7 +75,7 @@ const startingHash=location.hash;
 const phoneModeHash=startingHash.startsWith("#qr-phone");
 
 // The UI preference alone never launches or authorizes authentication.
-let selectedMethod=null,explicitGoogleHandoff=false,handedEmail=null,authEntry="protected";
+let selectedMethod=startingHash==="#reset"?"reset":null,explicitGoogleHandoff=false,handedEmail=null,authEntry="protected";
 try {
   const key="oxygen.auth.method.v1", raw=sessionStorage.getItem(key);
   sessionStorage.removeItem(key);
@@ -141,7 +141,7 @@ window.addEventListener("hashchange",()=>{
   if(location.pathname!=="/auth/firebase/login"||location.search)return;
   const next=location.hash;
   if(next===startingHash)return;
-  const allowed=phoneModeHash?["#qr-phone","#qr-phone-signup"]:["","#signup","#login"];
+  const allowed=phoneModeHash?["#qr-phone","#qr-phone-signup"]:["","#signup","#login","#reset"];
   const target=allowed.includes(next)?(next==="#login"?"":next):(phoneModeHash?"#qr-phone":"");
   clearModeHandoffs();
   form.hidden=true;
@@ -171,9 +171,8 @@ try {
   const emailCode=config.auth0EmailEnabled===true&&config.expectedOrigin===location.origin&&!emailLinkMode&&!qrPhone&&location.hash!=="#signup";
   if(emailCode)document.querySelector(".auth-footer span").textContent="Password sign-in by Firebase.";
   const signupMode=["#signup","#qr-phone-signup"].includes(location.hash) && typeof flow?.signup==="function";
-  if(signupMode){document.title="Create your ChatTPG account";document.querySelector("#auth-title").textContent="Create your ChatTPG account";document.querySelector("#auth-email-mode").textContent="Create account by email";const login=document.querySelector("#return-login");login.hidden=false;
-    login.addEventListener("click",event=>{event.preventDefault();location.hash=qrPhone?"#qr-phone":"";});
-    form.querySelector("button[type=submit]").textContent="Create account";form.setAttribute("aria-label","Create your ChatTPG account");form.elements.password.autocomplete="new-password";document.querySelector("#signup-notice").hidden=false;}
+  if(signupMode){document.title="Create a password · ChatTPG";document.querySelector("#auth-title").textContent="Log in or sign up to ChatTPG";
+    form.querySelector("button[type=submit]").textContent="Continue";form.setAttribute("aria-label","Create your ChatTPG account");form.elements.password.autocomplete="new-password";}
   const passwordToggle=document.querySelector("#auth-password-toggle");
   const hidePassword=()=>{
     form.elements.password.type="password";
@@ -193,16 +192,16 @@ try {
   if (!mountNativeFirebaseForm({form,email:form.elements.email,password:form.elements.password,
        submit:form.querySelector("button[type=submit]"),status,flow,signupMode})) throw new Error("Sign-in disabled");
   const panel=document.querySelector("#verification-return"), check=document.querySelector("#check-verification"), cancel=document.querySelector("#cancel-verification"), send=document.querySelector("#send-verification"), instructions=document.querySelector("#verification-instructions");
-  const create=document.querySelector("#create-account"), resetPassword=document.querySelector("#reset-password"), returnHome=document.querySelector("#auth-return-home"), watchBox=document.querySelector("#watch-verification"), defaultSend=document.querySelector("#send-default-verification"), setup=document.querySelector("#first-profile"), profileForm=document.querySelector("#profile-form");
+  const resetPassword=document.querySelector("#reset-password"), returnHome=document.querySelector("#auth-return-home"), watchBox=document.querySelector("#watch-verification"), defaultSend=document.querySelector("#send-default-verification"), setup=document.querySelector("#first-profile"), profileForm=document.querySelector("#profile-form");
   if(qrPhone)profileForm.querySelector("button[type=submit]").textContent="Continue to QR approval";
   let pending=false, checking=false, timer=null, mailAttempted=false, setupTimer=null, autoCheck=false, resetTimer=null;
   if(watchBox)watchBox.addEventListener("change",()=>{if(pending)autoCheck=watchBox.checked;});
   const signupAvailable=typeof flow.signup==="function";
-  create.hidden=!signupAvailable||signupMode||emailLinkMode;
-  resetPassword.hidden=signupMode||emailLinkMode||typeof flow.resetPassword!=="function";
+  const recoveryMode=selectedMethod==="reset"&&!signupMode&&!emailLinkMode&&!qrPhone;
+  resetPassword.hidden=!recoveryMode||typeof flow.resetPassword!=="function";
   const clearResetTimer=()=>{if(resetTimer){clearTimeout(resetTimer);resetTimer=null;}};
   resetPassword.addEventListener("click",async()=>{
-    if(typeof flow.resetPassword!=="function"||checking||resetPassword.disabled)return;
+    if(!recoveryMode||typeof flow.resetPassword!=="function"||checking||resetPassword.disabled)return;
     const input=form.elements.email;
     hidePassword();form.elements.password.value="";
     if(!input.value.trim()||!input.validity.valid){status.textContent="Enter a valid email address to request a password reset.";input.focus();return;}
@@ -218,6 +217,7 @@ try {
     }
   });
   const showSetup=()=>{
+    document.body.removeAttribute("data-link-verification");document.querySelector("#auth-title").hidden=true;
     pending=false;clearTimeout(timer);panel.hidden=true;form.hidden=true;setup.hidden=false;profileForm.reset();
     status.textContent="Complete your first-time setup.";
     setupTimer=setTimeout(()=>{flow.cancelOnboarding?.();setup.hidden=true;profileForm.reset();restore("Sign in again to continue.");},240000);
@@ -225,9 +225,10 @@ try {
   };
   form.addEventListener("oxygen:setup",showSetup);
   const showPhoneReady=()=>{
+    document.body.removeAttribute("data-link-verification");document.querySelector("#auth-title").hidden=false;
     clearTimeout(timer);clearTimeout(setupTimer);pending=false;panel.hidden=setup.hidden=form.hidden=true;
     document.querySelector("#qr-phone-instructions").hidden=true;document.querySelector("#qr-phone-ready").hidden=false;
-    document.querySelector("#auth-title").textContent="Return to QR approval";document.querySelector("#return-login").hidden=true;document.querySelector("#signup-notice").hidden=true;
+    document.querySelector("#auth-title").textContent="Return to QR approval";document.querySelector("#signup-notice").hidden=true;
     status.textContent="Phone sign-in complete. Your laptop has not been approved.";
     document.querySelector("#qr-close-tab").focus();
   };
@@ -360,11 +361,6 @@ try {
     if(grant){try{confirmed=(await qrRequest("cancel",grant)).ok;}catch{}}
     qrEnded(confirmed?"QR sign-in cancelled.":"Stopped watching this code. Cancellation was not confirmed; do not approve the old request.",!confirmed);
   });
-  create.addEventListener("click",()=>{
-    if(!signupAvailable||checking)return;
-    hidePassword();form.elements.password.value="";
-    location.hash=qrPhone?"#qr-phone-signup":"#signup";
-  });
   profileForm.addEventListener("submit",async event=>{
     event.preventDefault();if(checking||!profileForm.reportValidity())return;
     checking=true;
@@ -380,9 +376,11 @@ try {
   document.querySelector("#cancel-profile").addEventListener("click",()=>{
     if(checking)return;clearConnectorIntent();clearTimeout(setupTimer);flow.cancelOnboarding?.();setup.hidden=true;profileForm.reset();restore("Setup cancelled. Sign in again.");
   });
-  const restore=(message)=>{pending=false;clearTimeout(timer);panel.hidden=true;send.hidden=true;defaultSend.hidden=true;form.hidden=false;status.textContent=message;};
+  const restore=(message)=>{document.body.removeAttribute("data-link-verification");document.querySelector("#auth-title").hidden=false;pending=false;clearTimeout(timer);panel.hidden=true;send.hidden=true;defaultSend.hidden=true;form.hidden=false;status.textContent=message;};
   function showVerification(fresh=false){
-    pending=true;mailAttempted=false;autoCheck=fresh||Boolean(watchBox?.checked);if(watchBox)watchBox.checked=autoCheck;instructions.textContent="Verify using your existing email link, then return to this tab. No new email was sent.";form.hidden=true;panel.hidden=false;send.hidden=typeof flow.sendVerificationEmail!=="function";send.disabled=false;defaultSend.hidden=typeof flow.sendDefaultVerification!=="function";defaultSend.disabled=false;status.textContent="Waiting for email verification.";if(!send.hidden&&!defaultSend.hidden)instructions.textContent="Choose ChatTPG or Firebase verification email, or use an existing link. Return here to check verification.";
+    document.querySelector("#auth-title").hidden=true;
+    document.body.setAttribute("data-link-verification","");
+    pending=true;mailAttempted=false;autoCheck=fresh||Boolean(watchBox?.checked);if(watchBox)watchBox.checked=autoCheck;instructions.textContent="Open your existing verification link, then return and continue. No new email was sent.";form.hidden=true;panel.hidden=false;send.hidden=typeof flow.sendVerificationEmail!=="function";send.disabled=false;defaultSend.hidden=typeof flow.sendDefaultVerification!=="function";defaultSend.disabled=false;status.textContent="Waiting for email verification.";if(!send.hidden&&!defaultSend.hidden)instructions.textContent="Choose ChatTPG or Firebase verification email, or use an existing link. Return here to check verification.";
     check.focus();
     timer=setTimeout(()=>{void flow.cancelVerification().catch(()=>{});restore("Verification window expired. Sign in again.");},240000);
     // Creating a new account explicitly requests a single verification email. Never resend on returning login or focus.
@@ -409,7 +407,7 @@ try {
       const result=await flow.sendVerificationEmail();
       if(!pending)return;
       status.textContent=({
-        mail_accepted:"Verification email request accepted. Check your inbox and then Check verification.",
+        mail_accepted:"Verification email request accepted. Check your inbox, open the link, then continue.",
         mail_cooldown:"Please wait before requesting another email. You can still check verification.",
         mail_unavailable:"Custom verification email is unavailable. Use your existing verification link or sign in again.",
         mail_unknown:"Email delivery is not confirmed. Check your inbox before requesting again.",
@@ -464,7 +462,7 @@ try {
   if(googleOnly){
     // Returning from a cancelled reviewed provider attempt must also keep
     // this same purpose-specific Google surface, not reveal other fields.
-    for(const item of form.querySelectorAll(".provider-list > button:not(#google-login),.auth-divider,#auth-email-mode,.auth-field,#auth-provider-availability,#auth-unavailable-info,#signup-notice,.auth-links > *,button[type=submit]"))item.hidden=true;
+    for(const item of form.querySelectorAll(".provider-list > button:not(#google-login),.auth-divider,#auth-email-mode,.auth-field,#auth-password-help,#auth-provider-availability,#auth-unavailable-info,#signup-notice,.auth-links > *,button[type=submit]"))item.hidden=true;
     form.elements.email.disabled=form.elements.password.disabled=true;
     const others=document.createElement("button");others.type="button";others.textContent="Other sign-in methods";
     form.querySelector(".auth-links").append(others);others.onclick=returnGuestMethods;
@@ -488,7 +486,7 @@ try {
         document.title="Connecting to Google · ChatTPG";
         document.body.setAttribute("data-auth-settling","");
         try{await launchGoogle(true);}finally{document.body.removeAttribute("data-auth-settling");}
-        document.title=signupMode?"Create your ChatTPG account":"Log in to ChatTPG";
+        document.title=signupMode?"Create a password · ChatTPG":"Log in or sign up to ChatTPG";
         form.hidden=false;
       }else{
         // Ready state is not an announcement: the focused Google button and
@@ -504,20 +502,23 @@ try {
     // A guest email selection skips those repeated provider choices.
     if(emailLinkMode||selectedMethod==="email"||selectedMethod==="reset"||(!selectedMethod&&ownAuthViewRoute&&!qrPhone)){
       const email=form.elements.email, password=form.elements.password, field=password.closest(".auth-field");
-      const submit=form.querySelector("button[type=submit]"), submitLabel=submit.textContent;
+      const submit=form.querySelector("button[type=submit]");
       const passwordHelp=document.querySelector("#auth-password-help");
-      const passwordChoice=document.createElement("button");passwordChoice.type="button";passwordChoice.className="auth-password-choice";passwordChoice.textContent="Continue with password";passwordChoice.hidden=true;
-      const providerNote=document.createElement("small");providerNote.className="auth-email-provider-note";providerNote.textContent="Email code is currently limited to approved accounts.";providerNote.hidden=true;
-      if(emailCode)submit.after(passwordChoice,providerNote);
+      const codeChoice=document.createElement("button");codeChoice.type="button";
+      codeChoice.className="auth-password-choice";codeChoice.textContent="Use an email code (existing accounts)";
+      codeChoice.hidden=true;
+      const codeDivider=document.createElement("div");codeDivider.className="auth-divider auth-code-divider";
+      codeDivider.textContent="OR";codeDivider.setAttribute("aria-hidden","true");codeDivider.hidden=true;
+      if(emailCode)submit.after(codeDivider,codeChoice);
       let step=1;
-      const change=document.createElement("button");change.type="button";change.textContent="Change email";change.className="auth-edit-address";change.hidden=true;
+      const change=document.createElement("button");change.type="button";change.textContent="Edit";change.setAttribute("aria-label","Edit email");change.setAttribute("aria-controls","auth-email");change.className="auth-edit-address";change.hidden=true;
       // Place the explicit edit beside the read-only address on the owned
       // password screen, not among unrelated footer actions.
       email.closest(".auth-field").insertBefore(change,email);
       const others=document.createElement("button");others.type="button";others.textContent="Other sign-in methods";
       form.querySelector(".auth-links").prepend(others);
-      const gateChoices=authEntry==="protected";
-      const choices=[...form.querySelectorAll(".provider-list,.auth-divider,#auth-provider-availability,#auth-unavailable-info")].map(node=>({node,hidden:node.hidden}));
+      const gateChoices=authEntry==="protected"&&!recoveryMode;
+      const choices=[...form.querySelectorAll(".provider-list,.auth-divider:not(.auth-code-divider),#auth-provider-availability,#auth-unavailable-info")].map(node=>({node,hidden:node.hidden}));
       const toggleChoices=show=>choices.forEach(({node,hidden})=>node.hidden=!show||hidden);
       // Layout state only. The initial protected gate offers actual methods
       // and clearly labelled availability information in one readable list.
@@ -527,7 +528,7 @@ try {
       const protectedChoices=show=>{
         if(!gateChoices)return;
         form.toggleAttribute("data-protected-choices",show);
-        mode.hidden=show;
+        mode.hidden=true;
         if(show){
           providerAvailability.hidden=true; // only the activated top notice is visible
           if([google,apple,phone,qr].some(button=>!button.hidden)){
@@ -540,61 +541,69 @@ try {
         step=1;form.removeAttribute("data-owned-password");email.readOnly=false;password.value="";hidePassword();password.disabled=true;field.hidden=true;
         form.toggleAttribute("data-address-step",!emailLinkMode&&!qrPhone&&selectedMethod!=="reset");
         toggleChoices(gateChoices);protectedChoices(gateChoices);others.hidden=gateChoices;change.hidden=true;
-        submit.textContent="Continue";submit.setAttribute("aria-label","Continue with email");
-        passwordChoice.hidden=providerNote.hidden=true;
+        submit.textContent="Continue";submit.hidden=recoveryMode;submit.setAttribute("aria-label","Continue with email");
+        codeChoice.hidden=codeDivider.hidden=true;passwordHelp.hidden=true;
+        mode.hidden=true;
+        document.querySelector("#signup-notice").hidden=true;
+        document.querySelector("#auth-title").textContent=recoveryMode?"Reset your ChatTPG password":emailLinkMode?"Confirm your existing account":"Log in or sign up to ChatTPG";
         email.removeAttribute("aria-invalid");status.textContent="";if(focus)email.focus();
       };
-      // Address validated locally, not an account lookup. The user explicitly
-      // selects a method on this own-origin full-page step. The managed code
-      // choice still requires its separate provider consent screen.
-      const chooseEmailMethod=()=>{
-        step=3;form.removeAttribute("data-owned-password");form.removeAttribute("data-address-step");email.readOnly=true;password.value="";password.disabled=true;field.hidden=true;change.hidden=false;
-        protectedChoices(false);toggleChoices(false);others.hidden=false;
-        submit.textContent="Continue with email code";submit.removeAttribute("aria-label");
-        passwordChoice.hidden=providerNote.hidden=false;
-        email.removeAttribute("aria-invalid");status.textContent="";submit.focus({preventScroll:false});
-      };
+      // Address validation remains local. It cannot discover account
+      // membership or authorize delivery. A separate optional action opens
+      // the unchanged, CSRF-protected hosted pilot consent surface.
       const second=()=>{
         step=2;form.removeAttribute("data-address-step");form.setAttribute("data-owned-password","");email.readOnly=true;field.hidden=false;password.disabled=false;change.hidden=false;
-        passwordChoice.hidden=providerNote.hidden=true;
-        protectedChoices(false);toggleChoices(false);others.hidden=false;submit.textContent=submitLabel;submit.removeAttribute("aria-label");
+        passwordHelp.hidden=false;mode.hidden=true;
+        codeChoice.hidden=codeDivider.hidden=!emailCode;
+        document.querySelector("#auth-title").textContent=emailLinkMode?"Confirm your existing account":signupMode?"Create a password":"Enter your password";
+        passwordHelp.textContent="Use only your ChatTPG password, not a password from another service.";
+        document.querySelector("#signup-notice").hidden=true;
+        protectedChoices(false);toggleChoices(false);others.hidden=false;submit.hidden=false;submit.textContent="Continue";submit.removeAttribute("aria-label");
+        change.textContent="Edit";change.setAttribute("aria-label","Edit email");
         // Focus, the account-purpose heading, field label and credential
         // warning provide the instruction without a duplicate status box.
         // Real authentication errors/progress still populate the live status.
         status.textContent="";
         password.setAttribute("aria-describedby",passwordHelp.id);password.focus();
       };
-      change.onclick=()=>first();
+      change.onclick=()=>{
+        if(checking||form.getAttribute("aria-busy")==="true"||step!==2)return;
+        hidePassword();password.value="";status.textContent="";
+        if(email.readOnly){
+          email.readOnly=false;change.textContent="Done";change.setAttribute("aria-label","Done editing email");email.focus();
+        }else if(email.reportValidity()){
+          email.readOnly=true;change.textContent="Edit";change.setAttribute("aria-label","Edit email");password.focus();
+        }
+      };
       others.onclick=gateChoices?()=>{if(checking)return;email.value="";first();}:returnGuestMethods;
-      passwordChoice.onclick=()=>{if(step===3&&emailCode)second();};
+      codeChoice.onclick=event=>{if(!event.isTrusted||step!==2||!emailCode||checking||form.getAttribute("aria-busy")==="true")return;clearConnectorIntent();hidePassword();password.value="";email.value="";location.assign("/auth/auth0/email");};
       email.addEventListener("invalid",event=>{
-        if(step!==1)return;
+        if(step!==1&&email.readOnly)return;
         event.preventDefault();email.setAttribute("aria-invalid","true");
         status.textContent="Enter a valid email address";email.focus();
       });
       email.addEventListener("input",()=>{
-        if(step===1){email.removeAttribute("aria-invalid");status.textContent="";}
+        if(step===1||!email.readOnly){email.removeAttribute("aria-invalid");status.textContent="";if(step===2){hidePassword();password.value="";}}
       });
       form.addEventListener("submit",event=>{
-        if(step===2)return;
+        if(step===2&&!recoveryMode)return;
         event.preventDefault();event.stopImmediatePropagation();
+        if(recoveryMode)return;
         if(step===1){
           if(!email.reportValidity())return;
-          if(emailCode)chooseEmailMethod();else second();
+          second();
           return;
-        }
-        if(step===3&&emailCode){
-          clearConnectorIntent();email.value="";location.assign("/auth/auth0/email");
         }
       },true);
       // Display a validated address from the immediate own navigation only;
       // the separate password submit still performs the genuine Firebase auth.
       if(handedEmail!==null&&config.expectedOrigin===location.origin){
         email.value=handedEmail;handedEmail=null;
-        if(email.validity.valid){if(emailCode)chooseEmailMethod();else second();}else{email.value="";first();}
-      }else if(selectedMethod==="reset"&&!signupMode){
+        if(email.validity.valid)second();else{email.value="";first();}
+      }else if(recoveryMode){
         first(true);
-        status.textContent="Enter your email address, then choose Forgot password? to request a reset link.";
+        document.title="Reset your ChatTPG password";
+        status.textContent="Enter your email address, then choose Send reset link to request a reset link.";
       }else first(!gateChoices);
     }
     const target=selectedMethod==="google"?document.querySelector("#google-login"):selectedMethod==="qr"?document.querySelector("#qr-login"):selectedMethod==="apple"?document.querySelector("#apple-login"):selectedMethod==="phone"?document.querySelector("#phone-login"):null;

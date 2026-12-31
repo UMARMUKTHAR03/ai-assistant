@@ -33,8 +33,8 @@ def fixture(guest, browser, touch, enabled):
         if url.netloc == "oxygen.test" and req.method == "GET":
             if url.path == "/auth/firebase/config" and not url.query:
                 return route.fulfill(json={"enabled":True,"expectedOrigin":HOST,"signupEnabled":True,"googleEnabled":True,"qrEnabled":True})
-            if url.path == "/auth/firebase/art/google-g.png" and not url.query:
-                return route.fulfill(path=ROOT/"guest/unified-auth-ui/provider-art/google-g.png",content_type="image/png")
+            if url.path in ("/auth/firebase/art/google-g.png","/auth/firebase/art/apple-black.png","/auth/firebase/art/apple-white.png") and not url.query:
+                return route.fulfill(path=ROOT/"guest/unified-auth-ui/provider-art"/url.path.rsplit("/",1)[-1],content_type="image/png")
             if url.path == "/auth/firebase/login" and not url.query and req.is_navigation_request():
                 auth.append(url.path)
                 return route.fulfill(content_type="text/html", body="<h1>Local login route fixture</h1>")

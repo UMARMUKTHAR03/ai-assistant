@@ -27,9 +27,9 @@ def run():
             email.fill("wrong");email.press("Enter");expect(pwd).to_be_hidden()
             email.fill("first@example.test");email.press("Enter");expect(pwd).to_be_focused()
             expect(page.locator("#auth-password-help")).to_be_visible()
-            pwd.fill("fixture-only");page.get_by_role("button",name="Change email").click()
-            expect(email).to_be_editable();expect(pwd).to_have_value("");expect(pwd).to_be_hidden()
-            email.fill("second@example.test");email.press("Enter");expect(email).not_to_be_editable()
+            pwd.fill("fixture-only");page.get_by_role("button",name="Edit email").click()
+            expect(email).to_be_editable();expect(pwd).to_have_value("");expect(pwd).to_be_visible()
+            email.fill("second@example.test");page.get_by_role("button",name="Done editing email").click();expect(email).not_to_be_editable();expect(pwd).to_be_focused()
             assert writes==[] and page.evaluate("window.lastAction??null") is None
             assert "second@example.test" not in page.url and page.evaluate("sessionStorage.length")==0
             pwd.fill("fixture-only");pwd.press("Enter")

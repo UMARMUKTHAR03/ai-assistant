@@ -82,7 +82,8 @@ function paintAuthChoices(signup=false){
   paintMethods(signup);
 }
 // Fixed, local artwork; use the existing reviewed Google mark only on the
-// configured Google action. Other marks describe the method, not a vendor.
+// configured Google action and the existing official Apple button artwork.
+// Neither artwork nor loading an image authorizes a provider.
 const googleArtPath="/auth/firebase/art/google-g.png";
 function paintGoogleMark(badge){
   // Link availability comes from the server, not from completion of an image
@@ -103,7 +104,21 @@ function methodContent(item, method, label, available=false, checking=false){
     badge.innerHTML='<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">'+glyph+'</svg>';
   }
   const text=document.createElement("span");text.className="auth-method-label";text.textContent=label;
-  item.replaceChildren(badge,text);
+  if(method==="apple"){
+    // The repository already contains intact official web-button assets.
+    // Do not crop, recolor or trace their icon; maintain their aspect ratio.
+    const art=document.createElement("span");art.className="auth-apple-art";
+    art.setAttribute("aria-hidden","true");
+    const images=["black","white"].map(t=>{
+      const img=new Image(210,44);img.alt="";img.className="auth-apple-"+t;
+      img.src="/auth/firebase/art/apple-"+t+".png";art.append(img);return img;
+    });
+    item.replaceChildren(text);
+    Promise.all(images.map(img=>img.decode())).then(()=>{
+      if(text.parentNode!==item)return;
+      item.prepend(art);item.dataset.appleArt="";text.classList.add("auth-art-label");
+    }).catch(()=>{});
+  }else item.replaceChildren(badge,text);
   if(!available&&!checking){
     item.dataset.unavailable="true";
     if(method==="apple"||method==="phone"){

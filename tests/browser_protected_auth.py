@@ -34,7 +34,7 @@ def run():
                     return r.fulfill(json={"enabled":True,"expectedOrigin":ORIGIN,"signupEnabled":True,"googleEnabled":True,"googleRedirectEnabled":True,"qrEnabled":True})
                 if u.path=="/auth/firebase/bridge.mjs":return r.fulfill(content_type="text/javascript",body=BRIDGE)
                 if u.path=="/fixture-provider-return":return r.fulfill(content_type="text/html",body="<h1>Local provider fixture</h1>")
-                if u.path=="/auth/firebase/art/google-g.png":return r.fulfill(path=ROOT/"guest/unified-auth-ui/provider-art/google-g.png",content_type="image/png")
+                if u.path in ("/auth/firebase/art/google-g.png","/auth/firebase/art/apple-black.png","/auth/firebase/art/apple-white.png"):return r.fulfill(path=ROOT/"guest/unified-auth-ui/provider-art"/u.path.rsplit("/",1)[-1],content_type="image/png")
                 if u.path in FILES:
                     m,d=FILES[u.path];return r.fulfill(content_type=m,body=d)
                 return r.abort()
@@ -82,7 +82,7 @@ def run():
             expect(p.locator("#auth-password")).to_be_focused()
             expect(p.locator("#auth-password-help")).to_be_visible()
             expect(p.locator("#auth-form")).not_to_have_attribute("data-protected-choices","")
-            expect(p.locator("#auth-email-mode")).to_be_visible()
+            expect(p.locator("#auth-email-mode")).to_be_hidden()
             expect(p.locator("#google-login")).to_be_hidden();expect(p.locator("#qr-login")).to_be_hidden()
             verify_context();assert not posts
             p.get_by_role("button",name="Other sign-in methods").click()

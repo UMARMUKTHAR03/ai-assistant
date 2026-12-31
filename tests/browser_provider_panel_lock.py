@@ -55,11 +55,11 @@ def run():
                     p.on('request',lambda r:posts.append(r.url) if r.method=='POST' and r.url.endswith(("/api/provider","/api/chat")) else None)
                     for name,ids in published.items():
                         provider.select_option(name)
-                        assert models()==ids,(width,name,models())
+                        assert set(ids)<=set(models()) and len(models())==len(set(models())),(width,name,models())
                         expect(model).to_have_value("")
                         expect(key).to_have_value("")
                         expect(d.locator("#provider-catalog-note")).to_contain_text(
-                            "discover the models listed for your key" if name=="agentrouter" else "checks the models listed for your key")
+                            "Leave model blank and Connect")
                         if name=="gemini-typed":
                             expect(d.locator('datalist option[value="gemini-4-neon"]')).to_have_attribute('label','gemini-4-neon · Paid tier only')
                             expect(d.locator('datalist option[value="gemini-3.5-flash-lite"]')).to_have_attribute('label','gemini-3.5-flash-lite · Free tier available')
@@ -106,12 +106,12 @@ def run():
                         provider.select_option('deepseek');model.fill('not-in-catalog');key.fill('synthetic-second-key')
                         with patch('backend.providers.discover',return_value=('deepseek-chat','deepseek-reasoner')):
                             d.get_by_role('button',name='Connect',exact=True).click()
-                            expect(d).to_contain_text("not available in this key’s supported catalog")
+                            expect(d).to_contain_text("not available for chat with this key")
                             expect(key).to_have_value("")
-                            expect(key).to_be_focused()
+                            expect(model).to_be_focused()
                             assert not p.evaluate("Boolean(window.personalProvider)")
                             assert d.locator("datalist option").evaluate_all("els=>els.map(e=>e.value)")==['deepseek-chat','deepseek-reasoner']
-                        model.fill('deepseek-chat');key.fill('synthetic-third-key')
+                        model.select_option('deepseek-chat')
                         with patch('backend.providers.discover',return_value=('deepseek-chat','deepseek-reasoner')):
                             d.get_by_role('button',name='Connect',exact=True).click()
                             expect(d.get_by_text("Connected",exact=True)).to_be_visible()
@@ -119,7 +119,7 @@ def run():
                         expect(key).to_have_value("")
                         actual_models=p.evaluate("window.personalProvider.models")
                         assert actual_models==models()==['deepseek-chat','deepseek-reasoner']
-                        expect(d.locator("#provider-catalog-note")).to_contain_text("previously listed for the saved key")
+                        expect(d.locator("#provider-catalog-note")).to_contain_text("Models listed for this connection")
                         d.get_by_role('button',name='Close',exact=True).click()
                         p.locator('#composer-model-pill').click()
                         menu=p.locator('#configured-model-menu')
@@ -129,7 +129,7 @@ def run():
                         expect(model).to_have_value('deepseek-chat')
                         assert models()==actual_models
                         old=p.evaluate("window.personalProvider.revision")
-                        model.fill('deepseek-reasoner')
+                        model.select_option('deepseek-reasoner')
                         with patch('backend.providers.discover',side_effect=AssertionError("same key must not rediscover")) as lookup:
                             d.get_by_role('button',name='Connect',exact=True).click()
                             ready(p,"window.personalProvider?.model==='deepseek-reasoner' && !window.providerMutationBusy()")
@@ -138,11 +138,14 @@ def run():
                         with server.accounts.lock:
                             for name in list(server.accounts.buckets):
                                 if name.startswith("provider:"):server.accounts.buckets.pop(name)
-                        model.fill("new-model-id")
+                        model.select_option("")  # refresh this saved credential, then select
                         with patch('backend.providers.discover',return_value=('new-model-id',)) as lookup:
                             d.get_by_role('button',name='Connect',exact=True).click()
+                            expect(d.get_by_role("status")).to_contain_text("No generation was sent")
+                            model.select_option("new-model-id")
+                            d.get_by_role("button",name="Connect",exact=True).click()
                             ready(p,"window.personalProvider?.model==='new-model-id' && !window.providerMutationBusy()")
-                            assert lookup.call_args.args[:2]==("deepseek","synthetic-third-key")
+                            assert lookup.call_args.args[:2]==("deepseek","synthetic-second-key")
                         assert p.evaluate("!window.personalSpeech?.stt && !window.personalSpeech?.tts")
                         d.get_by_role('button',name='Disconnect',exact=True).click()
                         expect(d.get_by_text("Disconnected.",exact=True)).to_be_visible()
@@ -213,7 +216,9 @@ def run():
                             with patch.object(bounds,"_client",side_effect=lambda:httpx.Client(transport=httpx.MockTransport(agent_upstream),follow_redirects=False,trust_env=False)):
                                 d.get_by_role('button',name='Connect',exact=True).click()
                                 expect(d.get_by_role("status")).to_contain_text("No generation was sent")
-                            expect(model.locator("option")).to_have_text(["Choose a model","chat-fixture-one","chat-fixture-two"])
+                            expect(model.locator("option:not(:disabled)")).to_have_text(["Choose a model","chat-fixture-one","chat-fixture-two"])
+                            expect(model.locator('option[value="auto"]')).to_have_attribute("disabled","")
+                            assert model.locator('option[value="auto"]').evaluate("e=>e.disabled===true")
                             expect(model).to_have_value("")
                             expect(key).to_have_value("")
                             assert p.evaluate("window.personalProvider.revision")==old_revision

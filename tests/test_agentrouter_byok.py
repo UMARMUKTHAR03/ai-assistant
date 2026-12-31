@@ -89,11 +89,43 @@ class Catalog(unittest.TestCase):
                 with self.assertRaises(ModelError) as failed:
                     router.discover(KEY)
                 message=str(failed.exception)
-                self.assertEqual(message,router._CATALOG_DIAGNOSTICS[category]+" No generation was sent.")
+                status_suffix=f" (HTTP {options['status']})." if category in ("access","rate") else ""
+                self.assertEqual(message,router._CATALOG_DIAGNOSTICS[category]+status_suffix+" No generation was sent.")
                 self.assertNotIn(KEY,message)
                 self.assertNotIn(marker,message)
                 self.assertNotIn("co.agentrouter.org",message)
                 self.assertEqual(self.calls,[("GET","https://agentrouter.org/v1/models")])
+
+    def test_client_denial_is_distinct_from_unknown_key_error(self):
+        cases=(
+            ({"data":{"error":{"type":"unauthorized_client_error","message":"untrusted raw text"}}},True),
+            ({"data":{"type":"unauthorized_client_error","success":False}},True),
+            ({"data":{"error":{"message":"unauthorized_client_error"}}},False),
+            ({"data":{"error":{"type":"invalid_api_key"}}},False),
+            ({"data":{"error":{"type":"unauthorized_client_error","message":KEY}}},False),
+            ({"headers":{"content-type":"text/html"},"raw":b"unauthorized_client_error"},False),
+            ({"raw":b'{"type":"unauthorized_client_error","type":"unauthorized_client_error"}'},False),
+            ({"raw":b"x"*(router.MAX_ERROR_BYTES+1)},False),
+        )
+        for status in (401,403):
+            for options,is_client in cases:
+                with self.subTest(status=status,options=tuple(options)),self.mock(status=status,**options):
+                    with self.assertRaises(ModelError) as failed:router.discover(KEY)
+                    expected=router.CLIENT_ACCESS_ERROR if is_client else router._CATALOG_DIAGNOSTICS["access"]
+                    self.assertEqual(str(failed.exception),expected+f" (HTTP {status}). No generation was sent.")
+                    self.assertNotIn(KEY,str(failed.exception))
+                    self.assertEqual(self.calls,[("GET","https://agentrouter.org/v1/models")])
+
+    def test_reply_client_denial_does_not_try_other_protocol(self):
+        conn=providers.Connection("agentrouter",KEY,("gpt-fixture",),model="gpt-fixture",search="off",free_credit_only=True)
+        calls=[]
+        def send(req):
+            calls.append((req.method,str(req.url)))
+            return httpx.Response(401,headers={"content-type":"application/json"},stream=httpx.ByteStream(b'{"error":{"type":"unauthorized_client_error"}}'))
+        with patch.object(bounds,"_client",side_effect=lambda:httpx.Client(transport=httpx.MockTransport(send),trust_env=False,follow_redirects=False)):
+            with self.assertRaisesRegex(ModelError,"not an authorized client"):
+                router.reply(conn,"hello fixture")
+        self.assertEqual(calls,[("POST","https://agentrouter.org/v1/chat/completions")])
 
     def test_catalog_transport_timeouts_use_fixed_messages(self):
         for error,category in ((httpx.ConnectTimeout,"timeout"),(httpx.ReadTimeout,"timeout"),(httpx.ConnectError,"transport")):

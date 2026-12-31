@@ -29,7 +29,7 @@ async def run():
                     return await r.fulfill(json={"enabled":True,"expectedOrigin":ORIGIN,"signupEnabled":True,"googleEnabled":True,"googleRedirectEnabled":True})
                 if u.path=="/auth/firebase/bridge.mjs":return await r.fulfill(content_type="text/javascript",body=BRIDGE)
                 if u.path=="/fixture-provider-return":return await r.fulfill(content_type="text/html",body="<h1>Local synthetic provider</h1>")
-                if u.path=="/auth/firebase/art/google-g.png":return await r.fulfill(path=ROOT/"guest/unified-auth-ui/provider-art/google-g.png",content_type="image/png")
+                if u.path in ("/auth/firebase/art/google-g.png","/auth/firebase/art/apple-black.png","/auth/firebase/art/apple-white.png"):return await r.fulfill(path=ROOT/"guest/unified-auth-ui/provider-art"/u.path.rsplit("/",1)[-1],content_type="image/png")
                 if u.path in FILES:
                     m,d=FILES[u.path];return await r.fulfill(content_type=m,body=d)
                 return await r.abort()

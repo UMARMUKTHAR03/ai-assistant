@@ -1,7 +1,7 @@
 "use strict";
 function cardAction(kind, box) {
   if (!kind) return;
-  const links = {home:["Try guest chat","#home"],login:["Log in","#login"],signup:["Sign up for free","#signup"],previewHelp:["Preview help","#?panel=help"],previewSettings:["Preview settings","#?panel=settings"],previewData:["Learn more about preview data","#?panel=data-use"],privacy:["Privacy","#?panel=privacy"]};
+  const links = {home:["Try guest chat","#home"],login:["Log in","#login"],signup:["Sign up for free","#signup"],previewHelp:["Preview help","#?panel=help"],previewSettings:["Preview settings","#?panel=settings"],previewData:["Learn more about preview data","#?panel=data-use"],privacy:["Privacy","#?panel=privacy"],recovery:["Reset your ChatTPG password","/auth/firebase/login#reset"]};
   if(document.body.dataset.guestAuth){links.previewHelp[0]="Help";links.previewSettings[0]="Settings";links.previewData[0]="Data use";}
   const a = buttonLink(...links[kind]);
   if (kind === "home") a.onclick = (event) => { if (inPage(event)) { event.preventDefault(); navigate(""); prompt.focus(); } };
@@ -47,7 +47,7 @@ function guestHelp(panel, baseCards) {
   ]);
   if (!document.body.dataset.guestAuth) topics.push(["Web search",document.body.dataset.guestSearch==="tavily-basic"?"Choose Web search, then send only your query to Tavily. Review the linked source before relying on its excerpt.":"Web search is not available in this preview. Choosing it in the composer does not look anything up."]);
   if (document.body.dataset.guestAuth) {
-    topics.push(...unifiedGuestTools(),["Account settings","Sign in to your ChatTPG account. Browsing the plugin directory does not connect a service.","login"]);
+    topics.push(...unifiedGuestTools(),["Account settings","Sign in to your ChatTPG account. Browsing the plugin directory does not connect a service.","login"],["Account recovery","Request a password reset link for your own ChatTPG account. Use your provider’s own recovery for Google or hosted email-code sign-in.","recovery"]);
   }
   if(document.body.dataset.guestAuth){
     topics[0]=["Chat",document.body.dataset.guestSigninRequired==="1"?"Type a draft and press Send to sign in. No message is sent before sign-in.":"Ask a question. Shift + Enter starts a new line.","home"];
