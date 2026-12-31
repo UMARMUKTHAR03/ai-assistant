@@ -34,6 +34,10 @@ if (navigator.mediaDevices) navigator.mediaDevices.getUserMedia=()=>{
                         mime,body=guest.assets[key]
                         return route.fulfill(body=body,content_type=mime)
                 if u.netloc=='oxygen.test' and u.path=='/auth/firebase/config':return route.fulfill(json={'enabled':True,'expectedOrigin':'https://oxygen.test'})
+                if (u.netloc=='oxygen.test' and not u.query and route.request.method=='GET' and
+                        u.path in ('/auth/firebase/art/apple-black.png','/auth/firebase/art/apple-white.png')):
+                    art=ROOT/'guest/unified-auth-ui/provider-art'/u.path.rsplit('/',1)[-1]
+                    return route.fulfill(path=art,content_type='image/png')
                 unexpected.append((route.request.method,u.netloc,u.path));route.abort()
             ctx.route('**/*',serve);p=ctx.new_page();p.set_default_timeout(12000);p.set_default_navigation_timeout(30000)
             p.on('pageerror',lambda err:errors.append(str(err)))

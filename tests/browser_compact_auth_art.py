@@ -91,6 +91,16 @@ def run():
                     trigger.click()
                     dialog = page.locator("#info.guest-auth-chooser")
                     expect(dialog).to_be_visible()
+                    # UnifiedEntry serves these exact names itself (not the guest catalog).
+                    # Verify both HTTP bytes and the visible decoded theme variant, no external request.
+                    for name in ("apple-black.png","apple-white.png"):
+                        response=ctx.request.get(origin+"/auth/firebase/art/"+name)
+                        assert response.ok and response.headers["content-type"]=="image/png"
+                        assert response.body()==(ROOT/"guest/unified-auth-ui/provider-art"/name).read_bytes()
+                    apple=dialog.locator('[data-auth-method="apple"] img:visible')
+                    expect(apple).to_have_count(1)
+                    expect(apple).to_be_visible()
+                    assert apple.evaluate("img=>img.complete && img.naturalWidth>0")
                     assert "inset" not in dialog.evaluate("e=>getComputedStyle(e).boxShadow")
                     notice=dialog.locator("#dialog-description")
                     expect(notice).to_have_css("box-shadow","none")
