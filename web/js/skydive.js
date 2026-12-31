@@ -999,7 +999,7 @@
             result.textContent = "Microphone unavailable or already in use. Type a question instead.";
             return;
         }
-        if(tiny && !window.confirm("Use on-device speech for this Sky Dive recording? The selected language pack may download (about 30–40 MiB). Your microphone audio stays on this device. Stop to review; nothing runs automatically.")) return;
+        if(tiny && !window.confirm(window.publisherVoice?.enabled?"Use the installed language pack for this Sky Dive recording? No publisher download during capture. Your microphone audio stays here. Stop to review; nothing runs automatically.":"Use on-device speech for this Sky Dive recording? The selected language pack may download (about 30–40 MiB). Your microphone audio stays on this device. Stop to review; nothing runs automatically.")) return;
         if (personalSTT && (!sameScope(personalSpeechConsent) || personalSpeechConsent.revision !== personalSTT.revision)) {
             if (!window.confirm("Send Sky Dive voice recordings to your selected speech provider " + personalSTT.provider +
                 " (" + personalSTT.model + ")? This uses your own API quota. Recordings are sent on Stop in compact mode. No automatic fallback.")) return;

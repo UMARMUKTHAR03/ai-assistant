@@ -2731,7 +2731,7 @@ window.openTinyAudioFile = () => {
           rememberModel=window.prefs?.tinyAsrRememberModel===true;
     const dlg=document.createElement("dialog");dlg.className="settings-dialog";dlg.setAttribute("aria-label","Transcribe audio on this device");
     const h=document.createElement("h2");h.textContent="Transcribe audio on this device";
-    const detail=document.createElement("p");detail.textContent="Choose a 16-bit PCM WAV (mono/stereo, 8–48 kHz, 0.1–60 seconds). The selected language model may download once; the recording stays on this device. Review its text before adding it to your draft.";
+    const detail=document.createElement("p");detail.textContent=window.publisherVoice?.enabled?"Choose a 16-bit PCM WAV (mono/stereo, 8–48 kHz, 0.1–60 seconds). The installed language model processes it here; no new publisher download. Review its text before adding it to your draft.":"Choose a 16-bit PCM WAV (mono/stereo, 8–48 kHz, 0.1–60 seconds). The selected language model may download once; the recording stays on this device. Review its text before adding it to your draft.";
     const label=document.createElement("p");label.textContent="Selected language: "+(lang||"Not set");
     const file=document.createElement("input");file.type="file";file.accept=".wav,audio/wav,audio/x-wav";file.setAttribute("aria-label","Choose a WAV recording");
     const approve=document.createElement("button");approve.type="button";approve.textContent="Transcribe on device";

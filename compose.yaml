@@ -20,6 +20,7 @@ services:
       BOT_ORIGIN: ${BOT_ORIGIN:-http://127.0.0.1:3000}
       # Remains empty until the operator enables a fully verified asset directory.
       BOT_TINYASR_ASSET_DIR: "${BOT_TINYASR_ASSET_DIR:-}"
+      BOT_BROWSER_VOICE_INSTALLER: "${BOT_BROWSER_VOICE_INSTALLER:-0}"
       BOT_ACCOUNT_LIMIT: ${BOT_ACCOUNT_LIMIT:-50}
       BOT_MODELS: qwen3:1.7b,qwen3:0.6b
       BOT_CONFIG_KEY: ${BOT_CONFIG_KEY:-}

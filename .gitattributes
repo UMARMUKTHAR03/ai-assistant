@@ -10,3 +10,6 @@ web/tinyasr/LICENSE.silero -text
 web/mithi_integrity.mjs -text
 backend/mithi_assets.lock.json -text
 tests/fixtures/speech/en.f32 -text
+
+web/voice-install/manifest.json -text
+web/voice-install/seed/*.mjs -text

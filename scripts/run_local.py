@@ -49,6 +49,7 @@ def local_environment(ollama_port, app_port, model):
     # or remote endpoint. Backend verifies every pinned asset before enabling.
     tiny_assets=os.getenv('BOT_TINYASR_ASSET_DIR')
     if tiny_assets and Path(tiny_assets).is_absolute():env['BOT_TINYASR_ASSET_DIR']=tiny_assets
+    if os.getenv('BOT_BROWSER_VOICE_INSTALLER')=='1':env['BOT_BROWSER_VOICE_INSTALLER']='1'
     env.update(BOT_PROVIDER='ollama', BOT_OLLAMA_HOST='127.0.0.1', BOT_OLLAMA_PORT=str(ollama_port),
         BOT_MODELS=model, BOT_ORIGIN=f'http://127.0.0.1:{app_port}', TRANSCRIPTION_PROVIDER='local',
         WHISPER_CONCURRENCY='1', OXYGEN_WINDOWS_ESPEAK_LOCAL='1', OXYGEN_LOCAL_TEXT_BYOK='1',

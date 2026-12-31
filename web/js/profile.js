@@ -2176,7 +2176,7 @@ function chooseVoice(key="voice") {
             const b=prefButton(name+" (on-device)",()=>{
                 if(saving)return;choice=id;
                 for(const btn of options.querySelectorAll("[data-voice-uri]"))btn.setAttribute("aria-pressed",String(btn.dataset.voiceUri===id));
-                status.textContent="First playback downloads up to about 43 MB. Reply text stays on this device.";
+                status.textContent=window.publisherVoice?.enabled?"Verified voice pack installed. Reply text stays on this device.":"First playback downloads up to about 43 MB. Reply text stays on this device.";
             });
             b.dataset.voiceUri=id;b.setAttribute("aria-pressed",String(choice===id));options.append(b);
         }
@@ -2216,7 +2216,7 @@ function chooseVoice(key="voice") {
         try {await savePreferences({[key]:choice});if(dlg.open)dlg.close();if(!fullSettingsViewEl.hidden)void renderFullSettings("voice");}
         catch(err) {status.textContent=err.message;done.disabled=cancel.disabled=false;saving=false;}
     });
-    dlg.append(prefNode("p","Choose a local voice. Installed browser voices can be previewed here; Mithi Tiny downloads on first playback. A separately selected API voice uses its provider instead.", "profile-meta"),options,status,cancel,done);
+    dlg.append(prefNode("p",window.publisherVoice?.enabled?"Choose an installed local voice. Install Mithi Tiny in Voice settings before selecting it. A separately selected API voice uses its provider instead.":"Choose a local voice. Installed browser voices can be previewed here; Mithi Tiny downloads on first playback. A separately selected API voice uses its provider instead.", "profile-meta"),options,status,cancel,done);
 }
 // Palette exchange is independent of account identity, provider settings,
 // memories and credentials. No arbitrary CSS, URLs or unknown keys.
@@ -2507,6 +2507,16 @@ async function renderFullSettings(cat = activeSettingsCat, options={}) {
             row("TinyASR language",tinyLanguageControl,tinyCatalog?"Choose one supported language or script variant. This is not automatic language detection; real multilingual accuracy varies. One model pack downloads only after consent.":"Model catalog unavailable in this installation. An explicitly selected TinyASR engine will stop rather than use another speech service.");
             row("Retain TinyASR model pack",prefSwitch("tinyAsrRememberModel"),"Allow the browser, where supported, to retain one verified language pack (about 30–38 MiB) for faster reuse. No recording is saved in the model cache. Turning this off stops cache use and requests removal of the saved pack.");
 
+
+            if(window.publisherVoice?.enabled){
+                group("Install device models once");
+                await window.publisherVoice.status();
+                if(!page.isConnected||activeSettingsCat!==cat||fullSettingsViewEl.hidden)return;
+                row("TinyASR selected language",prefButton("Install model",()=>window.publisherVoice.dialog("asr")),"Install only the selected public pack on this browser. No speech leaves your device.");
+                row("Mithi Tiny voices",prefButton("Install voice pack",()=>window.publisherVoice.dialog("mithi")),"Install both local voices and all 11 supported languages; no subscription or API key.");
+                row("Remove installed model",prefButton("Remove ASR model",async()=>{const ok=await window.publisherVoice.purge("asr");showTurnStatus(ok?"Public ASR model removed.":"Could not remove the public model from this browser.",!ok);}));
+                row("Remove installed voice",prefButton("Remove TTS voice",async()=>{const ok=await window.publisherVoice.purge("mithi");showTurnStatus(ok?"Public TTS voice pack removed.":"Could not remove the public voice pack from this browser.",!ok);}));
+            }
             row("Pause before sending",prefSelect("turnPause",["Short","Natural","Long"]),"Wait for a pause of 0.55, 0.9, or 1.6 seconds.");
             row("Interrupt by speaking",prefSwitch("handsFree"),"While replies play, listen for your voice to stop playback. Headphones recommended.");
             group("Dictation");

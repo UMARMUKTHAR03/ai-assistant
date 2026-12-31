@@ -377,11 +377,13 @@ window.openTinyAsrSession=async({lang,mode="stream",onPreview=()=>{},onError=()=
         pending.push(pcm.slice());queued+=pcm.length;count+=pcm.length;pump();return !closed;
     }
     try{
+        if(window.publisherVoice?.enabled&&!await window.publisherVoice.have("asr",lang))throw Error("Install the selected public language pack in Settings → Voice first.");
+        if(!check())throw Error("On-device speech setup cancelled.");
         const c=await window.getTinyAsrCatalog(ctrl.signal);
         if(!check())throw Error("On-device speech session changed.");
         if(!Object.hasOwn(c.languageToPack,lang))throw Error("Choose a supported on-device speech language in Voice settings.");
         if(!window.isSecureContext||typeof Worker!=="function")throw Error("On-device speech needs a supported secure browser.");
-        if(retained&&window.prepareTinyAsrOfflineWorker){
+        if(!window.publisherVoice?.enabled&&retained&&window.prepareTinyAsrOfflineWorker){
             try{await window.prepareTinyAsrOfflineWorker(ctrl.signal);}catch{}
             if(!check())throw Error("Speech setup cancelled.");
         }
@@ -396,7 +398,7 @@ window.openTinyAsrSession=async({lang,mode="stream",onPreview=()=>{},onError=()=
                 else fail("On-device transcription failed. No other speech service was used.");
             }catch{fail("On-device transcription returned an invalid result. No audio was uploaded.");}
         };
-        worker.postMessage({op:"start",lang,mode,rememberModel:retained});
+        worker.postMessage({op:"start",lang,mode,rememberModel:retained&&!window.publisherVoice?.enabled});
         await ready.promise;
         if(!check())throw Error("On-device speech session changed.");
     }catch(e){fail(e?.message||"Could not prepare on-device speech.",false);throw e;}
@@ -974,7 +976,7 @@ function tinySamples(s,data){
 async function beginTinyCapture(s){
     try {
         const detail=s.tinyRemember?"If supported, this browser retains one verified model pack for reuse, not recordings.":"No model cache was requested.";
-        if(!window.confirm("Use TinyASR on this device? Download the selected language model (about 30–38 MiB) before the microphone opens. Your recorded audio stays on this device. "+detail+" Stop keeps an editable draft; it does not send. Recognition may be inaccurate.")){tinyStopCapture(s,"");return;}
+        if(!window.confirm((window.publisherVoice?.enabled?"Use TinyASR on this device? Load the previously installed selected model before opening the microphone; no new publisher download. Your recorded audio stays on this device. ":"Use TinyASR on this device? Download the selected language model (about 30–38 MiB) before the microphone opens. Your recorded audio stays on this device. ")+detail+" Stop keeps an editable draft; it does not send. Recognition may be inaccurate.")){tinyStopCapture(s,"");return;}
         if(!tinyCurrent(s)){tinyStopCapture(s);return;}
         showMicNotice("Preparing on-device speech recognition. Microphone is off.");
         const engine=await window.openTinyAsrSession({lang:s.tinyLang,rememberModel:s.tinyRemember,abortSignal:s.abort.signal,

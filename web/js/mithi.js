@@ -2,7 +2,7 @@
    Only the model worker's fixed same-origin assets may be loaded. No implicit API voice. */
 (() => {
     "use strict";
-    const installed=Boolean(document.querySelector('meta[name="chattpg-mithi"][content="ready"]'));
+    const installed=()=>Boolean(document.querySelector('meta[name="chattpg-mithi"][content="ready"]')||window.publisherVoice?.mithiInstalled);
     const languages = Object.freeze(["hi","en","bn","gu","kn","ml","mr","or","pa","ta","te"]);
     const voices = Object.freeze({"mithi:satvik":"Mithi Tiny · Satvik","mithi:charvi":"Mithi Tiny · Charvi"});
     const maxFrames = 24_000 * 45, maxChars = 160, maxReply = 4000;
@@ -64,7 +64,8 @@
         if(acc.trim())chunks.push(acc);return chunks;
     }
     async function speak(text,voice,signal,onStart,guard=()=>true){
-        if(!installed)return "The selected Mithi Tiny voice pack is not installed on this site. No other speech service was used.";
+        if(window.publisherVoice?.enabled)await window.publisherVoice.status();
+        if(!installed())return "The selected Mithi Tiny voice pack is not installed on this site. No other speech service was used.";
         const configured=(window.prefs?.speechLanguage||"").split("-")[0];
         const automatic=detectLanguageInfo(text).code;
         // Auto cannot identify all Latin-script languages or distinguish Hindi from Marathi.
@@ -97,5 +98,5 @@
         finally{if(speechOwner===owner)speechOwner=null;}
     }
     window.addEventListener("pagehide",()=>{active?.();close();});
-    window.mithiTTS=Object.freeze({voices,languages,speak,installed,busy:()=>Boolean(speechOwner),selected:v=>Object.hasOwn(voices,v)});
+    window.mithiTTS=Object.freeze({voices,languages,speak,get installed(){return installed();},forget:()=>{active?.();close();},busy:()=>Boolean(speechOwner),selected:v=>Object.hasOwn(voices,v)});
 })();

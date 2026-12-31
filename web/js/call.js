@@ -837,11 +837,23 @@ function stopVoiceMonitor(call) {
 
 // Optional local interruption detection. Keep half a second of speech so that
 // transferring the live microphone to the next turn preserves the first word.
+// A multi-sentence operation that starts on Mithi must never silently turn
+// subsequent chunks into server TTS after a mutable preference changes.
+const mithiReadPlans=new WeakMap();
+function planMithiRead(signal,explicitApiVoice){
+    let plan=mithiReadPlans.get(signal);
+    if(!plan&&!explicitApiVoice&&window.mithiTTS?.selected(voicePreference())){
+        plan={voice:voicePreference(),language:window.prefs?.speechLanguage||""};
+        mithiReadPlans.set(signal,plan);
+    }
+    if(!plan)return null;
+    return {...plan,changed:explicitApiVoice||voicePreference()!==plan.voice||(window.prefs?.speechLanguage||"")!==plan.language};
+}
 function selectedDeviceMithi(){
     return Boolean(!window.personalProvider?.unifiedSpeech && !window.personalProvider?.speech && !window.personalSpeech?.tts && window.mithiTTS?.selected(voicePreference()));
 }
 function syncVoiceMonitor(call) {
-    if (!callMediaAllowed(call) || call.sharedTOD || selectedDeviceMithi() || window.mithiTTS?.busy() || (call.tinyASR && !call.tinyRemember) || !window.prefs?.handsFree || call.muted || call.phase !== "Speaking" || !call.work?.abort) {
+    if (!callMediaAllowed(call) || call.sharedTOD || call.mithiStart || selectedDeviceMithi() || window.mithiTTS?.busy() || (call.tinyASR && !call.tinyRemember) || !window.prefs?.handsFree || call.muted || call.phase !== "Speaking" || !call.work?.abort) {
         stopVoiceMonitor(call);
         return;
     }
@@ -884,6 +896,9 @@ function syncVoiceMonitor(call) {
 window.addEventListener("prefchange", () => {
     if (activeCall) {
         if(activeCall.tinyASR && !callOwnerCurrent(activeCall)){endCall(false,false);return;}
+        if(activeCall.mithiStart && (!selectedDeviceMithi()||voicePreference()!==activeCall.mithiStart.voice||(window.prefs?.speechLanguage||"")!==activeCall.mithiStart.language)){
+            endCall(false,false);showTurnStatus("Device voice changed. Start a new call to use it.");return;
+        }
         if(activeCall.tinyASR && window.prefs?.liveTranscript===false)activeCall.tinyInterim="";
         syncVoiceMonitor(activeCall);
         renderLiveTranscript(activeCall);
@@ -1300,8 +1315,10 @@ async function speakCallSentence(text, voice, signal, onStart, prefetchedPromise
     if(unified&&!unifiedSpeechSlotMatches("tts"))
         return "The selected model connection has no supported spoken-reply capability.";
     const explicitApiVoice = Boolean(unified || window.personalProvider?.speech || window.personalSpeech?.tts);
-    if (!explicitApiVoice && window.mithiTTS?.selected(voicePreference())) {
-        return window.mithiTTS.speak(text,voicePreference(),signal,onStart);
+    const localMithi=planMithiRead(signal,explicitApiVoice);
+    if(localMithi){
+        if(localMithi.changed)return "Device voice changed. Start speech again.";
+        return window.mithiTTS.speak(text,localMithi.voice,signal,onStart);
     }
     // The explicitly selected independent voice endpoint has a documented
     // short text limit. Split at grapheme boundaries and do not prefetch or
@@ -1694,7 +1711,7 @@ async function completeCallRecording(call, automatic = false) {
             const remaining = reply.startsWith(first) ? reply.slice(first.length).trim() : (first ? "" : reply);
             if (remaining) {
                 const chunks = (call.personalVoice ? [spokenText(remaining)] : splitCallSentences(spokenText(remaining))).filter(Boolean);
-                const prefetch = !selectedDeviceMithi() && !window.personalSpeech?.tts && (window.personalProvider?.speech || !window.prefs?.voice);
+                const prefetch = !call.mithiStart && !mithiReadPlans.has(work.abort.signal) && !selectedDeviceMithi() && !window.personalSpeech?.tts && (window.personalProvider?.speech || !window.prefs?.voice);
                 let nextBlobPromise = prefetch && chunks.length > 1 ? fetchServerTtsBlob(chunks[0], work.abort.signal).catch(() => null) : null;
                 for (let i = 0; i < chunks.length && current(); i++) {
                     const currentPromise = nextBlobPromise;
@@ -2110,7 +2127,7 @@ callOpen.addEventListener("click", async () => {
         if(tinyASR){
             // This authorizes this call only. No reuse of the separate provider/audio consent.
             const keyNote=personalVoice?" Your existing selected chat and spoken-reply providers may charge under their own terms.":"";
-            const modelNote=tinyRemember
+            const modelNote=window.publisherVoice?.enabled?"The selected installed model loads locally. If removed or evicted, reinstall explicitly in Voice settings; this call never downloads a new publisher pack.":tinyRemember
                 ? "The selected 30–38 MiB language model is reused from this browser's cache when available. If evicted, it may download again during this call."
                 : "The selected 30–38 MiB language model loads for one spoken turn at a time. It is not saved. Unmute after each turn to load it again.";
             if(!window.confirm("Use TinyASR on this device for this call? "+modelNote+" Microphone audio stays in this browser. At a pause, recognized text is sent to your configured chat for a reply, and reply text may go to your configured speech output. Completed text is saved in call history. No automatic speech-provider fallback."+keyNote))return;
@@ -2182,6 +2199,7 @@ callOpen.addEventListener("click", async () => {
             lines: [], typedTurns: 0, completedVoiceTurns: [], sharedTurns:[],
         };
         activeCall = call;
+        if(selectedDeviceMithi()&&(!call.sharedTOD||call.sharedReplyVoice==="device"))call.mithiStart={voice:voicePreference(),language:window.prefs?.speechLanguage||""};
         handleCallText = call.sharedTOD?()=>{showTurnStatus("End the shared voice call before sending typed chat.",true);return false;}:(turn)=>submitCallText(call,turn);
         syncDictationUI();
         if (call.mode !== "dot") profileOpen = false;

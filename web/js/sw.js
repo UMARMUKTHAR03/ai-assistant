@@ -62,6 +62,7 @@ self.addEventListener("message",event=>{
 self.addEventListener("install", event => event.waitUntil(self.skipWaiting()));
 self.addEventListener("activate", event => event.waitUntil(self.clients.claim()));
 self.addEventListener("fetch", event => {
+    if(typeof handleInstalledVoice==="function"&&handleInstalledVoice(event))return;
     const url=new URL(event.request.url);
     if(event.request.method==="GET"&&event.request.destination==="worker"&&url.origin===self.location.origin&&url.pathname===ASR_WORKER&&!url.search){
         event.respondWith((async()=>{

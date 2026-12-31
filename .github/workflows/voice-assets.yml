@@ -6,6 +6,11 @@ on:
       - '.github/workflows/voice-assets.yml'
       - 'backend/*asr*'
       - 'backend/mithi*'
+      - 'backend/voice_install.py'
+      - 'web/voice-install/**'
+      - 'web/js/publisher-voice.js'
+      - 'tests/*publisher_voice*'
+      - 'scripts/pack_publisher_voice.py'
       - 'web/tinyasr/**'
       - 'web/mithi_integrity.mjs'
       - 'web/js/mithi.js'
@@ -34,7 +39,7 @@ jobs:
   enabled-browser:
     name: Verify real enabled browser voice
     runs-on: ubuntu-latest
-    timeout-minutes: 35
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v5
         with:
@@ -77,6 +82,22 @@ jobs:
           MITHI_MOBILE=1 python -m tests.browser_mithi_voice
           python -m tests.browser_mithi_integrity
           python -m tests.browser_combined_voice
+          python -m unittest tests.test_publisher_voice -v
+      - name: Browser publisher model installer (isolated fixture, no live publisher requests)
+        shell: bash
+        run: |
+          set -euo pipefail
+          export PUBLISHER_TEST_ASR="$RUNNER_TEMP/tinyasr-assets"
+          export PUBLISHER_TEST_MITHI="$GITHUB_WORKSPACE/web/mithi"
+          export PUBLISHER_MANUAL_ASR="$RUNNER_TEMP/en.chattpg-voicepack"
+          export PUBLISHER_MANUAL_MITHI="$RUNNER_TEMP/mithi.chattpg-voicepack"
+          python scripts/pack_publisher_voice.py --group asr --language en --assets "$PUBLISHER_TEST_ASR" --output "$PUBLISHER_MANUAL_ASR"
+          python scripts/pack_publisher_voice.py --group mithi --assets "$PUBLISHER_TEST_MITHI" --output "$PUBLISHER_MANUAL_MITHI"
+          git worktree add --detach "$RUNNER_TEMP/publisher-voice-source" HEAD
+          cd "$RUNNER_TEMP/publisher-voice-source"
+          unset BOT_TINYASR_ASSET_DIR
+          python -m tests.browser_publisher_voice
+          ACCOUNTLESS=1 MANUAL_PACKS=1 python -m tests.browser_publisher_voice
   enabled-render-image:
     name: Verify enabled Render image assets
     runs-on: ubuntu-latest
