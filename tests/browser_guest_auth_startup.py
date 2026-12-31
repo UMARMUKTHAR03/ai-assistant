@@ -4,7 +4,14 @@ from urllib.parse import urlsplit
 from playwright.async_api import async_playwright,expect
 from backend.guest_static import GuestStatic
 from tests.browser_auth_reset import FILES,ORIGIN,ROOT
-from tests.browser_protected_auth import BRIDGE
+from tests.browser_protected_auth import BRIDGE as PROTECTED_BRIDGE
+# This startup race covers both a genuine failed provider return and an
+# interrupted redirect with no SDK result (an ordinary quiet cancellation).
+BRIDGE=PROTECTED_BRIDGE.replace(
+    'throw Object.assign(Error("fixture cancelled"),{code:"oxygen/redirect"});',
+    'if(sessionStorage.getItem("qa:startup-quiet")==="1")return "redirect_incomplete";'
+    'throw Object.assign(Error("fixture cancelled"),{code:"oxygen/redirect"});')
+assert BRIDGE!=PROTECTED_BRIDGE
 APP=ORIGIN+"/chattpg/";LOGIN=ORIGIN+"/auth/firebase/login"
 
 async def run():
@@ -62,29 +69,40 @@ async def run():
             # Real browser navigation pattern on cancel, local provider only.
             await d.locator('a[data-auth-method="google"]').click()
             await expect(p).to_have_url(ORIGIN+"/fixture-provider-return",timeout=20000)
-            await p.go_back(wait_until="domcontentloaded")
-            await expect(p.get_by_role("link",name="Back to sign-in options")).to_be_visible(timeout=20000)
-            # Returning from the genuine owned route (simulated SDK cancellation).
-            # Queue a manual signup while the guest router is held, replacing
-            # the existing programmatic login-return hint only after ready.
+            # A genuine SDK verification error goes directly to the normal
+            # guest chooser. Hold its real router and queue a deliberate
+            # signup, overriding only the older one-use login-return notice.
             hold=True;held=asyncio.Event();release=asyncio.Event()
+            await p.go_back(wait_until="commit")
+            await asyncio.wait_for(held.wait(),30)
+            await expect(p).to_have_url(APP)
+            notice=await p.evaluate("()=>JSON.parse(sessionStorage.getItem('oxygen.auth.return-picker.v1'))")
+            assert notice and set(notice)=={"signup","issuedAt","notice"} and notice["signup"] is False
+            assert notice["notice"]=="Google sign-in could not be confirmed. Choose a sign-in method and try again."
             count=paths.count("/auth/firebase/login")
-            await p.get_by_role("link",name="Back to sign-in options").click()
             await queued(signup)
             assert paths.count("/auth/firebase/login")==count
             hold=False;release.set();await visible(True)
+            await expect(d.locator('[role="status"]')).to_be_empty()
+            assert await p.evaluate("()=>sessionStorage.getItem('oxygen.auth.return-picker.v1')") is None
             assert paths.count("/fixture-provider-return")==1
-            # Repeated login after cancellation via actual browser Back.
+            # A true interrupted SDK redirect returns to the clean guest
+            # landing without any automatic chooser or stale error notice.
+            await p.evaluate("()=>sessionStorage.setItem('qa:startup-quiet','1')")
             await d.locator('a[data-auth-method="google"]').click()
             await expect(p).to_have_url(ORIGIN+"/fixture-provider-return",timeout=20000)
-            await p.go_back(wait_until="domcontentloaded")
-            await expect(p.get_by_role("link",name="Back to sign-in options")).to_be_visible(timeout=20000)
             hold=True;held=asyncio.Event();release=asyncio.Event()
-            count=paths.count("/auth/firebase/login")
             await p.go_back(wait_until="commit")
+            await asyncio.wait_for(held.wait(),30)
+            await expect(p).to_have_url(APP)
+            assert await p.evaluate("()=>sessionStorage.getItem('oxygen.auth.return-picker.v1')") is None
+            await expect(d).to_be_hidden()
+            count=paths.count("/auth/firebase/login")
             await queued(login)
             assert paths.count("/auth/firebase/login")==count
             hold=False;release.set();await visible(False)
+            await expect(d.locator('[role="status"]')).to_be_empty()
+            assert await p.evaluate("()=>sessionStorage.getItem('oxygen.auth.return-picker.v1')") is None
             assert paths.count("/fixture-provider-return")==2
             await p.keyboard.press("Escape");await expect(d).to_be_hidden();await expect(login).to_be_focused()
             # Explicit Escape while the controller is held must cancel the
@@ -126,7 +144,7 @@ async def run():
             await stalled.close()
             assert not denied and not posts,(denied,posts)
             await c.close()
-            print(f"PASS {w}x{h}: delayed initial guest, provider Back and Other methods, latest early header choice, exact single modal, no provider auto launch",flush=True)
+            print(f"PASS {w}x{h}: delayed initial guest, genuine error and quiet Back, latest early header choice, exact single modal, no provider auto launch",flush=True)
         await browser.close()
 
 if __name__=="__main__":asyncio.run(run())
