@@ -260,9 +260,11 @@ def run():
             expect(field).to_have_value('Saved draft');assert len(requests)==before
             # The hosted managed call cannot silently interpret client text as a receipt.
             starts=p.evaluate('()=>fx.streams.length')
+            p.evaluate("micConfig.sharedTODCallConfigured=true;window.sharedDemoSelected=()=>false")
             p.locator('#call-open').click()
             assert p.evaluate('()=>!activeCall && fx.streams.length')==starts
-            expect(p.get_by_text('Automatic private speech currently supports chat and TOD dictation.',exact=False)).to_be_visible()
+            expect(p.get_by_text('Managed or hosted shared calls require their configured audio service.',exact=False)).to_be_visible()
+            p.evaluate("micConfig.sharedTODCallConfigured=false;window.sharedDemoSelected=()=>false")
             assert speech==['synthetic shared quota 429'] and not outside and not errors,(speech,outside,errors)
             assert all(method=='GET' and not cookie and not referer for _,method,cookie,referer in requests),requests
             print('PASS ambiguous mixed speech: explicit retry/one-use selection, no third download or service, draft preserved. External intercepted pack files',len(requests),'speech posts',speech,flush=True)

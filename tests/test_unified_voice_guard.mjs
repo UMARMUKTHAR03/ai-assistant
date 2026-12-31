@@ -24,7 +24,7 @@ function fixture(){
     const window={personalProvider:{provider:"gemini-typed",revision:"fixture-chat",unifiedSpeech:true},
         personalSpeech:{stt:{...linked,revision:"fixture-stt"},tts:null},account:{},SpeechSynthesisUtterance:function(){}};
     window.providerHeaders=()=>({"X-Oxygen-Provider":window.personalProvider.revision});
-    const context=vm.createContext({window,workspaceSessionContext:"fixture",workspaceSessionBlocked:false,
+    const context=vm.createContext({window,activeCall:null,workspaceSessionContext:"fixture",workspaceSessionBlocked:false,
         speech,SpeechSynthesisUtterance:window.SpeechSynthesisUtterance,Intl,AbortController,Promise,setTimeout,clearTimeout,
         spokenText:text=>text,voicePreference:()=>voice.voiceURI,detectLanguageInfo:()=>({label:"English"}),
         OWN_TTS_LIMIT_NOTICE:"quota",OWN_TTS_CONNECTION_NOTICE:"connection",

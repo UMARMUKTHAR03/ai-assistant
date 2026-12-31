@@ -649,7 +649,10 @@
         readout = new AbortController();
         const signal = readout.signal;
         (async () => {
-            for (const chunk of splitCallSentences(spokenText(text.slice(0, 900)))) {
+            // Keep readout opt-in. Classify the whole bounded reply once
+            // rather than guessing the language of short individual chunks.
+            const chunks=selectedDeviceMithi()&&!window.prefs?.speechLanguage?[spokenText(text)]:splitCallSentences(spokenText(text.slice(0,900)));
+            for (const chunk of chunks) {
                 if (signal.aborted) break;
                 const notice=await speakCallSentence(chunk, callVoice(chunk), signal, () => {});
                 if(notice && !signal.aborted){result.append(node("small"," "+notice));break;}

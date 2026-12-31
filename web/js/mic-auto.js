@@ -41,7 +41,7 @@ function offerAutoDictation(force=false){
     if(!force&&window.prefs?.deviceDictationChoice==="configured")return false;
     const scope=autoScope(),valid=()=>autoScopeCurrent(scope)&&autoSetupAvailable()&&!capture;
     const dlg=autoSetupDialog=prefDialog("Choose dictation");
-    dlg.append(prefNode("p","Automatic private speech detects supported spoken languages on this device. Enable a small language detector once; a matching speech model is downloaded only after you consent. It never uploads your voice. Automatic detection currently covers normal and TOD chat dictation. Calls and Sky Dive still require an explicit supported speech setting; choosing automatic mode does not silently switch them to another service."),
+    dlg.append(prefNode("p","Automatic private speech detects supported spoken languages on this device. Enable a small language detector once; a matching speech model is downloaded only after you consent. It never uploads your voice. Automatic detection covers normal and TOD dictation and eligible foreground ordinary local or connected-model calls. Managed shared calls and Sky Dive still require an explicit supported speech setting; choosing automatic mode does not silently switch them to another service."),
         prefNode("p",ownerDictationConfigured()?"Configured shared speech has strict free limits; live text may be unavailable. No paid fallback.":"Keep using the configured speech service, or install private automatic speech."),
         prefButton("Enable automatic speech",()=>{if(!valid())return dlg.close();dlg.close();window.publisherVoice.dialog("lid",{enableAuto:true});}),
         prefButton(ownerDictationConfigured()?"Continue limited speech":"Continue configured speech",async()=>{if(!valid())return dlg.close();try{await savePreferences({deviceDictationChoice:"configured",sttEngine:"configured"},valid);if(valid())showMicNotice("Configured speech selected. Tap the microphone to speak. Limits may apply.");}catch{if(valid())showMicError("Could not save your speech choice. No audio was sent.");}finally{if(dlg.open)dlg.close();}}),
@@ -70,8 +70,8 @@ function autoClear(s){
     autoCancelWarm(s);s.autoLid?.close();s.autoLid=null;for(const part of s.autoPCM||[])part.fill(0);s.autoPCM=[];s.autoPendingFrames=0;s.autoStrong=null;s.autoConflict=false;
 }
 const autoSpeechCurrent=s=>tinyCurrent(s)&&s.autoTiny;
-async function openTinyLidSession(s){
-    const current=()=>autoSpeechCurrent(s)&&!s.abort.signal.aborted;
+async function openTinyLidSession(s,owns=()=>autoSpeechCurrent(s)){
+    const current=()=>owns()&&!s.abort.signal.aborted;
     if(!current()||!await window.publisherVoice?.have("lid")||!current())throw Error("Install the automatic language detector first.");
     const worker=new Worker("/voice-install/lid-worker.js");
     let ended=false,seq=0,pending=null;

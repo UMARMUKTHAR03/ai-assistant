@@ -67,8 +67,8 @@ function askPermit(stage,signal){
 }
 async function install(m){
     if(used)throw Error("One explicit installation only");used=true;
-    const group=m.group,pack=group==="mithi"||group==="lid"?"all":VOICE_MANIFEST.languageToPack[m.lang];
-    if(!viId(m.id)||(!["asr","mithi","lid"].includes(group))||(group==="asr"&&!viValidPack(pack))||!navigator.locks||!self.caches)throw Error("Device pack installation unavailable");
+    const group=m.group,pack=group==="mithi"||group==="lid"||group==="textLid"?"all":VOICE_MANIFEST.languageToPack[m.lang];
+    if(!viId(m.id)||(!["asr","mithi","lid","textLid"].includes(group))||(group==="asr"&&!viValidPack(pack))||!navigator.locks||!self.caches)throw Error("Device pack installation unavailable");
     const entries=viPaths(group,pack);
     if(!entries.length||entries.length>50||entries.reduce((n,[,x])=>n+x.bytes,0)>50*1024*1024)throw Error("Pack exceeds bounded size");
     const controller=new AbortController(),timeout=setTimeout(()=>controller.abort(),210000);

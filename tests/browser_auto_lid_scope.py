@@ -25,15 +25,24 @@ with TemporaryDirectory() as tmp,sync_playwright() as pw:
   def end():
    if p.evaluate('!!activeCall'):p.locator('#call-end').click();wait(p,'!activeCall')
   def sky_open():sidebar_action(p,'#sky-open');expect(p.locator('#skydive')).to_be_visible()
-  pref('tinyasr-auto');n=p.evaluate('fx.streams.length');p.locator('#voice-shortcut').click();expect(p.locator('#turn-status')).to_contain_text('Automatic');assert p.evaluate('fx.streams.length')==n and p.evaluate('!activeCall')
-  sidebar_action(p,'#dot-mode-btn');wait(p,"activeThreadId==='dot'&&!input.disabled");p.locator('#call-open').click();expect(p.locator('#turn-status')).to_contain_text('Automatic');assert p.evaluate('fx.streams.length')==n and p.evaluate('!activeCall')
-  sky_open();sky=p.locator('#skydive');smic=sky.locator('#sky-mic');result=sky.locator('.sky-result');field=sky.get_by_role('textbox',name='Control computer',exact=True)
+  pref('tinyasr-auto');p.evaluate("window.sharedDemoSelected=()=>true");n=p.evaluate('fx.streams.length');p.locator('#voice-shortcut').click();expect(p.locator('#turn-status')).to_contain_text('Shared demo text does not use your key');assert p.evaluate('fx.streams.length')==n and p.evaluate('!activeCall')
+  sidebar_action(p,'#dot-mode-btn');wait(p,"activeThreadId==='dot'&&!input.disabled");p.locator('#call-open').click();expect(p.locator('#turn-status')).to_contain_text('Shared demo text does not use your key');assert p.evaluate('fx.streams.length')==n and p.evaluate('!activeCall')
+  p.evaluate("window.sharedDemoSelected=()=>false;micConfig.sharedTODCallConfigured=true");p.locator('#call-open').click();expect(p.locator('#turn-status')).to_contain_text('Managed or hosted shared calls require');assert p.evaluate('fx.streams.length')==n and p.evaluate('!activeCall')
+  # In managed configured-speech entry, first-use ordinary Mithi setup
+  # must not interrupt the actual receipt-bearing consent flow.
+  pref('configured');p.evaluate("""()=>{fx.originalConfirm=window.confirm;fx.managedPrompts=[];window.confirm=m=>{fx.managedPrompts.push(m);return false;};}""")
+  p.locator('#call-open').click();wait(p,"fx.managedPrompts.some(m=>m.startsWith('Use shared hosted voice'))")
+  assert p.evaluate('!activeCall && fx.streams.length==='+str(n)+' && prefs.deviceReplyChoice==="ask"')
+  expect(p.get_by_role('dialog',name='Set up private reply voice')).to_have_count(0)
+  p.evaluate("()=>{window.confirm=fx.originalConfirm;delete fx.originalConfirm;}");pref('tinyasr-auto')
+  print('PASS managed configured call reaches existing consent, not ordinary Mithi setup; cancel opens no mic',flush=True)
+  p.evaluate("micConfig.sharedTODCallConfigured=false");sky_open();sky=p.locator('#skydive');smic=sky.locator('#sky-mic');result=sky.locator('.sky-result');field=sky.get_by_role('textbox',name='Control computer',exact=True)
   smic.click();expect(result).to_contain_text('Automatic');assert p.evaluate('fx.streams.length')==n
   # Text-only review is allowed and must survive a later speech preference change.
   field.fill('Open YouTube');p.evaluate("document.querySelector('#skydive form').requestSubmit()")
   expect(result).to_contain_text('Review action');expect(result.get_by_role('link')).to_be_visible();pref('configured');pref('tinyasr-auto');expect(result.get_by_role('link')).to_be_visible();expect(field).to_have_value('Open YouTube')
   result.get_by_role('button',name='Cancel action').click();field.fill('');p.evaluate('window.closeSkydive()');print('PASS new auto-mode guard ordinary/TOD/Sky; typed Sky review preserved across engine changes',flush=True)
-  pref('configured');sidebar_action(p,'#new-chat-btn');wait(p,"activeThreadId==='__draft__'&&!input.disabled");p.locator('#voice-shortcut').click();wait(p,"activeCall?.phase==='Listening'")
+  pref('configured');sidebar_action(p,'#new-chat-btn');wait(p,"activeThreadId==='__draft__'&&!input.disabled");p.evaluate("savePreferences({deviceReplyChoice:'configured'})");p.locator('#voice-shortcut').click();wait(p,"activeCall?.phase==='Listening'")
   assert p.evaluate("fx.streams.at(-1).readyState==='live'");pref('tinyasr-auto');wait(p,"!activeCall && fx.streams.at(-1).readyState==='ended'",5000);print('PASS configured ordinary call restored explicitly, retired on auto preference hydration with mic closed',flush=True)
   pref('configured');sky_open();smic.click();expect(sky).to_have_attribute('data-mic-state','recording');pref('tinyasr-auto');wait(p,"!window.skydiveMicActive() && fx.streams.at(-1).readyState==='ended'",5000);assert not posts;print('PASS configured Sky active mic retired on auto preference hydration, no audio POST',flush=True)
   # Actual prior speech Stop with response held. Preference changes while STT

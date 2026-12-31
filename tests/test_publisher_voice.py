@@ -80,6 +80,23 @@ class PublisherVoice(unittest.TestCase):
         self.assertNotEqual(v.group_version(changed,"asr"),v.LEGACY_NAMESPACE)
         self.assertEqual(v.group_version(changed,"mithi"),v.LEGACY_NAMESPACE)
         self.assertIn(b"const VOICE_GROUP_VERSIONS=",v.JS_BASE)
+    def test_text_lid_pins_and_independent_namespace(self):
+        entries={p:m for p,m in v.DOC["assets"].items() if m["group"]=="textLid"}
+        self.assertEqual(sum("file" not in m for m in entries.values()),2)
+        self.assertLess(sum(m["bytes"] for m in entries.values()),2*1024*1024)
+        self.assertEqual(entries["/voice-install/text-lid-assets/lid.176.ftz"]["sha256"],"8f3472cfe8738a7b6099e8e999c3cbfae0dcd15696aac7d7738a8039db603e83")
+        self.assertEqual(entries["/voice-install/text-lid-assets/fasttext-core.wasm"]["sha256"],"eaaba4481d3bc9763a82de0600da4b17c527ad9e247456986c805ae9ba40eb41")
+        import copy
+        changed=copy.deepcopy(v.DOC)
+        changed["assets"]["/voice-install/text-lid-assets/lid.176.ftz"]["sha256"]="0"*64
+        for group in ("asr","mithi","lid"):
+            self.assertEqual(v.group_version(changed,group),v.GROUP_VERSIONS[group])
+        self.assertNotEqual(v.group_version(changed,"textLid"),v.GROUP_VERSIONS["textLid"])
+        with patch.object(v,"enabled",return_value=True):
+            for path in entries:
+                h=Handler(path,"HEAD");self.assertTrue(v.handle(h));self.assertEqual(h.status,404)
+            h=Handler("/voice-install/source/text-lid/NOTICE.txt");self.assertTrue(v.handle(h));self.assertEqual(h.status,200)
+            self.assertIn(b"CC BY-SA 3.0",h.wfile.getvalue())
     def test_exact_redirect_scope(self):
         self.assertTrue(any('/api/resolve-cache/models/Oomni/mithi-tiny/' in x for x in v.REMOTE_SOURCES))
         self.assertTrue(any('/api/resolve-cache/spaces/Oomni/mithi-tiny-demo/' in x for x in v.REMOTE_SOURCES))

@@ -166,8 +166,8 @@ engines do not supply the chat/LLM answer, an API entitlement, or online search.
 
 | Engine | Scope | Language and resource limits |
 | --- | --- | --- |
-| **TinyASR** · speech → text | Normal and TOD composer mic → live editable draft → Stop; ordinary/non-managed TOD call turns; Sky Dive reviewed instruction; explicit bounded PCM WAV → reviewed draft. | Upstream advertises 75 languages plus variants; pinned catalog has 94 selectable language/script/dialect codes. Explicit selected-language mode remains. The guarded publisher installer also offers automatic TinyLID recognition in normal/TOD dictation after consent: ~6.7 MB language detector, then one explicitly installed detected ASR pack (~31–41 MB). 74 mapped spoken-language classes; short/mixed speech may require retry. One ASR pack retained, no automatic switch/download, no automatic-call or Sky Dive guarantee. |
-| **Mithi Tiny** · text → speech | Existing Read aloud, ordinary/TOD device reply, shared TOD device voice and optional Sky Dive reply readout. | Satvik and Charvi in English, Hindi, Bengali, Gujarati, Kannada, Malayalam, Marathi, Odia, Punjabi, Tamil and Telugu. About 43 MB runtime/model download before HTTP compression, not the advertised Python weights alone. Other languages need a separately selected compatible existing voice. |
+| **TinyASR** · speech → text | Normal and TOD composer mic → live editable draft → Stop; ordinary/non-managed TOD call turns; Sky Dive reviewed instruction; explicit bounded PCM WAV → reviewed draft. | Upstream advertises 75 languages plus variants; pinned catalog has 94 selectable language/script/dialect codes. Explicit selected-language mode remains. The guarded publisher installer also offers automatic TinyLID recognition in normal/TOD dictation after consent: ~6.7 MB language detector, then one explicitly installed detected ASR pack (~31–41 MB). 74 mapped spoken-language classes; short/mixed speech may require retry. One ASR pack retained, no automatic switch/download. Eligible ordinary local or connected-model foreground calls can explicitly use automatic language detection with the retained matching pack; no automatic Sky Dive or managed shared-call support. |
+| **Mithi Tiny** · text → speech | Existing Read aloud, ordinary/TOD device reply, shared TOD device voice and optional Sky Dive reply readout. | Satvik and Charvi in English, Hindi, Bengali, Gujarati, Kannada, Malayalam, Marathi, Odia, Punjabi, Tamil and Telugu. About 43 MB runtime/model download plus an optional ~1.5 MB broad text-language detector. An explicit one-time device setup is offered from Read aloud and eligible ordinary calls; language resolution uses the complete reply. Ambiguous/unsupported replies do not guess or silently invoke another service. |
 
 In Settings → Voice, explicitly choose TinyASR and its language, then decide
 whether the browser may retain one verified language pack. The mic opens only
@@ -175,9 +175,14 @@ after the consent and current-account checks; recorded PCM is decoded on the
 user's device. Stop keeps an editable composer draft, never sends it. A voice
 call's final recognized text enters its existing, consented chat path. Select
 Mithi Tiny for Chat voice and/or TOD voice for local spoken replies. The chat
-model still generates the reply independently; Mithi reads that text locally.
+model still generates the reply independently; Mithi reads that text locally. With the browser publisher installer, the first eligible Read aloud or ordinary Call offers private reply setup; after explicit download/verification, close and tap again. Existing explicit browser/API voices and speech language selections remain unchanged. Supported distinctive short scripts need strong model agreement; short Latin, Bengali and Devanagari, mixed or unsupported replies can abstain. Choose a supported language explicitly when uncertain. No automatic microphone or playback after setup. Automatic speech detection and reply-language detection are separate verified model packs. Each first setup or language replacement needs explicit consent. The installer allows three publisher attempts per browser in 15 minutes; setting up both detectors and both speech engines can require waiting or explicitly importing exact verified model files. It never bypasses this limit, downloads automatically, or sends recorded audio to the publisher.
 The microphone stays off during Mithi synthesis/playback (no barge-in for this
-voice). End/Stop cancel reply speech. Mute also cancels in TinyASR and managed
+voice). Foreground automatic-ASR calls end when leaving the owning view,
+if language is unclear or the matching pack is unavailable; neither background
+capture nor automatic reopening is enabled. Chat answers still come from the
+existing explicitly configured local or connected model, subject to its own
+limits. No-key hosted managed/shared calls are not converted to text-only
+client calls; their required audio receipt and quota are preserved. End/Stop cancel reply speech. Mute also cancels in TinyASR and managed
 shared calls; ordinary calls using the configured speech-to-text route retain
 their existing microphone-only Mute behavior. The canonical signed-out guest and
 managed shared-call receipt requirements are unchanged: a managed WAV+receipt
@@ -207,7 +212,7 @@ and runtime configuration after capacity review. The complete TinyASR catalog
 adds roughly 1.26 GiB of server-side public packs; Mithi adds about 69 MB total
 including corresponding source and notices. Neither needs inference on Render,
 but image storage, build bandwidth, startup verification and per-visitor asset
-traffic still matter. Preparing a local pack does not change the hosted service.
+traffic still matter. Preparing a local pack does not change the hosted service. In browser publisher mode (BOT_BROWSER_VOICE_INSTALLER=1 without prebundled server packs), scripts/prepare_mithi_text_lid.py stages the two exact public detector binaries and scripts/pack_publisher_voice.py --group textLid creates an exact browser import. Current publisher download budget is unchanged. This mode is available on exact accountless loopback and configured signed-in HTTPS, not canonical signed-out guests.
 Leave the settings unset/default-off to use the original routes unchanged. On Render, the three named nonsecret environment settings provide both build arguments and runtime path ([Docker setup](https://render.com/docs/docker-secrets)). Review current free allowance and spend policy before enabling. Cold combined asset transfer is substantial; a free host does not promise unlimited speech.
 
 **Privacy and offline:** both engines verify pinned public assets, bound workload,
@@ -215,9 +220,7 @@ and never send microphone PCM or reply text to an STT/TTS remote service when
 selected. Explicit chat sends still use the user's chosen chat route. TinyASR can
 retain one verified pack plus runtime and exact service-worker bootstrap on
 supported browsers if opted in; disabling retention removes the app-managed
-cache. Mithi deliberately does not persist any model cache, only a bounded warm
-in-memory worker (idle eviction after 25 seconds); the original demo's cache is
-not used. A prepared accountless local page can use warm/cached speech while
+cache. Prebundled Mithi uses only a bounded warm in-memory worker (idle eviction after 25 seconds). The opt-in publisher installer retains only hash-verified public model bytes (Mithi and text detector in separate removable packs), never reply text or audio; the original demo cache is not used. A prepared accountless local page can use warm/cached speech while
 network is disconnected; authenticated sessions still require their current
 account check. There is no cold offline hosted login or guaranteed offline app.
 Older phones, physical Safari/Android, Bluetooth/audio routing, mixed-language

@@ -74,8 +74,7 @@ usage still depends on retained assets and browser capability; hosted sessions
 remain subject to authenticated boundaries.
 
 Switching the saved engine to automatic mode cancels any current configured call, voice recording, or pending voice-derived Sky Dive action without sending more speech. The editable draft and separately reviewed typed or visual actions are not converted into speech or executed. Automatic mode does not control a managed hosted voice call, which requires
-its authorized WAV receipt; ordinary-call and Sky Dive automatic integration
-are separate work. The same prior configured/manual selected-language modes
+its authorized WAV receipt. An ordinary local loopback or already eligible explicit own-key call can opt into foreground automatic language detection with local PCM, no publisher downloads during capture, no background or automatic re-opening on view return, stable/final language decision and exact session checks before final text goes to the existing selected chat. An unavailable/unclear language or bounded buffer stops the current call, with explicit re-start after any model install. This is not an unattended hosted shared free-call path. A short utterance may first be decoded at its pause and produce final text rather than a visible live caption; no universal real-time latency is claimed. Sky Dive automatic integration remains separate work. The same prior configured/manual selected-language modes
 remain available through explicit settings. No silently selected service.
 The local test used six real CC BY 4.0 FLEURS-derived evaluation clips for
 language ID and two reproducible licensed Tamil/English clips for actual
@@ -88,3 +87,5 @@ linked above (Apache-2.0; reused Silero VAD retains MIT). For offline manual
 import, use the pack_publisher_voice.py helper with --group lid, --assets
 pointing to verified public models, and --output language.chattpg-voicepack.
 Publish only as separately authorized, versioned software artifacts with notices.
+
+Ordinary-call synthetic test uses the same two licensed FLEURS clips with a documented English-only non-clipping gain of 64 (original RMS 0.00088, peak 0.0063; runtime onset threshold unchanged), true 16 kHz sample cadence, local MockAdapter chat and mocked playback. Desktop and 390-width actual ASR final turns do not attest physical-device audio, active live captions on short phrases, or hosted managed calling.

@@ -1,0 +1,62 @@
+[
+  {
+    "language": "ta",
+    "id": "ta-test-10555982178268372892",
+    "source_url": "https://huggingface.co/datasets/google/fleurs/resolve/70bb2e84b976b7e960aa89f1c648e09c59f894dd/data/ta_in/audio/test.tar.gz",
+    "text": "ஒரு வெடிகுண்டு, ஆளுனர் அதிகாரி அலுவலகத்தின் வெளியே வெடித்தது.",
+    "license": "CC BY 4.0 FLEURS Google Research 2022, re-encoded by sulabhkatiyar/indic-tts-preparation-pilot",
+    "dataset": "FLEURS (Google Research, 2022) https://huggingface.co/datasets/google/fleurs",
+    "license_url": "https://creativecommons.org/licenses/by/4.0/",
+    "prepared_source": "https://huggingface.co/datasets/sulabhkatiyar/indic-tts-preparation-pilot/tree/c3a1db75913298f7e812f08fb1973e690c22c9ea"
+  },
+  {
+    "language": "ta",
+    "id": "ta-test-10072217146537983584",
+    "source_url": "https://huggingface.co/datasets/google/fleurs/resolve/70bb2e84b976b7e960aa89f1c648e09c59f894dd/data/ta_in/audio/test.tar.gz",
+    "text": "லக்கா சிங் பஜனையை வழங்கினார். பாடகர், ராஜு கண்டெல்வலும் அவருடன் வந்திருந்தார்.",
+    "license": "CC BY 4.0 FLEURS Google Research 2022, re-encoded by sulabhkatiyar/indic-tts-preparation-pilot",
+    "dataset": "FLEURS (Google Research, 2022) https://huggingface.co/datasets/google/fleurs",
+    "license_url": "https://creativecommons.org/licenses/by/4.0/",
+    "prepared_source": "https://huggingface.co/datasets/sulabhkatiyar/indic-tts-preparation-pilot/tree/c3a1db75913298f7e812f08fb1973e690c22c9ea"
+  },
+  {
+    "language": "en",
+    "id": "en-test-10471564175308895403",
+    "source_url": "https://huggingface.co/datasets/google/fleurs/resolve/70bb2e84b976b7e960aa89f1c648e09c59f894dd/data/en_us/audio/test.tar.gz",
+    "text": "But there are a lot of things about birds that still look like a dinosaur.",
+    "license": "CC BY 4.0 FLEURS Google Research 2022, re-encoded by sulabhkatiyar/indic-tts-preparation-pilot",
+    "dataset": "FLEURS (Google Research, 2022) https://huggingface.co/datasets/google/fleurs",
+    "license_url": "https://creativecommons.org/licenses/by/4.0/",
+    "prepared_source": "https://huggingface.co/datasets/sulabhkatiyar/indic-tts-preparation-pilot/tree/c3a1db75913298f7e812f08fb1973e690c22c9ea"
+  },
+  {
+    "language": "en",
+    "id": "en-test-10492135991603561867",
+    "source_url": "https://huggingface.co/datasets/google/fleurs/resolve/70bb2e84b976b7e960aa89f1c648e09c59f894dd/data/en_us/audio/test.tar.gz",
+    "text": "In some areas boiling water for a minute is enough, in others several minutes are needed.",
+    "license": "CC BY 4.0 FLEURS Google Research 2022, re-encoded by sulabhkatiyar/indic-tts-preparation-pilot",
+    "dataset": "FLEURS (Google Research, 2022) https://huggingface.co/datasets/google/fleurs",
+    "license_url": "https://creativecommons.org/licenses/by/4.0/",
+    "prepared_source": "https://huggingface.co/datasets/sulabhkatiyar/indic-tts-preparation-pilot/tree/c3a1db75913298f7e812f08fb1973e690c22c9ea"
+  },
+  {
+    "language": "hi",
+    "id": "hi-test-10027305580492162464",
+    "source_url": "https://huggingface.co/datasets/google/fleurs/resolve/70bb2e84b976b7e960aa89f1c648e09c59f894dd/data/hi_in/audio/test.tar.gz",
+    "text": "टेलीविजन रिपोर्टों में प्लांट से निकलने वाला सफेद धुआँ दिखाया गया है।",
+    "license": "CC BY 4.0 FLEURS Google Research 2022, re-encoded by sulabhkatiyar/indic-tts-preparation-pilot",
+    "dataset": "FLEURS (Google Research, 2022) https://huggingface.co/datasets/google/fleurs",
+    "license_url": "https://creativecommons.org/licenses/by/4.0/",
+    "prepared_source": "https://huggingface.co/datasets/sulabhkatiyar/indic-tts-preparation-pilot/tree/c3a1db75913298f7e812f08fb1973e690c22c9ea"
+  },
+  {
+    "language": "hi",
+    "id": "hi-test-10761312360331088376",
+    "source_url": "https://huggingface.co/datasets/google/fleurs/resolve/70bb2e84b976b7e960aa89f1c648e09c59f894dd/data/hi_in/audio/test.tar.gz",
+    "text": "कैल्शियम और पोटैशियम जैसे तत्वों को धातु माना जाता है। बेशक, चांदी और सोने जैसी धातुएं भी हैं।",
+    "license": "CC BY 4.0 FLEURS Google Research 2022, re-encoded by sulabhkatiyar/indic-tts-preparation-pilot",
+    "dataset": "FLEURS (Google Research, 2022) https://huggingface.co/datasets/google/fleurs",
+    "license_url": "https://creativecommons.org/licenses/by/4.0/",
+    "prepared_source": "https://huggingface.co/datasets/sulabhkatiyar/indic-tts-preparation-pilot/tree/c3a1db75913298f7e812f08fb1973e690c22c9ea"
+  }
+]

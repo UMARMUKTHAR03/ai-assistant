@@ -13,12 +13,13 @@
     async function have(group,lang){
         if(!enabled)return false;
         const s=await status();if(!s?.[group])return false;
-        if(group==="mithi"||group==="lid")return s[group]==="all";
+        if(group==="mithi"||group==="lid"||group==="textLid")return s[group]==="all";
         try{return (await window.getTinyAsrCatalog()).languageToPack[lang]===s.asr;}catch{return false;}
     }
     async function purge(group){
         if(active?.group===group){active.abort();}
         if(group==="mithi"){try{if(window.mithiTTS?.busy()){stopReading();if(activeCall)endCall(false,false);window.closeSkydive?.();window.closeSharedVoice?.();}window.mithiTTS?.forget?.();}catch{}}
+        if(group==="textLid"){try{if(!window.prefs?.speechLanguage&&window.mithiTTS?.busy()){stopReading();if(activeCall&&selectedDeviceMithi())endCall(false,false);window.closeSkydive?.();window.closeSharedVoice?.();window.mithiTTS.forget();}window.mithiTextLanguage?.forget();}catch{}}
         if(group==="lid"){try{if(capture?.autoTiny)cancelMic("Language detector removed.",false);}catch{}}
         if(group==="asr"){try{if(typeof forgetAutoSpeechHint==="function")forgetAutoSpeechHint();if(capture?.tiny)cancelMic("Device model removed.",false);if(activeCall?.tinyASR)endCall(false,false);window.closeSkydive?.();}catch{}}
         if(!navigator.locks)return false;
@@ -47,13 +48,13 @@
             }
         });
     }
-    async function install(group,lang,file,progress,enableAuto=false){
+    async function install(group,lang,file,progress,enableAuto=false,extraGuard=()=>true){
         if(!enabled||active||activeCall||capture||assistantPaused||document.hidden||workspaceSessionBlocked||!navigator.locks||!navigator.serviceWorker?.controller)throw Error("Close active media, reload the workspace, then try installation.");
         const account=window.account,context=workspaceSessionContext,generation=assistantGeneration;
         const ctrl=new AbortController(),attempt={group,id:crypto.randomUUID(),abort:()=>ctrl.abort()};active=attempt;
         let worker,monitor;
         const mediaFree=()=>!assistantPaused&&!activeCall&&!capture&&!otherCaptureOwnsMicrophone()&&!window.mithiTTS?.busy();
-        const valid=()=>active===attempt&&!ctrl.signal.aborted&&window.account===account&&workspaceSessionContext===context&&assistantGeneration===generation&&!workspaceSessionBlocked&&!document.hidden&&mediaFree();
+        const valid=()=>active===attempt&&!ctrl.signal.aborted&&window.account===account&&workspaceSessionContext===context&&assistantGeneration===generation&&!workspaceSessionBlocked&&!document.hidden&&mediaFree()&&extraGuard();
         const changed=()=>{if(!valid())attempt.abort();};
         const logout=e=>{if(e.key==="chattpg-workspace-changed")attempt.abort();};
         const verify=async()=>{if(!valid()||!(await status())?.enabled||!valid())return false;if(!account)return !context&&location.hostname==="127.0.0.1";try{return (await boundedDictationRequest("/api/session",{method:"GET",cache:"no-store"},5000,ctrl.signal,"Voice installation session unavailable.")).ok===true&&valid();}catch{return false;}};
@@ -99,7 +100,7 @@
         const scope={account:window.account,context:workspaceSessionContext,generation:assistantGeneration,thread:activeThreadId,epoch:threadEpoch};
         const stillCurrent=()=>scope.account===window.account&&scope.context===workspaceSessionContext&&scope.generation===assistantGeneration&&scope.thread===activeThreadId&&scope.epoch===threadEpoch&&!document.hidden&&!workspaceSessionBlocked&&!assistantPaused;
         const dlg=prefDialog(group==="lid"?"Enable automatic private speech":group==="asr"?"Install TinyASR model":"Install Mithi Tiny voice");
-        dlg.append(prefNode("p",group==="lid"?"Download about 6.7 MB of verified open-source TinyLID language-detection assets. Your speech stays on this device. After you speak, a matching language model is installed only with your consent. Short, unclear or mixed speech may need a retry. Automatic mode currently covers normal and TOD chat dictation. Calls and Sky Dive need an explicitly selected supported engine; managed shared calls keep their required audio workflow.":group==="asr"?((detected?(source==="chosen"?"Selected language: ":"Detected language: ")+autoDisplayLanguage(detected)+". ":"")+"Download one selected 31–41 MB model from the pinned open-source TinyASR publisher on GitHub. Only one ASR pack is retained; a different language family replaces it. Automatic dictation remembers this explicitly installed language code in this tab to prepare the model before recording, then independently detects your speech."):"Download about 43 MB of pinned Mithi Tiny, Pyodide and ONNX Runtime public assets from their publishers on Hugging Face and jsDelivr."));
+        dlg.append(prefNode("p",group==="lid"?"Download about 6.7 MB of verified open-source TinyLID language-detection assets. Your speech stays on this device. After you speak, a matching language model is installed only with your consent. Short, unclear or mixed speech may need a retry. Automatic mode covers normal and TOD dictation and eligible foreground ordinary local or connected-model calls. Sky Dive needs an explicitly selected supported engine; managed shared calls keep their required audio workflow.":group==="asr"?((detected?(source==="chosen"?"Selected language: ":"Detected language: ")+autoDisplayLanguage(detected)+". ":"")+"Download one selected 31–41 MB model from the pinned open-source TinyASR publisher on GitHub. Only one ASR pack is retained; a different language family replaces it. Automatic dictation remembers this explicitly installed language code in this tab to prepare the model before recording, then independently detects your speech."):"Download about 43 MB of pinned Mithi Tiny, Pyodide and ONNX Runtime public assets from their publishers on Hugging Face and jsDelivr."));
         dlg.append(prefNode("p","This explicit install retains verified public model bytes on this browser. Publisher requests can reveal your IP, this site’s origin and the selected model, but no chat text, microphone recording, cookies or API keys. No paid service or automatic retry. Up to three attempted publisher installs per browser in 15 minutes; existing verified packs and manual imports do not use the download budget. Mobile data charges may apply. Remove the pack from Voice settings at any time."));
         const message=prefNode("p","Choose download, or install an exact matching package from your device.");
         const picker=document.createElement("input");picker.type="file";picker.accept=".chattpg-voicepack";picker.setAttribute("aria-label","Choose verified model package");
@@ -119,11 +120,82 @@
         const watch=setInterval(()=>{if(!stillCurrent()&&dlg.open)dlg.close();},250);
         dlg.addEventListener("close",()=>{clearInterval(watch);if(busy&&active?.group===group)active.abort();},{once:true});
     }
+    let replyDialog=null;
+    const explicitReplyProvider=()=>Boolean(window.personalProvider?.unifiedSpeech||window.personalProvider?.speech||window.personalSpeech?.tts);
+    // Return true when this user gesture is reserved for setup. The actual
+    // Read/Call action must be tapped again after async installation.
+    function setupReplyVoice(force=false){
+        if(!enabled||!window.account&&location.hostname!=="127.0.0.1")return false;
+        if(explicitReplyProvider()){if(force)showTurnStatus("Your explicitly configured reply provider is unchanged.",true);return false;}
+        const voice=voicePreference(),isMithi=window.mithiTTS?.selected(voice),language=window.prefs?.speechLanguage||"";
+        if(voice&&!isMithi){if(force)showTurnStatus("Your explicitly selected device voice is unchanged. Choose Mithi or System default first.",true);return false;}
+        if(!force&&!isMithi&&window.prefs.deviceReplyChoice==="configured")return false;
+        const scope={account:window.account,context:workspaceSessionContext,generation:assistantGeneration,thread:activeThreadId,epoch:threadEpoch,voice:window.prefs.voice,dotVoice:window.prefs.dotVoice,language,choice:window.prefs.deviceReplyChoice};
+        const current=()=>scope.account===window.account&&scope.context===workspaceSessionContext&&scope.generation===assistantGeneration&&scope.thread===activeThreadId&&scope.epoch===threadEpoch&&!document.hidden&&!workspaceSessionBlocked&&!assistantPaused&&!activeCall&&!capture&&!otherCaptureOwnsMicrophone()&&!explicitReplyProvider()&&scope.voice===window.prefs.voice&&scope.dotVoice===window.prefs.dotVoice&&scope.language===(window.prefs.speechLanguage||"")&&scope.choice===window.prefs.deviceReplyChoice;
+        if(!current())return true;
+        // Do not await setup on a normal user gesture. The synthesis path
+        // rechecks current public pack status before using any bytes.
+        if(!force&&isMithi&&state?.mithi==="all"&&(language||state?.textLid==="all"))return false;
+        if(replyDialog?.open)return true;
+        const dlg=replyDialog=prefDialog("Set up private reply voice"),setupAbort=new AbortController();
+        dlg.append(prefNode("p","Enable Mithi Tiny for ChatTPG and TOD replies and Read aloud. Its two device voices support 11 spoken languages. A small private text-language detector identifies sufficiently clear replies; short, mixed or unsupported replies may need a supported language choice."));
+        dlg.append(prefNode("p","The verified public voice pack is about 43 MB; the detector is about 1.5 MB. No speech or reply text is sent to a publisher. Only these packs will be installed after you choose Download & install; available verified packs are reused. Publishers may receive IP address, site origin and requested public model. No subscription or paid fallback. Up to three attempted public downloads per browser in 15 minutes. Mobile data charges may apply. You can remove either pack in Voice settings."));
+        const message=prefNode("p","Choose private reply voice setup or keep your current voice. No playback or microphone will start here.");
+        const voiceFile=document.createElement("input"),lidFile=document.createElement("input");
+        voiceFile.type=lidFile.type="file";voiceFile.accept=lidFile.accept=".chattpg-voicepack";
+        voiceFile.setAttribute("aria-label","Choose verified Mithi voice package");
+        lidFile.setAttribute("aria-label","Choose verified text-language package");
+        let busy=false,completed=false;
+        const valid=()=>dlg.open&&!completed&&!setupAbort.signal.aborted&&current();
+        const verified=async()=>{
+            if(!valid())return false;
+            if(!scope.account)return !scope.context&&location.hostname==="127.0.0.1";
+            try{return (await boundedDictationRequest("/api/session",{method:"GET",cache:"no-store",credentials:"same-origin",redirect:"error"},5000,setupAbort.signal,"Voice setup session unavailable.")).ok===true&&valid();}catch{return false;}
+        };
+        const setBusy=value=>{busy=value;download.disabled=manual.disabled=keep.disabled=voiceFile.disabled=lidFile.disabled=value;};
+        const run=async(manualMode)=>{
+            if(busy||!valid())return;
+            if(manualMode&&(!voiceFile.files?.[0]||!lidFile.files?.[0])){message.textContent="Choose both exact verified pack files first.";return;}
+            setBusy(true);
+            try{
+                if(!await verified())throw Error("Confirm your current workspace first.");
+                const file=manualMode?voiceFile.files[0]:null,detector=manualMode?lidFile.files[0]:null;
+                await install("mithi",null,file,(done,total)=>{message.textContent="Verifying voice assets ("+done+"/"+total+")…";},false,valid);
+                if(!valid())return;
+                await install("textLid",null,detector,(done,total)=>{message.textContent="Verifying language assets ("+done+"/"+total+")…";},false,valid);
+                if(!await verified()||!await have("mithi")||!await have("textLid")||!valid())throw Error("Verified device voice setup unavailable.");
+                // Set only previously unselected routes. Explicit alternate
+                // browser/API voices and explicitly chosen language stay intact.
+                const selected=isMithi?voice:"mithi:satvik";
+                const changes={deviceReplyChoice:"mithi"};
+                if(!scope.voice)changes.voice=selected;
+                if(!scope.dotVoice)changes.dotVoice=selected;
+                await savePreferences(changes,valid);
+                completed=true;message.textContent="Private reply voice is ready. Close this dialog and tap Read aloud or Call again.";
+                download.disabled=manual.disabled=keep.disabled=voiceFile.disabled=lidFile.disabled=true;
+                if(!fullSettingsViewEl.hidden&&activeSettingsCat==="voice")void renderFullSettings("voice");
+            }catch(e){if(dlg.open)message.textContent=e.message;}
+            finally{if(!completed)setBusy(false);else busy=false;}
+        };
+        const download=prefButton("Download & install",()=>void run(false));
+        const manual=prefButton("Install selected packages",()=>void run(true));
+        const keep=prefButton("Keep existing voice",async()=>{
+            if(busy||!valid())return;
+            if(isMithi){dlg.close();return;}
+            setBusy(true);
+            try{if(!await verified())throw Error("Confirm your current workspace first.");await savePreferences({deviceReplyChoice:"configured"},valid);completed=true;dlg.close();}
+            catch(e){if(dlg.open)message.textContent=e.message;}finally{setBusy(false);}
+        });
+        dlg.append(message,download,voiceFile,lidFile,manual,keep,prefButton("Close",()=>dlg.close()));
+        const watch=setInterval(()=>{if(!completed&&!current()&&dlg.open)dlg.close();},200);
+        dlg.addEventListener("close",()=>{clearInterval(watch);setupAbort.abort();if(busy&&["mithi","textLid"].includes(active?.group))active.abort();if(replyDialog===dlg)replyDialog=null;},{once:true});
+        return true;
+    }
     let before;
     window.addEventListener("prefchange",()=>{
         if(!enabled)return;const now=window.prefs?.tinyAsrRememberModel===true;
         if(before===true&&!now)void purge("asr");before=now;
     });
     if(enabled){navigator.serviceWorker?.ready.then(status).catch(()=>{});navigator.serviceWorker?.addEventListener("controllerchange",()=>void status());}
-    window.publisherVoice=Object.freeze({enabled,have,status,purge,dialog,get mithiInstalled(){return state?.mithi==="all";}});
+    window.publisherVoice=Object.freeze({enabled,have,status,purge,dialog,setupReplyVoice,get mithiInstalled(){return state?.mithi==="all";},get textLidInstalled(){return state?.textLid==="all";}});
 })();

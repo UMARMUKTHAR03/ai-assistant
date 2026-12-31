@@ -1,0 +1,368 @@
+[
+  {
+    "classification": "supported",
+    "code": "en",
+    "text": "Yes.",
+    "size": "short"
+  },
+  {
+    "classification": "supported",
+    "code": "en",
+    "text": "Your meeting is tomorrow morning.",
+    "size": "medium"
+  },
+  {
+    "classification": "supported",
+    "code": "en",
+    "text": "Your meeting starts at nine tomorrow. I will keep the notes and documents together so you can review the agenda before you leave.",
+    "size": "long"
+  },
+  {
+    "classification": "supported",
+    "code": "hi",
+    "text": "नमस्ते।",
+    "size": "short"
+  },
+  {
+    "classification": "supported",
+    "code": "hi",
+    "text": "आपकी बैठक कल सुबह है।",
+    "size": "medium"
+  },
+  {
+    "classification": "supported",
+    "code": "hi",
+    "text": "आपकी बैठक कल सुबह नौ बजे शुरू होगी। मैंने कार्यक्रम और ज़रूरी दस्तावेज़ एक जगह रख दिए हैं ताकि आप समय पर तैयारी कर सकें।",
+    "size": "long"
+  },
+  {
+    "classification": "supported",
+    "code": "bn",
+    "text": "নমস্কার।",
+    "size": "short"
+  },
+  {
+    "classification": "supported",
+    "code": "bn",
+    "text": "আপনার সভা আগামীকাল সকালে।",
+    "size": "medium"
+  },
+  {
+    "classification": "supported",
+    "code": "bn",
+    "text": "আপনার সভা আগামীকাল সকাল নয়টায় শুরু হবে। সময়মতো প্রস্তুতি নিতে আমি কাজের তালিকা এবং প্রয়োজনীয় নথিগুলো এক জায়গায় রেখেছি।",
+    "size": "long"
+  },
+  {
+    "classification": "supported",
+    "code": "gu",
+    "text": "નમસ્તે.",
+    "size": "short"
+  },
+  {
+    "classification": "supported",
+    "code": "gu",
+    "text": "તમારી બેઠક કાલે સવારે છે.",
+    "size": "medium"
+  },
+  {
+    "classification": "supported",
+    "code": "gu",
+    "text": "તમારી બેઠક કાલે સવારે નવ વાગ્યે શરૂ થશે. તમે સમયસર તૈયાર થઈ શકો તે માટે મેં કાર્યક્રમ અને જરૂરી દસ્તાવેજો એક જગ્યાએ રાખ્યા છે.",
+    "size": "long"
+  },
+  {
+    "classification": "supported",
+    "code": "kn",
+    "text": "ನಮಸ್ಕಾರ.",
+    "size": "short"
+  },
+  {
+    "classification": "supported",
+    "code": "kn",
+    "text": "ನಿಮ್ಮ ಸಭೆ ನಾಳೆ ಬೆಳಿಗ್ಗೆ ಇದೆ.",
+    "size": "medium"
+  },
+  {
+    "classification": "supported",
+    "code": "kn",
+    "text": "ನಿಮ್ಮ ಸಭೆ ನಾಳೆ ಬೆಳಿಗ್ಗೆ ಒಂಬತ್ತು ಗಂಟೆಗೆ ಪ್ರಾರಂಭವಾಗುತ್ತದೆ. ಸಮಯಕ್ಕೆ ತಯಾರಾಗಲು ನಾನು ಕಾರ್ಯಕ್ರಮ ಮತ್ತು ಅಗತ್ಯ ದಾಖಲೆಗಳನ್ನು ಒಟ್ಟಿಗೆ ಇಟ್ಟಿದ್ದೇನೆ.",
+    "size": "long"
+  },
+  {
+    "classification": "supported",
+    "code": "ml",
+    "text": "നന്ദി.",
+    "size": "short"
+  },
+  {
+    "classification": "supported",
+    "code": "ml",
+    "text": "നിങ്ങളുടെ യോഗം നാളെ രാവിലെയാണ്.",
+    "size": "medium"
+  },
+  {
+    "classification": "supported",
+    "code": "ml",
+    "text": "നിങ്ങളുടെ യോഗം നാളെ രാവിലെ ഒമ്പത് മണിക്ക് തുടങ്ങും. സമയത്ത് തയ്യാറാകാൻ ആവശ്യമായ രേഖകളും പരിപാടിയുടെ വിവരങ്ങളും ഞാൻ ഒരിടത്ത് വെച്ചിട്ടുണ്ട്.",
+    "size": "long"
+  },
+  {
+    "classification": "supported",
+    "code": "mr",
+    "text": "नमस्कार.",
+    "size": "short"
+  },
+  {
+    "classification": "supported",
+    "code": "mr",
+    "text": "तुमची बैठक उद्या सकाळी आहे.",
+    "size": "medium"
+  },
+  {
+    "classification": "supported",
+    "code": "mr",
+    "text": "तुमची बैठक उद्या सकाळी नऊ वाजता सुरू होईल. तुम्हाला वेळेत तयारी करता यावी म्हणून मी कार्यक्रम आणि आवश्यक कागदपत्रे एकत्र ठेवली आहेत.",
+    "size": "long"
+  },
+  {
+    "classification": "supported",
+    "code": "or",
+    "text": "ନମସ୍କାର।",
+    "size": "short"
+  },
+  {
+    "classification": "supported",
+    "code": "or",
+    "text": "ଆପଣଙ୍କର ବୈଠକ କାଲି ସକାଳେ ଅଛି।",
+    "size": "medium"
+  },
+  {
+    "classification": "supported",
+    "code": "or",
+    "text": "ଆପଣଙ୍କର ବୈଠକ କାଲି ସକାଳ ନଅଟାରେ ଆରମ୍ଭ ହେବ। ଆପଣ ସମୟରେ ପ୍ରସ୍ତୁତ ହୋଇପାରିବେ ବୋଲି ମୁଁ କାର୍ଯ୍ୟସୂଚୀ ଓ ଆବଶ୍ୟକ କାଗଜପତ୍ର ଏକାଠି ରଖିଛି।",
+    "size": "long"
+  },
+  {
+    "classification": "supported",
+    "code": "pa",
+    "text": "ਸਤਿ ਸ੍ਰੀ ਅਕਾਲ।",
+    "size": "short"
+  },
+  {
+    "classification": "supported",
+    "code": "pa",
+    "text": "ਤੁਹਾਡੀ ਮੀਟਿੰਗ ਕੱਲ੍ਹ ਸਵੇਰੇ ਹੈ।",
+    "size": "medium"
+  },
+  {
+    "classification": "supported",
+    "code": "pa",
+    "text": "ਤੁਹਾਡੀ ਮੀਟਿੰਗ ਕੱਲ੍ਹ ਸਵੇਰੇ ਨੌਂ ਵਜੇ ਸ਼ੁਰੂ ਹੋਵੇਗੀ। ਸਮੇਂ ਸਿਰ ਤਿਆਰੀ ਕਰਨ ਲਈ ਮੈਂ ਕਾਰਜਕ੍ਰਮ ਅਤੇ ਲੋੜੀਂਦੇ ਦਸਤਾਵੇਜ਼ ਇੱਕ ਥਾਂ ਰੱਖ ਦਿੱਤੇ ਹਨ।",
+    "size": "long"
+  },
+  {
+    "classification": "supported",
+    "code": "ta",
+    "text": "நன்றி.",
+    "size": "short"
+  },
+  {
+    "classification": "supported",
+    "code": "ta",
+    "text": "உங்கள் கூட்டம் நாளை காலை நடைபெறும்.",
+    "size": "medium"
+  },
+  {
+    "classification": "supported",
+    "code": "ta",
+    "text": "உங்கள் கூட்டம் நாளை காலை ஒன்பது மணிக்கு தொடங்கும். நீங்கள் சரியான நேரத்தில் தயாராக இருக்க தேவையான ஆவணங்களையும் நிகழ்ச்சி நிரலையும் ஒரே இடத்தில் வைத்துள்ளேன்.",
+    "size": "long"
+  },
+  {
+    "classification": "supported",
+    "code": "te",
+    "text": "నమస్కారం.",
+    "size": "short"
+  },
+  {
+    "classification": "supported",
+    "code": "te",
+    "text": "మీ సమావేశం రేపు ఉదయం ఉంది.",
+    "size": "medium"
+  },
+  {
+    "classification": "supported",
+    "code": "te",
+    "text": "మీ సమావేశం రేపు ఉదయం తొమ్మిది గంటలకు ప్రారంభమవుతుంది. మీరు సమయానికి సిద్ధం కావడానికి కార్యక్రమం మరియు అవసరమైన పత్రాలను ఒకే చోట ఉంచాను.",
+    "size": "long"
+  },
+  {
+    "classification": "unsupported",
+    "code": "es",
+    "text": "Hola.",
+    "size": "short"
+  },
+  {
+    "classification": "unsupported",
+    "code": "es",
+    "text": "Tu reunión es mañana por la mañana.",
+    "size": "medium"
+  },
+  {
+    "classification": "unsupported",
+    "code": "es",
+    "text": "Tu reunión empezará mañana a las nueve. He guardado los documentos necesarios en un solo lugar para que puedas prepararte a tiempo.",
+    "size": "long"
+  },
+  {
+    "classification": "unsupported",
+    "code": "fr",
+    "text": "Merci.",
+    "size": "short"
+  },
+  {
+    "classification": "unsupported",
+    "code": "fr",
+    "text": "Votre réunion est demain matin.",
+    "size": "medium"
+  },
+  {
+    "classification": "unsupported",
+    "code": "fr",
+    "text": "Votre réunion commencera demain à neuf heures. J'ai rassemblé les documents nécessaires pour vous aider à vous préparer à temps.",
+    "size": "long"
+  },
+  {
+    "classification": "unsupported",
+    "code": "de",
+    "text": "Danke.",
+    "size": "short"
+  },
+  {
+    "classification": "unsupported",
+    "code": "de",
+    "text": "Ihr Treffen findet morgen früh statt.",
+    "size": "medium"
+  },
+  {
+    "classification": "unsupported",
+    "code": "de",
+    "text": "Ihr Treffen beginnt morgen um neun Uhr. Ich habe die notwendigen Unterlagen zusammengelegt, damit Sie sich rechtzeitig vorbereiten können.",
+    "size": "long"
+  },
+  {
+    "classification": "unsupported",
+    "code": "as",
+    "text": "নমস্কাৰ।",
+    "size": "short"
+  },
+  {
+    "classification": "unsupported",
+    "code": "as",
+    "text": "আপোনাৰ সভা কাইলৈ পুৱা আছে।",
+    "size": "medium"
+  },
+  {
+    "classification": "unsupported",
+    "code": "as",
+    "text": "আপোনাৰ সভা কাইলৈ পুৱা ন বজাত আৰম্ভ হ'ব। মই প্ৰয়োজনীয় কাগজ-পত্ৰ একেলগে ৰাখিছোঁ যাতে আপুনি সময়মতে সাজু হ'ব পাৰে।",
+    "size": "long"
+  },
+  {
+    "classification": "unsupported",
+    "code": "ne",
+    "text": "नमस्ते।",
+    "size": "short"
+  },
+  {
+    "classification": "unsupported",
+    "code": "ne",
+    "text": "तपाईंको बैठक भोलि बिहान छ।",
+    "size": "medium"
+  },
+  {
+    "classification": "unsupported",
+    "code": "ne",
+    "text": "तपाईंको बैठक भोलि बिहान नौ बजे सुरु हुनेछ। मैले आवश्यक कागजातहरू एकै ठाउँमा राखेको छु ताकि तपाईं समयमा तयारी गर्न सक्नुहोस्।",
+    "size": "long"
+  },
+  {
+    "classification": "unsupported",
+    "code": "bho",
+    "text": "नमस्कार।",
+    "size": "short"
+  },
+  {
+    "classification": "unsupported",
+    "code": "bho",
+    "text": "रउआ के बैठक काल्हु बिहान बा।",
+    "size": "medium"
+  },
+  {
+    "classification": "unsupported",
+    "code": "bho",
+    "text": "रउआ के बैठक काल्हु बिहान नौ बजे शुरू होई। समय पर तइयारी खातिर हम जरूरी कागज एक जगह रख देले बानी।",
+    "size": "long"
+  },
+  {
+    "classification": "unsupported",
+    "code": "ar",
+    "text": "شكراً.",
+    "size": "short"
+  },
+  {
+    "classification": "unsupported",
+    "code": "ar",
+    "text": "اجتماعك غدا صباحا.",
+    "size": "medium"
+  },
+  {
+    "classification": "unsupported",
+    "code": "ar",
+    "text": "سيبدأ اجتماعك غداً في الساعة التاسعة صباحاً. لقد جمعت الوثائق الضرورية لكي تتمكن من الاستعداد في الوقت المحدد.",
+    "size": "long"
+  },
+  {
+    "classification": "unsupported",
+    "code": "ja",
+    "text": "ありがとう。",
+    "size": "short"
+  },
+  {
+    "classification": "unsupported",
+    "code": "ja",
+    "text": "会議は明日の朝です。",
+    "size": "medium"
+  },
+  {
+    "classification": "unsupported",
+    "code": "ja",
+    "text": "会議は明日の朝九時に始まります。時間に間に合うように必要な書類を一つの場所にまとめておきました。",
+    "size": "long"
+  },
+  {
+    "classification": "ambiguous",
+    "code": "latin_transliteration",
+    "text": "vanakkam nanba eppadi irukeenga nalaiki namma meeting eppo",
+    "size": ""
+  },
+  {
+    "classification": "ambiguous",
+    "code": "mixed_tamil_english",
+    "text": "உங்கள் meeting starts at 9 AM. நான் documents தயார் செய்கிறேன்.",
+    "size": ""
+  },
+  {
+    "classification": "ambiguous",
+    "code": "mixed_hindi_marathi",
+    "text": "आपकी बैठक कल है। तुमची कागदपत्रे तयार आहेत.",
+    "size": ""
+  },
+  {
+    "classification": "ambiguous",
+    "code": "no_letters",
+    "text": "123 456 !?",
+    "size": ""
+  }
+]

@@ -16,3 +16,9 @@ web/voice-install/seed/*.mjs -text
 
 web/voice-install/seed/lid-worker.js -text
 tests/fixtures/speech/legacy-public-voice-cache.zip -text
+
+# Exact text-LID seed/model provenance bytes.
+web/voice-install/seed/text-lid/* -text
+
+# Preserve upstream Emscripten core byte-for-byte (includes one whitespace-only line).
+web/voice-install/seed/text-lid/fasttext-core.mjs -whitespace

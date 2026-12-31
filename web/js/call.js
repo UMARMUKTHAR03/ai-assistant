@@ -31,11 +31,12 @@ caption.id = "call-caption";
 callDetail.after(caption);
 // Each hosted call starts in its owning foreground view with provider consent.
 const SHARED_TOD="/api/shared-tod-call/";
-const sharedTODAvailable=()=>Boolean((activeThreadId==="dot" || window.sharedDemoSelected?.() && personalVoiceThreadAllowed(activeThreadId,true)) && window.account && workspaceSessionContext &&
+const sharedTODAvailable=(thread=activeThreadId)=>Boolean((thread==="dot" || window.sharedDemoSelected?.() && personalVoiceThreadAllowed(thread,true)) && window.account && workspaceSessionContext &&
     micConfig?.sharedTODCallConfigured && !window.personalProvider && !window.personalSpeech?.stt && !window.personalSpeech?.tts && !workspaceSessionBlocked);
-const tinyCallSelection=()=>window.tinyAsrSelected?.()===true;
-const tinyCallSettingsMatch=call=>!window.tinyAsrAutoSelected?.() && Boolean(call.tinyASR)===tinyCallSelection() &&
-    (!call.tinyASR || (call.tinyLang===window.tinyAsrLanguage?.() && call.tinyRemember===(window.prefs?.tinyAsrRememberModel===true)));
+const tinyCallSelection=()=>Boolean(window.tinyAsrSelected?.()||window.tinyAsrAutoSelected?.());
+const tinyCallSettingsMatch=call=>Boolean(call.tinyASR)===tinyCallSelection() &&
+    Boolean(call.tinyAuto)===(window.tinyAsrAutoSelected?.()===true) &&
+    (!call.tinyASR || ((call.tinyAuto||call.tinyLang===window.tinyAsrLanguage?.()) && call.tinyRemember===(window.prefs?.tinyAsrRememberModel===true)));
 const tinyLoadNotice="Microphone paused. Unmute to load the language model for another turn.";
 const tinyFailureText="On-device transcription stopped. No microphone audio was uploaded. Check Voice settings or choose your configured speech engine.";
 const sharedTODId=()=>Array.from(crypto.getRandomValues(new Uint8Array(16)),n=>n.toString(16).padStart(2,"0")).join("");
@@ -242,7 +243,7 @@ function syncBackgroundControl(call) {
     const enabled = Boolean(backgroundTOD(call));
     callBackground.setAttribute("aria-pressed", String(enabled));
     callBackgroundState.textContent = enabled ? "On" : "Off";
-    callBackground.disabled = !(call?.mode === "dot" && call.connected && callMediaAllowed(call));
+    callBackground.disabled = !(call?.mode === "dot" && !call.tinyAuto && call.connected && callMediaAllowed(call));
 }
 callBackground.addEventListener("click", event => {
     // Background capture permission requires a genuine user gesture.
@@ -251,7 +252,7 @@ callBackground.addEventListener("click", event => {
     const call = activeCall;
     // Foreground-only permission change, scoped to this connected call.
     // Never infer consent from navigation, a preference, or a stale control.
-    if (call?.mode !== "dot" || !call.connected || !callMediaAllowed(call) ||
+    if (call?.mode !== "dot" || call.tinyAuto || !call.connected || !callMediaAllowed(call) ||
         !callViewVisible(call) || document.hidden) return;
     call.background = !call.background;
     syncBackgroundControl(call);
@@ -460,6 +461,7 @@ const callViewVisible = call => Boolean(call && !chatSurface.hidden && !workspac
 const backgroundTOD = call => Boolean(call?.mode === "dot" && call.background && call.connected);
 window.todBackgroundAudioActive = () => backgroundTOD(activeCall);
 const callOwnerCurrent = call => !workspaceSessionBlocked && tinyCallSettingsMatch(call) &&
+    (!call.tinyAuto || (!window.sharedDemoSelected?.() && !sharedTODAvailable(call.threadId) && (call.personalVoice || location.hostname==="127.0.0.1"))) &&
     (!call.tinyASR || (call.tinyOwner===window.account && call.tinyContext===workspaceSessionContext)) && call.owner === window.account?.storageKey &&
     call.context === window.account?.sessionContext && call.generation === assistantGeneration &&
     (call.chatRevision || null)===(window.personalProvider?.revision || null) &&
@@ -853,7 +855,7 @@ function selectedDeviceMithi(){
     return Boolean(!window.personalProvider?.unifiedSpeech && !window.personalProvider?.speech && !window.personalSpeech?.tts && window.mithiTTS?.selected(voicePreference()));
 }
 function syncVoiceMonitor(call) {
-    if (!callMediaAllowed(call) || call.captureFault || call.sharedTOD || call.mithiStart || selectedDeviceMithi() || window.mithiTTS?.busy() || (call.tinyASR && !call.tinyRemember) || !window.prefs?.handsFree || call.muted || call.phase !== "Speaking" || !call.work?.abort) {
+    if (!callMediaAllowed(call) || call.captureFault || call.sharedTOD || call.tinyAuto || call.mithiStart || selectedDeviceMithi() || window.mithiTTS?.busy() || (call.tinyASR && !call.tinyRemember) || !window.prefs?.handsFree || call.muted || call.phase !== "Speaking" || !call.work?.abort) {
         stopVoiceMonitor(call);
         return;
     }
@@ -896,7 +898,7 @@ function syncVoiceMonitor(call) {
     });
 }
 window.addEventListener("prefchange", () => {
-    if(window.tinyAsrAutoSelected?.()&&pendingCallSetup)clearCallSetup(pendingCallSetup);
+    if(window.tinyAsrAutoSelected?.()&&pendingCallSetup&&!pendingCallSetup.tinyAuto)clearCallSetup(pendingCallSetup);
     if (activeCall) {
         if(!tinyCallSettingsMatch(activeCall)||activeCall.tinyASR && !callOwnerCurrent(activeCall)){
             const visible=callViewVisible(activeCall);endCall(false,false);
@@ -957,7 +959,7 @@ async function listenToCall(call) {
     // status visually quiet while the native device grant or reconnect runs.
     // Only a real device/permission failure should show an actionable message.
     const phase = call.retries ? "Reconnecting" : "Connecting";
-    showCall(call, phase, call.mode === "dot" ? "" : "Waiting for microphone access. You can end the call to cancel.");
+    showCall(call, phase, call.tinyAuto ? "Preparing installed private speech. Microphone is off; end the call to cancel." : call.mode === "dot" ? "" : "Waiting for microphone access. You can end the call to cancel.");
     try {
         if(call.tinyASR){
             try{await prepareTinyCallTurn(call,recording);}catch{if(current())stopTinyCallFailure(call,recording);return;}
@@ -998,6 +1000,7 @@ function closeTinyCallTurn(call,turn=call.tinyTurn){
     if(!turn || call.tinyTurn!==turn)return;
     call.tinyTurn=null;call.tinyInterim="";clearTimeout(turn.tinyCheckTimer);
     turn.tinyAbort?.abort();turn.tinySession?.cancel();turn.tinySession=null;
+    clearAutoCallPCM(turn);
     turn.chunks=[];turn.tinyPreview="";
     if(activeCall===call && callViewVisible(call))renderLiveTranscript(call);
 }
@@ -1019,7 +1022,7 @@ async function confirmTinyCallAccount(call,turn){
     }catch{return false;}
 }
 async function prepareTinyCallTurn(call,turn){
-    if(call.tinyTurn===turn && turn.tinySession)return;
+    if(call.tinyTurn===turn && (turn.tinySession||turn.autoLid))return;
     closeTinyCallTurn(call);
     turn.tinyAbort=new AbortController();call.tinyTurn=turn;
     const current=()=>call.tinyTurn===turn && callMediaAllowed(call) && !assistantPaused && !call.muted && !turn.tinyAbort.signal.aborted;
@@ -1039,6 +1042,12 @@ async function prepareTinyCallTurn(call,turn){
             }finally{turn.tinyChecking=false;}
         },450);
     };
+    if(call.tinyAuto){
+        turn.autoPreview=savePreview;
+        await prepareAutoCallLanguage(call,turn,current);
+        if(!current()||!await confirmTinyCallAccount(call,turn)||!current())throw Error("Call account changed during language setup.");
+        return;
+    }
     const session=await window.openTinyAsrSession({lang:call.tinyLang,rememberModel:call.tinyRemember,
         mode:"stream",isCurrent:current,abortSignal:turn.tinyAbort.signal,onPreview:savePreview,
         onError:()=>{if(current())stopTinyCallFailure(call,turn);}});
@@ -1056,6 +1065,7 @@ function feedTinyCallAudio(call,turn,chunk){
     // kept by the call; backpressure is bounded inside the worker client.
     const slices=turn.tinyStarted ? (chunk.length?[chunk]:[]) : turn.chunks;
     turn.tinyStarted=true;turn.chunks=[];
+    if(call.tinyAuto)return feedAutoCallLanguage(call,turn,slices);
     for(const a of slices)if(a.length && !turn.tinySession?.push(a)){stopTinyCallFailure(call,turn);return false;}
     return true;
 }
@@ -1268,8 +1278,8 @@ async function fetchServerTtsBlob(text, signal) {
     return await response.blob();
 }
 
-async function playTtsBlob(blob, signal, onStart) {
-    if (signal.aborted || !blob) {
+async function playTtsBlob(blob, signal, onStart, outputAllowed = () => true) {
+    if (signal.aborted || !blob || !outputAllowed()) {
         return "";
     }
     const url = URL.createObjectURL(blob);
@@ -1300,13 +1310,15 @@ async function playTtsBlob(blob, signal, onStart) {
             done("");
         };
         signal.addEventListener("abort", onAbort, { once: true });
-        audio.onplaying = () => onStart();
+        audio.onplaying = () => {if(settled||signal.aborted)return;if(!outputAllowed()){if(!settled)onAbort();return;}onStart();};
         audio.onended = () => done("");
         audio.onerror = () => done("Audio playback failed.");
         const output = window.prefs?.speaker;
         const routed = output && audio.setSinkId ? audio.setSinkId(output).catch(() => audio.setSinkId("")) : Promise.resolve();
         routed.then(() => {
-            if (!signal.aborted && !settled) return audio.play();
+            if (signal.aborted || settled) return;
+            if(!outputAllowed()){if(!settled)onAbort();return;}
+            return audio.play();
         }).catch(() => done("Check your audio output and allow sound playback."));
     });
 }
@@ -1337,7 +1349,17 @@ async function speakCallSentence(text, voice, signal, onStart, prefetchedPromise
     const localMithi=planMithiRead(signal,explicitApiVoice);
     if(localMithi){
         if(localMithi.changed)return "Device voice changed. Start speech again.";
-        return window.mithiTTS.speak(text,localMithi.voice,signal,onStart);
+        // Only the exact, foreground-started, explicitly background-
+        // authorized TOD operation may outlive the visible thread.
+        const call=activeCall,work=call?.work,callBound=Boolean(work?.abort?.signal===signal);
+        const readOwner=!localMithi.language&&typeof readController!=="undefined"&&readController?.signal===signal?readController:null;
+        const ownedCall=()=>Boolean(callBound&&call.work===work&&!call.muted&&callMediaAllowed(call));
+        const stillMithi=()=>{
+            const explicit=Boolean(window.personalProvider?.unifiedSpeech||window.personalProvider?.speech||window.personalSpeech?.tts);
+            return !planMithiRead(signal,explicit)?.changed&&(!callBound||ownedCall())&&(!readOwner||readController===readOwner&&!chatSurface.hidden);
+        };
+        const ownedBackground=()=>ownedCall()&&backgroundTOD(call);
+        return window.mithiTTS.speak(text,localMithi.voice,signal,onStart,stillMithi,ownedBackground,stillMithi);
     }
     // The explicitly selected independent voice endpoint has a documented
     // short text limit. Split at grapheme boundaries and do not prefetch or
@@ -1482,7 +1504,9 @@ async function sharedTODPlayback(call, text, rid, signal, onStart, deviceOnly=fa
         return failure || "Selected Groq voice unavailable.";
     }
     if(window.mithiTTS?.selected(voicePreference()) && (deviceOnly || call.sharedReplyVoice==="device")) {
-        return window.mithiTTS.speak(text,voicePreference(),signal,onStart,async()=>current() && await sharedTODConfirmSession(call,rid,signal));
+        return window.mithiTTS.speak(text,voicePreference(),signal,onStart,
+            async()=>current() && await sharedTODConfirmSession(call,rid,signal),
+            ()=>backgroundTOD(call)&&current(),current);
     }
     const voice=callVoice(text);
     if(voice?.localService===true && typeof window.SpeechSynthesisUtterance==="function") {
@@ -1629,11 +1653,11 @@ async function completeCallRecording(call, automatic = false) {
         if(call.tinyASR){
             work.tinyRecording=recording;
             try{
-                if(!recording.tinySession || call.tinyTurn!==recording)throw Error(tinyFailureText);
-                const text=await recording.tinySession.finish();
+                if(call.tinyTurn!==recording||!call.tinyAuto&&!recording.tinySession)throw Error(tinyFailureText);
+                const text=call.tinyAuto?await finishAutoCallLanguage(call,recording):await recording.tinySession.finish();
                 if(!current())return;
                 if(!await confirmTinyCallAccount(call,recording)){if(current())stopTinyCallFailure(call,recording);return;}
-                result={outcome:"transcript",text};
+                result={outcome:"transcript",text:typeof text==="string"?text:""};
             }catch{if(current())stopTinyCallFailure(call,recording);return;}
             finally{closeTinyCallTurn(call,recording);}
         }else result=await transcribeRecording(recording, work.abort.signal);
@@ -1699,7 +1723,7 @@ async function completeCallRecording(call, automatic = false) {
                 call.preview = ((call.preview || "") + event.fragment).slice(-5000);
                 renderLiveTranscript(call);
             }
-            if (!call.personalVoice && current() && !earlyPlayback && event.fragment && prefix.length < 2_048) {
+            if (!call.personalVoice && !(call.mithiStart&&!call.mithiStart.language) && current() && !earlyPlayback && event.fragment && prefix.length < 2_048) {
                 prefix += event.fragment;
                 const sentence = firstCompleteSentence(prefix);
                 const localVoice = sentence && (callVoice(sentence));
@@ -1729,7 +1753,7 @@ async function completeCallRecording(call, automatic = false) {
         if (!notice) {
             const remaining = reply.startsWith(first) ? reply.slice(first.length).trim() : (first ? "" : reply);
             if (remaining) {
-                const chunks = (call.personalVoice ? [spokenText(remaining)] : splitCallSentences(spokenText(remaining))).filter(Boolean);
+                const chunks = (call.personalVoice || call.mithiStart&&!call.mithiStart.language ? [spokenText(remaining)] : splitCallSentences(spokenText(remaining))).filter(Boolean);
                 const prefetch = !call.mithiStart && !mithiReadPlans.has(work.abort.signal) && !selectedDeviceMithi() && !window.personalSpeech?.tts && (window.personalProvider?.speech || !window.prefs?.voice);
                 let nextBlobPromise = prefetch && chunks.length > 1 ? fetchServerTtsBlob(chunks[0], work.abort.signal).catch(() => null) : null;
                 for (let i = 0; i < chunks.length && current(); i++) {
@@ -1964,9 +1988,9 @@ callOpen.addEventListener("click", async () => {
         showTurnStatus("Wait for the current conversation and model connection before calling.",true);
         return;
     }
-    if(!activeCall&&window.tinyAsrAutoSelected?.()){showTurnStatus("Automatic private speech currently supports chat and TOD dictation. For a managed call, explicitly choose the configured speech service in Voice settings; no audio was sent.",true);return;}
-    const tinyASR=tinyCallSelection(),tinyLang=tinyASR ? window.tinyAsrLanguage?.() : "",tinyRemember=window.prefs?.tinyAsrRememberModel===true;
-    if(!activeCall && tinyASR && (!tinyLang || typeof window.openTinyAsrSession!=="function")){
+    const tinyAuto=window.tinyAsrAutoSelected?.()===true;
+    const tinyASR=tinyCallSelection(),tinyLang=tinyASR&&!tinyAuto?window.tinyAsrLanguage?.():"",tinyRemember=window.prefs?.tinyAsrRememberModel===true;
+    if(!activeCall && tinyASR && ((!tinyAuto&&!tinyLang) || typeof window.openTinyAsrSession!=="function")){
         showTurnStatus("Choose an available on-device transcription language in Voice settings before calling.",true);return;
     }
     const selectedProvider=selectedCallProvider();
@@ -1978,6 +2002,9 @@ callOpen.addEventListener("click", async () => {
         showTurnStatus("AgentRouter supports typed text only. Choose a voice-capable chat provider before calling.",true);return;
     }
     const personalVoice=eligiblePersonalVoice(selectedProvider);
+    if(!activeCall&&tinyAuto&&(window.sharedDemoSelected?.()||sharedTODAvailable()||!personalVoice&&location.hostname!=="127.0.0.1")){
+        showTurnStatus("Managed or hosted shared calls require their configured audio service. Automatic private speech is available for chat dictation and eligible ordinary local or connected-model calls. No audio was sent.",true);return;
+    }
     if (typedCallProviders.has(selectedProvider.name) && !activeCall && !personalVoice) {
         showTurnStatus("Choose both speech-to-text and text-to-speech providers in Settings to use your selected API in a TOD call.",true);
         return;
@@ -1997,6 +2024,7 @@ callOpen.addEventListener("click", async () => {
         if (!chatSurface.hidden) showTurnStatus("Finish the other voice session before starting another.");
         return;
     }
+    if(!activeCall&&!sharedTODAvailable()&&!window.sharedDemoSelected?.()&&window.publisherVoice?.setupReplyVoice?.())return;
     window.closeSkydive?.();
     if (!activeCall) {
         if (assistantPaused) {
@@ -2011,13 +2039,13 @@ callOpen.addEventListener("click", async () => {
         const sharedModeSelected=Boolean(window.sharedDemoSelected?.());
         const startAccount=window.account,
             startContext=workspaceSessionContext,startGeneration=assistantGeneration;
-        const tinySettings={tinyASR,tinyLang,tinyRemember};
+        const tinySettings={tinyASR,tinyAuto,tinyLang,tinyRemember};
         const sameStart = () => tinyCallSettingsMatch(tinySettings) && !workspaceSessionBlocked && !document.hidden &&
             startEpoch === threadEpoch && startThread === activeThreadId && !chatSurface.hidden &&
             startAccount===window.account && startContext===workspaceSessionContext && startGeneration===assistantGeneration &&
             sameCallProvider(selectedProvider,selectedCallProvider()) && sharedModeSelected===Boolean(window.sharedDemoSelected?.());
         if (!micConfig?.ready) {
-            const attempt = pendingCallSetup = {};
+            const attempt = pendingCallSetup = {tinyAuto};
             callOpen.setAttribute("aria-busy", "true");
             callOpen.setAttribute("aria-label", "Cancel call setup");
             callOpen.title = "Cancel call setup";
@@ -2030,7 +2058,7 @@ callOpen.addEventListener("click", async () => {
         if (!sameStart() || assistantPaused) return;
         // Ask at the visible Start gesture, not as a permanent UI row or a
         // silently retained preference. Cancel chooses a foreground-only call.
-        const continueAfterConnect=startThread==="dot" && todViewVisible() && !document.hidden &&
+        const continueAfterConnect=!tinyAuto && startThread==="dot" && todViewVisible() && !document.hidden &&
             window.confirm("Continue TOD audio across chats and tabs? OK keeps the microphone active when you switch away. Cancel limits audio to the TOD view. You can mute or end at any time.");
         if(!sameStart() || assistantPaused)return;
         let sharedSession=null, sharedDeadline=0, sharedPublic=false, sharedReplyVoice="device", sharedGroqTTS=false, deviceVoiceFallback=false;
@@ -2058,7 +2086,7 @@ callOpen.addEventListener("click", async () => {
             } finally {clearCallSetup(check);}
             if(!sameStart()||assistantPaused)return;
         }
-        if(tinyASR && (eligibleShared || sharedModeSelected)){
+        if(tinyASR && (eligibleShared || sharedModeSelected || tinyAuto&&sharedTODAvailable())){
             showTurnStatus("Managed shared calls require their configured audio service. No audio was sent. Choose the configured speech engine for a managed call, or use on-device dictation.",true);return;
         }
         if(eligibleShared) {
@@ -2144,10 +2172,23 @@ callOpen.addEventListener("click", async () => {
             showTurnStatus("Call requires a ready microphone and chat. Finish any active recording or message first.", true);
             return;
         }
+        if(tinyAuto){
+            if(!tinyRemember||!window.publisherVoice?.enabled||!navigator.serviceWorker?.controller){showTurnStatus("Automatic private calls need the installed device language detector and retained models. No audio was sent.",true);return;}
+            const check=pendingCallSetup={tinyAuto:true};
+            callOpen.setAttribute("aria-busy","true");callOpen.setAttribute("aria-label","Cancel call setup");
+            let available=false;
+            try{available=await window.publisherVoice.have("lid");}
+            catch{}finally{if(pendingCallSetup!==check)return;clearCallSetup(check);}
+            if(!sameStart()||assistantPaused)return;
+            if(!available){
+                window.publisherVoice.dialog("lid",{enableAuto:true});
+                showTurnStatus("Install the private language detector, then start the call again. No microphone was opened.");return;
+            }
+        }
         if(tinyASR){
             // This authorizes this call only. No reuse of the separate provider/audio consent.
             const keyNote=personalVoice?" Your existing selected chat and spoken-reply providers may charge under their own terms.":"";
-            const modelNote=window.publisherVoice?.enabled?"The selected installed model loads locally. If removed or evicted, reinstall explicitly in Voice settings; this call never downloads a new publisher pack.":tinyRemember
+            const modelNote=tinyAuto?"Automatic language detection is local; already installed language family only. This foreground-only call ends if you leave this view, another family must be installed, language is unclear, or the device cannot keep up. No model downloads during capture. " : window.publisherVoice?.enabled?"The selected installed model loads locally. If removed or evicted, reinstall explicitly in Voice settings; this call never downloads a new publisher pack.":tinyRemember
                 ? "The selected 30–38 MiB language model is reused from this browser's cache when available. If evicted, it may download again during this call."
                 : "The selected 30–38 MiB language model loads for one spoken turn at a time. It is not saved. Unmute after each turn to load it again.";
             if(!window.confirm("Use TinyASR on this device for this call? "+modelNote+" Microphone audio stays in this browser. At a pause, recognized text is sent to your configured chat for a reply, and reply text may go to your configured speech output. Completed text is saved in call history. No automatic speech-provider fallback."+keyNote))return;
@@ -2204,19 +2245,19 @@ callOpen.addEventListener("click", async () => {
         }
         if(tinyASR && (!tinyCallSettingsMatch(tinySettings) || startAccount!==window.account || startContext!==workspaceSessionContext ||
             startGeneration!==assistantGeneration || !sameCallProvider(selectedProvider,selectedCallProvider()) || workspaceSessionBlocked ||
-            document.hidden || chatSurface.hidden || assistantPaused || window.sharedDemoSelected?.()))return;
+            document.hidden || chatSurface.hidden || assistantPaused || window.sharedDemoSelected?.() || tinyAuto&&sharedTODAvailable()))return;
         if(personalVoice && (startAccount!==window.account || startContext!==workspaceSessionContext ||
             startGeneration!==assistantGeneration || !sameCallProvider(selectedProvider,selectedCallProvider()) ||
             !personalVoiceThreadAllowed(activeThreadId) || document.hidden || workspaceSessionBlocked))return;
         stopReading();
         showTurnStatus("");
         const call = {
-            player, background, continueAfterConnect, tinyASR, tinyLang, tinyRemember, tinyOwner:startAccount, tinyContext:startContext, sharedModeSelected, sharedTOD:sharedSession, sharedDeadline, sharedPublic, sharedReplyVoice, deviceVoiceFallback, owner:window.account?.storageKey, context:window.account?.sessionContext,
+            player, background, continueAfterConnect, tinyASR, tinyAuto, tinyLang, tinyRemember, tinyOwner:startAccount, tinyContext:startContext, sharedModeSelected, sharedTOD:sharedSession, sharedDeadline, sharedPublic, sharedReplyVoice, deviceVoiceFallback, owner:window.account?.storageKey, context:window.account?.sessionContext,
             generation:assistantGeneration, personalVoice, chatProvider:selectedProvider.name, chatRevision:selectedProvider.chat,
             sttRevision:selectedProvider.stt, ttsRevision:selectedProvider.tts, muted: false, minimized: false, queuedText: null, notice: "", startedAt: performance.now(),
             id: sharedSession ? sharedSession.replace(/^(.{8})(.{4})(.{4})(.{4})(.{12})$/,"$1-$2-$3-$4-$5") : crypto.randomUUID(),
             threadId: activeThreadId, mode: activeThreadId === "dot" ? "dot" : "voice",
-            lines: [], typedTurns: 0, completedVoiceTurns: [], sharedTurns:[],
+            lines: [], typedTurns: 0, completedVoiceTurns: [], sharedTurns:[], captions:tinyAuto?true:undefined,
         };
         activeCall = call;
         if(selectedDeviceMithi()&&(!call.sharedTOD||call.sharedReplyVoice==="device"))call.mithiStart={voice:voicePreference(),language:window.prefs?.speechLanguage||""};
@@ -2563,7 +2604,10 @@ function syncCallContext() {
     if (call && (!callViewVisible(call) || document.hidden)) {
         if(call.tinyASR)call.tinyInterim="";
         closeCallViewPanels();
-        if (call.mode !== "dot" && (call.sharedTOD || call.personalVoice)) {
+        if(call.tinyAuto){
+            endCall(false);
+            if(!document.hidden)showTurnStatus("Private automatic call ended when leaving its foreground view. Tap Start to call again.");
+        } else if (call.mode !== "dot" && (call.sharedTOD || call.personalVoice)) {
             endCall(false);
             showTurnStatus("Hosted call ended before leaving the foreground.");
         } else if (call.mode !== "dot" || !call.connected) {

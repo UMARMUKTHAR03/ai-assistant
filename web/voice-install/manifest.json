@@ -461,6 +461,74 @@
       "group": "lid",
       "sha256": "09ef9ed256007530ca3c50a0b6d7a809d438e03776d58b2316aa9dfb826cc7d2",
       "url": "/voice-install/seed/lid-worker"
+    },
+    "/voice-install/text-lid-assets/CC-BY-SA-3.0.txt": {
+      "bytes": 22240,
+      "file": "web/voice-install/seed/text-lid/CC-BY-SA-3.0.txt",
+      "group": "textLid",
+      "sha256": "3f941b3b89cf7b8370ceb83cc76d2120d471b58735d8ca60238a751a48d7f72f",
+      "url": "/voice-install/seed/text-lid/CC-BY-SA-3.0.txt"
+    },
+    "/voice-install/text-lid-assets/NOTICE.txt": {
+      "bytes": 1477,
+      "file": "web/voice-install/seed/text-lid/NOTICE.txt",
+      "group": "textLid",
+      "sha256": "dcd949fe72d7e39fab72a5715482e632a9725d186525bee535114ca2ad766810",
+      "url": "/voice-install/seed/text-lid/NOTICE.txt"
+    },
+    "/voice-install/text-lid-assets/devanagari.json": {
+      "bytes": 16072,
+      "file": "web/voice-install/seed/text-lid/devanagari.json",
+      "group": "textLid",
+      "sha256": "5e07da0e3431cfc1946656c02d942fe6c47f2f26b7922cbc90cd3a52ef1af8e6",
+      "url": "/voice-install/seed/text-lid/devanagari.json"
+    },
+    "/voice-install/text-lid-assets/fasttext-MIT.txt": {
+      "bytes": 1080,
+      "file": "web/voice-install/seed/text-lid/fasttext-MIT.txt",
+      "group": "textLid",
+      "sha256": "d9cfdfdf548c48712f05c67eb76c79e7c9f45cba78db50794b780e3564b85ef7",
+      "url": "/voice-install/seed/text-lid/fasttext-MIT.txt"
+    },
+    "/voice-install/text-lid-assets/fasttext-core.mjs": {
+      "bytes": 122238,
+      "file": "web/voice-install/seed/text-lid/fasttext-core.mjs",
+      "group": "textLid",
+      "sha256": "dc5cde9ade19e62960ef36905a698e3b261d580957ee62dd1f23812141ef3f9c",
+      "url": "/voice-install/seed/text-lid/fasttext-core.mjs"
+    },
+    "/voice-install/text-lid-assets/fasttext-core.wasm": {
+      "bytes": 432293,
+      "group": "textLid",
+      "sha256": "eaaba4481d3bc9763a82de0600da4b17c527ad9e247456986c805ae9ba40eb41",
+      "url": "https://cdn.jsdelivr.net/npm/fasttext.wasm.js@1.0.0/dist/core/fastText.common.wasm"
+    },
+    "/voice-install/text-lid-assets/fasttext-wasm-MIT.txt": {
+      "bytes": 1089,
+      "file": "web/voice-install/seed/text-lid/fasttext-wasm-MIT.txt",
+      "group": "textLid",
+      "sha256": "d876dfc9ded72a361379aafd2b10bcbd4e0e5da025f585b4a9740943ab43b18f",
+      "url": "/voice-install/seed/text-lid/fasttext-wasm-MIT.txt"
+    },
+    "/voice-install/text-lid-assets/franc-MIT.txt": {
+      "bytes": 1227,
+      "file": "web/voice-install/seed/text-lid/franc-MIT.txt",
+      "group": "textLid",
+      "sha256": "f5e0c5c44706ddda7ac2f9096f848222f1e0e90f88643955041c2735be84592b",
+      "url": "/voice-install/seed/text-lid/franc-MIT.txt"
+    },
+    "/voice-install/text-lid-assets/lid.176.ftz": {
+      "bytes": 938013,
+      "group": "textLid",
+      "sha256": "8f3472cfe8738a7b6099e8e999c3cbfae0dcd15696aac7d7738a8039db603e83",
+      "url": "https://cdn.jsdelivr.net/npm/fasttext.wasm.js@1.0.0/dist/fastText/models/lid.176.ftz"
+    },
+    "/voice-install/text-lid-worker.mjs": {
+      "bytes": 5667,
+      "file": "web/voice-install/seed/text-lid/text-lid-worker.mjs",
+      "group": "textLid",
+      "sha256": "05a2d1ec77caa43e83e0a1c47e99c9b1e10272c8e3115d78af4606b452f1372b",
+      "url": "/voice-install/seed/text-lid/text-lid-worker.mjs"
     }
   },
   "languageToPack": {

@@ -1441,7 +1441,7 @@ const prefPost = (path, values) => request(path, {
 });
 window.prefs = {
     skyKey:"Space",skyRules:"",skySpeech:false,classicTabs:false, autoEffort:true, turnPause:"Natural", handsFree:false, suggestions:true, sendShortcut:"Enter", workspace:"Chat", theme:validTheme(savedTheme)?savedTheme:"light", accent:"Blue",
-    language:"", voice:"", dotVoice:"", activityOrder:"status", nickname:"", speechLanguage:"", dictation:true, liveTranscript:true, microphone:"", speaker:"", sttEngine:"configured", deviceDictationChoice:"ask", tinyAsrLanguage:"", tinyAsrRememberModel:false,
+    language:"", voice:"", dotVoice:"", activityOrder:"status", nickname:"", speechLanguage:"", dictation:true, liveTranscript:true, microphone:"", speaker:"", sttEngine:"configured", deviceDictationChoice:"ask", deviceReplyChoice:"ask", tinyAsrLanguage:"", tinyAsrRememberModel:false,
     contrast:"System", background:"", foreground:"", typeface:"System", motion:true, messageSize:"Default", codeSize:"Default", memory:true, personality:"Default", communication:"Default", replyLanguage:"Auto detect", skills:[], mobileTabs:null, compactMobileTabs:false, hideProjectRecents:false, temporaryPersonalized:false, customInstructionsEnabled:true, warmth:"Default", enthusiasm:"Default", structure:"Default", emojis:"Default",
 };
 const prefAccents = {Blue:"#039de4",Green:"#10825a",Purple:"#7951ce",Orange:"#ce6016",Pink:"#ca3881",Red:"#d43e43"};
@@ -1488,6 +1488,7 @@ function applySavedPreferences(saved) {
     // on-device selection or model-retention choice.
     window.prefs.sttEngine=["tinyasr","tinyasr-auto"].includes(saved.sttEngine)?saved.sttEngine:"configured";
     window.prefs.deviceDictationChoice=["auto","configured"].includes(saved.deviceDictationChoice)?saved.deviceDictationChoice:"ask";
+    window.prefs.deviceReplyChoice=["mithi","configured"].includes(saved.deviceReplyChoice)?saved.deviceReplyChoice:"ask";
     window.prefs.tinyAsrLanguage=typeof saved.tinyAsrLanguage==="string"?saved.tinyAsrLanguage:"";
     window.prefs.tinyAsrRememberModel=saved.tinyAsrRememberModel===true;
     if(Object.hasOwn(saved,"theme"))accountTheme=validTheme(saved.theme)?saved.theme:"light";
@@ -2220,7 +2221,7 @@ function chooseVoice(key="voice") {
             return;
         }
         saving=true;done.disabled=cancel.disabled=true;
-        try {await savePreferences({[key]:choice});if(dlg.open)dlg.close();if(!fullSettingsViewEl.hidden)void renderFullSettings("voice");}
+        try {await savePreferences({[key]:choice,deviceReplyChoice:window.mithiTTS?.selected(choice)?"mithi":"configured"});if(dlg.open)dlg.close();if(!fullSettingsViewEl.hidden)void renderFullSettings("voice");}
         catch(err) {status.textContent=err.message;done.disabled=cancel.disabled=false;saving=false;}
     });
     dlg.append(prefNode("p",window.publisherVoice?.enabled?"Choose an installed local voice. Install Mithi Tiny in Voice settings before selecting it. A separately selected API voice uses its provider instead.":"Choose a local voice. Installed browser voices can be previewed here; Mithi Tiny downloads on first playback. A separately selected API voice uses its provider instead.", "profile-meta"),options,status,cancel,done);
@@ -2491,7 +2492,7 @@ async function renderFullSettings(cat = activeSettingsCat, options={}) {
             row("Speech language",prefSelect("speechLanguage",[["","Auto detect"],["en-US","English (US)"],["en-GB","English (UK)"],["ta-IN","Tamil"],["hi-IN","Hindi"],["bn-IN","Bengali"],["gu-IN","Gujarati"],["kn-IN","Kannada"],["ml-IN","Malayalam"],["mr-IN","Marathi"],["or-IN","Odia"],["pa-IN","Punjabi"],["te-IN","Telugu"],["es-ES","Spanish"],["fr-FR","French"],["de-DE","German"]]));
             row("Speech-to-text engine",prefSelect("sttEngine",[
                 ["configured","Configured speech service (limited)"],["tinyasr","TinyASR (selected language)"],...(window.publisherVoice?.enabled||window.tinyAsrAutoSelected?.()?[["tinyasr-auto","Automatic on-device dictation"]]:[])
-            ],async desired=>{if(desired==="tinyasr-auto"){window.publisherVoice?.dialog("lid",{enableAuto:true});return;}await savePreferences({sttEngine:desired,deviceDictationChoice:desired==="configured"?"configured":"ask"});}),"Choose independently of the chat and reply voice provider. Automatic speech covers normal and TOD chat dictation for now; calls and Sky Dive need an explicitly selected supported engine. TinyASR never sends recorded audio to another speech service if it fails.");
+            ],async desired=>{if(desired==="tinyasr-auto"){window.publisherVoice?.dialog("lid",{enableAuto:true});return;}await savePreferences({sttEngine:desired,deviceDictationChoice:desired==="configured"?"configured":"ask"});}),"Choose independently of the chat and reply voice provider. Automatic speech covers normal and TOD chat dictation plus eligible foreground ordinary local or connected-model calls; managed shared calls and Sky Dive need an explicitly selected supported engine. TinyASR never sends recorded audio to another speech service if it fails.");
             const tinyOptions=[["","Choose language"]];
             let tinyCatalog=null;
             try{tinyCatalog=await window.getTinyAsrCatalog();}catch{}
@@ -2522,8 +2523,10 @@ async function renderFullSettings(cat = activeSettingsCat, options={}) {
                 row("Automatic language detection",prefButton("Enable automatic speech",()=>window.publisherVoice.dialog("lid",{enableAuto:true})),"Detect supported spoken language on this device; a matching ASR model needs explicit installation.");
                 row("Remove language detector",prefButton("Remove detector",async()=>{const ok=await window.publisherVoice.purge("lid");showTurnStatus(ok?"Language detector removed.":"Could not remove language detector.",!ok);}));
                 row("TinyASR selected language",prefButton("Install model",()=>window.publisherVoice.dialog("asr")),"Install only the selected public pack on this browser. No speech leaves your device.");
+                row("Automatic private reply voice",prefButton("Set up private voice",()=>window.publisherVoice.setupReplyVoice(true)),"One-time verified on-device voice and text-language detector setup. Existing personal API and explicitly selected voices stay unchanged.");
                 row("Mithi Tiny voices",prefButton("Install voice pack",()=>window.publisherVoice.dialog("mithi")),"Install both local voices and all 11 supported languages; no subscription or API key.");
                 row("Remove installed model",prefButton("Remove ASR model",async()=>{const ok=await window.publisherVoice.purge("asr");showTurnStatus(ok?"Public ASR model removed.":"Could not remove the public model from this browser.",!ok);}));
+                row("Remove text-language detector",prefButton("Remove detector",async()=>{const ok=await window.publisherVoice.purge("textLid");showTurnStatus(ok?"Public text-language model removed.":"Could not remove the text-language model.",!ok);}));
                 row("Remove installed voice",prefButton("Remove TTS voice",async()=>{const ok=await window.publisherVoice.purge("mithi");showTurnStatus(ok?"Public TTS voice pack removed.":"Could not remove the public voice pack from this browser.",!ok);}));
             }
             row("Pause before sending",prefSelect("turnPause",["Short","Natural","Long"]),"Wait for a pause of 0.55, 0.9, or 1.6 seconds.");

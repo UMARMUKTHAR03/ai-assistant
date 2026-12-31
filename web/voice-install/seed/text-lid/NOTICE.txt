@@ -1,0 +1,16 @@
+Text-language detection (optional device pack)
+Model: Facebook AI Research fastText lid.176.ftz, unmodified, CC BY-SA 3.0.
+Official model: https://dl.fbaipublicfiles.com/fasttext/supervised-models/lid.176.ftz
+Documentation: https://fasttext.cc/docs/en/language-identification.html
+Papers: Joulin et al., Bag of Tricks for Efficient Text Classification; Joulin et al., FastText.zip: Compressing text classification models.
+The exact public bytes are also present in the version-pinned npm runtime distribution. CC BY-SA-3.0.txt applies to the unmodified model, not independent ChatTPG code.
+Runtime: fasttext.wasm.js@1.0.0 (Yuns, MIT), exact package SHA-512:
+Rv2DyM9ZaJ/r09FRIYeVXxsSRFu45CVH3Zu7nheTe/EPCH0Sew1wKf0zQ4VCBmibGRBpeHlpMuRdsp+VC/YwZw==
+Package: https://registry.npmjs.org/fasttext.wasm.js/-/fasttext.wasm.js-1.0.0.tgz
+Source: https://github.com/yunsii/fasttext.wasm.js
+Core: dist/core/fastText.common.js and dist/core/fastText.common.wasm, unmodified.
+Underlying fastText source: https://github.com/facebookresearch/fastText/tree/v0.9.2 (MIT).
+Secondary Devanagari frequency profiles: franc@6.2.0, MIT, unmodified six profiles extracted from data.Devanagari.
+Source: https://github.com/wooorm/franc/tree/612ed4fe777a5b16383efad367c57a359feb78ed/packages/franc
+Package SHA-512: rcAewP7PSHvjq7Kgd7dhj82zE071kX5B4W1M4ewYMf/P+i6YsDQmj62Xz3VQm9zyUzUXwhIde/wHLGCMrM+yGg==
+The derived guard is not a validated accuracy benchmark; uncertainty requires explicit user choice.

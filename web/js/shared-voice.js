@@ -287,7 +287,8 @@
                 clearPlayback(turn);turn.device.textContent="Play with a local device voice";
                 if(stopping)return;
                 const ctrl=turn.mithiAbort=new AbortController();turn.device.textContent="Stop device voice";
-                const notice=await window.mithiTTS.speak(spokenText(turn.reply),voicePreference(),ctrl.signal,()=>{},()=>valid(turn)&&turn.stage==="reply"&&!turn.recording);
+                const replyCurrent=()=>valid(turn)&&turn.stage==="reply"&&!turn.recording;
+                const notice=await window.mithiTTS.speak(spokenText(turn.reply),voicePreference(),ctrl.signal,()=>{},replyCurrent,()=>false,replyCurrent);
                 if(turn.mithiAbort===ctrl){turn.mithiAbort=null;turn.device.textContent="Play with a local device voice";if(notice)blip(turn,notice);}
                 return;
             }

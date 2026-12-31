@@ -30,7 +30,7 @@ def group_fingerprint(doc,group):
 def group_version(doc,group):
     digest=group_fingerprint(doc,group)
     return LEGACY_NAMESPACE if LEGACY_GROUPS.get(group)==digest else digest
-GROUP_VERSIONS={group:group_version(DOC,group) for group in ("asr","mithi","lid")}
+GROUP_VERSIONS={group:group_version(DOC,group) for group in ("asr","mithi","lid","textLid")}
 GROUP_META=json.dumps(GROUP_VERSIONS,sort_keys=True,separators=(",",":"))
 VERSION=hashlib.sha256(MANIFEST.read_bytes()+b"".join((DIR/n).read_bytes() for n in ("common.js","installer.js","sw.js"))+GROUP_META.encode()).hexdigest()
 JS_BASE=(JS_META+'const VOICE_VERSION='+json.dumps(VERSION)+';\nconst VOICE_GROUP_VERSIONS='+GROUP_META+';\n').encode()+(DIR/'common.js').read_bytes()
@@ -45,6 +45,8 @@ REMOTE_SOURCES=(
     'https://us.aws.cdn.hf.co/',
     'https://cdn.jsdelivr.net/pyodide/v0.26.4/full/',
     'https://cdn.jsdelivr.net/npm/onnxruntime-web@1.20.1/dist/',
+    'https://cdn.jsdelivr.net/npm/fasttext.wasm.js@1.0.0/dist/core/fastText.common.wasm',
+    'https://cdn.jsdelivr.net/npm/fasttext.wasm.js@1.0.0/dist/fastText/models/lid.176.ftz',
 )
 def enabled():
     # Exclusive mode: normal separately staged server packs stay independently
@@ -90,12 +92,15 @@ def handle(h):
             # Publisher data are downloaded directly by the browser; corresponding
             # GPL source and exact licenses remain independently obtainable.
             links=''.join(f'<li><a href="{escape(x["url"],quote=True)}">{escape(n)}</a> (SHA-256 {x["sha256"]})</li>' for n,x in DOC['licenses'].items())
+            links+=''.join(f'<li><a href="{PREFIX}source/text-lid/{n}">{n}</a></li>' for n in ('NOTICE.txt','fasttext-MIT.txt','fasttext-wasm-MIT.txt','franc-MIT.txt','CC-BY-SA-3.0.txt','devanagari.json','fasttext-core.mjs','text-lid-worker.mjs'))
             links+='<li><a href="https://github.com/echogarden-project/espeak-ng-emscripten/compare/91684612252f6195bc576545f1b88129f7f2c993...ea36b43595facf07f1c5dc487b9f0de3340c1b5e">Echogarden port changes</a></li>'
             links+=''.join(f'<li><a href="{PREFIX}source/{n}">{n}</a></li>' for n in ('prepare_mithi.py','reproduce_mithi_espeak.py','mithi-espeak-file-list.json','mithi_assets.lock.json','manifest.json'))
             _respond(h,200,('<!doctype html><meta charset=utf-8><h1>Device speech sources and licenses</h1><p>Mithi Tiny by Oomni; ONNX Runtime by Microsoft; Pyodide, CPython, eSpeak-NG and AI4Bhārat retain their licenses. TinyASR by dkaraush/Telegram is Apache-2.0 with Silero VAD MIT.</p><ul>'+links+'</ul>').encode(),content_type='text/html; charset=utf-8')
         elif raw.startswith(PREFIX+'source/'):
             sources={n:ROOT/'scripts'/n for n in ('prepare_mithi.py','reproduce_mithi_espeak.py','mithi-espeak-file-list.json')}
             sources['mithi_assets.lock.json']=ROOT/'backend/mithi_assets.lock.json';sources['manifest.json']=MANIFEST
+            for n in ('NOTICE.txt','fasttext-MIT.txt','fasttext-wasm-MIT.txt','franc-MIT.txt','CC-BY-SA-3.0.txt','devanagari.json','fasttext-core.mjs','text-lid-worker.mjs'):
+                sources['text-lid/'+n]=DIR/'seed/text-lid'/n
             f=sources.get(raw.removeprefix(PREFIX+'source/'))
             if f:_respond(h,200,f.read_bytes())
             else:_respond(h,404,b'Not found.')

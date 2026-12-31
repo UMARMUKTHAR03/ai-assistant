@@ -2032,10 +2032,16 @@
                 const stopping = readBtn.getAttribute("aria-label") === "Stop reading";
                 stopReading();
                 if (stopping) return;
+                if(window.publisherVoice?.setupReplyVoice?.())return;
                 const controller = readController = new AbortController();
                 readBtn.setAttribute("aria-label","Stop reading");
                 readBtn.querySelector("use").setAttribute("href","#icon-stop");
                 try {
+                    if(selectedDeviceMithi()&&!window.prefs?.speechLanguage){
+                        const notice=await speakCallSentence(text,null,controller.signal,()=>{});
+                        if(notice&&!controller.signal.aborted)showTurnStatus(notice,true);
+                        return;
+                    }
                     for (const sentence of splitCallSentences(text)) {
                         for (const chunk of sentence.match(/[\s\S]{1,800}/gu) || []) {
                             if (controller.signal.aborted) return;
