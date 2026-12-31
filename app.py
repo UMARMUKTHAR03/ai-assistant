@@ -10,7 +10,7 @@ import re
 import shutil
 import socket
 import sqlite3
-from backend import storage, personal_audio, gemini_context
+from backend import storage, personal_audio, gemini_context, tinyasr_assets
 import wave
 from contextlib import closing
 from datetime import datetime, timezone
@@ -26,6 +26,7 @@ from uuid import uuid4
 
 from backend import conversations, content_search, projects, file_privacy, file_trash, providers, screen_guide
 from backend.local_images import visitor_workspace, loopback_origin
+from backend import mithi_assets
 from backend import tod_lookup_activity, deepseek_byok
 from backend.assistant_state import AssistantState, AssistantUnavailable, call_uuid, record_activity
 from backend.attachments import (
@@ -106,7 +107,7 @@ PLUGIN_REFERENCE_ASSETS = {
 
 # Keep public URLs stable. Only serve these bundled scripts and styles.
 for folder, assets in {
-    "js": ("appearance-bootstrap", "drive-picker", "account", "chat", "mic", "mic-capture", "call", "profile", "memory",
+    "js": ("appearance-bootstrap", "drive-picker", "account", "chat", "mic", "mic-capture", "mithi", "call", "profile", "memory",
            "space", "browser", "shell", "login", "runner", "mobile", "providers", "platform", "vision", "sky-companion", "skydive", "shared-voice", "owner-shared-text", "general-free-text", "shared-image", "media-diagnostics", "dot", "study", "reply-tools"),
     "css": ("styles", "profile", "voice", "space", "browser", "shell", "login", "mobile", "platform", "skydive"),
 }.items():
@@ -1207,6 +1208,8 @@ class Handler(BaseHTTPRequestHandler):
             ("/auth/firebase/art/", "Auth artwork"),
             ("/oxygen-app/", "Guest workspace"),
             ("/chattpg/", "Guest workspace"),
+            ("/tinyasr/", "Browser speech asset"),
+            ("/mithi/", "Browser voice asset"),
         ):
             if path.startswith(prefix):
                 return label
@@ -1451,6 +1454,8 @@ class Handler(BaseHTTPRequestHandler):
         return True
 
     def do_HEAD(self):
+        if tinyasr_assets.handle(self) or mithi_assets.handle(self):
+            return
         unified = getattr(self.server, "oxygen_unified", None)
         if unified and unified.handle(self):
             return
@@ -1461,6 +1466,8 @@ class Handler(BaseHTTPRequestHandler):
         self.do_GET()
 
     def do_GET(self):
+        if tinyasr_assets.handle(self) or mithi_assets.handle(self):
+            return
         unified = getattr(self.server, "oxygen_unified", None)
         if unified and unified.handle(self):
             return
@@ -1481,6 +1488,8 @@ class Handler(BaseHTTPRequestHandler):
                 return self._json(404, {"error": "Asset unavailable."})
             filename, content_type = STATIC_ROUTES[path_only]
             body = (ROOT / "web" / filename).read_bytes()
+            if path_only == "/" and mithi_assets.available():
+                body=body.replace(b"<!--mithi-device-voice-->",b'<meta name="chattpg-mithi" content="ready">',1)
             if path_only == "/" and self._allows_personal_keys():
                 # Public HTML contains no personal key form. Add it ONLY to local responses.
                 prefix, start, rest = body.partition(b"<!-- local-provider-dialog:start -->")
@@ -1690,6 +1699,8 @@ class Handler(BaseHTTPRequestHandler):
             self._json(HTTPStatus.NOT_FOUND, {"error": "Page not found."})
 
     def do_POST(self):
+        if tinyasr_assets.handle(self) or mithi_assets.handle(self):
+            return
         if not getattr(self.server, "public_host_guarded", False):
             return self._post()
         # Strict singleton request framing before reading the body or touching
@@ -2927,6 +2938,7 @@ def main():
     server_type = PublicWorkspaceHTTPServer if hosted and os.getenv("OXYGEN_UNIFIED_ENTRY") == "pilot" else ThreadingHTTPServer
     with server_type((args.host, args.port), handler) as server:
         server.accounts = accounts
+        server.tinyasr_assets = tinyasr_assets.from_env(os.environ, ROOT / "web" / "tinyasr")
         server.local_personal_keys = local_personal_keys_allowed(args.host, os.environ)
         server.local_text_byok = bool(server.local_personal_keys and os.getenv("OXYGEN_LOCAL_TEXT_BYOK")=="1")
         from backend.hosted_oauth import HostedOAuth

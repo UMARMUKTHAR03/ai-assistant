@@ -61,8 +61,8 @@ const normalChatDictation = () => activeThreadId !== "dot" && !document.querySel
 const sharedDictationAvailable = () => Boolean(!personalSTT() && micConfig?.sharedFreeDictation && normalChatDictation() && !micConfig.cloud);
 const ownerDictationConfigured = () => Boolean(micConfig?.sharedSpeechPilotConfigured && window.account &&
     workspaceSessionContext && !window.personalProvider && !personalSTT() && !workspaceSessionBlocked);
-const liveDictationAvailable = () => Boolean(capture?.audioRevision ? capture.audioPreview :
-    capture?.ownerShared || capture?.sharedFree || (micConfig?.ready && !micConfig.cloud));
+const liveDictationAvailable = () => Boolean(capture?.tiny || (capture?.audioRevision ? capture.audioPreview :
+    capture?.ownerShared || capture?.sharedFree || (micConfig?.ready && !micConfig.cloud)));
 const livePreference = () => window.prefs?.liveTranscript !== false;
 const dictationContextCurrent = (session, reviewing=false) => (reviewing ? capture===null : capture===session) && session.ownerAccount===window.account &&
     session.ownerContext===workspaceSessionContext && (!session.ownerAccount || session.ownerContext===window.account?.sessionContext) &&
@@ -263,6 +263,164 @@ function showMicNotice(message = "") {
     micStatus.textContent = message;
     micStatus.classList.remove("error");
 }
+// Explicit on-device speech choice. It is independent of the chat/TTS provider.
+// A selected but unavailable local recognizer fails closed; never choose cloud STT for it.
+window.tinyAsrSelected=()=>window.prefs?.sttEngine==="tinyasr";
+window.tinyAsrLanguage=()=>typeof window.prefs?.tinyAsrLanguage==="string"?window.prefs.tinyAsrLanguage:"";
+const tinyAsrRevision="c2e03f26442ab2e4b9e14c3919a85eede2f86d84";
+const tinyAsrCatalogDigest="f12060d5e8a2e2fb7e8adc8697b2a7be064518d6e6587e5eb5395a3309a5cc9a";
+let tinyAsrCatalogMemo=null;
+window.getTinyAsrCatalog=async(signal)=>{
+    if(signal?.aborted)throw Error("Speech setup cancelled.");
+    if(tinyAsrCatalogMemo)return tinyAsrCatalogMemo;
+    const ctrl=new AbortController();
+    const stop=()=>ctrl.abort();
+    if(signal?.aborted)stop();
+    signal?.addEventListener("abort",stop,{once:true});
+    const timer=setTimeout(stop,10000);
+    let reader;
+    try{
+        const r=await fetch("/tinyasr/catalog.json",{method:"GET",mode:"same-origin",credentials:"omit",redirect:"error",referrerPolicy:"no-referrer",cache:"no-store",signal:ctrl.signal});
+        if(!r.ok||r.redirected||!r.body)throw Error();
+        reader=r.body.getReader();const bytes=new Uint8Array(65536);let size=0;
+        while(true){const v=await reader.read();if(v.done)break;if(!v.value?.length||size+v.value.length>bytes.length)throw Error();bytes.set(v.value,size);size+=v.value.length;}
+        const payload=bytes.subarray(0,size);
+        const digest=Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256",payload)),v=>v.toString(16).padStart(2,"0")).join("");
+        if(digest!==tinyAsrCatalogDigest||ctrl.signal.aborted)throw Error();
+        const c=JSON.parse(new TextDecoder("utf-8",{fatal:true}).decode(payload));
+        const codes=c?.languageToPack,keys=codes&&typeof codes==="object"?Object.keys(codes):[];
+        if(c.upstream!==tinyAsrRevision||Array.isArray(codes)||!keys.length||keys.length>150||
+           keys.some(k=>!/^[\p{L}\p{N}_-]{2,28}$/u.test(k)||typeof codes[k]!=="string"||!Object.hasOwn(c?.assets||{},codes[k])))throw Error();
+        Object.freeze(c.languageToPack);for(const entry of Object.values(c.assets))Object.freeze(entry);Object.freeze(c.assets);
+        return tinyAsrCatalogMemo=Object.freeze(c);
+    }catch{throw Error("On-device speech model catalog unavailable. No other speech service will be used.");}
+    finally {clearTimeout(timer);signal?.removeEventListener("abort",stop);if(reader){try{await reader.cancel();}catch{}reader.releaseLock();}}
+};
+// Dedicated worker session, shared by dictation / explicitly opted-in call and Sky Dive surfaces.
+// No capture, preferences, provider calls, or consent is implicit here.
+let tinyAsrLease=null;
+window.openTinyAsrSession=async({lang,mode="stream",onPreview=()=>{},onError=()=>{},isCurrent=()=>true,abortSignal,rememberModel=false}={})=>{
+    if(tinyAsrLease)throw Error("Another on-device speech session is active.");
+    if(!["file","stream"].includes(mode))throw Error("Unknown on-device speech operation.");
+    const retained=rememberModel===true&&window.prefs?.tinyAsrRememberModel===true;
+    const selected=()=>window.tinyAsrSelected()&&window.tinyAsrLanguage()===lang&&
+        (window.prefs?.tinyAsrRememberModel===true)===retained;
+    const allowed=()=>{try{return !abortSignal?.aborted&&selected()&&isCurrent();}catch{return false;}};
+    if(!allowed())throw Error("On-device speech selection or session changed.");
+    const lease={};tinyAsrLease=lease;
+    const ctrl=new AbortController();
+    let worker,watchdog,initTimer,ackTimer,finishTimer,closed=false,started=false,ending=false,finishSent=false,inflight=false;
+    let count=0,queued=0,pending=[],committed="",tail="",writing=false;
+    const drainWaiters=[];
+    function deferred(){let resolve,reject;const promise=new Promise((a,b)=>{resolve=a;reject=b;});void promise.catch(()=>{});return {promise,resolve,reject};}
+    const ready=deferred(),done=deferred();
+    function cleanup(){
+        if(closed)return;closed=true;
+        clearInterval(watchdog);clearTimeout(initTimer);clearTimeout(ackTimer);clearTimeout(finishTimer);
+        abortSignal?.removeEventListener("abort",abortSession);ctrl.abort();
+        worker?.terminate();worker=null;pending=[];queued=0;committed=tail="";
+        if(tinyAsrLease===lease)tinyAsrLease=null;
+    }
+    function fail(message,notify=true){
+        if(closed)return;
+        const err=Error(message||"On-device transcription failed. No audio was uploaded.");
+        cleanup();ready.reject(err);done.reject(err);for(const waiter of drainWaiters.splice(0))waiter.reject(err);
+        if(notify)try{onError(err.message);}catch{}
+    }
+    function abortSession(){fail("On-device transcription cancelled. No audio was uploaded.",false);}
+    abortSignal?.addEventListener("abort",abortSession,{once:true});
+    function check(){
+        if(closed)return false;
+        if(!allowed()){fail("On-device speech session changed. No audio was uploaded.");return false;}return true;
+    }
+    watchdog=setInterval(check,250);
+    initTimer=setTimeout(()=>fail("On-device speech setup timed out. No audio was uploaded."),60000);
+    function words(value,spaced){
+        if(!Array.isArray(value)||value.length>1250)throw Error("Unexpected transcript");
+        let out="";
+        for(const w of value){
+            if(typeof w?.text!=="string"||w.text.length>300||/[\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f]/.test(w.text)||/[\uD800-\uDFFF]/u.test(w.text))throw Error("Unexpected transcript word");
+            if((out||spaced)&&!w.join&&!/^\s/.test(w.text))out+=" ";
+            out+=w.text;if(out.length>5000)throw Error("Transcript too long");
+        }return out;
+    }
+    function apply(events){
+        if(!Array.isArray(events)||events.length>128)throw Error("Unexpected transcription response");
+        for(const e of events){
+            if(e?.type==="commit"){committed+=words(e.words,!!committed);tail="";}
+            else if(e?.type==="replace"){committed=words(e.words,false);tail="";}
+            else if(e?.type==="partial"){const head=words(e.open,!!committed);tail=head+words(e.tail,!!(committed||head));}
+            else if(e?.type!=="eou")throw Error("Unexpected event type");
+            if(committed.length+tail.length>5000)throw Error("Transcript too long");
+        }
+        if(events.length&&mode==="stream")onPreview((committed+tail).trim());
+    }
+    function pump(){
+        if(!started||!check()||inflight)return;
+        if(queued>=3200||((ending||writing)&&queued)){
+            const n=Math.min(queued,16000),pcm=new Float32Array(n);let off=0;
+            while(off<n){const chunk=pending[0],k=Math.min(chunk.length,n-off);pcm.set(chunk.subarray(0,k),off);off+=k;
+                if(k===chunk.length)pending.shift();else pending[0]=chunk.subarray(k);}
+            queued-=n;inflight=true;ackTimer=setTimeout(()=>fail("Speech processing could not keep up. No audio was uploaded."),20000);
+            try{worker.postMessage({op:"pcm",pcm},[pcm.buffer]);}catch{fail();}
+            return;
+        }
+        if(!queued){for(const waiter of drainWaiters.splice(0))waiter.resolve();}
+        if(ending&&!queued&&!finishSent){
+            finishSent=true;try{worker.postMessage({op:"finish"});}catch{fail();}
+        }
+    }
+    function enqueue(pcm){
+        if(!started||!check()||ending||!(pcm instanceof Float32Array)||!pcm.length)return false;
+        if(count+pcm.length>60*16000||queued+pcm.length>32000){fail("On-device speech limit reached or this device could not keep up. No audio was uploaded.");return false;}
+        for(const v of pcm)if(!Number.isFinite(v)||Math.abs(v)>1){fail("Invalid audio input. No audio was uploaded.");return false;}
+        pending.push(pcm.slice());queued+=pcm.length;count+=pcm.length;pump();return !closed;
+    }
+    try{
+        const c=await window.getTinyAsrCatalog(ctrl.signal);
+        if(!check())throw Error("On-device speech session changed.");
+        if(!Object.hasOwn(c.languageToPack,lang))throw Error("Choose a supported on-device speech language in Voice settings.");
+        if(!window.isSecureContext||typeof Worker!=="function")throw Error("On-device speech needs a supported secure browser.");
+        if(retained&&window.prepareTinyAsrOfflineWorker){
+            try{await window.prepareTinyAsrOfflineWorker(ctrl.signal);}catch{}
+            if(!check())throw Error("Speech setup cancelled.");
+        }
+        worker=new Worker("/tinyasr/worker.js");
+        worker.onerror=()=>fail();worker.onmessageerror=()=>fail();
+        worker.onmessage=({data:m})=>{
+            if(!check())return;
+            try{
+                if(m?.type==="initialized"&&!started&&m.lang===lang&&m.mode===mode){started=true;clearTimeout(initTimer);ready.resolve();}
+                else if(m?.type==="events"&&(inflight||finishSent)){apply(m.events);inflight=false;clearTimeout(ackTimer);pump();}
+                else if(m?.type==="finished"&&finishSent&&!inflight&&!queued&&m.frames===count){const text=committed.trim();cleanup();done.resolve(text);}
+                else fail("On-device transcription failed. No other speech service was used.");
+            }catch{fail("On-device transcription returned an invalid result. No audio was uploaded.");}
+        };
+        worker.postMessage({op:"start",lang,mode,rememberModel:retained});
+        await ready.promise;
+        if(!check())throw Error("On-device speech session changed.");
+    }catch(e){fail(e?.message||"Could not prepare on-device speech.",false);throw e;}
+    return {
+        push(pcm){if(writing){fail("Overlapping speech input.");return false;}return enqueue(pcm);},
+        async write(pcm){
+            if(writing||queued||inflight||ending||!check()||!(pcm instanceof Float32Array)||pcm.length+count>60*16000)throw Error("On-device transcription stream unavailable or limit reached.");
+            writing=true;
+            try{for(let i=0;i<pcm.length;i+=16000){
+                    const waiter=deferred();drainWaiters.push(waiter);
+                    if(!enqueue(pcm.subarray(i,Math.min(i+16000,pcm.length))))throw Error("On-device transcription stopped.");
+                    await waiter.promise;if(!check())throw Error("Speech session changed.");
+                }
+            }finally{writing=false;}
+        },
+        finish(){
+            if(writing){fail("Cannot finish during a speech write.");return done.promise;}
+            if(check()&&!ending){ending=true;finishTimer=setTimeout(()=>fail("On-device transcription timed out. No audio was uploaded."),45000);pump();}
+            return done.promise;
+        },
+        cancel:abortSession
+    };
+};
+
 function showPreviewIssue(session, message, seconds=0) {
     if (capture !== session || !session.liveEnabled) return;
     session.previewIssue = message;
@@ -275,7 +433,7 @@ function showPreviewIssue(session, message, seconds=0) {
 function syncDictationUI() {
     const active = capture !== null;
     const transcribing = capture?.phase === "transcribing";
-    const ready = Boolean(canStartWorkspaceCapture() && (micConfig?.ready || sharedDictationAvailable() || ownerDictationConfigured()) && micSupported);
+    const ready = Boolean(canStartWorkspaceCapture() && (window.tinyAsrSelected() || micConfig?.ready || sharedDictationAvailable() || ownerDictationConfigured()) && micSupported);
     dictationBar.hidden = !active;
     mic.hidden = active || window.prefs?.dictation === false;
     // A stopped recording no longer has a waveform. Keep one genuine
@@ -363,7 +521,7 @@ function releaseMic(session) {
     session.stream = session.node = session.context = null;
 }
 
-async function openMicrophone(session, current, onSamples, onEnded, {requireSelectedDevice = false} = {}) {
+async function openMicrophone(session, current, onSamples, onEnded, {requireSelectedDevice = false, verifyGrant = null} = {}) {
     let context;
     try { context = new AudioContextClass({sampleRate:MIC_SAMPLE_RATE}); }
     catch { context = new AudioContextClass(); }
@@ -380,8 +538,17 @@ async function openMicrophone(session, current, onSamples, onEnded, {requireSele
         }
     });
     await Promise.all([context.resume(), permission, context.audioWorklet.addModule("/mic-capture.js")]);
-    if (!current()) {
-        return;
+    // A permission prompt can outlive the signed-in cookie. A TinyASR caller
+    // supplies a fresh-account gate; no stream node is attached and no PCM
+    // can reach any callback until the post-grant check succeeds.
+    if (!current()) { releaseMic(session); return; }
+    if (verifyGrant) {
+        let confirmed=false;
+        try { confirmed=await verifyGrant(); } catch {}
+        if(!confirmed || !current()) {
+            releaseMic(session);
+            throw new Error("Microphone account could not be confirmed after permission.");
+        }
     }
     const node = new AudioWorkletNode(context, "mic-capture", {
         channelCount: 1, channelCountMode: "explicit",
@@ -713,6 +880,7 @@ function cancelMic(errorMessage = "", focus = true) {
         return;
     }
     const session = capture;
+    if(session.tiny)closeTinyCapture(session);
     session.abort.abort();
     abortLivePreview(session);
     releaseMic(session);
@@ -758,14 +926,82 @@ function holdOwnerRecording(session) {
     },20000);
 }
 
+function closeTinyCapture(s){
+    clearTimeout(s.tinyPreviewTimer);s.tinyEngine?.cancel();s.tinyEngine=null;
+    s.tinyLatest="";
+}
+function tinyStopCapture(s,message){
+    if(capture===s)cancelMic(message??"On-device dictation stopped. No audio was uploaded.",false);
+}
+function tinyCurrent(s){
+    return dictationContextCurrent(s)&&window.tinyAsrSelected()&&window.tinyAsrLanguage()===s.tinyLang&&
+        (window.prefs?.tinyAsrRememberModel===true)===s.tinyRemember;
+}
+function askTinyPreview(s){
+    if(s.tinyChecking||s.tinyPreviewTimer||!s.liveEnabled||s.phase!=="recording"||dictationDraftChanged(s))return;
+    s.tinyPreviewTimer=setTimeout(async()=>{
+        s.tinyPreviewTimer=null;
+        if(!tinyCurrent(s)||s.phase!=="recording"||!s.liveEnabled||dictationDraftChanged(s))return;
+        s.tinyChecking=true;
+        try{
+            if(!await verifyDictationContext(s,s.abort.signal)){tinyStopCapture(s,"Dictation session could not be confirmed.");return;}
+            if(tinyCurrent(s)&&s.phase==="recording"&&s.liveEnabled&&!dictationDraftChanged(s)){
+                s.livePreview=s.tinyLatest;renderDictationDraft(s);
+            }
+        }finally{s.tinyChecking=false;}
+    },350);
+}
+function tinyHold(s){
+    if(capture!==s)return;
+    if(s.phase!=="recording"){tinyStopCapture(s);return;}
+    clearTimeout(s.ownerTimer);releaseMic(s);s.phase="held";syncDictationUI();
+    showMicNotice("60-second limit. Mic off. Choose Stop or Cancel.");
+    s.ownerHoldTimer=setTimeout(()=>tinyStopCapture(s),20000);
+}
+function tinySamples(s,data){
+    if(!tinyCurrent(s)){tinyStopCapture(s);return;}
+    const n=Math.min(data.length,60*MIC_SAMPLE_RATE-s.totalFrames);
+    if(n){
+        const part=data.subarray(0,n);
+        if(!s.tinyEngine.push(part)){tinyStopCapture(s,"On-device speech could not keep up. No audio was uploaded.");return;}
+        s.totalFrames+=n;let peak=0;
+        for(const v of part)peak=Math.max(peak,Math.abs(v));
+        if(peak>MIN_DICTATION_PEAK)s.anySignal=true;
+        if(performance.now()-s.meterUpdated>60){s.meterUpdated=performance.now();s.levels.shift();s.levels.push(Math.max(.08,Math.min(1,peak*3)));drawWaveform(s.levels);}
+    }
+    if(s.totalFrames===60*MIC_SAMPLE_RATE)tinyHold(s);
+}
+async function beginTinyCapture(s){
+    try {
+        const detail=s.tinyRemember?"If supported, this browser retains one verified model pack for reuse, not recordings.":"No model cache was requested.";
+        if(!window.confirm("Use TinyASR on this device? Download the selected language model (about 30–38 MiB) before the microphone opens. Your recorded audio stays on this device. "+detail+" Stop keeps an editable draft; it does not send. Recognition may be inaccurate.")){tinyStopCapture(s,"");return;}
+        if(!tinyCurrent(s)){tinyStopCapture(s);return;}
+        showMicNotice("Preparing on-device speech recognition. Microphone is off.");
+        const engine=await window.openTinyAsrSession({lang:s.tinyLang,rememberModel:s.tinyRemember,abortSignal:s.abort.signal,
+            isCurrent:()=>tinyCurrent(s),onError:message=>tinyStopCapture(s,message),onPreview:text=>{if(tinyCurrent(s)){s.tinyLatest=text;askTinyPreview(s);}}});
+        if(!tinyCurrent(s)){engine.cancel();tinyStopCapture(s);return;}s.tinyEngine=engine;
+        if(!await verifyDictationContext(s,s.abort.signal)||!tinyCurrent(s)){tinyStopCapture(s);return;}
+        s.ownerTimer=setTimeout(()=>tinyHold(s),60000);showMicNotice("");
+        await openMicrophone(s,()=>tinyCurrent(s),data=>{if(tinyCurrent(s)&&s.phase==="recording")tinySamples(s,data);},
+            ()=>tinyStopCapture(s,"Microphone disconnected. No audio was uploaded."),{verifyGrant:()=>verifyDictationContext(s,s.abort.signal)});
+        // The physical permission prompt can outlive the verified cookie.
+        // The capture callback discards all arriving PCM while phase=starting.
+        if(!tinyCurrent(s)||!await verifyDictationContext(s,s.abort.signal)||!tinyCurrent(s)){
+            tinyStopCapture(s,"Dictation session could not be confirmed. No audio was uploaded.");return;
+        }
+        s.phase="recording";syncDictationUI();
+    } catch(e){tinyStopCapture(s,typeof e?.message==="string"&&e.message.length<=230?e.message+" No other speech service was used.":"On-device speech unavailable. No audio was uploaded.");}
+}
+
 async function startMic() {
+    const tinySelected=window.tinyAsrSelected(),tinyLang=window.tinyAsrLanguage();
     if(!capture&&!canStartWorkspaceCapture()){showTurnStatus("Wait for the current conversation and model connection before using the microphone.",true);return;}
-    if(window.sharedDemoSelected?.()&&!capture&&(window.sharedDemoAudioLocked?.()||!ownerDictationConfigured())){showTurnStatus("Select your connected model for microphone access. Shared demo text does not use your key.",true);return;}
+    if(!tinySelected&&window.sharedDemoSelected?.()&&!capture&&(window.sharedDemoAudioLocked?.()||!ownerDictationConfigured())){showTurnStatus("Select your connected model for microphone access. Shared demo text does not use your key.",true);return;}
     if(window.providerMutationBusy?.() && !capture){showTurnStatus("Wait for the model connection to finish changing.",true);return;}
-    if(window.personalProvider?.provider==="agentrouter" && !capture){
+    if(!tinySelected && window.personalProvider?.provider==="agentrouter" && !capture){
         showTurnStatus("AgentRouter supports typed text only. Choose a voice-capable chat provider before dictating.",true);return;
     }
-    if (!personalSTT() && ["deepseek","anthropic","groq","openai-typed","gemini-typed","openrouter-free-key"].includes(window.personalProvider?.provider) && !capture) {
+    if (!tinySelected && !personalSTT() && ["deepseek","anthropic","groq","openai-typed","gemini-typed","openrouter-free-key"].includes(window.personalProvider?.provider) && !capture) {
         showTurnStatus("Personal API pilot supports typed text only. Disconnect for dictation.",true);
         return;
     }
@@ -780,9 +1016,10 @@ async function startMic() {
         return;
     }
 
-    const sharedFree = !window.sharedDemoSelected?.() && sharedDictationAvailable() && consentSharedDictation();
-    const ownerCandidate=ownerDictationConfigured()&&!sharedFree;
-    if (!sharedFree && !micConfig?.ready && !ownerCandidate) {
+    if(tinySelected&&!tinyLang){showMicError("Choose an on-device speech language in Voice settings. No other speech service was used.");return;}
+    const sharedFree = !tinySelected && !window.sharedDemoSelected?.() && sharedDictationAvailable() && consentSharedDictation();
+    const ownerCandidate=!tinySelected&&ownerDictationConfigured()&&!sharedFree;
+    if (!tinySelected && !sharedFree && !micConfig?.ready && !ownerCandidate) {
         showMicError("Dictation unavailable without consent to the configured shared speech service.");
         return;
     }
@@ -829,8 +1066,10 @@ async function startMic() {
         segments: [],
         queue: Promise.resolve(),
     };
+    if(tinySelected){session.tiny=true;session.tinyLang=tinyLang;session.tinyRemember=window.prefs?.tinyAsrRememberModel===true;session.liveEnabled=livePreference();}
     setCapture(session);
     drawWaveform(session.levels);
+    if(tinySelected){await beginTinyCapture(session);return;}
     try {
         if(ownerCandidate){
             const eligible=await ownerSpeechEligible(session,session.abort.signal);
@@ -979,8 +1218,14 @@ async function finishMic(session) {
         if(capture!==session)return;
         if(session.ownerShared)await session.queue;
         if(capture!==session)return;
-        enqueueDictationChunk(session, true);
-        await session.queue;
+        if(session.tiny){
+            const recognized=await session.tinyEngine.finish();
+            if(capture!==session || !tinyCurrent(session)){tinyStopCapture(session);return;}
+            session.segments=[recognized];closeTinyCapture(session);
+        }else{
+            enqueueDictationChunk(session,true);
+            await session.queue;
+        }
         if (capture !== session) {
             return;
         }
@@ -1056,6 +1301,7 @@ async function finishMic(session) {
         input.setSelectionRange(draft.length, draft.length);
     } catch (error) {
         if (capture === session) {
+            if(session.tiny)closeTinyCapture(session);
             revertDictationDraft(session);
             setCapture(null);
             showMicError(error.message || "Transcription failed. Try again.");
@@ -1138,6 +1384,12 @@ function toggleLiveTranscribe() {
     if (!capture || capture.phase !== "recording" || !liveDictationAvailable()) {
         return;
     }
+    if(capture.tiny){
+        capture.liveEnabled=!capture.liveEnabled;syncDictationUI();
+        if(capture.liveEnabled)askTinyPreview(capture);
+        else {capture.livePreview="";revertDictationDraft(capture);}
+        return;
+    }
     if(capture.ownerShared&&!capture.liveEnabled){
         if(!capture.sharedPrefixAvailable){showMicNotice("Shared live text unavailable under current app limits. Stop to transcribe the final recording.");return;}
         if(capture.ownerPreviewUsed){showMicNotice("This recording’s one live segment was already sent. Stop to transcribe only remaining audio.");return;}
@@ -1200,11 +1452,12 @@ async function setupMic() {
         window.syncSharedVoiceEntry?.();
         micDiagnostic.textContent = !micSupported
             ? "Microphone capture is unavailable in this browser. Check browser permission and use a supported HTTPS page."
+            : window.tinyAsrSelected() ? "On-device TinyASR selected. Audio stays on this device."
             : micConfig.sharedSpeechPilotConfigured ? "Verified owner dictation may offer shared Groq Whisper after consent. One short live segment and remaining audio have shared limits; no duplicate uploads. " + micConfig.message
             : micConfig.sharedFreeDictation ? "Normal chat can use Groq shared free dictation after consent. Calls and TOD retain their separately configured speech service. " + micConfig.message
             : micConfig.test ? "Test adapter. " + micConfig.message : micConfig.message;
-        mic.title = micSupported && (micConfig.ready || sharedDictationAvailable() || ownerDictationConfigured()) ? "Dictate" : micDiagnostic.textContent;
-        if (!micSupported || (!micConfig.ready && !sharedDictationAvailable() && !ownerDictationConfigured())) showMicError(micDiagnostic.textContent);
+        mic.title = micSupported && (window.tinyAsrSelected() || micConfig.ready || sharedDictationAvailable() || ownerDictationConfigured()) ? "Dictate" : micDiagnostic.textContent;
+        if (!micSupported || (!window.tinyAsrSelected() && !micConfig.ready && !sharedDictationAvailable() && !ownerDictationConfigured())) showMicError(micDiagnostic.textContent);
         syncDictationUI();
     } catch {
         if (revision!==micSetupRevision) return;
@@ -1214,12 +1467,19 @@ async function setupMic() {
 }
 
 window.addEventListener("prefchange", () => {
+    if(capture && (Boolean(capture.tiny)!==window.tinyAsrSelected() || capture.tiny && !tinyCurrent(capture))){
+        cancelMic("Speech selection changed. Your typed draft was kept.",false);return;
+    }
     if (capture?.liveEnabled && window.prefs?.liveTranscript === false) {
         capture.liveEnabled=false;
         abortLivePreview(capture);
         capture.livePreview="";
         if(capture.ownerShared){capture.previewParts=[];}
         revertDictationDraft(capture);
+    }
+    if(!capture&&window.tinyAsrSelected()&&micSupported){
+        micDiagnostic.textContent="On-device TinyASR selected. Audio stays on this device.";mic.title="Dictate";
+        showMicError("");
     }
     syncDictationUI();
 });

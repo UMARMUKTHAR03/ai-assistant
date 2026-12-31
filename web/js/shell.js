@@ -1140,6 +1140,8 @@
     cameraQuick.id = "dot-attach-camera";
     photosQuick.id = "dot-attach-photos";
     attachmentMenu.prepend(cameraQuick, photosQuick);
+    const tinyFileTool = tool("Transcribe audio on device", "PCM WAV → editable draft; no upload", "audio", () => window.openTinyAudioFile?.());
+    tinyFileTool.id = "tinyasr-file-tool";
     window.syncAttachmentChoices = () => {
         const dot = activeThreadId === "dot";
         const phoneDot = dot && matchMedia("(max-width:42rem)").matches;
@@ -1147,6 +1149,7 @@
         attach.setAttribute("aria-label", attachmentLabel);
         attach.title = dot ? "Add files or tools" : attachmentLabel;
         cameraQuick.hidden = photosQuick.hidden = !phoneDot;
+        tinyFileTool.hidden = !window.tinyAsrSelected?.();
         attachFiles.querySelector(".tool-name").textContent = phoneDot ? "Files" : "Add photos & files";
         attachFiles.querySelector("small").textContent = phoneDot ? "Choose a document or media file" : "Upload from computer";
     };
@@ -2025,6 +2028,7 @@
         if (text) {
             const readBtn = makeActionButton("#icon-audio", "Read aloud", async () => {
                 if (activeCall) return showTurnStatus("End the call before reading aloud.", true);
+                if (capture || otherCaptureOwnsMicrophone()) return showTurnStatus("Stop the microphone before reading aloud.",true);
                 const stopping = readBtn.getAttribute("aria-label") === "Stop reading";
                 stopReading();
                 if (stopping) return;

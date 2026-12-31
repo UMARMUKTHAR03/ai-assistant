@@ -1,0 +1,25 @@
+{
+  "source": "Original scripted speech synthesized locally, no human recordings.",
+  "engine": "eSpeak NG via espeakng-loader 0.2.4",
+  "wheel_url": "https://files.pythonhosted.org/packages/de/1e/25ec5ab07528c0fbb215a61800a38eca05c8a99445515a02d7fa5debcb32/espeakng_loader-0.2.4-py3-none-manylinux_2_17_x86_64.manylinux2014_x86_64.whl",
+  "wheel_sha256": "08721baf27d13d461f6be6eed9a65277e70d68234ff484fd8b9897b222cdcb6d",
+  "language_limitation": "Robotic, selected voices; mix switches synthetic voices between Tamil and English words and is not natural Tanglish. Existence/characterization tests only, not accuracy estimates.",
+  "format": "16,000Hz mono f32le amplitude normalized peak 0.85, 0.12s leading / 0.32s trailing silence, mixed segments separated by 0.065 s",
+  "clips": {
+    "en": {
+      "target": "Please write the meeting notes and leave them in my draft.",
+      "segments": [
+        [
+          "en-us",
+          "Please write the meeting notes and leave them in my draft."
+        ]
+      ],
+      "sample_count": 59012,
+      "seconds": 3.68825,
+      "sha256": "ec091f5a9d5ae9c70ccd21262d66cc8e762fbbf911f9ca0ec402e5f0364dc638",
+      "format": "f32le",
+      "voice_rate_wpm": 145
+    }
+  },
+  "engine_version": "1.52.0"
+}

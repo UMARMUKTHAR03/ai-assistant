@@ -10,7 +10,7 @@ ChatTPG is an independent, responsive AI workspace for conversational assistance
 ## Explore the workspace
 
 - **Chat and projects:** streamed replies, saved conversations, separate project drafts, history, Temporary Chat, Study and text recovery after interrupted sends.
-- **Voice and TOD:** editable mic dictation, live draft transcription where supported, conversation history, reminders, and calls with an explicit background-audio choice. TOD can keep the same authorized call active while navigating within the workspace; Mute and End remain accessible.
+- **Voice and TOD:** editable mic dictation, live draft transcription where supported, optional [on-device speech engines](#optional-on-device-speech), conversation history, reminders, and calls with an explicit background-audio choice. TOD can keep the same authorized call active while navigating within the workspace; Mute and End remain accessible.
 - **Space:** private documents, uploads, generated files, editing copies and version history, Trash and export.
 - **Research and Sky Dive:** source-linked search where configured, reviewed public browser actions, and optional local document assistance. No arbitrary remote computer control.
 - **Provider choice:** discover available models using the user's own restricted key; attach compatible speech models where supported. Provider catalog access does not establish inference quality, quota or free entitlement.
@@ -71,6 +71,8 @@ flowchart TB
     subgraph H["Hosted · Render HTTPS"]
         U["Browser · guest and private workspace"] --> E["Unified entry · app.py"]
         U --> A["Firebase sign-in"]
+        U --> V["Optional browser ASR/TTS workers · fixed model assets"]
+        E -->|"Pinned public asset bytes"| V
         A -->|"Verified identity / session"| E
         E --> G["Bounded guest + shared API"]
         G --> Q["Reviewed Groq text / speech"]
@@ -83,6 +85,8 @@ flowchart TB
     end
     subgraph N["Local · loopback"]
         B["Browser"] --> S["Python account server"]
+        B --> X["Optional browser ASR/TTS workers · local CPU"]
+        S -->|"Pinned public asset bytes"| X
         S --> DB[("SQLite + files")]
         S --> O["Ollama + Whisper + local speech"]
         S -->|"Optional BYOK"| K
@@ -98,7 +102,7 @@ The hosted guest experience, reviewed shared demo and account-specific model rou
 | Web UI | HTML, CSS, JavaScript, AudioWorklet, responsive browser media APIs |
 | Backend | Python 3.12 HTTP server, bounded request/media/file processing, streamed responses |
 | Identity and storage | Firebase Authentication (hosted), SQLite (local), libSQL/Turso (configured hosted durable mode) |
-| Inference and speech | Ollama, llama.cpp embedded profile, whisper.cpp, installed local speech, selected provider adapters incl. Groq |
+| Inference and speech | Ollama, llama.cpp embedded profile, whisper.cpp, installed local speech, selected provider adapters incl. Groq; optional browser-only TinyASR (WASM) and Mithi Tiny (ONNX Runtime, Pyodide) |
 | Documents and tools | Python document builders, file parsing, source retrieval, private workspace and optional scoped Windows companion |
 | Delivery and testing | Docker / Compose, Node 22 guest build, GitHub Actions, Playwright, Render |
 
@@ -153,6 +157,74 @@ docker compose ps
 
 Open **http://127.0.0.1:3000/** after model setup. Register a local account. `docker compose down` stops the services and retains named account/model volumes. Do not use `-v` unless intentionally erasing local data. See the [full local setup and offline readiness guide](docs/LOCAL_RUNTIME.md) for manual Windows/Linux setup and troubleshooting.
 
+## Optional on-device speech
+
+Both feature choices are **off by default**. The configured speech route and
+installed browser voices remain available, and an explicitly selected compatible
+BYOK speech route retains its own consent and provider behavior. These local
+engines do not supply the chat/LLM answer, an API entitlement, or online search.
+
+| Engine | Scope | Language and resource limits |
+| --- | --- | --- |
+| **TinyASR** · speech → text | Normal and TOD composer mic → live editable draft → Stop; ordinary/non-managed TOD call turns; Sky Dive reviewed instruction; explicit bounded PCM WAV → reviewed draft. | Upstream advertises 75 languages plus variants; pinned catalog has 94 selectable language/script/dialect codes. Select a language; no automatic multilingual guarantee. One selected pack plus VAD/WASM is about 31–41 MiB. |
+| **Mithi Tiny** · text → speech | Existing Read aloud, ordinary/TOD device reply, shared TOD device voice and optional Sky Dive reply readout. | Satvik and Charvi in English, Hindi, Bengali, Gujarati, Kannada, Malayalam, Marathi, Odia, Punjabi, Tamil and Telugu. About 43 MB runtime/model download before HTTP compression, not the advertised Python weights alone. Other languages need a separately selected compatible existing voice. |
+
+In Settings → Voice, explicitly choose TinyASR and its language, then decide
+whether the browser may retain one verified language pack. The mic opens only
+after the consent and current-account checks; recorded PCM is decoded on the
+user's device. Stop keeps an editable composer draft, never sends it. A voice
+call's final recognized text enters its existing, consented chat path. Select
+Mithi Tiny for Chat voice and/or TOD voice for local spoken replies. The chat
+model still generates the reply independently; Mithi reads that text locally.
+The microphone stays off during Mithi synthesis/playback (no barge-in for this
+voice). End/Stop cancel reply speech. Mute also cancels in TinyASR and managed
+shared calls; ordinary calls using the configured speech-to-text route retain
+their existing microphone-only Mute behavior. The canonical signed-out guest and
+managed shared-call receipt requirements are unchanged: a managed WAV+receipt
+call cannot switch to TinyASR; use the configured engine or local dictation.
+Sky Dive never performs an action based solely on speech; review and existing
+controls are still required. No automatic paid or alternate provider fallback.
+
+### Prepare local or hosted voice assets
+
+A native local launcher uses the existing exact `http://127.0.0.1` loopback
+origin. Full browser model assets are not committed to Git. Prepare before
+startup (no runtime upstream downloads, no keys or personal recordings):
+
+```sh
+python scripts/prepare_mithi.py
+python scripts/prepare_tinyasr_assets.py --download --dest /absolute/tinyasr-assets
+```
+
+Set `BOT_TINYASR_ASSET_DIR=/absolute/tinyasr-assets` in the process environment
+before starting the native launcher, using your actual absolute path. Both Docker
+recipes require explicit `CHATTPG_MITHI_PACK=1` and `BOT_TINYASR_PREFETCH=1`
+build arguments to provision the optional assets; the normal build skips both.
+For Compose, set those two environment values and
+`BOT_TINYASR_ASSET_DIR=/opt/tinyasr-assets`, then build the existing assistant
+service. Hosted requires the exact configured HTTPS origin and separate build
+and runtime configuration after capacity review. The complete TinyASR catalog
+adds roughly 1.26 GiB of server-side public packs; Mithi adds about 69 MB total
+including corresponding source and notices. Neither needs inference on Render,
+but image storage, build bandwidth, startup verification and per-visitor asset
+traffic still matter. Preparing a local pack does not change the hosted service.
+Leave the settings unset/default-off to use the original routes unchanged. On Render, the three named nonsecret environment settings provide both build arguments and runtime path ([Docker setup](https://render.com/docs/docker-secrets)). Review current free allowance and spend policy before enabling. Cold combined asset transfer is substantial; a free host does not promise unlimited speech.
+
+**Privacy and offline:** both engines verify pinned public assets, bound workload,
+and never send microphone PCM or reply text to an STT/TTS remote service when
+selected. Explicit chat sends still use the user's chosen chat route. TinyASR can
+retain one verified pack plus runtime and exact service-worker bootstrap on
+supported browsers if opted in; disabling retention removes the app-managed
+cache. Mithi deliberately does not persist any model cache, only a bounded warm
+in-memory worker (idle eviction after 25 seconds); the original demo's cache is
+not used. A prepared accountless local page can use warm/cached speech while
+network is disconnected; authenticated sessions still require their current
+account check. There is no cold offline hosted login or guaranteed offline app.
+Older phones, physical Safari/Android, Bluetooth/audio routing, mixed-language
+recognition and perceived voice quality require separate real-device checks.
+
+[ASR setup and integrity](docs/tinyasr-browser-assets.md) · [ASR workflow and limits](docs/TINYASR_OPTIONAL_TRIAL.md) · [Mithi Tiny setup, exact licenses and source](docs/mithi-device-voice.md)
+
 ## Deploy and configure
 
 The hosted service uses the existing [Render URL](https://bot-assistant-umarmukthar03.onrender.com/) and a separate Docker build, [Dockerfile.render](Dockerfile.render). Health check: `/api/health`. Render Free may sleep; local service files are ephemeral, so durable account data and quota ledgers require reviewed external storage. Hosted embedding, costly image/PDF workloads and paid fallback are not enabled merely by installing the image. Any feature activation or billing change requires separate review.
@@ -174,6 +246,14 @@ docker compose config -q
 ```
 
 Build current guest assets with `node scripts/build_unified_guest.mjs .` before guest browser tests. The full ordered browser suites are listed in CI. A green test alone does not deploy a release. Never run test fixtures against production accounts or credentials.
+
+The separate [enabled speech workflow](.github/workflows/voice-assets.yml) runs on voice-source changes or explicit dispatch; it preserves all ordinary verification jobs, tests actually staged public assets, and builds the explicitly enabled Render image for offline integrity checks. Optional speech QA also includes exact asset and account-boundary unit tests,
+real pinned-model browser fixtures (no physical microphone/live provider),
+all 22 supported Mithi language/voice combinations, TinyASR editable drafts,
+reviewed Sky Dive and PCM WAV, and combined ASR→mock chat→TTS call turns.
+See the linked speech guides for test commands and current limitations. Actual
+speech intelligibility, physical devices, production provider quality and a live
+hosted release require separate evidence; a viewport test is not a physical phone.
 
 ## Repository layout
 

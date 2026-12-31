@@ -47,6 +47,7 @@
         return localBrowserVoices().find(v => String(v.lang || "").toLowerCase().split("-")[0] === code);
     }
     function clearPlayback(turn) {
+        turn.mithiAbort?.abort();turn.mithiAbort=null;
         if (turn.audio) {
             turn.audio.pause(); turn.audio.removeAttribute("src"); turn.audio.load(); turn.audio.hidden = true;
         }
@@ -106,7 +107,7 @@
         turn.send.disabled = name !== "review" || !canSend(turn);
         turn.readouts.hidden = name !== "reply";
         turn.cloud.disabled = !ttsLanguage(turn.reply) || !turn.ttsLanguages?.includes(ttsLanguage(turn.reply));
-        turn.device.disabled = !turn.reply || !localVoice(turn.reply);
+        turn.device.disabled = !turn.reply || !(window.mithiTTS?.selected(voicePreference()) || localVoice(turn.reply));
     }
     function canSend(turn) {
         const text = turn.draft.value.trim();
@@ -250,6 +251,7 @@
         if (openTurn || !configured() || document.hidden || activeCall || pendingCallSetup || capture || assistantPaused ||
             !micSupported || chatSurface.hidden || window.skydiveMicActive?.()) return;
         if (options.scope==="tod" && activeThreadId!=="dot")return;
+        if (typeof stopReading==="function") stopReading();
         const title=options.scope==="sky"?"Shared speech — review Sky Dive draft":"Shared voice — one reviewed turn";
         const dialog=prefNode("dialog",null,"settings-dialog pref-dialog");
         dialog.id="shared-voice-dialog";dialog.setAttribute("aria-label",title);
@@ -272,8 +274,17 @@
         turn.review.append(turn.draft,turn.send);
         turn.response=prefNode("p");turn.response.style.whiteSpace="pre-wrap";turn.response.setAttribute("aria-live","polite");
         turn.readouts=prefNode("div");
-        turn.device=prefButton("Play with a local device voice",()=>{
+        turn.device=prefButton("Play with a local device voice",async()=>{
             if(!valid(turn)||turn.stage!=="reply")return;
+            if(window.mithiTTS?.selected(voicePreference())){
+                const stopping=!!turn.mithiAbort;
+                clearPlayback(turn);turn.device.textContent="Play with a local device voice";
+                if(stopping)return;
+                const ctrl=turn.mithiAbort=new AbortController();turn.device.textContent="Stop device voice";
+                const notice=await window.mithiTTS.speak(spokenText(turn.reply),voicePreference(),ctrl.signal,()=>{},()=>valid(turn)&&turn.stage==="reply"&&!turn.recording);
+                if(turn.mithiAbort===ctrl){turn.mithiAbort=null;turn.device.textContent="Play with a local device voice";if(notice)blip(turn,notice);}
+                return;
+            }
             const voice=localVoice(turn.reply);if(!voice)return;
             clearPlayback(turn);const utterance=turn.utterance=new SpeechSynthesisUtterance(turn.reply);
             utterance.voice=voice;utterance.lang=voice.lang;window.speechSynthesis.speak(utterance);

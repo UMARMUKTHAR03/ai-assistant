@@ -31,6 +31,15 @@ class LocalFirstRun(unittest.TestCase):
         self.assertNotIn('DONT_READ',str(env))
         for key in ('OXYGEN_UNIFIED_ENTRY','HTTPS_PROXY','PYTHONPATH','TRANSCRIPTION_API_KEY'): self.assertNotIn(key,env)
 
+    def test_optional_pinned_public_speech_directory(self):
+        absolute=str(Path.cwd()/"fixture-assets")
+        with patch.dict(os.environ,{"BOT_TINYASR_ASSET_DIR":absolute,"BOT_OPENAI_API_KEY":"DO_NOT_READ"},clear=True):
+            env=first.local_environment(54321,8000,'qwen3:4b')
+        self.assertEqual(env["BOT_TINYASR_ASSET_DIR"],absolute)
+        self.assertNotIn("BOT_OPENAI_API_KEY",env)
+        with patch.dict(os.environ,{"BOT_TINYASR_ASSET_DIR":"relative-not-staged"},clear=True):
+            self.assertNotIn("BOT_TINYASR_ASSET_DIR",first.local_environment(54321,8000,'qwen3:4b'))
+
     def test_compose_local_provider_ui_enabled_only_on_loopback(self):
         from app import local_personal_keys_allowed
         from backend.personal_audio import enabled

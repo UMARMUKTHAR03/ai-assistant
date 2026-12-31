@@ -31,3 +31,6 @@ __pycache__/
 /guest/unified-auth-ui/node_modules/
 # Existing clones may retain ignored dependencies at the former source path.
 /unified-auth-ui/node_modules/
+
+# Derived from a reviewed SHA-256 lock, not committed to Git.
+/web/mithi/

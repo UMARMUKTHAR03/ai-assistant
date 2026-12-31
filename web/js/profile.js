@@ -1441,7 +1441,7 @@ const prefPost = (path, values) => request(path, {
 });
 window.prefs = {
     skyKey:"Space",skyRules:"",skySpeech:false,classicTabs:false, autoEffort:true, turnPause:"Natural", handsFree:false, suggestions:true, sendShortcut:"Enter", workspace:"Chat", theme:validTheme(savedTheme)?savedTheme:"light", accent:"Blue",
-    language:"", voice:"", dotVoice:"", activityOrder:"status", nickname:"", speechLanguage:"", dictation:true, liveTranscript:true, microphone:"", speaker:"",
+    language:"", voice:"", dotVoice:"", activityOrder:"status", nickname:"", speechLanguage:"", dictation:true, liveTranscript:true, microphone:"", speaker:"", sttEngine:"configured", tinyAsrLanguage:"", tinyAsrRememberModel:false,
     contrast:"System", background:"", foreground:"", typeface:"System", motion:true, messageSize:"Default", codeSize:"Default", memory:true, personality:"Default", communication:"Default", replyLanguage:"Auto detect", skills:[], mobileTabs:null, compactMobileTabs:false, hideProjectRecents:false, temporaryPersonalized:false, customInstructionsEnabled:true, warmth:"Default", enthusiasm:"Default", structure:"Default", emojis:"Default",
 };
 const prefAccents = {Blue:"#039de4",Green:"#10825a",Purple:"#7951ce",Orange:"#ce6016",Pink:"#ca3881",Red:"#d43e43"};
@@ -1484,13 +1484,17 @@ function applySavedPreferences(saved) {
         if (key==="compactMobileTabs" || key==="mobileTabs") continue;
         if (typeof saved[key] === typeof window.prefs[key]) window.prefs[key] = saved[key];
     }
+    // An older/missing preference must never inherit a different account's
+    // on-device selection or model-retention choice.
+    window.prefs.sttEngine=saved.sttEngine==="tinyasr"?"tinyasr":"configured";
+    window.prefs.tinyAsrLanguage=typeof saved.tinyAsrLanguage==="string"?saved.tinyAsrLanguage:"";
+    window.prefs.tinyAsrRememberModel=saved.tinyAsrRememberModel===true;
     if(Object.hasOwn(saved,"theme"))accountTheme=validTheme(saved.theme)?saved.theme:"light";
     window.prefs.theme=accountTheme;
     // In older accounts the Chat voice setting applied to Dot as well.
     // An explicitly empty Dot voice is independent System default.
-    if (!Object.hasOwn(saved,"dotVoice")) {
-        window.prefs.dotVoice = typeof saved.voice==="string" ? saved.voice : "";
-    }
+    window.prefs.voice = typeof saved.voice==="string" ? saved.voice : "";
+    window.prefs.dotVoice = typeof saved.dotVoice==="string" ? saved.dotVoice : window.prefs.voice;
 }
 window.bootSettingsReady = routeRead("/api/settings?scope=preferences");
 window.prefsReady = window.bootSettingsReady.then(({config}) => {
@@ -1979,7 +1983,7 @@ const settingsKeywords = Object.freeze({
     provider:"model api provider API key Gemini OpenAI OpenRouter Groq DeepSeek Claude AgentRouter free credit speech key connection",
     appearance:"color mode theme import copy dark light system high contrast accent background foreground font animation motion message text size code text size restore defaults",
     notifications:"scheduled tasks activity delivery push email unavailable notification categories marketing tips responses usage",
-    voice:"chat voice TOD voice speech language pause before sending interrupt dictation dictate in ChatTPG live transcription recording history recent recordings voice dictionary read aloud model microphone audio output",
+    voice:"chat voice TOD voice speech language speech-to-text engine TinyASR on-device language model pack retain offline pause before sending interrupt dictation dictate in ChatTPG live transcription recording history recent recordings voice dictionary read aloud model microphone audio output",
     personalization:"character avatar personality reply style communication warmth enthusiasm headers lists emojis custom instructions memories memory",
     keyboard:"shortcuts compose send enter new line focus copy code search sidebar attach files",
     archived:"restore archive conversation chats",
@@ -2168,6 +2172,17 @@ function chooseVoice(key="voice") {
             if (focused === uri) option.focus({preventScroll:true});
         };
         add(null);
+        for(const [id,name] of Object.entries(window.mithiTTS?.installed ? window.mithiTTS.voices : {})){
+            const b=prefButton(name+" (on-device)",()=>{
+                if(saving)return;choice=id;
+                for(const btn of options.querySelectorAll("[data-voice-uri]"))btn.setAttribute("aria-pressed",String(btn.dataset.voiceUri===id));
+                status.textContent="First playback downloads up to about 43 MB. Reply text stays on this device.";
+            });
+            b.dataset.voiceUri=id;b.setAttribute("aria-pressed",String(choice===id));options.append(b);
+        }
+        if(window.mithiTTS?.installed){
+            const notices=prefNode("a","Mithi Tiny licenses & component sources");notices.href="/mithi/licenses/";notices.target="_blank";notices.rel="noopener noreferrer";options.append(notices);
+        }
         const byLanguage = new Map();
         for (const voice of voices) {
             if (!byLanguage.has(voice.lang)) byLanguage.set(voice.lang,[]);
@@ -2182,7 +2197,7 @@ function chooseVoice(key="voice") {
             for (const voice of group) add(voice);
         }
         if (!voices.length) options.append(prefNode("p","No installed local voices reported by this browser."));
-        else if (choice && !voices.some(v=>v.voiceURI===choice)) options.append(prefNode("p","Saved voice is not available locally on this device. Choose a local voice or System default."));
+        else if (choice && !window.mithiTTS?.selected(choice) && !voices.some(v=>v.voiceURI===choice)) options.append(prefNode("p","Saved voice is not available locally on this device. Choose a local voice or System default."));
     }
     fill();
     window.speechSynthesis?.addEventListener("voiceschanged",fill);
@@ -2193,7 +2208,7 @@ function chooseVoice(key="voice") {
     const cancel=prefButton("Cancel",()=>dlg.close());
     const done=prefButton("Done",async()=>{
         if(saving)return;
-        if(choice && !localBrowserVoices().some(v=>v.voiceURI===choice)){
+        if(choice && !window.mithiTTS?.selected(choice) && !localBrowserVoices().some(v=>v.voiceURI===choice)){
             status.textContent="Choose an available local voice or System default before saving.";
             return;
         }
@@ -2201,7 +2216,7 @@ function chooseVoice(key="voice") {
         try {await savePreferences({[key]:choice});if(dlg.open)dlg.close();if(!fullSettingsViewEl.hidden)void renderFullSettings("voice");}
         catch(err) {status.textContent=err.message;done.disabled=cancel.disabled=false;saving=false;}
     });
-    dlg.append(prefNode("p","Choose and preview a local device voice. A separately selected API voice uses its provider instead.", "profile-meta"),options,status,cancel,done);
+    dlg.append(prefNode("p","Choose a local voice. Installed browser voices can be previewed here; Mithi Tiny downloads on first playback. A separately selected API voice uses its provider instead.", "profile-meta"),options,status,cancel,done);
 }
 // Palette exchange is independent of account identity, provider settings,
 // memories and credentials. No arbitrary CSS, URLs or unknown keys.
@@ -2464,9 +2479,34 @@ async function renderFullSettings(cat = activeSettingsCat, options={}) {
             group("Voices and speech");
             for (const [label,key] of [["Chat voice","voice"],["TOD voice","dotVoice"]]) {
                 const voice = localBrowserVoices().find(v=>v.voiceURI===window.prefs[key]);
-                row(label,link(voice?.name || (window.prefs[key]?"Saved voice unavailable":"System default"),()=>chooseVoice(key)),"Select and preview a local device voice for "+(key==="dotVoice"?"TOD calls.":"chat replies and Voice mode."));
+                row(label,link(window.mithiTTS?.voices[window.prefs[key]] || voice?.name || (window.prefs[key]?"Saved voice unavailable":"System default"),()=>chooseVoice(key)),"Select and preview a local device voice for "+(key==="dotVoice"?"TOD calls.":"chat replies and Voice mode."));
             }
-            row("Speech language",prefSelect("speechLanguage",[["","Auto detect"],["en-US","English (US)"],["en-GB","English (UK)"],["ta-IN","Tamil"],["hi-IN","Hindi"],["es-ES","Spanish"],["fr-FR","French"],["de-DE","German"]]));
+            row("Speech language",prefSelect("speechLanguage",[["","Auto detect"],["en-US","English (US)"],["en-GB","English (UK)"],["ta-IN","Tamil"],["hi-IN","Hindi"],["bn-IN","Bengali"],["gu-IN","Gujarati"],["kn-IN","Kannada"],["ml-IN","Malayalam"],["mr-IN","Marathi"],["or-IN","Odia"],["pa-IN","Punjabi"],["te-IN","Telugu"],["es-ES","Spanish"],["fr-FR","French"],["de-DE","German"]]));
+            row("Speech-to-text engine",prefSelect("sttEngine",[
+                ["configured","Configured speech service (default)"],["tinyasr","TinyASR (on-device trial)"]
+            ]),"Choose independently of the chat and reply voice provider. TinyASR never sends recorded audio to another speech service if it fails.");
+            const tinyOptions=[["","Choose language"]];
+            let tinyCatalog=null;
+            try{tinyCatalog=await window.getTinyAsrCatalog();}catch{}
+            if(!page.isConnected||activeSettingsCat!==cat||fullSettingsViewEl.hidden)return;
+            const labels={"no-Bokmål":"Norwegian Bokmål","no-Nynorsk":"Norwegian Nynorsk","sr_latn":"Serbian Latin","uz-Latin-Russian":"Uzbek Latin / Russian","ku-Kurmanji":"Kurdish Kurmanji","ku-Sorani":"Kurdish Sorani"};
+            if(tinyCatalog){
+                let display;try{display=new Intl.DisplayNames(["en"],{type:"language"});}catch{}
+                for(const code of Object.keys(tinyCatalog.languageToPack)){
+                    const parts=code.split(/[-_]/);let label=labels[code];
+                    if(!label){try{label=display?.of(parts[0]);}catch{}}
+                    if(!label)label=parts[0];if(parts.length>1&&!labels[code])label+=" · "+parts.slice(1).join("-");
+                    tinyOptions.push([code,label+" ("+code+")"]);
+                }
+                tinyOptions.splice(1,tinyOptions.length-1,...tinyOptions.slice(1).sort((a,b)=>a[1].localeCompare(b[1],"en")));
+            }
+            const savedTiny=window.prefs.tinyAsrLanguage;
+            if(savedTiny&&!tinyOptions.some(([code])=>code===savedTiny))tinyOptions.push([savedTiny,"Saved language unavailable"]);
+            const tinyLanguageControl=prefSelect("tinyAsrLanguage",tinyOptions);
+            tinyLanguageControl.disabled=!tinyCatalog;
+            row("TinyASR language",tinyLanguageControl,tinyCatalog?"Choose one supported language or script variant. This is not automatic language detection; real multilingual accuracy varies. One model pack downloads only after consent.":"Model catalog unavailable in this installation. An explicitly selected TinyASR engine will stop rather than use another speech service.");
+            row("Retain TinyASR model pack",prefSwitch("tinyAsrRememberModel"),"Allow the browser, where supported, to retain one verified language pack (about 30–38 MiB) for faster reuse. No recording is saved in the model cache. Turning this off stops cache use and requests removal of the saved pack.");
+
             row("Pause before sending",prefSelect("turnPause",["Short","Natural","Long"]),"Wait for a pause of 0.55, 0.9, or 1.6 seconds.");
             row("Interrupt by speaking",prefSwitch("handsFree"),"While replies play, listen for your voice to stop playback. Headphones recommended.");
             group("Dictation");
@@ -2475,7 +2515,7 @@ async function renderFullSettings(cat = activeSettingsCat, options={}) {
             row("Always show live transcription",prefSwitch("liveTranscript"),"Show partial dictation text when your configured transcription supports it. Dictation must also be enabled.");
             row("Recent recordings",link("Manage",()=>window.showVoiceHistory()),"Dictation clips are held in this tab until you close or reload it.");
             disclose("Voice dictionary","Custom recognition dictionaries are not supported by the installed transcription routes.");
-            row("Read Aloud Model",link("Choose voice",()=>chooseVoice("voice")),"Local browser read-aloud uses device voices; provider speech is configured separately.");
+            row("Read Aloud Model",link("Choose voice",()=>chooseVoice("voice")),"Read aloud uses your selected device voice, including optional Mithi Tiny. Provider speech is configured separately.");
             const devices = await navigator.mediaDevices?.enumerateDevices().catch(()=>[]) || [];
             if(devices.some(d=>d.deviceId&&d.deviceId!=="default"&&(d.kind==="audioinput"||d.kind==="audiooutput"&&HTMLMediaElement.prototype.setSinkId))) group("Browser devices");
             for (const [key,kind,label] of [["microphone","audioinput","Microphone"],["speaker","audiooutput","Audio output"]]) {

@@ -1,0 +1,92 @@
+name: Verify enabled device speech
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - '.github/workflows/voice-assets.yml'
+      - 'backend/*asr*'
+      - 'backend/mithi*'
+      - 'web/tinyasr/**'
+      - 'web/mithi_integrity.mjs'
+      - 'web/js/mithi.js'
+      - 'web/js/mic.js'
+      - 'web/js/call.js'
+      - 'web/js/chat.js'
+      - 'web/js/profile.js'
+      - 'web/js/shell.js'
+      - 'web/js/skydive.js'
+      - 'web/js/shared-voice.js'
+      - 'web/js/platform.js'
+      - 'web/js/sw.js'
+      - 'web/index.html'
+      - 'app.py'
+      - 'Dockerfile*'
+      - 'scripts/prepare_mithi.py'
+      - 'scripts/prepare_tinyasr_assets.py'
+      - 'tests/*tinyasr*'
+      - 'tests/*mithi*'
+      - 'tests/browser_combined_voice.py'
+      - 'tests/fixtures/speech/**'
+      - '.gitattributes'
+permissions:
+  contents: read
+jobs:
+  enabled-browser:
+    name: Verify real enabled browser voice
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup-verification
+        with:
+          provenance-name: enabled-voice-dependencies
+      - name: Stage pinned public speech assets, no provider credentials
+        shell: bash
+        run: |
+          set -euo pipefail
+          python scripts/prepare_mithi.py
+          python scripts/prepare_tinyasr_assets.py --download --dest "$RUNNER_TEMP/tinyasr-assets"
+          python scripts/prepare_tinyasr_assets.py --verify-only --dest "$RUNNER_TEMP/tinyasr-assets"
+          echo "BOT_TINYASR_ASSET_DIR=$RUNNER_TEMP/tinyasr-assets" >> "$GITHUB_ENV"
+          echo "TINYASR_TEST_ASSET_DIR=$RUNNER_TEMP/tinyasr-assets" >> "$GITHUB_ENV"
+          echo "TINYASR_TEST_EN_PCM=$GITHUB_WORKSPACE/tests/fixtures/speech/en.f32" >> "$GITHUB_ENV"
+          echo "TINYASR_TEST_UPSTREAM=$GITHUB_WORKSPACE" >> "$GITHUB_ENV"
+          echo "OXYGEN_TEST_CHROMIUM=$(python -c 'from playwright.sync_api import sync_playwright; p=sync_playwright().start(); print(p.chromium.executable_path); p.stop()')" >> "$GITHUB_ENV"
+          echo "TINY_PROOF=$RUNNER_TEMP/tiny-proof" >> "$GITHUB_ENV"
+          echo "TINY_UPSTREAM=$RUNNER_TEMP/tiny-upstream" >> "$GITHUB_ENV"
+          mkdir -p "$RUNNER_TEMP/tiny-proof/fixtures" "$RUNNER_TEMP/tiny-upstream/web" "$RUNNER_TEMP/tiny-upstream/models"
+          cp tests/fixtures/speech/en.f32 "$RUNNER_TEMP/tiny-proof/fixtures/"
+          cp web/tinyasr/{catalog.json,worker.js} "$RUNNER_TEMP/tiny-proof/"
+          for asset in "$RUNNER_TEMP/tinyasr-assets"/*; do
+            case "$asset" in *.wasm) ln "$asset" "$RUNNER_TEMP/tiny-upstream/web/" ;; *) ln "$asset" "$RUNNER_TEMP/tiny-upstream/models/" ;; esac
+          done
+      - name: Actual browser voice and privacy checks
+        shell: bash
+        run: |
+          set -euo pipefail
+          python -m unittest tests.test_mithi_assets tests.test_tinyasr_assets -v
+          python -m tests.browser_tinyasr_delayed_grant
+          python -m tests.browser_tinyasr_composer
+          python -m tests.browser_tinyasr_file
+          python -m tests.browser_tinyasr_offline_local
+          python -m tests.browser_sky_tinyasr
+          python -m tests.browser_call_tinyasr
+          python -m tests.browser_mithi_voice
+          MITHI_MOBILE=1 python -m tests.browser_mithi_voice
+          python -m tests.browser_mithi_integrity
+          python -m tests.browser_combined_voice
+  enabled-render-image:
+    name: Verify enabled Render image assets
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - name: Build exact Render recipe with explicit public asset options
+        run: docker build --build-arg CHATTPG_MITHI_PACK=1 --build-arg BOT_TINYASR_PREFETCH=1 -f Dockerfile.render -t chattpg-voice-verify .
+      - name: Verify exact pinned bytes in the built image (no network or provider)
+        run: |
+          docker run --rm --network none --entrypoint python chattpg-voice-verify -c 'from pathlib import Path; from backend.mithi_assets import available; from backend.tinyasr_assets import TinyASRAssets; assert available(); assert TinyASRAssets(Path("/opt/tinyasr-assets"),Path("/srv/oxygen/web/tinyasr")).available(); print("Both actual image speech packs verified")'

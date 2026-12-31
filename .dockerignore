@@ -10,6 +10,7 @@
 !deploy/render_start.py
 !scripts/
 !scripts/backup.py
+!scripts/prepare_tinyasr_assets.py
 !scripts/build_unified_guest.mjs
 !guest/
 !guest/unified-auth-ui/
@@ -35,3 +36,10 @@
 **/__pycache__/
 **/node_modules/
 !guest/unified-auth-ui/provider-art/NOTICE.md
+
+# Build voice assets only from their pinned manifest, never from a developer cache.
+web/mithi/
+!backend/mithi_assets.lock.json
+!scripts/prepare_mithi.py
+!scripts/reproduce_mithi_espeak.py
+!scripts/mithi-espeak-file-list.json

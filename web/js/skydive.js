@@ -152,7 +152,7 @@
     let perform = false,
         active,
         recording,
-        speechWork,
+        speechWork, tinyOwner,
         marked,
         lastAction,
         reviewedCommand,
@@ -307,12 +307,24 @@
         marked?.classList.remove("sky-point");
         marked = null;
     }
+    const onDeviceChosen=()=>window.prefs?.sttEngine==="tinyasr" || window.tinyAsrSelected?.()===true;
+    function tinyScope(s) {
+        return onDeviceChosen() && window.tinyAsrLanguage?.()===s.language &&
+            (window.prefs?.tinyAsrRememberModel===true)===s.rememberModel;
+    }
+    function releaseTiny(s) {
+        if(!s?.tinyController)return;
+        if(tinyOwner===s)tinyOwner=null;
+        clearInterval(s.tinyScopeTimer);
+        s.tinyController.abort();s.tinyEngine?.cancel();s.tinyEngine=null;
+    }
     function cancel() {
         window.cancelSharedVoiceScope?.("sky");
         reviewedCommand = null;
         discardPicker();
         zoom?.close();
         zoom = null;
+        releaseTiny(tinyOwner);
         active?.abort();
         closeUnusedReservation(browserArm);
         readout?.abort();
@@ -632,12 +644,15 @@
     }
     function speak(text) {
         if (!window.prefs.skySpeech || !text) return;
+        readout?.abort();
+        if (recording || speechWork) return;
         readout = new AbortController();
         const signal = readout.signal;
         (async () => {
             for (const chunk of splitCallSentences(spokenText(text.slice(0, 900)))) {
                 if (signal.aborted) break;
-                await speakCallSentence(chunk, callVoice(chunk), signal, () => {});
+                const notice=await speakCallSentence(chunk, callVoice(chunk), signal, () => {});
+                if(notice && !signal.aborted){result.append(node("small"," "+notice));break;}
             }
         })().catch(() => {
             if (!signal.aborted) result.append(node("small", " Voice playback unavailable."));
@@ -685,7 +700,7 @@
         return heardSpeech ? "Waiting for more input or a pause to review." : "Input quiet. Speak near the selected microphone.";
     }
     function voiceContextCurrent(session) {
-        return !workspaceSessionBlocked && !document.hidden && !host.hidden &&
+        return (session.tiny ? tinyScope(session) && !assistantPaused && session.tinyGeneration===assistantGeneration : !onDeviceChosen()) && !workspaceSessionBlocked && !document.hidden && !host.hidden &&
             !activeCall && host.classList.contains("mini") === session.compact && window.account === session.account &&
             session.ownerContext === workspaceSessionContext && session.ownerContext === window.account?.sessionContext &&
             session.owner === window.account?.storageKey &&
@@ -742,7 +757,7 @@
         if (!session.ownerContext) return false;
         try {
             // Check the actual cookie against the captured document context
-            // after STT, not just the stale account object. The shared bounded
+            // before capture (TinyASR) and after STT, not just the stale account object. The shared bounded
             // same-origin request helper sends no dictation/provider payload.
             const data = await boundedDictationRequest("/api/session",{method:"GET",cache:"no-store",
                 credentials:"same-origin",redirect:"error"},5000,controller.signal,"Sky Dive session could not be confirmed.");
@@ -765,26 +780,30 @@
         if (!workspaceSessionBlocked) syncDictationUI();
         syncMicButton();
         if (!voiceContextCurrent(session) || field.value !== session.baseDraft) {
-            session.chunks = [];
+            session.chunks = [];releaseTiny(session);
             return;
         }
         // A second user gesture can request a local-only diagnostic for sustained
         // quiet input. It is not permission to propose or execute an action.
         const localDiagnostic = Boolean(explicitStop && session.ready && session.oneAction && !session.heardSpeech &&
-            session.localSpeech && micConfig?.cloud === false &&
+            (session.tiny || (session.localSpeech && micConfig?.cloud === false)) &&
             session.quietEvidence >= LOCAL_DIAGNOSTIC_FRAMES);
         if (!session.frames || (session.oneAction && !session.heardSpeech && !localDiagnostic)) {
             session.chunks = [];
+            releaseTiny(session);
             result.textContent = session.ready ? "No sound captured. Try again. Check Settings > Voice > Microphone and your input volume." : "Microphone setup canceled.";
             return;
         }
-        const controller = (active = speechWork = new AbortController());
+        const controller = (active = speechWork = session.tinyController || new AbortController());
         syncMicButton();
         result.textContent = localDiagnostic ? "Checking quiet input locally. No action will be proposed." : session.oneAction ? "Transcribing for review…" : "Transcribing…";
         const current = () => active === controller && speechWork === controller && !controller.signal.aborted &&
             voiceContextCurrent(session) && field.value === session.baseDraft;
         try {
-            const data = session.personalSTT ? await transcribePersonalSky(session,controller.signal,current) :
+            // The local engine never observes a frame/image or control capability. A final
+            // transcript goes through the original exact-session/draft/command review gates.
+            const data = session.tiny ? await transcribeDeviceSky(session,current) :
+                session.personalSTT ? await transcribePersonalSky(session,controller.signal,current) :
                 session.sharedSpeech && !localDiagnostic ? await transcribeSharedSky(session, controller.signal, current) :
                 await transcribeRecording(session, controller.signal, {localDiagnostic});
             if (!current()) return;
@@ -814,14 +833,14 @@
             else result.textContent = localDiagnostic ? "Local diagnostic draft only. Check the words and press send to request review." : "Check the words and press send.";
             field.focus({preventScroll:true});
         } catch (e) {
-            if (current()) result.textContent = e?.status === 429 ?
+            if (current()) result.textContent = session.tiny ? "On-device transcription did not finish. No audio was uploaded and no action was taken. Type the instruction instead." : e?.status === 429 ?
                 (session.personalSTT ? "Selected speech provider limit reached. No automatic retry or fallback." :
                     "Shared speech limit reached. Try later or choose your own compatible speech provider. No automatic retry.") :
                 session.personalSTT ? "Selected speech provider unavailable. No automatic retry or fallback. Type an instruction instead." :
                 session.sharedSpeech ? "Shared speech unavailable. No automatic retry or fallback. Type an instruction instead." :
                 "Transcription did not complete. No transcript shown.";
         } finally {
-            session.chunks = [];
+            session.chunks = [];releaseTiny(session);
             if (active === controller) active = null;
             if (speechWork === controller) speechWork = null;
             syncMicButton();
@@ -877,6 +896,19 @@
             else void finishVoice(session);
         }
     }
+    async function transcribeDeviceSky(session,current) {
+        if (!current() || !session.tinyEngine || session.frames>SKY_MAX_FRAMES) throw Error("Recording changed.");
+        // Copy once (max 20s of mono 16k PCM). write() provides acknowledged 1s chunks.
+        // Do not transcribe a held recording until the user explicitly requests review.
+        const pcm=new Float32Array(session.frames);let offset=0;
+        for(const chunk of session.chunks){pcm.set(chunk,offset);offset+=chunk.length;}
+        session.chunks=[];
+        try{
+            await session.tinyEngine.write(pcm);
+            if(!current())throw Error("Recording changed.");
+            return {text:await session.tinyEngine.finish()};
+        } finally {pcm.fill(0);}
+    }
     async function transcribePersonalSky(session, signal, current) {
         if (!current() || !sameScope(personalSpeechConsent) ||
             personalSpeechConsent.revision !== session.sttRevision ||
@@ -919,6 +951,8 @@
         }
     }
     async function voice(event) {
+        readout?.abort();
+        if (typeof stopReading==="function") stopReading();
         if (recording) {
             if (!recording.ready && !recording.held) {
                 cancel();
@@ -944,20 +978,28 @@
         if(window.providerMutationBusy?.()){
             result.textContent="Wait for the model connection to finish changing.";return;
         }
-        if(window.personalProvider?.provider==="agentrouter"){
+        const tiny=onDeviceChosen(), language=tiny?window.tinyAsrLanguage?.():"";
+        if(tiny && assistantPaused){
+            result.textContent="The assistant is paused. Choose Resume before using on-device speech.";return;
+        }
+        if(tiny && (!language || typeof window.openTinyAsrSession!=="function")){
+            result.textContent="On-device speech is unavailable. Select a supported language in Settings > Voice, or type your instruction.";return;
+        }
+        if(!tiny && window.personalProvider?.provider==="agentrouter"){
             result.textContent="AgentRouter supports typed text only. Choose a voice-capable chat provider for spoken Sky Dive commands. Typed local browser actions are still available.";return;
         }
-        const personalSTT = personalSkySTT();
-        const sharedSpeech = sharedSkyAvailable() && oneAction;
-        if (typedOnlyChat() && !personalSTT) {
+        const personalSTT = !tiny && personalSkySTT();
+        const sharedSpeech = !tiny && sharedSkyAvailable() && oneAction;
+        if (!tiny && typedOnlyChat() && !personalSTT) {
             result.textContent = "Connect a compatible speech-to-text provider in Model & API to speak. You can type commands now.";
             return;
         }
         if (!event?.isTrusted || capture || activeCall || window.sharedVoiceBusy?.() ||
-            (!micConfig?.ready && !sharedSpeech && !personalSTT) || !micSupported) {
+            (!tiny && !micConfig?.ready && !sharedSpeech && !personalSTT) || !micSupported) {
             result.textContent = "Microphone unavailable or already in use. Type a question instead.";
             return;
         }
+        if(tiny && !window.confirm("Use on-device speech for this Sky Dive recording? The selected language pack may download (about 30–40 MiB). Your microphone audio stays on this device. Stop to review; nothing runs automatically.")) return;
         if (personalSTT && (!sameScope(personalSpeechConsent) || personalSpeechConsent.revision !== personalSTT.revision)) {
             if (!window.confirm("Send Sky Dive voice recordings to your selected speech provider " + personalSTT.provider +
                 " (" + personalSTT.model + ")? This uses your own API quota. Recordings are sent on Stop in compact mode. No automatic fallback.")) return;
@@ -967,7 +1009,7 @@
             if (!window.confirm("Use shared free Groq Whisper for Sky Dive speech in this session? One bounded recording is sent on Stop in compact mode. Shared quotas apply; no paid fallback. You can Stop or close Sky Dive at any time.")) return;
             sharedSpeechConsent = scopedAccount();
         }
-        if (!sharedSpeech && !personalSTT && !allowTranscription()) return;
+        if (!tiny && !sharedSpeech && !personalSTT && !allowTranscription()) return;
         cancel(); lastAction = null;
         const session = (recording = {
             chunks: [], frames: 0, ready: false, voiced: 0, lastVoice: 0, heardSpeech: false, noise: 0.0025,
@@ -975,16 +1017,50 @@
             ownerContext: workspaceSessionContext, owner: window.account?.storageKey,
             providerRevision: window.personalProvider?.revision || null, providerName: window.personalProvider?.provider || null,
             localSpeech: !sharedSpeech && !personalSTT && micConfig?.cloud === false, quietRun: 0, quietEvidence: 0,
-            personalSTT:Boolean(personalSTT),sttRevision:personalSTT?.revision || null,
+            personalSTT:Boolean(personalSTT),sttRevision:personalSkySTT()?.revision || null,
+            tiny,tinyGeneration:assistantGeneration,tinyController:tiny?new AbortController():null,rememberModel:window.prefs?.tinyAsrRememberModel===true,
             sharedSpeech, scope:scopedAccount(),
-            language: (window.prefs?.speechLanguage || "").split("-")[0],
+            language: tiny ? language : (window.prefs?.speechLanguage || "").split("-")[0],
             deadline: compact ? performance.now() + SKY_COMPACT_LIMIT_MS : null
         });
         if (compact) session.deadlineTimer = setTimeout(() => expireCompactRecording(session),SKY_COMPACT_LIMIT_MS);
         syncDictationUI();
-        result.textContent = "Waiting for microphone access. Tap again to cancel.";
+        result.textContent = tiny ? "Preparing on-device speech. Microphone is off. Tap again to cancel." : "Waiting for microphone access. Tap again to cancel.";
         syncMicButton();
         try {
+            if(tiny){
+                tinyOwner=session;
+                // Pause and assistant-reset retire capture even during catalog/setup,
+                // a quiet/stalled microphone, or the held/manual review window.
+                session.tinyScopeTimer=setInterval(()=>{
+                    if(tinyOwner!==session || voiceContextCurrent(session))return;
+                    cancel();result.textContent="On-device speech session changed. Microphone is off. Nothing was sent.";
+                },100);
+                const setupCurrent=()=>tinyOwner===session && !session.tinyController.signal.aborted &&
+                    recordingCurrent(session) && field.value===session.baseDraft;
+                const verifyBeforeCapture=async()=>{
+                    if(await verifyVoiceSession(session,session.tinyController,setupCurrent) && setupCurrent())return true;
+                    if(tinyOwner===session){cancel();result.textContent="Workspace session could not be confirmed. Microphone is off; no audio was uploaded.";}
+                    return false;
+                };
+                if(!await verifyBeforeCapture())return;
+                const engine=await window.openTinyAsrSession({
+                    lang:language,mode:"file",rememberModel:session.rememberModel,abortSignal:session.tinyController.signal,
+                    // Relax neither the fresh session check nor the compact cap; quiet PCM cannot propose an action.
+                    isCurrent:()=>tinyOwner===session && !session.tinyController.signal.aborted &&
+                        (recording===session || speechWork===session.tinyController) &&
+                        voiceContextCurrent(session) && field.value===session.baseDraft,
+                    onError:()=>{if(tinyOwner===session){
+                        cancel();result.textContent="On-device speech unavailable. No audio was uploaded. Type your instruction.";
+                    }}
+                });
+                if(!recordingCurrent(session)){engine.cancel();if(recording===session)cancel();return;}
+                session.tinyEngine=engine;
+                // A model download can outlive the current sign-in. Recheck the
+                // exact cookie immediately before asking for microphone permission.
+                if(!await verifyBeforeCapture())return;
+                result.textContent="Waiting for microphone access. Tap again to cancel.";
+            }
             if (sharedSpeech) {
                 const probe = active = new AbortController();
                 try {
@@ -1007,7 +1083,7 @@
                         result.textContent = "Microphone stopped. Tap Speak to record again.";
                     }
                 },
-                {requireSelectedDevice: true},
+                {requireSelectedDevice: true,verifyGrant:tiny?()=>verifyVoiceSession(session,session.tinyController,()=>recordingCurrent(session)):null},
             );
             if (recordingCurrent(session)) {
                 session.ready = true;
@@ -1020,6 +1096,7 @@
             if (recording === session && !session.held) {
                 cancel();
                 result.textContent = e.name === "NotAllowedError" ? "Allow microphone access to speak." :
+                    tiny ? "On-device speech could not start. Check the chosen model in Settings > Voice. No audio was uploaded." :
                     sharedSpeech && (e.status === 403 || e.status === 404 || e.status === 503 || e.status === 429) ?
                         "Shared speech is unavailable or limited. No audio sent; type an instruction instead." :
                     ((e.name === "OverconstrainedError" || e.name === "NotFoundError") && window.prefs?.microphone ?
@@ -1511,7 +1588,12 @@
         if (key) launcher.setAttribute("aria-keyshortcuts", key);
         else launcher.removeAttribute("aria-keyshortcuts");
     }
-    window.addEventListener("prefchange", syncLauncherShortcut);
+    window.addEventListener("prefchange", () => {
+        syncLauncherShortcut();
+        if((tinyOwner && !tinyScope(tinyOwner)) || (recording && !recording.tiny && onDeviceChosen())){
+            cancel();result.textContent="Speech settings changed. Recording canceled.";
+        }
+    });
     syncLauncherShortcut();
     $("#sky-open").onclick = open;
     window.openSkydive = open;

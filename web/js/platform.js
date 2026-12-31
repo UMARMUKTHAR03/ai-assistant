@@ -13,6 +13,30 @@
     window.addEventListener("beforeinstallprompt",event => { event.preventDefault(); install = event; });
     window.addEventListener("appinstalled",() => {install = null;});
     if (isSecureContext && "serviceWorker" in navigator) navigator.serviceWorker.register("/sw.js").catch(()=>{});
+    // A retained language enables offline decoding only in an already-open
+    // app shell. Do not cache login/workspace pages or model selection state.
+    window.prepareTinyAsrOfflineWorker = async(signal) => {
+        if(signal?.aborted || window.prefs?.tinyAsrRememberModel!==true || !navigator.serviceWorker?.controller)return false;
+        const service=navigator.serviceWorker.controller;
+        return new Promise(resolve=>{
+            const channel=new MessageChannel();let timer;
+            const finish=ok=>{clearTimeout(timer);signal?.removeEventListener("abort",stop);channel.port1.close();resolve(ok);};
+            const stop=()=>finish(false);signal?.addEventListener("abort",stop,{once:true});
+            timer=setTimeout(stop,7000);
+            channel.port1.onmessage=e=>finish(e.data?.ok===true);
+            try{service.postMessage({type:"chattpg:retain-asr-worker"},[channel.port2]);}catch{finish(false);}
+        });
+    };
+    let retainedAssets;
+    window.addEventListener("prefchange",()=>{
+        const next=window.prefs?.tinyAsrRememberModel===true;
+        if(retainedAssets===true&&!next&&window.caches){
+            try{navigator.serviceWorker?.controller?.postMessage({type:"chattpg:forget-asr-worker"});}catch{}
+            const clear=async()=>{for(const name of await caches.keys())if(name==="chattpg-tinyasr-one-pack-v1"||name.startsWith("chattpg-tinyasr-worker-"))await caches.delete(name);};
+            (navigator.locks?navigator.locks.request("chattpg-tinyasr-pack",clear):clear()).catch(()=>{});
+        }
+        retainedAssets=next;
+    });
     window.openInstall = () => {
         const dialog = prefDialog("Install ChatTPG");
         const details = prefNode("p");

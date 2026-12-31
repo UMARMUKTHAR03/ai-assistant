@@ -2679,6 +2679,112 @@ function setAttachmentMenu(open) {
     }
 }
 
+// Explicit on-device audio-file transcription. Never routes an existing
+// attachment through a different processor or sends raw audio to this server.
+function pcmWaveTo16k(buffer) {
+    const v = new DataView(buffer), n = v.byteLength;
+    const tag = off => String.fromCharCode(...new Uint8Array(buffer, off, 4));
+    const bad = () => { throw Error("Choose an uncompressed 16-bit PCM WAV, mono or stereo, 8–48 kHz and up to 60 seconds."); };
+    if (n < 44 || n > 12*1024*1024 || tag(0)!=="RIFF" || tag(8)!=="WAVE" || v.getUint32(4,true)!==n-8) bad();
+    let fmt=null,data=null,off=12,chunks=0;
+    while (off+8<=n && ++chunks<=64) {
+        const kind=tag(off), len=v.getUint32(off+4,true), start=off+8,end=start+len;
+        if(end>n || end+(len&1)>n)bad();
+        if(kind==="fmt "){
+            if(fmt||len!==16||v.getUint16(start,true)!==1||v.getUint16(start+14,true)!==16)bad();
+            const ch=v.getUint16(start+2,true),rate=v.getUint32(start+4,true);
+            if(![1,2].includes(ch)||rate<8000||rate>48000||v.getUint16(start+12,true)!==ch*2||v.getUint32(start+8,true)!==rate*ch*2)bad();
+            fmt={ch,rate};
+        }else if(kind==="data"){
+            if(data||!len)bad();data={start,len};
+        }
+        off=end+(len&1);
+    }
+    if(off!==n||!fmt||!data||data.len%(2*fmt.ch)!==0)bad();
+    const frames=data.len/(fmt.ch*2), ratio=fmt.rate/16000;
+    if(frames>60*fmt.rate||frames<fmt.rate*.1)bad();
+    const pcm=new Float32Array(Math.floor(frames/ratio));
+    const value=i=>{let total=0;for(let c=0;c<fmt.ch;c++)total+=v.getInt16(data.start+(i*fmt.ch+c)*2,true);return total/(32768*fmt.ch);};
+    // Downsample by a bounded weighted box for alias reduction; interpolate
+    // the slower rates. Memory stays below 60s mono float32 output.
+    for(let j=0;j<pcm.length;j++){
+        const lo=j*ratio;
+        if(ratio<=1){const a=Math.floor(lo),b=Math.min(frames-1,a+1),f=lo-a;pcm[j]=(1-f)*value(a)+f*value(b);}
+        else{
+            const hi=Math.min(frames,(j+1)*ratio);let sum=0;
+            for(let i=Math.floor(lo);i<Math.ceil(hi);i++){
+                if(i>=frames)break;sum+=value(i)*Math.max(0,Math.min(hi,i+1)-Math.max(lo,i));
+            }
+            pcm[j]=Math.max(-1,Math.min(1,sum/(hi-lo)));
+        }
+    }
+    return pcm;
+}
+window.openTinyAudioFile = () => {
+    if(!window.tinyAsrSelected?.() || typeof window.openTinyAsrSession!=="function"){
+        showTurnStatus("Select TinyASR in Speech settings first. Regular uploads keep their configured speech engine.",true);return;
+    }
+    if(!canStartWorkspaceCapture()||assistantPaused||input.disabled||input.readOnly||readingFiles||composing||capture||activeCall||activeSendingTurn()||document.hidden||document.querySelector(".chat")?.hidden)return;
+    stopReading();
+    setAttachmentMenu(false);
+    const account=window.account,context=workspaceSessionContext,origin=draftPickerOrigin(),lang=window.tinyAsrLanguage?.(),
+          rememberModel=window.prefs?.tinyAsrRememberModel===true;
+    const dlg=document.createElement("dialog");dlg.className="settings-dialog";dlg.setAttribute("aria-label","Transcribe audio on this device");
+    const h=document.createElement("h2");h.textContent="Transcribe audio on this device";
+    const detail=document.createElement("p");detail.textContent="Choose a 16-bit PCM WAV (mono/stereo, 8–48 kHz, 0.1–60 seconds). The selected language model may download once; the recording stays on this device. Review its text before adding it to your draft.";
+    const label=document.createElement("p");label.textContent="Selected language: "+(lang||"Not set");
+    const file=document.createElement("input");file.type="file";file.accept=".wav,audio/wav,audio/x-wav";file.setAttribute("aria-label","Choose a WAV recording");
+    const approve=document.createElement("button");approve.type="button";approve.textContent="Transcribe on device";
+    const status=document.createElement("p");status.setAttribute("role","status");status.setAttribute("aria-live","polite");
+    const review=document.createElement("textarea");review.rows=6;review.maxLength=20000;review.hidden=true;review.setAttribute("aria-label","Review audio transcript");
+    const add=document.createElement("button");add.type="button";add.textContent="Add reviewed text to draft";add.hidden=true;
+    const close=document.createElement("button");close.type="button";close.textContent="Cancel";
+    const abort=new AbortController();let session=null,busy=false,ready=false;
+    const valid=()=>dlg.open&&!abort.signal.aborted&&!document.hidden&&canStartWorkspaceCapture()&&window.account===account&&(!account||account.sessionContext===context)&&workspaceSessionContext===context&&matchesDraftPicker(origin)&&
+        !assistantPaused&&!input.readOnly&&!input.disabled&&!readingFiles&&!composing&&!capture&&!activeCall&&!activeSendingTurn()&&
+        !document.querySelector(".chat")?.hidden&&window.tinyAsrSelected?.()&&window.tinyAsrLanguage?.()===lang&&(window.prefs?.tinyAsrRememberModel===true)===rememberModel;
+    const checkOwner=async()=>{if(!valid())return false;if(!account)return !context;if(!context)return false;try{const data=await boundedDictationRequest("/api/session",{method:"GET",cache:"no-store"},5000,abort.signal,"Workspace could not be confirmed.");return data?.ok===true&&valid();}catch{return false;}};
+    const cancel=()=>{if(dlg.open)dlg.close();};
+    const ensure=()=>{if(!valid())cancel();};
+    const watchdog=setInterval(ensure,250);
+    const cleanup=()=>{clearInterval(watchdog);abort.abort();session?.cancel();session=null;file.value="";review.value="";
+        for(const event of ["threadchange","prefchange","workspacecontextchange"])window.removeEventListener(event,ensure);window.removeEventListener("pagehide",cancel);
+        document.removeEventListener("visibilitychange",ensure);dlg.remove();if(attach.isConnected&&!attach.disabled)attach.focus({preventScroll:true});};
+    close.onclick=cancel;dlg.addEventListener("close",cleanup,{once:true});
+    file.addEventListener("change",()=>{if(!busy){ready=false;review.value="";review.hidden=add.hidden=true;status.textContent="";}});
+    for(const event of ["threadchange","prefchange","workspacecontextchange"])window.addEventListener(event,ensure);window.addEventListener("pagehide",cancel);
+    document.addEventListener("visibilitychange",ensure);
+    approve.onclick=async()=>{
+        if(busy||!valid())return;
+        const chosen=file.files?.[0];
+        if(!lang||!chosen||!chosen.name.toLowerCase().endsWith(".wav")||chosen.size<44||chosen.size>12*1024*1024){status.textContent="Choose one supported WAV and a TinyASR language.";return;}
+        busy=true;ready=false;approve.disabled=file.disabled=true;review.hidden=add.hidden=true;status.textContent="Preparing local recording…";
+        let pcm;try{
+            if(!await checkOwner())throw Error("Workspace could not be confirmed.");
+            pcm=pcmWaveTo16k(await chosen.arrayBuffer());if(!valid())return;
+            status.textContent="Preparing TinyASR on your device…";
+            session=await window.openTinyAsrSession({lang,mode:"file",rememberModel,isCurrent:valid,abortSignal:abort.signal,onError:message=>{if(valid())status.textContent=message;}});
+            if(!valid()){session?.cancel();return;}
+            status.textContent="Transcribing on device…";
+            await session.write(pcm);pcm.fill(0);
+            const text=await session.finish();session=null;if(!await checkOwner())throw Error("Workspace could not be confirmed. No transcript displayed.");
+            if(typeof text!=="string"||!text.trim()||text.length>review.maxLength)throw Error("No usable text recognized. The audio was not uploaded.");
+            ready=true;review.value=text;review.hidden=add.hidden=false;status.textContent="Review detected words. Nothing sent.";
+            close.textContent="Close";review.focus();
+        }catch(e){if(valid())status.textContent=(e?.message||"On-device transcription unavailable.")+" No server transcription was attempted.";}
+        finally{pcm?.fill(0);session?.cancel();session=null;busy=false;if(valid())approve.disabled=file.disabled=false;else cancel();}
+    };
+    add.onclick=async()=>{
+        if(!ready||busy||!valid())return;
+        add.disabled=true;const ownerOk=await checkOwner();add.disabled=false;if(!ownerOk){if(valid())status.textContent="Workspace could not be confirmed. Draft unchanged.";return;}
+        if(!ready||busy||!valid())return;
+        const text=review.value.trim(),prefix=input.value,value=prefix+(prefix&&text&&!prefix.endsWith("\n")?"\n":"")+text;
+        if(!text||value.length>input.maxLength){status.textContent="Make room in your draft and try again. Original draft kept.";return;}
+        input.value=value;input.dispatchEvent(new Event("input",{bubbles:true}));dlg.close();input.focus();
+    };
+    dlg.append(h,detail,label,file,status,approve,review,add,close);document.body.append(dlg);dlg.showModal();file.focus();
+};
+
 // Explicit direct CSV/TSV/JSON/XLSX conversion, independent of chat inference.
 window.openTableConverter=()=> {
     if (!(window.account?.hostedOwnerRouterKey===true || window.account?.publicLocalTableTools===true ||
