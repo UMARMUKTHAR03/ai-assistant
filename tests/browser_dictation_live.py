@@ -43,7 +43,7 @@ fx.phrase=()=>{fx.samples(fx.rate,.12);fx.samples(Math.ceil(fx.rate*.7),0);};
 def exercise(page, width, height, touch):
     loc=page.locator
     act=(lambda e:e.tap()) if touch else (lambda e:e.click())
-    page.wait_for_function("window.account && !input.disabled && micConfig?.ready")
+    page.wait_for_function("() => window.account && !input.disabled && micConfig?.ready")
     field=loc("#message")
     wave=loc("#dictation-wave")
     stop=loc("#dictation-confirm")
@@ -55,7 +55,7 @@ def exercise(page, width, height, touch):
     page.on("request",lambda r:observed.append(r.post_data_buffer) if r.url.endswith("/api/transcribe") else None)
     field.fill("Keep this")
     act(mic)
-    page.wait_for_function("capture?.phase==='recording'")
+    page.wait_for_function("() => capture?.phase==='recording'")
     expect(wave).to_have_attribute("aria-pressed","true")
     expect(loc("#dictation-preview-state")).to_be_hidden()
     row=loc("#dictation-bar").bounding_box(); meter=wave.bounding_box()
@@ -82,7 +82,7 @@ def exercise(page, width, height, touch):
     # the editable draft automatically without an extra Start-live control.
     field.fill("")
     page.evaluate("window.prefs.liveTranscript=true")
-    act(mic);page.wait_for_function("capture?.phase==='recording'")
+    act(mic);page.wait_for_function("() => capture?.phase==='recording'")
     expect(field).to_be_hidden();expect(loc("#dictation-preview-state")).to_be_hidden()
     page.evaluate("fx.phrase()")
     expect(field).to_be_visible();expect(field).to_have_value(TEST_TRANSCRIPT)
@@ -95,10 +95,10 @@ def exercise(page, width, height, touch):
       if(path==='/api/transcribe/preview')return new Promise(resolve=>{fx.resolve=resolve;fx.signal=o.signal;});
       return fx.realReq(path,o);
     };void 0""")
-    act(mic);page.wait_for_function("capture?.phase==='recording'")
+    act(mic);page.wait_for_function("() => capture?.phase==='recording'")
     act(wave)
     page.evaluate("capture.lastPreviewAt=performance.now()-2000;fx.samples(fx.rate,.2)")
-    page.wait_for_function("typeof fx.resolve==='function'")
+    page.wait_for_function("() => typeof fx.resolve==='function'")
     page.evaluate("fx.staleResolve=fx.resolve;fx.staleSignal=fx.signal;void 0")
     act(wave);expect(wave).to_have_attribute("aria-pressed","false")
     assert page.evaluate("fx.staleSignal.aborted")
@@ -113,7 +113,7 @@ def exercise(page, width, height, touch):
     # review is editable, and nothing is submitted by stopping.
     field.fill("Base")
     page.evaluate("fx.rate=44100")
-    act(mic);page.wait_for_function("capture?.phase==='recording'")
+    act(mic);page.wait_for_function("() => capture?.phase==='recording'")
     act(wave)
     # Fractional resampling remainder survives split packets.
     page.evaluate("fx.samples(20001,.1);fx.samples(24099,.1);fx.samples(30870,0)")
@@ -128,7 +128,7 @@ def exercise(page, width, height, touch):
     expect(review).to_have_count(0)
     assert page.evaluate("!visibleMessages.length")
     field.fill("Typed before cancel")
-    act(mic);page.wait_for_function("capture?.phase==='recording'")
+    act(mic);page.wait_for_function("() => capture?.phase==='recording'")
     act(wave)
     page.evaluate("fx.phrase()")
     expect(field).to_have_value("Typed before cancel "+TEST_TRANSCRIPT,timeout=25000)
@@ -147,7 +147,7 @@ def exercise(page, width, height, touch):
         }
         return fx.realReq(path,o);
       };void 0""")
-    act(mic);page.wait_for_function("capture?.phase==='recording'");act(wave)
+    act(mic);page.wait_for_function("() => capture?.phase==='recording'");act(wave)
     page.evaluate("capture.lastPreviewAt=performance.now()-2000;fx.samples(fx.rate*6.5,.10)")
     expect(field).to_have_value("Original Window 1")
     page.evaluate("capture.lastPreviewAt=performance.now()-2000;fx.samples(fx.rate*2,.20)")
@@ -164,14 +164,14 @@ def exercise(page, width, height, touch):
     field.fill("Keep during slow final")
     page.evaluate("""fx.realReq=request;
        request=(path,o)=>path==='/api/transcribe'? new Promise(r=>{fx.slowResolve=r;fx.finalSignal=o.signal;}):fx.realReq(path,o);void 0""")
-    act(mic);page.wait_for_function("capture?.phase==='recording'")
+    act(mic);page.wait_for_function("() => capture?.phase==='recording'")
     page.evaluate("fx.samples(fx.rate,.20)")
     act(stop)
     expect(wave).to_be_hidden()
     expect(field).to_be_visible()
     expect(loc("#dictation-preview-state")).to_have_text("Transcribing…")
     assert page.evaluate("fx.streams.at(-1).stopped")
-    page.wait_for_function("typeof fx.slowResolve==='function'")
+    page.wait_for_function("() => typeof fx.slowResolve==='function'")
     act(cancel)
     expect(loc("#dictation-bar")).to_be_hidden()
     expect(field).to_have_value("Keep during slow final")
@@ -190,7 +190,7 @@ def exercise(page, width, height, touch):
     # Cloud-provider previews are unsupported, not deceptively marked live.
     field.fill("")
     page.evaluate("micConfig={...micConfig,cloud:true};cloudApproved=true;syncDictationUI()")
-    act(mic);page.wait_for_function("capture?.phase==='recording'")
+    act(mic);page.wait_for_function("() => capture?.phase==='recording'")
     expect(wave).to_have_attribute("aria-disabled","true")
     expect(wave).to_have_attribute("aria-pressed","false")
     page.evaluate("document.querySelector('#dictation-wave').click()")

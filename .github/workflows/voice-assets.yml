@@ -17,6 +17,7 @@ on:
       - 'web/js/mic.js'
       - 'web/js/mic-auto.js'
       - 'tests/*auto_lid*'
+      - 'tests/browser_dictation_live.py'
       - 'web/js/call.js'
       - 'web/js/chat.js'
       - 'web/js/profile.js'
