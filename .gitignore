@@ -34,3 +34,6 @@ __pycache__/
 
 # Derived from a reviewed SHA-256 lock, not committed to Git.
 /web/mithi/
+
+# Derived, reviewed PDF.js public text-only package.
+/web/pdf-device-assets/

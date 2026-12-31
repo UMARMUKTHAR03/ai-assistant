@@ -6,6 +6,9 @@ COPY --chown=10001:10001 app.py ./
 COPY --chown=10001:10001 scripts/backup.py scripts/backup.py
 COPY --chown=10001:10001 backend/ backend/
 COPY --chown=10001:10001 web/ web/
+# Verified public PDF text-only assets; no PDF runtime or inference service.
+COPY scripts/prepare_pdf_device.py scripts/
+RUN python scripts/prepare_pdf_device.py
 # Browser assets, not a production inference process. No voice download until selected.
 ARG CHATTPG_MITHI_PACK=0
 COPY scripts/prepare_mithi.py scripts/reproduce_mithi_espeak.py scripts/mithi-espeak-file-list.json scripts/

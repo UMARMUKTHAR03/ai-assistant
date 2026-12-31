@@ -1150,6 +1150,7 @@
         attach.title = dot ? "Add files or tools" : attachmentLabel;
         cameraQuick.hidden = photosQuick.hidden = !phoneDot;
         tinyFileTool.hidden = !window.tinyAsrSelected?.();
+        const pdfTool=$("#pdf-device-file-tool");if(pdfTool)pdfTool.hidden=!window.pdfDeviceAllowed?.()||activeThreadId==="__temp__";
         attachFiles.querySelector(".tool-name").textContent = phoneDot ? "Files" : "Add photos & files";
         attachFiles.querySelector("small").textContent = phoneDot ? "Choose a document or media file" : "Upload from computer";
     };
@@ -1157,6 +1158,9 @@
     window.addEventListener("threadchange", window.syncAttachmentChoices);
     window.addEventListener("resize", window.syncAttachmentChoices);
     tool("Edit a file", "Review a literal change and save a private copy", "edit", null, editFileButton);
+    const pdfFileTool=tool("Read PDF on device", "Extract reviewable text; no PDF upload", "edit", () => {setAttachmentMenu(false);window.openPdfDevice?.();});
+    pdfFileTool.id="pdf-device-file-tool";
+
     tool("Add Space files", "Browse and search your files", "sidebar-space-stack", pick);
     const projectFileTool = tool("Project files", "Link, remove or attach files in this project", "space", () => {
         const project=activeProject(), epoch=threadEpoch, thread=activeThreadId;

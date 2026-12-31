@@ -22,3 +22,7 @@ web/voice-install/seed/text-lid/* -text
 
 # Preserve upstream Emscripten core byte-for-byte (includes one whitespace-only line).
 web/voice-install/seed/text-lid/fasttext-core.mjs -whitespace
+
+# Device PDF asset identity is byte-exact on Windows/Linux checkouts.
+backend/pdf_device.lock.json -text
+web/pdf_device_worker.mjs -text

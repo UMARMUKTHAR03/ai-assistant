@@ -32,6 +32,11 @@ jobs:
       - uses: ./.github/actions/setup-verification
         with:
           provenance-name: backend-dependency-provenance-workspace
+      - name: Verify private device PDF workflows in Chromium and WebKit
+        run: |
+          python scripts/prepare_pdf_device.py
+          python -m playwright install --with-deps webkit
+          python -m tests.browser_pdf_device
       - name: Check expired workspace session and replacement-cookie isolation
         run: |
           python -m tests.browser_workspace_session

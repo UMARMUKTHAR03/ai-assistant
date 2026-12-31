@@ -1753,6 +1753,12 @@ function replyToMessage(text, selected = false) {
     input.focus();
 }
 
+function addPdfDeviceControl(parent,file) {
+    if(activeThreadId==="__temp__"||!window.pdfDeviceSupported?.(file))return;
+    const button=document.createElement("button");button.type="button";button.textContent="Read PDF on device";
+    button.setAttribute("aria-label","Read PDF on device: "+file.name);
+    button.addEventListener("click",()=>window.openPdfDevice?.(file));parent.append(button);
+}
 function addFileEditControl(parent,file) {
     if(activeThreadId==="__temp__"||!window.fileEditCopySupported?.(file))return;
     const button=document.createElement("button");
@@ -1802,6 +1808,7 @@ function renderGeneratedFiles(files) {
 
         header.append(meta, link);
         addFileEditControl(header,{...file,source:"generated"});
+        addPdfDeviceControl(header,{...file,source:"generated"});
         card.append(header);
 
         if (file.mime?.startsWith("audio/")) {
@@ -2016,7 +2023,7 @@ function messageElement(message, index) {
         list.replaceChildren(...attachments.map(({ name, blobId }) => {
             const file = document.createElement("li");
             file.textContent = name;
-            if(id!=null && blobId)addFileEditControl(file,{name,id:blobId,source:"uploaded"});
+            if(id!=null && blobId){addFileEditControl(file,{name,id:blobId,source:"uploaded"});addPdfDeviceControl(file,{name,id:blobId,source:"uploaded"});}
             return file;
         }));
         item.append(list);
