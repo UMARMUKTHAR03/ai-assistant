@@ -418,6 +418,12 @@ speechFileRecipientDesc.className="turn-status";
 speechFileRecipientDesc.hidden=true;
 speechFileRecipientDesc.setAttribute("aria-live","polite");
 turnStatus.before(speechFileRecipientDesc);
+const textDocxRecipientDesc=document.createElement("p");
+textDocxRecipientDesc.id="text-docx-recipient-description";
+textDocxRecipientDesc.className="turn-status";
+textDocxRecipientDesc.hidden=true;
+textDocxRecipientDesc.setAttribute("aria-live","polite");
+turnStatus.before(textDocxRecipientDesc);
 const delegatedTaskRecipientDesc=document.createElement("span");
 delegatedTaskRecipientDesc.id="delegated-task-recipient-description";
 delegatedTaskRecipientDesc.className="sr-only";
@@ -437,6 +443,7 @@ function syncSharedDemoNotice(){
     const combine=!activeSendingTurn()&&localCombineDraft();
     const csvXlsx=!activeSendingTurn()&&localCsvXlsxDraft();
     const speechFile=!activeSendingTurn()&&localSpeechFileDraft();
+    const textDocx=!activeSendingTurn()&&localTextDocxDraft();
     const imageHint=image==="edit"?"On-device image edit. No model or upload.":image==="missing"?"Choose one PNG, JPEG or WebP image. No model needed.":image==="refuse"?"This edit needs a supported on-device image operation. Nothing uploaded.":"";
     const imageHintChanged=imageRecipientDesc.textContent!==imageHint||imageRecipientDesc.hidden===Boolean(imageHint);
     if(imageHintChanged){imageRecipientDesc.textContent=imageHint;imageRecipientDesc.hidden=!imageHint;}
@@ -455,7 +462,10 @@ function syncSharedDemoNotice(){
     const speechFileHint=speechFile==="transcribe"?"Transcribe WAV on this device. No chat model or audio upload.":speechFile==="missing"?"Choose one local PCM WAV recording. No chat model needed.":speechFile==="setup"?"Choose TinyASR and a language in Voice settings. Nothing uploaded.":speechFile==="refuse"?"Choose one supported local PCM WAV. Nothing uploaded.":"";
     const speechFileHintChanged=speechFileRecipientDesc.textContent!==speechFileHint||speechFileRecipientDesc.hidden===Boolean(speechFileHint);
     if(speechFileHintChanged){speechFileRecipientDesc.textContent=speechFileHint;speechFileRecipientDesc.hidden=!speechFileHint;}
-    const active=window.sharedDemoSelected()&&!activeSendingTurn()&&!clock&&!math&&!table&&!compare&&!docx&&!pptx&&!image&&!pdf&&!combine&&!imagePdf&&!csvXlsx&&!delegated&&!speechFile;
+    const textDocxHint=textDocx==="convert"?"Create literal DOCX on this device. No model or upload.":textDocx==="missing"?"Choose one local TXT or Markdown. No model needed.":textDocx==="refuse"?"Choose one supported local text file for private Word conversion. Nothing uploaded.":"";
+    const textDocxHintChanged=textDocxRecipientDesc.textContent!==textDocxHint||textDocxRecipientDesc.hidden===Boolean(textDocxHint);
+    if(textDocxHintChanged){textDocxRecipientDesc.textContent=textDocxHint;textDocxRecipientDesc.hidden=!textDocxHint;}
+    const active=window.sharedDemoSelected()&&!activeSendingTurn()&&!clock&&!math&&!table&&!compare&&!docx&&!pptx&&!image&&!pdf&&!combine&&!imagePdf&&!csvXlsx&&!delegated&&!speechFile&&!textDocx;
     clockRecipientDesc.hidden=!clock;
     mathRecipientDesc.hidden=!math;
     tableRecipientDesc.hidden=!table;
@@ -465,6 +475,7 @@ function syncSharedDemoNotice(){
     sharedRecipientDesc.hidden=!active;
     if(delegated)send.setAttribute("aria-describedby",delegatedTaskRecipientDesc.id);
     else if(speechFile)send.setAttribute("aria-describedby",speechFileRecipientDesc.id);
+    else if(textDocx)send.setAttribute("aria-describedby",textDocxRecipientDesc.id);
     else if(imagePdf)send.setAttribute("aria-describedby",imagePdfRecipientDesc.id);
     else if(image)send.setAttribute("aria-describedby",imageRecipientDesc.id);
     else if(pdf)send.setAttribute("aria-describedby",pdfRecipientDesc.id);
@@ -477,8 +488,8 @@ function syncSharedDemoNotice(){
     else if(docx)send.setAttribute("aria-describedby",docxRecipientDesc.id);
     else if(pptx)send.setAttribute("aria-describedby",pptxRecipientDesc.id);
     else if(active)send.setAttribute("aria-describedby",sharedRecipientDesc.id);
-    else if([sharedRecipientDesc.id,clockRecipientDesc.id,mathRecipientDesc.id,tableRecipientDesc.id,compareRecipientDesc.id,docxRecipientDesc.id,pptxRecipientDesc.id,imageRecipientDesc.id,pdfRecipientDesc.id,combineRecipientDesc.id,imagePdfRecipientDesc.id,csvXlsxRecipientDesc.id,delegatedTaskRecipientDesc.id,speechFileRecipientDesc.id].includes(send.getAttribute("aria-describedby")))send.removeAttribute("aria-describedby");
-    if(imageHintChanged||pdfHintChanged||combineHintChanged||imagePdfHintChanged||csvXlsxHintChanged||speechFileHintChanged)resizeComposer();
+    else if([sharedRecipientDesc.id,clockRecipientDesc.id,mathRecipientDesc.id,tableRecipientDesc.id,compareRecipientDesc.id,docxRecipientDesc.id,pptxRecipientDesc.id,imageRecipientDesc.id,pdfRecipientDesc.id,combineRecipientDesc.id,imagePdfRecipientDesc.id,csvXlsxRecipientDesc.id,delegatedTaskRecipientDesc.id,speechFileRecipientDesc.id,textDocxRecipientDesc.id].includes(send.getAttribute("aria-describedby")))send.removeAttribute("aria-describedby");
+    if(imageHintChanged||pdfHintChanged||combineHintChanged||imagePdfHintChanged||csvXlsxHintChanged||speechFileHintChanged||textDocxHintChanged)resizeComposer();
 }
 window.updateSharedDemoStatus=status=>{ensureSharedMode(status);window.sharedMain=status?.sharedMain||null;syncSharedDemoNotice();syncGeminiContextControl();window.syncSearch?.();};
 function textProviderRevision() {
@@ -584,6 +595,7 @@ function currentClockDraft(message=input.value){return exactToolDraft(message)?.
 function localMathDraft(message=input.value){return exactToolDraft(message)?.kind==="localMath";}
 function localImagePdfDraft(message=input.value){return window.imagePdfDraftRoute?.(composerCommand(message),selectedFiles)||null;}
 function localSpeechFileDraft(message=input.value){return window.speechFileDraftRoute?.(composerCommand(message),selectedFiles)||null;}
+function localTextDocxDraft(message=input.value){return window.textDocxDraftRoute?.(composerCommand(message),selectedFiles)||null;}
 function localCsvXlsxDraft(message=input.value){return window.csvXlsxDraftRoute?.(composerCommand(message),selectedFiles)||null;}
 function localCombineDraft(message=input.value){return window.tableCombineDraftRoute?.(composerCommand(message),selectedFiles)||null;}
 function localTableDraft(message=input.value){
@@ -626,7 +638,7 @@ function syncSendButton() {
         send.setAttribute("aria-label", "Send message");
         send.title = "Send message";
         sendIcon.setAttribute("href", "#icon-send");
-        send.disabled = (!chatReady&&!currentClockDraft()&&!localMathDraft()&&!localTableDraft()&&!localCompareDraft()&&!localDocxDraft()&&!localPptxDraft()&&!localImageDraft()&&!localPdfDraft()&&!localCombineDraft()&&!localImagePdfDraft()&&!localCsvXlsxDraft()&&!localSpeechFileDraft()&&!(window.delegatedTaskMatches?.(composerCommand())&&window.delegatedTaskAllowed?.())) || Boolean(window.delegatedTaskPending?.()) || workspaceThreadHistoryBlocked() || assistantPaused || readingFiles || inDictation || Boolean(window.providerMutationBusy?.());
+        send.disabled = (!chatReady&&!currentClockDraft()&&!localMathDraft()&&!localTableDraft()&&!localCompareDraft()&&!localDocxDraft()&&!localPptxDraft()&&!localImageDraft()&&!localPdfDraft()&&!localCombineDraft()&&!localImagePdfDraft()&&!localCsvXlsxDraft()&&!localSpeechFileDraft()&&!localTextDocxDraft()&&!(window.delegatedTaskMatches?.(composerCommand())&&window.delegatedTaskAllowed?.())) || Boolean(window.delegatedTaskPending?.()) || workspaceThreadHistoryBlocked() || assistantPaused || readingFiles || inDictation || Boolean(window.providerMutationBusy?.());
     }
 }
 
@@ -660,7 +672,7 @@ function resizeComposer() {
     const headerHeight = document.querySelector(".chat-header")?.getBoundingClientRect().height || 64;
     const attachmentsHeight = attachmentArea.hidden ? 0 : attachmentArea.getBoundingClientRect().height + 8;
     const replyHeight = (!replyPreviewEl || replyPreviewEl.hidden) ? 0 : replyPreviewEl.getBoundingClientRect().height + 8;
-    const statusHeight = (turnStatus.textContent ? 28 : 0) + (imageRecipientDesc.hidden ? 0 : imageRecipientDesc.getBoundingClientRect().height + 8) + (combineRecipientDesc.hidden ? 0 : combineRecipientDesc.getBoundingClientRect().height + 8) + (imagePdfRecipientDesc.hidden ? 0 : imagePdfRecipientDesc.getBoundingClientRect().height + 8) + (csvXlsxRecipientDesc.hidden ? 0 : csvXlsxRecipientDesc.getBoundingClientRect().height + 8) + (speechFileRecipientDesc.hidden ? 0 : speechFileRecipientDesc.getBoundingClientRect().height + 8);
+    const statusHeight = (turnStatus.textContent ? 28 : 0) + (imageRecipientDesc.hidden ? 0 : imageRecipientDesc.getBoundingClientRect().height + 8) + (combineRecipientDesc.hidden ? 0 : combineRecipientDesc.getBoundingClientRect().height + 8) + (imagePdfRecipientDesc.hidden ? 0 : imagePdfRecipientDesc.getBoundingClientRect().height + 8) + (csvXlsxRecipientDesc.hidden ? 0 : csvXlsxRecipientDesc.getBoundingClientRect().height + 8) + (speechFileRecipientDesc.hidden ? 0 : speechFileRecipientDesc.getBoundingClientRect().height + 8) + (textDocxRecipientDesc.hidden ? 0 : textDocxRecipientDesc.getBoundingClientRect().height + 8);
     const availableMax = Math.max(Math.ceil(lineHeight * 3 + pad), viewportHeight - headerHeight - attachmentsHeight - replyHeight - statusHeight - 130);
     const maxHeight = Math.min(tenLineHeight, availableMax);
     input.style.maxHeight = `${maxHeight}px`;
@@ -3067,8 +3079,9 @@ function appendDraftFiles(chosen) {
     const localCombine=!chatReady&&window.tableCombineSelection?.(pair);
     const localImagePdf=!chatReady&&window.imagePdfComposerSelection?.(pair,composerCommand());
     const localSpeechFile=!chatReady&&window.speechFileSelection?.(pair);
+    const localTextDocx=!chatReady&&window.textDocxSelection?.(pair);
     if (!chosen.length || assistantPaused || readingFiles || input.readOnly || input.disabled || window.delegatedTaskPending?.()) return;
-    if(!chatReady&&!localTable&&!localCompare&&!localDocx&&!localPptx&&!localImage&&!localPdf&&!localCombine&&!localImagePdf&&!localSpeechFile){
+    if(!chatReady&&!localTable&&!localCompare&&!localDocx&&!localPptx&&!localImage&&!localPdf&&!localCombine&&!localImagePdf&&!localSpeechFile&&!localTextDocx){
         if(window.keylessPdfSelectionIssue?.(pair))showTurnStatus("For private PDF extraction, choose exactly one nonempty PDF within the 5 MiB and current attachment limit. Your draft is retained.",true);
         else if(window.keylessImageSelectionIssue?.(pair))showTurnStatus("For on-device image edits, choose exactly one nonempty PNG, JPEG or WebP within the 8 MiB and current attachment limit. Your draft is retained.",true);
         return;
@@ -3108,6 +3121,7 @@ attachmentPicker.addEventListener("change", () => {
     window.noteImagePdfLocalFiles?.(chosen);
     window.noteCsvXlsxLocalFiles?.(chosen);
     window.noteSpeechFileLocalFiles?.(chosen);
+    window.noteTextDocxLocalFiles?.(chosen);
     appendDraftFiles(chosen);
 });
 
@@ -3230,6 +3244,7 @@ form.addEventListener("submit", async (event) => {
     // through provider consent, extraction or asset upload as a fallback.
     if(window.routeDelegatedTask?.(rawMessage,files))return;
     if(window.routeDeviceSpeechFile?.(rawMessage,files))return;
+    if(window.routeDeviceTextDocx?.(rawMessage,files))return;
     if(window.routeDeviceImagePdf?.(rawMessage,files))return;
     if(window.routeDeviceImageEdit?.(rawMessage,files))return;
     if(window.routeDevicePdf?.(rawMessage,files))return;

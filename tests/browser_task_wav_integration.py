@@ -17,6 +17,10 @@ from tests.browser_current_clock import Adapter
 from tests.browser_delegated_tasks import COMMAND
 from tests.browser_private_speech_file import clip,data,sha,EN,CORRECTED
 from tests.browser_tinyasr_file import Live,assets,catalog,DIRECT
+from tests.browser_text_docx_device import TXT, TXT_LINES, EN as WORD_COMMAND, file as word_file
+from tests.browser_csv_xlsx_device import CSV, CSV_GRID, EN as XLSX_COMMAND, file as xlsx_file
+from tests.test_text_docx_device import verify_document
+from tests.test_csv_xlsx_device import verify_workbook
 
 
 def exercise(browser,server,origin,engine):
@@ -79,7 +83,22 @@ def exercise(browser,server,origin,engine):
            return noSelection&&blocked&&delegatedTaskPending()&&input.disabled&&document.querySelector("#tinyasr-file-tool").hidden;
         }''');assert result
         expect(p.locator('#turn-status')).to_contain_text('Wait for the separate task or cancel it first');expect(wav(p)).to_have_count(0);expect(field).to_be_disabled();expect(send).to_be_disabled();assert safe_counts()==baseline,(baseline,safe_counts());assert not outside and not forbidden and not errors
-        print(f'PASS {engine} 390 pending {state}: hidden manual/direct/forced submit/picker/paste/drop all refuse with ready model, stale enabled input, zero worker/assets/download/upload.',flush=True)
+        # The exact same actual ready-model task target also blocks the two
+        # generated-only document/table conversions, independent of stale
+        # input.disabled. Keep all preceding WAV assertions and accounting.
+        for command,payload,tool in ((WORD_COMMAND,word_file('source.txt',TXT),'word'),(XLSX_COMMAND,xlsx_file('source.csv',CSV),'xlsx')):
+            p.evaluate('()=>{input.disabled=false;}');p.locator('#attachments').set_input_files(payload);assert p.evaluate('()=>selectedFiles.length===0')
+            result=p.evaluate("""([command,tool])=>{input.value=command;
+                const word=tool==='word',f=new File(['synthetic'],'source.'+(word?'txt':'csv'));
+                const tr=new DataTransfer();tr.items.add(f);
+                const paste=new Event('paste',{bubbles:true,cancelable:true});Object.defineProperty(paste,'clipboardData',{value:tr});input.dispatchEvent(paste);
+                const drop=new Event('drop',{bubbles:true,cancelable:true});Object.defineProperty(drop,'dataTransfer',{value:tr});chatRootEl.dispatchEvent(drop);
+                const denied=selectedFiles.length===0&&(word?!textDocxAllowed()&&!textDocxSelection([f])&&openTextDocxDevice()===false&&routeDeviceTextDocx(command,[f])===true:!csvXlsxAllowed()&&!csvXlsxSelection([f])&&openCsvXlsxDevice()===false&&routeDeviceCsvXlsx(command,[f])===true);
+                form.dispatchEvent(new Event('submit',{bubbles:true,cancelable:true}));syncLockState();return denied&&input.disabled&&delegatedTaskPending();
+            }""",[command,tool]);assert result
+            expect(p.get_by_role('dialog',name='Create Word from text on device',exact=True)).to_have_count(0);expect(p.get_by_role('dialog',name='Create XLSX from table on device',exact=True)).to_have_count(0)
+            assert safe_counts()==baseline and not outside and not forbidden and not errors
+        print(f'PASS {engine} 390 pending {state}: hidden manual/direct/forced submit/picker/paste/drop all refuse with ready model, stale enabled input, zero worker/assets/download/upload; same target DOCX/XLSX also deny.',flush=True)
     assert_pending('queued','Queued');card.get_by_role('button',name='Pause task').tap();assert_pending('paused','Task paused')
     other=workspace.state.create_conversation('Synthetic ordinary WAV review')['id']
     # Use an actual same-owner ordinary chat while the task is paused.
@@ -104,15 +123,28 @@ def exercise(browser,server,origin,engine):
         assert page.evaluate('()=>selectedFiles.length===1');expect(page.locator('#message')).to_have_value(EN)
         d.get_by_role('button',name='Add reviewed text and remove WAV attachment',exact=True).tap();expect(wav(page)).to_have_count(0);expect(page.locator('#message')).to_have_value(EN+'\n'+CORRECTED);assert page.evaluate('()=>selectedFiles.length===0')
         assert len(posts)==before and not outside and not forbidden and not errors
-    download_add(p);assert workspace.delegated_tasks.status(tid)['state']=='paused' and not p.evaluate('()=>visibleMessages.length')
-    print(f'PASS {engine} 390 other ordinary chat real TinyASR reviewed TXT + exact Add, old review retired when switching to paused task, zero provider/upload.',flush=True)
+    def download_artifacts(page):
+        before=len(posts)
+        for command,payload,desc,title,action,label,download_name,filename,verify,expected in (
+            (WORD_COMMAND,word_file('source.txt',TXT),'text-docx-recipient-description','Create Word from text on device','Create DOCX','Verified literal-text DOCX','Download DOCX','text-document.docx',verify_document,TXT_LINES),
+            (XLSX_COMMAND,xlsx_file('source.csv',CSV),'csv-xlsx-recipient-description','Create XLSX from table on device','Create XLSX','Verified values-as-text XLSX','Download XLSX','table-values.xlsx',verify_workbook,CSV_GRID)):
+            field=page.locator('#message');send=page.get_by_role('button',name='Send message',exact=True);field.fill(command);page.locator('#attachments').set_input_files(payload);expect(send).to_have_attribute('aria-describedby',desc);expect(send).to_be_enabled();send.tap()
+            dlg=page.get_by_role('dialog',name=title,exact=True);expect(dlg).to_be_visible();dlg.get_by_role('button',name=action,exact=True).tap();expect(dlg.get_by_text(label,exact=True)).to_be_visible(timeout=30000)
+            with page.expect_download(timeout=20000) as result:dlg.get_by_role('button',name=download_name,exact=True).tap()
+            assert result.value.suggested_filename==filename;verify(Path(result.value.path()).read_bytes(),expected)
+            expect(field).to_have_value(command);assert page.evaluate('()=>selectedFiles.length===1');dlg.get_by_role('button',name='Cancel',exact=True).tap();expect(dlg).to_have_count(0);page.evaluate('()=>clearAttachments()')
+        assert len(posts)==before and not outside and not forbidden and not errors
+    download_add(p);assert workspace.delegated_tasks.status(tid)['state']=='paused' and not p.evaluate('()=>visibleMessages.length');download_artifacts(p)
+    assert workspace.delegated_tasks.status(tid)['state']=='paused' and not p.evaluate('()=>visibleMessages.length')
+    print(f'PASS {engine} 390 other ordinary chat real TinyASR reviewed TXT + exact Add, old review retired when switching to paused task, actual DOCX/XLSX artifacts, zero provider/upload.',flush=True)
     p.close();p=openpage(tid);select(p);card=p.get_by_role('region',name='Separate task status');card.get_by_role('button',name='Resume task').tap();expect(card.get_by_role('status')).to_contain_text('Queued');assert workspace.delegated_tasks.status(tid)['state']=='queued'
     p.close();server.delegated_task_pump.start();until=monotonic()+8
     while monotonic()<until and workspace.delegated_tasks.status(tid)['state']!='completed':sleep(.03)
     assert workspace.delegated_tasks.status(tid)['state']=='completed'
     p=openpage(tid);select(p);p.wait_for_function('()=>visibleMessages.some(m=>m.role==="assistant"&&m.content.includes("x = 4"))');expect(p.get_by_role('region',name='Separate task status').get_by_role('status')).to_contain_text('Task completed');download_add(p)
-    assert p.evaluate('()=>visibleMessages.length===2&&visibleMessages.filter(m=>m.role==="assistant"&&m.content.includes("x = 4")).length===1');assert len(downloads)==2 and not any(cookie for _,cookie in assets) and not outside and not forbidden and not errors,(outside,forbidden,errors,downloads)
-    print(f'PASS {engine} 390 terminal exact unique saved x = 4 and real WAV review/download/Add permitted; no upload/provider/external.',flush=True);c.close()
+    assert downloads.count('reviewed-transcript.txt')==2;download_artifacts(p)
+    assert p.evaluate('()=>visibleMessages.length===2&&visibleMessages.filter(m=>m.role==="assistant"&&m.content.includes("x = 4")).length===1');assert len(downloads)==6 and downloads.count('reviewed-transcript.txt')==2 and downloads.count('text-document.docx')==2 and downloads.count('table-values.xlsx')==2 and not any(cookie for _,cookie in assets) and not outside and not forbidden and not errors,(outside,forbidden,errors,downloads)
+    print(f'PASS {engine} 390 terminal exact unique saved x = 4 and real WAV review/download/Add and actual DOCX/XLSX permitted; no upload/provider/external.',flush=True);c.close()
 
 
 def main():

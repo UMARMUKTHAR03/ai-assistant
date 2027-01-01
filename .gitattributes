@@ -48,3 +48,6 @@ web/text_compare_worker.js -text
 web/docx_device_worker.js -text
 
 web/pptx_device_worker.js -text
+
+# Fixed generated-only text DOCX worker bytes.
+web/text_docx_worker.js -text

@@ -12,6 +12,12 @@ WORKER_BYTES=29322
 PREFIX='/docx-device/2.0.1-1ee8648a570a-0e27a928cb68/'
 URL=PREFIX+'worker.js'
 LICENSE=PREFIX+'LICENSE.md'
+# New generated-only text conversion suffix; exact original reader route stays unchanged.
+TEXT_WORKER=ROOT/'web/text_docx_worker.js'
+TEXT_PINS={TEXT_WORKER:(8259,'c16e16472b81644221fdfd28114014e698266e617f356e9f09567e59430597a6')}
+TEXT_URL=PREFIX+'text-docx-3ecc51c98170.js'
+TEXT_BUNDLE_BYTES=68436
+TEXT_BUNDLE_SHA='3ecc51c981708dc42eaa676e3e6a43f0da848138dfc2a6e63abe78013ff7b47b'
 
 
 def handle(h):
@@ -31,16 +37,20 @@ def handle(h):
             candidate='http://'+host[0]
             if h.headers.get_all('Origin') in (None,[candidate]) and h.headers.get_all('Sec-Fetch-Site') in (None,['same-origin'],['none']):origin=candidate
     if not origin:_respond(h,403,b'Open ChatTPG at its own address.');return True
-    if h.path not in (URL,LICENSE):_respond(h,404,b'On-device DOCX reader unavailable.');return True
+    if h.path not in (URL,LICENSE,TEXT_URL):_respond(h,404,b'On-device DOCX reader unavailable.');return True
     try:
         opened,identity=_open_asset(WORKER,WORKER_BYTES)
         with opened as f:
             body=f.read(WORKER_BYTES+1)
             if len(body)!=WORKER_BYTES or hashlib.sha256(body).hexdigest()!=WORKER_SHA or _identity(os.fstat(f.fileno()))!=identity:raise ValueError('DOCX worker integrity mismatch.')
         notice=snapshot(SAX_VENDOR/'LICENSE.md',XLSX_PINS)
-        if h.path==URL:
+        if h.path in (URL,TEXT_URL):
             body=(b'/*\n'+notice+b'\n*/\nconst DeviceSaxParser=(()=>{const exports={};\n'
                   +snapshot(SAX_VENDOR/'index.min.js',XLSX_PINS)+b'\n;return exports.parser;})();\n'+body)
+            if h.path==TEXT_URL:
+                body+=b'\n;\n'+snapshot(TEXT_WORKER,TEXT_PINS)
+                if len(body)!=TEXT_BUNDLE_BYTES or hashlib.sha256(body).hexdigest()!=TEXT_BUNDLE_SHA:
+                    raise ValueError('Text-to-DOCX bundle integrity mismatch.')
             mime='text/javascript; charset=utf-8'
         else:
             body=notice;mime='text/plain; charset=utf-8'

@@ -124,6 +124,7 @@
             window.noteImagePdfLocalFiles?.(e.clipboardData.files);
             window.noteCsvXlsxLocalFiles?.(e.clipboardData.files);
             window.noteSpeechFileLocalFiles?.(e.clipboardData.files);
+            window.noteTextDocxLocalFiles?.(e.clipboardData.files);
             addFiles(e.clipboardData.files);
         }
     });
@@ -143,6 +144,7 @@
         window.noteImagePdfLocalFiles?.(e.dataTransfer.files);
         window.noteCsvXlsxLocalFiles?.(e.dataTransfer.files);
         window.noteSpeechFileLocalFiles?.(e.dataTransfer.files);
+        window.noteTextDocxLocalFiles?.(e.dataTransfer.files);
         addFiles(e.dataTransfer.files);
     });
 

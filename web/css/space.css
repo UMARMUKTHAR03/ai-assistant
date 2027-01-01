@@ -399,3 +399,10 @@
 .private-speech-file-dialog :is(p,small,section) {min-width:0;overflow-wrap:anywhere;unicode-bidi:isolate}
 .private-speech-file-dialog :is(textarea,input[type=file]) {box-sizing:border-box;max-width:100%;width:100%;min-width:0}
 .private-speech-file-dialog section>div {display:flex;flex-wrap:wrap;gap:.4rem}
+
+/* Private literal text Word preview: safe bounded paragraphs on a phone. */
+.text-docx-dialog {box-sizing:border-box;overflow-wrap:anywhere}
+.text-docx-dialog :is(p,small,strong) {overflow-wrap:anywhere;unicode-bidi:isolate}
+.text-docx-preview {min-width:0;max-width:100%;overflow-wrap:anywhere;display:grid;gap:.4rem}
+.text-docx-preview>div {min-width:0;border:1px solid var(--line);border-radius:.35rem;padding:.35rem .5rem}
+.text-docx-preview pre {min-width:0;max-width:100%;margin:.15rem 0;overflow-wrap:anywhere;white-space:pre-wrap;unicode-bidi:isolate}

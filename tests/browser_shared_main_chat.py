@@ -149,6 +149,16 @@ def run_case(browser,width,height):
                 wav.get_by_role('button',name='Cancel',exact=True).click();expect(wav).to_have_count(0);assert page.evaluate('()=>selectedFiles.length===1&&selectedFiles[0].name==="recording.wav"')
                 page.evaluate('()=>clearAttachments()')
                 assert len(posts)==before and not payloads and not personal and not source_calls and page.evaluate('!profile?.onlineResearch&&window.sharedDemoSelected()')
+                # Exact private Word conversion does not use the selected
+                # shared provider, its consent or its quota (nor upload).
+                from tests.browser_text_docx_device import TXT, TXT_LINES, EN as WORD_COMMAND, file as word_file
+                from tests.test_text_docx_device import verify_document
+                before=len(posts);page.locator('#attachments').set_input_files(word_file('private.txt',TXT));page.locator('#message').fill(WORD_COMMAND)
+                expect(page.locator('#send')).to_have_accessible_description('Create literal DOCX on this device. No model or upload.');page.locator('#send').click()
+                word=page.get_by_role('dialog',name='Create Word from text on device',exact=True);expect(word).to_be_visible();word.get_by_role('button',name='Create DOCX',exact=True).click();expect(word.get_by_text('Verified literal-text DOCX',exact=True)).to_be_visible(timeout=30000)
+                with page.expect_download() as event:word.get_by_role('button',name='Download DOCX',exact=True).click()
+                verify_document(Path(event.value.path()).read_bytes(),TXT_LINES);word.get_by_role('button',name='Cancel',exact=True).click();expect(word).to_have_count(0);page.evaluate('()=>clearAttachments()')
+                assert len(posts)==before and not payloads and not personal and not source_calls and page.evaluate('!profile?.onlineResearch&&window.sharedDemoSelected()')
                 page.locator('#message').fill('Main first')
                 expect(page.locator('.shared-main-notice')).to_have_count(0)
                 expect(page.locator('#send')).to_have_accessible_description(re.compile('Groq.*public sources.*No|Groq.*public sources.*no chat history',re.I))
