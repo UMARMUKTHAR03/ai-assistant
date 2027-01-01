@@ -79,6 +79,17 @@ class Accounts:
                 self.workspaces[uid] = self.factory(self.folder / f"{uid}.sqlite3")
             return self.workspaces[uid]
 
+    def workspaces_snapshot(self):
+        with self.lock:
+            return tuple(self.workspaces.items())
+
+    def owner_current(self, owner):
+        try:
+            with closing(storage.connect(self.db)) as db:
+                return bool(db.execute("SELECT 1 FROM accounts WHERE id=?",(owner,)).fetchone())
+        except sqlite3.Error:
+            return False
+
     def allow(self, key, limit):
         with self.lock:
             # Read the monotonic clock while holding the lock. OrderedDict is

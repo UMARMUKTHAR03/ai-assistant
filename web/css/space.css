@@ -376,3 +376,16 @@
 .pptx-device-dialog nav button {border:1px solid var(--line);white-space:normal;min-width:0;flex:1 1 auto}
 .pptx-device-dialog nav button:disabled {opacity:.5}
 @media(pointer:coarse){.pptx-device-dialog button {min-height:44px}}
+
+.delegated-task-dialog { max-width:min(34rem,calc(100vw - 2rem)); padding:1.25rem; border:1px solid var(--border); border-radius:16px; background:var(--composer-bg); color:var(--ink); }
+.delegated-task-dialog::backdrop { background:#0008; }
+.delegated-task-dialog h2 { margin:0 0 0.8rem; font-size:1.1rem; }
+.delegated-task-dialog p { margin:0.6rem 0; overflow-wrap:anywhere; }
+.delegated-task-dialog button,.delegated-task-status button { padding:0.5rem 0.8rem; margin:0.2rem; border:1px solid var(--border); border-radius:8px; background:transparent; color:inherit; }
+.delegated-task-dialog button.confirm { background:var(--ink); color:var(--composer-bg); }
+.delegated-task-dialog label { display:grid; gap:0.4rem; margin:0.5rem 0; }
+.delegated-task-dialog input { max-width:100%; color:inherit; background:transparent; border:1px solid var(--border); padding:0.5rem; }
+.delegated-task-exact { padding:0.7rem; border:1px solid var(--border); border-radius:8px; white-space:pre-wrap; }
+.delegated-task-status { width:min(100%,48rem); box-sizing:border-box; margin:0.5rem auto 1rem; padding:0.5rem 0.8rem; border:1px solid var(--border); border-radius:12px; color:inherit; }
+.delegated-task-status[hidden] { display:none; }
+.delegated-task-status p { margin:0.25rem 0; }

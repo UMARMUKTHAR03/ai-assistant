@@ -2,7 +2,7 @@
 
 import json
 import sqlite3
-from backend import tod_lookup_activity, storage, projects, file_privacy, file_trash, space_drafts, space_pages
+from backend import tod_lookup_activity, storage, projects, file_privacy, file_trash, space_drafts, space_pages, delegated_tasks
 from bisect import bisect_right
 from contextlib import closing
 from datetime import datetime, timezone
@@ -141,6 +141,7 @@ class AssistantState:
                 connection.execute("ALTER TABLE conversations ADD COLUMN space TEXT NOT NULL DEFAULT 'General'")
             if "study" not in conv_cols:
                 connection.execute("ALTER TABLE conversations ADD COLUMN study INTEGER NOT NULL DEFAULT 0")
+            delegated_tasks.initialize(connection)
             projects.initialize(connection)
             file_privacy.initialize(connection)
             space_drafts.initialize(connection)
@@ -435,11 +436,13 @@ class AssistantState:
                 """SELECT id, title, mode, pinned, locked, archived, space, created_at, updated_at, study
                    FROM conversations ORDER BY CASE WHEN id='dot' THEN 0 ELSE 1 END, pinned DESC, updated_at DESC"""
             ).fetchall()
+            task_meta=delegated_tasks.metadata(connection)
             return [
                 {
                     "id": cid, "title": title, "mode": mode, "pinned": bool(pinned),
                     "locked": bool(locked), "archived": bool(archived), "space": space,
                     "createdAt": created, "updatedAt": updated, "studyMode": bool(study),
+                    **({"delegatedTask": task_meta[cid]} if cid in task_meta else {}),
                 }
                 for cid, title, mode, pinned, locked, archived, space, created, updated, study in rows
             ]
@@ -449,10 +452,12 @@ class AssistantState:
             row = connection.execute(
                 "SELECT id,title,mode,pinned,locked,archived,space,created_at,updated_at,study FROM conversations WHERE id=?",
                 (str(thread_id),)).fetchone()
+            task=delegated_tasks.metadata(connection).get(str(thread_id)) if row else None
         if row is None:
             return None
         cid,title,mode,pinned,locked,archived,space,created_at,updated_at,study=row
-        return {"id":cid,"title":title,"mode":mode,"pinned":bool(pinned),"locked":bool(locked),"archived":bool(archived),"space":space,"createdAt":created_at,"updatedAt":updated_at,"studyMode":bool(study)}
+        return {"id":cid,"title":title,"mode":mode,"pinned":bool(pinned),"locked":bool(locked),"archived":bool(archived),"space":space,"createdAt":created_at,"updatedAt":updated_at,"studyMode":bool(study),
+                **({"delegatedTask":task} if task else {})}
 
     def create_conversation(self, title="New chat", mode="chat", space="General", project_id=None):
         from uuid import uuid4
@@ -484,6 +489,8 @@ class AssistantState:
                                  (int(enabled), str(thread_id)))
             if changed.rowcount != 1:
                 raise ValueError("Study is available in an unlocked ordinary chat.")
+            if enabled:
+                delegated_tasks.retire_thread(db,str(thread_id))
         return self.list_conversations()
 
     def update_conversation_meta(self, thread_id, *, pinned=None, locked=None, archived=None, space=None, project_id=None):
@@ -506,6 +513,8 @@ class AssistantState:
                 clean = (projects.require(connection, clean, project_id) if project_id is not None
                          else projects.ensure(connection, clean))
                 connection.execute("UPDATE conversations SET space = ?, updated_at = ?, study = CASE WHEN ? = 'General' THEN study ELSE 0 END WHERE id = ?", (clean, now, clean, tid))
+            if bool(locked) or bool(archived) or space is not None and clean!="General":
+                delegated_tasks.retire_thread(connection,tid)
         return self.list_conversations()
 
     def is_locked(self, thread_id):
@@ -551,6 +560,7 @@ class AssistantState:
             if connection.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='message_versions'").fetchone():
                 connection.execute("DELETE FROM message_versions WHERE thread_id = ?", (tid,))
             connection.execute("DELETE FROM call_ends WHERE thread_id = ?", (tid,))
+            delegated_tasks.retire_thread(connection,tid,deleted=True)
             connection.execute("DELETE FROM conversations WHERE id = ?", (tid,))
         return self.list_conversations()
 
@@ -573,11 +583,13 @@ class AssistantState:
             else:
                 connection.execute("UPDATE conversations SET updated_at = ? WHERE id = ?", (now, tid))
 
-    def ensure_available(self, generation=None):
+    def ensure_available(self, generation=None, *, thread_id=None):
         with self.lock, closing(storage.connect(self.database)) as connection:
             self.check_generation(generation)
             if self.snapshot(connection)[3]:
                 raise AssistantUnavailable("Assistant is paused. Choose Resume in Assistant actions.")
+            if thread_id and thread_id not in ("dot","__draft__","__temp__") and delegated_tasks.pending(connection,thread_id):
+                raise AssistantUnavailable("This separate task is pending. Wait for its result or cancel it before chatting here.")
             return self.generation
 
     @staticmethod
@@ -768,6 +780,7 @@ class AssistantState:
 
     def _apply(self, connection, action, payload, current, now):
         if action == "delete":
+            delegated_tasks.reset(connection)
             connection.execute("DELETE FROM messages")
             connection.execute("DELETE FROM call_ends")
             connection.execute("DELETE FROM assistant_activity")
@@ -887,6 +900,8 @@ class AssistantState:
             if isinstance(value, str):
                 value.encode("utf-8")
             connection.execute(f"UPDATE assistant_profile SET {field} = ? WHERE id = 1", (value,))
+            if action == "pause":
+                delegated_tasks.global_pause(connection)
             if action == "rename":
                 connection.execute("UPDATE conversations SET title = ? WHERE id = 'dot'", (value,))
             record_activity(connection, label, now)

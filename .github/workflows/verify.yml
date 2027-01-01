@@ -42,6 +42,8 @@ jobs:
         run: python -m tests.browser_image_device
       - name: Verify private generated-only image to PDF in Chromium and WebKit
         run: python -m tests.browser_image_pdf_device
+      - name: Verify reviewed separate algebra task and durable normal chat in Chromium
+        run: python -m tests.browser_delegated_tasks
       - name: Verify keyless automatic device image routing in Chromium and WebKit
         run: python -m tests.browser_image_keyless_routing
       - name: Verify private source-backed CSV/TSV analysis in Chromium and WebKit

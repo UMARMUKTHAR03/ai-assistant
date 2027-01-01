@@ -1,0 +1,98 @@
+"""Authenticated, closed reviewed one-shot task endpoint."""
+import sqlite3
+import json
+import re
+from urllib.parse import parse_qs,urlsplit
+
+from backend import delegated_tasks
+
+
+def _body(h):
+    lengths=h.headers.get_all("Content-Length") or []
+    if (len(lengths)!=1 or not re.fullmatch(r"[0-9]{1,4}",lengths[0]) or
+            not 0<int(lengths[0])<=2048 or h.headers.get_content_type()!="application/json"
+            or h.headers.get_all("Transfer-Encoding") or h.headers.get_all("Content-Encoding")):
+        raise delegated_tasks.TaskError("Use a bounded JSON task request.")
+    raw=h._read_bounded_body(int(lengths[0]))
+    if len(raw)!=int(lengths[0]):
+        raise delegated_tasks.TaskError("Incomplete task request.")
+    def unique(pairs):
+        result={}
+        for k,v in pairs:
+            if k in result:raise delegated_tasks.TaskError("Duplicate task fields.")
+            result[k]=v
+        return result
+    data=json.loads(raw,object_pairs_hook=unique)
+    if type(data) is not dict:
+        raise delegated_tasks.TaskError("Use a bounded task object.")
+    return data
+
+
+def handle(h):
+    accounts=getattr(h.server,"accounts",None)
+    owner=getattr(h,"owner",None);session=getattr(h,"session_id",None)
+    if not (accounts and owner and session and len(h.headers.get_all("X-Oxygen-Workspace-Context",[]))==1):
+        return h._json(403,{"error":"Open your signed-in workspace for a separate task."})
+    current=lambda:accounts.session_current(session,owner)
+    if not current():
+        return h._json(409,{"error":"Your workspace session changed."})
+    pump=getattr(h.server,"delegated_task_pump",None)
+    enabled=bool(pump and pump.enabled())
+    if h.command=="GET":
+        params=parse_qs(urlsplit(h.path).query,keep_blank_values=True)
+        if params and (set(params)!={"thread"} or len(params["thread"])!=1 or not delegated_tasks._uuid(params["thread"][0])):
+            return h._json(400,{"error":"Choose an ordinary task conversation."})
+        if not enabled:
+            return h._json(200,{"enabled":False})
+        if not accounts.allow("delegated-status:"+owner,90):
+            return h._json(429,{"error":"Wait before checking another task."})
+        try:
+            result={"enabled":True}
+            if params:
+                result["task"]=h.chat.delegated_tasks.status(params["thread"][0])
+            if not current():return h._json(409,{"error":"Your workspace session changed."})
+            return h._json(200,result)
+        except sqlite3.Error:
+            return h._json(503,{"error":"Task state is temporarily unavailable."})
+    if h.command!="POST" or h.path!="/api/delegated-tasks":
+        return h._json(405,{"error":"Use a reviewed task request."})
+    if not enabled:
+        return h._json(503,{"error":"Durable separate tasks are unavailable on this host. Nothing was created."})
+    try:
+        data=_body(h)
+        action=data.get("action")
+        if not accounts.allow("delegated-task:"+owner,24):
+            return h._json(429,{"error":"Wait before another task action."})
+        manager=h.chat.delegated_tasks
+        if type(data.get("generation")) is not int:
+            raise delegated_tasks.TaskError("Assistant session changed. Review again.")
+        gen=data["generation"]
+        if action=="preview":
+            if set(data)!={"action","message","sourceThread","requestId","generation"}:
+                raise delegated_tasks.TaskError("Use a bounded task review.")
+            if type(data["sourceThread"]) is not str:
+                raise delegated_tasks.TaskError("Open an active ordinary General chat.")
+            result=manager.preview(data["message"],data["sourceThread"],data["requestId"],gen,owner,session)
+        elif action=="create":
+            if set(data)!={"action","message","sourceThread","requestId","generation","epoch","sourceRevision","digest","expires","proof"} or type(data["sourceThread"]) is not str:
+                raise delegated_tasks.TaskError("Review this exact task again.")
+            result=manager.create(message=data["message"],source=data["sourceThread"],request_id=data["requestId"],
+                generation=gen,epoch=data["epoch"],revision=data["sourceRevision"],digest=data["digest"],expires=data["expires"],
+                proof=data["proof"],owner=owner,session=session,session_current=lambda:current() and pump.enabled())
+            pump.wake()
+        elif action in ("pause","resume","cancel","reset"):
+            if set(data)!=( {"action","generation","confirmation"} if action=="reset" else {"action","generation","taskId"} ):
+                raise delegated_tasks.TaskError("Choose a reviewed task action.")
+            result=manager.control(action,data.get("taskId"),gen,lambda:current() and pump.enabled(),data.get("confirmation"))
+            pump.wake()
+        else:
+            raise delegated_tasks.TaskError("Choose a supported task action.")
+        if not current():
+            return h._json(409,{"error":"Your workspace session changed. Check your separate chats after signing in."})
+        return h._json(200,result)
+    except delegated_tasks.TaskError as exc:
+        return h._json(400,{"error":str(exc)})
+    except (ValueError,TypeError,RecursionError):
+        return h._json(400,{"error":"Use a valid reviewed task request."})
+    except sqlite3.Error:
+        return h._json(503,{"error":"Task state is uncertain. Recheck your chats or retry this exact review; do not create another task automatically."})

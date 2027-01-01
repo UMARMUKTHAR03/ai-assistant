@@ -46,7 +46,7 @@ from backend.model import (
     ReplyCancelled, VoiceTurnCancelled, detect_auto_memory,
 )
 from backend.research import find_sources, research_unavailable, topic_for, search_browser_web, browser_search_provider, current_topic, automatic_source_allowed
-from backend import source_budget, source_diagnostics, shared_demo_capabilities, current_clock, math_solver, tool_registry
+from backend import source_budget, source_diagnostics, shared_demo_capabilities, current_clock, math_solver, tool_registry, delegated_tasks, delegated_task_api
 from backend.scheduler import DotScheduler
 from backend.tts_engine import synthesize_speech, tts_capabilities
 from backend.transcribe import (
@@ -107,7 +107,7 @@ PLUGIN_REFERENCE_ASSETS = {
 
 # Keep public URLs stable. Only serve these bundled scripts and styles.
 for folder, assets in {
-    "js": ("appearance-bootstrap", "drive-picker", "account", "current-clock", "math-solver", "chat", "mic", "mic-auto", "mic-capture", "mithi", "publisher-voice", "call", "call-auto", "profile", "memory",
+    "js": ("appearance-bootstrap", "drive-picker", "account", "current-clock", "math-solver", "chat", "delegated-task-tools", "mic", "mic-auto", "mic-capture", "mithi", "publisher-voice", "call", "call-auto", "profile", "memory",
            "space", "pdf-tools", "image-tools", "image-pdf-tools", "table-tools", "table-combine-tools", "docx-compare-records", "text-compare-tools", "docx-tools", "pptx-tools", "browser", "shell", "login", "runner", "mobile", "providers", "platform", "vision", "sky-companion", "skydive", "shared-voice", "owner-shared-text", "general-free-text", "shared-image", "media-diagnostics", "dot", "study", "reply-tools"),
     "css": ("styles", "profile", "voice", "space", "browser", "shell", "login", "mobile", "platform", "skydive"),
 }.items():
@@ -242,6 +242,7 @@ class Chat:
             self.adapter.database = database
         self.browser = DotBrowserManager()
         self.scheduler = DotScheduler(database, self.state, on_due=self._on_scheduled_due, public_hosted=public_hosted)
+        self.delegated_tasks = delegated_tasks.DelegatedTasks(self.state)
 
     def _on_scheduled_due(self, task_id, title, prompt, kind):
         if kind in ("reminder", "recurring"):
@@ -596,6 +597,8 @@ class Chat:
     def turn(self, content, attachments=(), *, voice=(None, None), progress=None, disconnected=None,
              request_id=None, generation=None, timing=None, reuse_attachments_from=None,
              edit_message_id=None, thread_id="dot", resolved_thread=None, temporary_context=None, personalized=False, personal=None, visual_frame=None, draft_project="General", draft_project_id=None, study_mode=None, plan_only=False, personal_current=None, personal_voice=False, personal_voice_context=(), gemini_context_consent=False, shared_demo=None, clock_query=None, math_query=None):
+        if delegated_tasks.is_command(content):
+            raise AssistantUnavailable("Review a separate algebra task in your ordinary signed-in chat. No provider was used.")
         attachments = list(attachments)
         local_clock=clock_query is not None
         local_math=math_query is not None
@@ -639,7 +642,7 @@ class Chat:
             try: draft_project = projects.project_name(draft_project or "General", general=True)
             except ValueError as exc: raise AssistantUnavailable(str(exc)) from exc
         thread_id = "dot" if not thread_id else str(thread_id)[:64]
-        generation = self.state.ensure_available(generation)
+        generation = self.state.ensure_available(generation,thread_id=thread_id)
         voice_session = voice[0]
         if plan_only and (voice_session or thread_id in ("dot", "__temp__") or visual_frame or edit_message_id):
             raise AssistantUnavailable("Plan first is available for a new typed request in a saved or draft chat.")
@@ -699,6 +702,8 @@ class Chat:
                 raise ReplyCancelled
 
         def shared_thread_check(connection):
+            if thread_id not in ("dot","__draft__","__temp__") and delegated_tasks.pending(connection,thread_id):
+                raise AssistantUnavailable("This separate task is pending. Wait for its result or cancel it before chatting here.")
             if (shared_demo or local_exact and thread_id!="__temp__") and not is_draft and not connection.execute("SELECT 1 FROM conversations WHERE id=? AND mode='chat' AND space='General' AND locked=0 AND archived=0 AND study=0",(thread_id,)).fetchone():
                 raise AssistantUnavailable("Choose an active ordinary chat for "+local_label+"." if local_exact else "Choose an active ordinary chat for the shared demo.")
 
@@ -1242,7 +1247,7 @@ class Handler(BaseHTTPRequestHandler):
         /robots.txt /manifest.webmanifest /api/health /api/status /api/session
         /api/mic /api/conversations /api/history /api/messages/version-preview
         /api/space/files /api/usage /api/storage /api/profile /api/settings
-        /api/tod-lookup-result /api/tasks /api/browser /api/browser/frame.jpg
+        /api/tod-lookup-result /api/tasks /api/delegated-tasks /api/browser /api/browser/frame.jpg
         /api/avatar-image /api/calls /api/memory /api/skydive /api/workspace
         /api/shared-free-text /api/shared-free-text/status /api/shared-free-text/cancel /api/transcribe
         /api/transcribe/preview /api/slack /api/tts /api/call-end /api/attachments
@@ -1601,6 +1606,8 @@ class Handler(BaseHTTPRequestHandler):
                 "sharedFreeDictation": bool(getattr(self, "owner", None) and not (self.personal and self.personal.unified_speech) and
                     getattr(getattr(unified, "guest_api", None), "workspace_dictation", False)),
             })
+        elif path_only == "/api/delegated-tasks":
+            return delegated_task_api.handle(self)
         elif path_only == "/api/conversations":
             try:
                 self._json(HTTPStatus.OK, {"conversations": self.chat.state.list_conversations(), "projects": projects.list_projects(self.chat.state)})
@@ -1852,6 +1859,8 @@ class Handler(BaseHTTPRequestHandler):
             return personal_audio.handle(self)
         if self.path == "/api/provider":
             return self._provider_change()
+        if self.path == "/api/delegated-tasks":
+            return delegated_task_api.handle(self)
         if self.path == "/api/workspace":
             from backend.workspace_api import handle
             return handle(self)
@@ -3055,6 +3064,13 @@ def main():
     server_type = PublicWorkspaceHTTPServer if hosted and os.getenv("OXYGEN_UNIFIED_ENTRY") == "pilot" else ThreadingHTTPServer
     with server_type((args.host, args.port), handler) as server:
         server.accounts = accounts
+        # Hosted storage and feature activation must both be reviewed. A
+        # trusted local signed-in account workspace may run the local pump.
+        local_tasks = bool(accounts and not storage.remote_enabled() and
+                           local_personal_keys_allowed(args.host,os.environ) and os.getenv("BOT_EPHEMERAL")!="1")
+        hosted_tasks = os.getenv("OXYGEN_DELEGATED_TASKS_APPROVED")=="1"
+        server.delegated_task_pump = (delegated_tasks.TaskPump(accounts,
+            lambda:local_tasks or (hosted_tasks and storage.production_ready())) if accounts else None)
         server.tinyasr_assets = tinyasr_assets.from_env(os.environ, ROOT / "web" / "tinyasr")
         server.local_personal_keys = local_personal_keys_allowed(args.host, os.environ)
         server.local_text_byok = bool(server.local_personal_keys and os.getenv("OXYGEN_LOCAL_TEXT_BYOK")=="1")
@@ -3079,10 +3095,14 @@ def main():
         display_host = "127.0.0.1" if args.host == "0.0.0.0" else args.host
         print(f"Open http://{display_host}:{server.server_port}/", flush=True)
         try:
+            if server.delegated_task_pump and server.delegated_task_pump.enabled():
+                server.delegated_task_pump.start()
             server.serve_forever()
         except KeyboardInterrupt:
             pass
         finally:
+            if server.delegated_task_pump:
+                server.delegated_task_pump.stop()
             for workspace in list(accounts.workspaces.values()) if accounts else [chat]:
                 workspace.scheduler.stop()
                 workspace.browser.close()

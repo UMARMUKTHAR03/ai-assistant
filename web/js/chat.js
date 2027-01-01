@@ -406,7 +406,13 @@ imagePdfRecipientDesc.className="turn-status";
 imagePdfRecipientDesc.hidden=true;
 imagePdfRecipientDesc.setAttribute("aria-live","polite");
 turnStatus.before(imagePdfRecipientDesc);
+const delegatedTaskRecipientDesc=document.createElement("span");
+delegatedTaskRecipientDesc.id="delegated-task-recipient-description";
+delegatedTaskRecipientDesc.className="sr-only";
+delegatedTaskRecipientDesc.textContent="Review a separate private algebra task. No model or file upload.";
+form.append(delegatedTaskRecipientDesc);
 function syncSharedDemoNotice(){
+    const delegated=Boolean(window.delegatedTaskMatches?.(composerCommand())&&!activeSendingTurn());
     const clock=Boolean(currentClockDraft()&&!activeSendingTurn());
     const math=Boolean(localMathDraft()&&!activeSendingTurn());
     const table=Boolean(localTableDraft()&&!activeSendingTurn());
@@ -429,7 +435,7 @@ function syncSharedDemoNotice(){
     const imagePdfHint=imagePdf==="create"?"Create PDF on this device. No model or upload.":imagePdf==="missing"?"Choose local PNG, JPEG or WebP images. No model needed.":imagePdf==="refuse"?"Choose supported local images for private PDF creation. Nothing uploaded.":"";
     const imagePdfHintChanged=imagePdfRecipientDesc.textContent!==imagePdfHint||imagePdfRecipientDesc.hidden===Boolean(imagePdfHint);
     if(imagePdfHintChanged){imagePdfRecipientDesc.textContent=imagePdfHint;imagePdfRecipientDesc.hidden=!imagePdfHint;}
-    const active=window.sharedDemoSelected()&&!activeSendingTurn()&&!clock&&!math&&!table&&!compare&&!docx&&!pptx&&!image&&!pdf&&!combine&&!imagePdf;
+    const active=window.sharedDemoSelected()&&!activeSendingTurn()&&!clock&&!math&&!table&&!compare&&!docx&&!pptx&&!image&&!pdf&&!combine&&!imagePdf&&!delegated;
     clockRecipientDesc.hidden=!clock;
     mathRecipientDesc.hidden=!math;
     tableRecipientDesc.hidden=!table;
@@ -437,7 +443,8 @@ function syncSharedDemoNotice(){
     docxRecipientDesc.hidden=!docx;
     pptxRecipientDesc.hidden=!pptx;
     sharedRecipientDesc.hidden=!active;
-    if(imagePdf)send.setAttribute("aria-describedby",imagePdfRecipientDesc.id);
+    if(delegated)send.setAttribute("aria-describedby",delegatedTaskRecipientDesc.id);
+    else if(imagePdf)send.setAttribute("aria-describedby",imagePdfRecipientDesc.id);
     else if(image)send.setAttribute("aria-describedby",imageRecipientDesc.id);
     else if(pdf)send.setAttribute("aria-describedby",pdfRecipientDesc.id);
     else if(combine)send.setAttribute("aria-describedby",combineRecipientDesc.id);
@@ -448,7 +455,7 @@ function syncSharedDemoNotice(){
     else if(docx)send.setAttribute("aria-describedby",docxRecipientDesc.id);
     else if(pptx)send.setAttribute("aria-describedby",pptxRecipientDesc.id);
     else if(active)send.setAttribute("aria-describedby",sharedRecipientDesc.id);
-    else if([sharedRecipientDesc.id,clockRecipientDesc.id,mathRecipientDesc.id,tableRecipientDesc.id,compareRecipientDesc.id,docxRecipientDesc.id,pptxRecipientDesc.id,imageRecipientDesc.id,pdfRecipientDesc.id,combineRecipientDesc.id,imagePdfRecipientDesc.id].includes(send.getAttribute("aria-describedby")))send.removeAttribute("aria-describedby");
+    else if([sharedRecipientDesc.id,clockRecipientDesc.id,mathRecipientDesc.id,tableRecipientDesc.id,compareRecipientDesc.id,docxRecipientDesc.id,pptxRecipientDesc.id,imageRecipientDesc.id,pdfRecipientDesc.id,combineRecipientDesc.id,imagePdfRecipientDesc.id,delegatedTaskRecipientDesc.id].includes(send.getAttribute("aria-describedby")))send.removeAttribute("aria-describedby");
     if(imageHintChanged||pdfHintChanged||combineHintChanged||imagePdfHintChanged)resizeComposer();
 }
 window.updateSharedDemoStatus=status=>{ensureSharedMode(status);window.sharedMain=status?.sharedMain||null;syncSharedDemoNotice();syncGeminiContextControl();window.syncSearch?.();};
@@ -595,7 +602,7 @@ function syncSendButton() {
         send.setAttribute("aria-label", "Send message");
         send.title = "Send message";
         sendIcon.setAttribute("href", "#icon-send");
-        send.disabled = (!chatReady&&!currentClockDraft()&&!localMathDraft()&&!localTableDraft()&&!localCompareDraft()&&!localDocxDraft()&&!localPptxDraft()&&!localImageDraft()&&!localPdfDraft()&&!localCombineDraft()&&!localImagePdfDraft()) || workspaceThreadHistoryBlocked() || assistantPaused || readingFiles || inDictation || Boolean(window.providerMutationBusy?.());
+        send.disabled = (!chatReady&&!currentClockDraft()&&!localMathDraft()&&!localTableDraft()&&!localCompareDraft()&&!localDocxDraft()&&!localPptxDraft()&&!localImageDraft()&&!localPdfDraft()&&!localCombineDraft()&&!localImagePdfDraft()&&!(window.delegatedTaskMatches?.(composerCommand())&&window.delegatedTaskAllowed?.())) || Boolean(window.delegatedTaskPending?.()) || workspaceThreadHistoryBlocked() || assistantPaused || readingFiles || inDictation || Boolean(window.providerMutationBusy?.());
     }
 }
 
@@ -3253,6 +3260,7 @@ form.addEventListener("submit", async (event) => {
     // Explicit supported image imperatives remain local, even when the
     // currently selected chat model cannot receive files. Never run them
     // through provider consent, extraction or asset upload as a fallback.
+    if(window.routeDelegatedTask?.(rawMessage,files))return;
     if(window.routeDeviceImagePdf?.(rawMessage,files))return;
     if(window.routeDeviceImageEdit?.(rawMessage,files))return;
     if(window.routeDevicePdf?.(rawMessage,files))return;
@@ -3599,8 +3607,8 @@ function syncLockState() {
     const activeMeta = threadListData.find((c) => c.id === activeThreadId) || (routeConversationMeta?.id===activeThreadId?routeConversationMeta:null);
     const locked = Boolean(activeMeta?.locked);
     if (input) {
-        input.disabled = (!chatReady&&!currentClockScope()) || workspaceThreadHistoryBlocked() || locked || assistantPaused;
-        input.placeholder = locked ? "Read-only chat. Unlock to reply or retrieve hidden chat files." : "Send a message";
+        input.disabled = (!chatReady&&!currentClockScope()) || workspaceThreadHistoryBlocked() || locked || assistantPaused || Boolean(window.delegatedTaskPending?.());
+        input.placeholder = locked ? "Read-only chat. Unlock to reply or retrieve hidden chat files." : window.delegatedTaskPending?.() ? "Wait for the separate task or cancel it first" : "Send a message";
     }
     document.body.classList.toggle("assistant-paused",assistantPaused);
     document.querySelector("#assistant-paused-badge").hidden = !assistantPaused;
@@ -3793,6 +3801,7 @@ async function loadThreadHistory(epoch,viewEpoch,{preserveView=false,boot=false}
         savedCallCards = data.calls || [];
         if (isDot) dotHistoryState = "confirmed";
         showHistory(data.messages || []);
+        window.syncDelegatedTask?.(routeConversationMeta);
         scheduleRecapPoll();
     } catch(error) {
         if (epoch === threadEpoch && !workspaceSessionBlocked) {
