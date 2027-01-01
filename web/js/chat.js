@@ -1753,6 +1753,12 @@ function replyToMessage(text, selected = false) {
     input.focus();
 }
 
+function addImageDeviceControl(parent,file) {
+    if(activeThreadId==="__temp__"||!window.imageDeviceSupported?.(file))return;
+    const button=document.createElement("button");button.type="button";button.textContent="Edit image on device";
+    button.setAttribute("aria-label","Edit image on device: "+file.name);
+    button.addEventListener("click",()=>window.openImageDevice?.(file));parent.append(button);
+}
 function addPdfDeviceControl(parent,file) {
     if(activeThreadId==="__temp__"||!window.pdfDeviceSupported?.(file))return;
     const button=document.createElement("button");button.type="button";button.textContent="Read PDF on device";
@@ -1809,6 +1815,7 @@ function renderGeneratedFiles(files) {
         header.append(meta, link);
         addFileEditControl(header,{...file,source:"generated"});
         addPdfDeviceControl(header,{...file,source:"generated"});
+        addImageDeviceControl(header,{...file,source:"generated"});
         card.append(header);
 
         if (file.mime?.startsWith("audio/")) {
@@ -2020,10 +2027,14 @@ function messageElement(message, index) {
         const list = document.createElement("ul");
         list.className = "sent-attachments";
         list.setAttribute("aria-label", "Sent attachments");
-        list.replaceChildren(...attachments.map(({ name, blobId }) => {
+        list.replaceChildren(...attachments.map(({ name, blobId }, attachmentIndex) => {
             const file = document.createElement("li");
             file.textContent = name;
             if(id!=null && blobId){addFileEditControl(file,{name,id:blobId,source:"uploaded"});addPdfDeviceControl(file,{name,id:blobId,source:"uploaded"});}
+            // Public history stays name-only. An explicit image action resolves
+            // the saved message slot server-side, never a guessed file name.
+            if(role==="user"&&Number.isSafeInteger(id)&&id>0&&savedRouteId(activeThreadId))
+                addImageDeviceControl(file,{name,id,source:"message-image",thread:activeThreadId,index:attachmentIndex});
             return file;
         }));
         item.append(list);
@@ -2602,12 +2613,11 @@ function renderAttachments() {
             (attachmentList.children[index]?.querySelector("button") || attach).focus();
         });
         if (/^image\/(png|jpeg|gif|webp|bmp)$/.test(file.type)) {
-            const img = new Image();
-            img.alt = file.name;
-            img.width = img.height = 32;
-            img.onload = img.onerror = () => URL.revokeObjectURL(img.src);
-            img.src = URL.createObjectURL(file);
-            item.append(img);
+            // Never decode unchecked local image bytes implicitly at selection.
+            // A private image preview is created only after the device worker
+            // validates its container, dimensions and frame count.
+            const badge=document.createElement("span");badge.className="draft-image-badge";
+            badge.textContent="Image";badge.setAttribute("aria-hidden","true");item.append(badge);
         }
         item.append(name);
         addPasteRestore(item,file);
@@ -3039,6 +3049,10 @@ form.addEventListener("submit", async (event) => {
     const epoch = threadEpoch;
     const rawMessage = input.value.trim();
     const files = [...selectedFiles];
+    // Explicit supported image imperatives remain local, even when the
+    // currently selected chat model cannot receive files. Never run them
+    // through provider consent, extraction or asset upload as a fallback.
+    if(window.routeDeviceImageEdit?.(rawMessage,files))return;
     // Reject before quote concatenation, task offers or attachment extraction/upload.
     if(window.sharedDemoSelected()){
         if(!window.sharedDemoReady()){showTurnStatus("Qwen shared demo unavailable. Choose a model explicitly; your draft is retained.",true);return;}

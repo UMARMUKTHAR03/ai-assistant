@@ -112,8 +112,13 @@ def exercise(page, width, height, touch):
     expect(menu.get_by_role("button",name="Plugins and integrations",exact=False)).to_be_focused()
     page.keyboard.press("Home")
     expect(page.locator("#attach-files")).to_be_focused()
-    page.keyboard.press("ArrowDown")
-    expect(menu.get_by_role("button",name="Add Space files",exact=False)).to_be_focused()
+    # The file-edit and device PDF tools already precede Add Space on the
+    # deployed baseline, and device image editing now follows them. Preserve
+    # exact keyboard traversal across each visible tool rather than skipping
+    # these accessible rows or reordering the menu to satisfy an old assertion.
+    for name in ("Edit a file","Read PDF on device","Edit image on device","Add Space files"):
+        page.keyboard.press("ArrowDown")
+        expect(menu.get_by_role("button",name=name,exact=False)).to_be_focused()
     expect(menu.get_by_role("button",name="Skydive",exact=False)).to_have_count(1)
     page.keyboard.press("Escape")
     expect(attach).to_be_focused()

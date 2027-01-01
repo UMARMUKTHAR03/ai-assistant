@@ -282,3 +282,22 @@
 .pdf-device-dialog nav button {border:1px solid var(--line);white-space:normal;min-width:0;flex:1 1 auto}
 .pdf-device-dialog nav button:disabled {opacity:.5}
 @media(pointer:coarse){.pdf-device-dialog button {min-height:44px}}
+
+/* Native, private image preview. No raw-image thumbnail outside the bounded worker. */
+.draft-image-badge {flex:none;color:var(--muted);font-size:.72rem;border:1px solid var(--line);padding:.2rem .35rem;border-radius:.3rem}
+.image-device-dialog {width:min(38rem,calc(100vw - 1rem));max-height:calc(100dvh - 1rem);overflow:auto;overflow-wrap:anywhere}
+.image-device-dialog [hidden] {display:none!important}
+.image-device-dialog label {display:grid;gap:.3rem;min-width:0;font-size:.9rem}
+.image-device-dialog input,.image-device-dialog select {box-sizing:border-box;min-width:0;width:100%;font-size:16px}
+.image-device-dialog .image-device-grid {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:.5rem}
+.image-device-dialog .image-device-check {display:flex;align-items:center;gap:.45rem}
+.image-device-dialog .image-device-check input {width:20px;height:20px;flex:none;appearance:auto}
+.image-device-dialog .image-device-visual {position:relative;width:fit-content;max-width:100%;margin:.6rem auto;line-height:0}
+.image-device-dialog .image-device-visual img {display:block;max-width:100%;max-height:36dvh;object-fit:contain;width:auto;height:auto;touch-action:none;user-select:none;cursor:crosshair}
+.image-device-dialog .image-device-crop {position:absolute;pointer-events:none;box-sizing:border-box;border:2px solid white;outline:1px solid #333;box-shadow:0 0 0 1px #111 inset}
+.image-device-dialog .image-device-result img {display:block;max-width:100%;max-height:40dvh;object-fit:contain;margin:.5rem auto;background:repeating-conic-gradient(#b1b1b1 0% 25%,#ddd 0% 50%) 0 0/16px 16px}
+.image-device-dialog nav {gap:.4rem;align-items:stretch}
+.image-device-dialog button {border:1px solid var(--line);white-space:normal;min-width:0}
+.image-device-dialog nav button {flex:1 1 auto}
+.image-device-dialog button:disabled {opacity:.5}
+@media(pointer:coarse){.image-device-dialog button {min-height:44px}}

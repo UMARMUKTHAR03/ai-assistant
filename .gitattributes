@@ -26,3 +26,6 @@ web/voice-install/seed/text-lid/fasttext-core.mjs -whitespace
 # Device PDF asset identity is byte-exact on Windows/Linux checkouts.
 backend/pdf_device.lock.json -text
 web/pdf_device_worker.mjs -text
+
+# Exact native image-worker identity across Windows and Linux.
+web/image_device_worker.js -text

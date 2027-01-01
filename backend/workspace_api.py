@@ -16,7 +16,7 @@ from uuid import uuid4
 
 from PIL import Image
 from backend.attachments import (validate_filename, validate_archive, validate_pdf_container, extract_attachment, TEXT_EXTENSIONS,
-                         IMAGE_EXTENSIONS, SUPPORTED_EXTENSIONS, DOC_EXTENSIONS, MAX_UPLOAD_BYTES)
+                         IMAGE_EXTENSIONS, SUPPORTED_EXTENSIONS, DOC_EXTENSIONS, MAX_UPLOAD_BYTES, MAX_ATTACHMENTS)
 from backend.files_gen import build_document, FileGenerationError
 
 
@@ -60,6 +60,10 @@ def _pdf_text_preview(raw):
 
 def _device_pdf_cap():
     return min(5*1024*1024,storage.REMOTE_BLOB_MAX if storage.remote_enabled() else 5*1024*1024)
+
+
+def _device_image_cap():
+    return min(8*1024*1024,storage.REMOTE_BLOB_MAX if storage.remote_enabled() else 8*1024*1024)
 
 
 def project_files(db, d, now):
@@ -247,6 +251,33 @@ def space(chat, d):
             fid = chat._store_generated_files(db, [(name, mime, data)], file_kind="uploaded" if action=="upload" else "created")[0]["id"]
             db.execute("INSERT INTO space_meta VALUES(?,?,?,?)", (fid, folder, now, d.get("text") if action == "create" else None))
             return {"id": fid}
+        # Never add attachment blob IDs/content to serialized chat history.
+        # An explicit image-editor action may resolve only the selected message
+        # slot to a currently bound, unlocked original in this owner database.
+        if action=="image-device-source" and d.get("source")=="message-image":
+            unavailable="The selected conversation image is unavailable. Unlock or reopen the original chat."
+            thread,index,name=d.get("thread"),d.get("index"),d.get("name")
+            check(set(d)=={"action","source","id","thread","index","name","includeBytes"} and
+                  type(fid) is int and 0<fid<=9007199254740991 and isinstance(thread,str) and re.fullmatch(r"[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}",thread) is not None and type(index) is int and 0<=index<MAX_ATTACHMENTS and
+                  isinstance(name,str) and 0<len(name)<=160 and Path(name).suffix.lower() in {".png",".jpg",".jpeg",".webp"} and
+                  type(d.get("includeBytes")) is bool,unavailable)
+            row=db.execute("""SELECT m.attachments FROM messages m JOIN conversations c ON c.id=m.thread_id
+                WHERE m.id=? AND m.thread_id=? AND m.role='user' AND m.voice_session IS NULL AND c.mode='chat' AND c.locked=0""",
+                (fid,thread)).fetchone()
+            check(row is not None,unavailable)
+            entries=json.loads(row[0])
+            check(isinstance(entries,list) and len(entries)<=MAX_ATTACHMENTS and index<len(entries),unavailable)
+            entry=entries[index]
+            check(isinstance(entry,dict) and entry.get("name")==name and isinstance(entry.get("blobId"),str) and 0<len(entry["blobId"])<=64,unavailable)
+            ref=entry["blobId"]
+            bound=db.execute("""SELECT 1 FROM chat_file_origins o JOIN attachment_blobs b ON b.id=o.file_id
+                WHERE o.source='uploaded' AND o.file_id=? AND o.thread_id=? AND o.kind='uploaded'""",(ref,thread)).fetchone()
+            check(bound and not file_privacy.hidden(db,"uploaded",ref),unavailable)
+            # Re-enter the exact existing private-image bounds/lock/digest path.
+            # The server resolves the reference anew for every metadata check;
+            # no storage identifier or extracted contents are returned.
+            fid=ref
+            d={"action":action,"id":fid,"source":"uploaded","includeBytes":d["includeBytes"]}
         source = d.get("source", "generated")
         check(source in ("uploaded", "generated"), "Unknown file source.")
         table = "attachment_blobs" if source == "uploaded" else "generated_files"
@@ -275,6 +306,22 @@ def space(chat, d):
             check(not origin or not origin[0],"Unlock the original chat before extracting text.")
             row=db.execute(f"SELECT filename,data FROM {table} WHERE id=?",(fid,)).fetchone()
             check(row and row[0]==meta[0] and len(row[1])==meta[1],"PDF changed. Choose it again.")
+            name,raw=row
+            result={"name":name,"size":len(raw),"sha256":hashlib.sha256(raw).hexdigest()}
+            if d["includeBytes"]:result["data"]=base64.b64encode(raw).decode('ascii')
+            return result
+        if action == "image-device-source":
+            # Read only the chosen owner-local saved image; no parsing, upload,
+            # provider, or mutation. Revalidate name/size/digest before export.
+            check(set(d)=={"action","id","source","includeBytes"} and isinstance(fid,str) and 0<len(fid)<=64 and type(d.get("includeBytes")) is bool,"Choose a saved image.")
+            cap=_device_image_cap()
+            meta=db.execute(f"SELECT filename,length(data) FROM {table} WHERE id=?",(fid,)).fetchone()
+            check(meta and Path(meta[0]).suffix.lower() in {".png",".jpg",".jpeg",".webp"} and 0<meta[1]<=cap,"Choose an available PNG, JPEG or WebP within this workspace’s file limit.")
+            origin=db.execute("""SELECT c.locked FROM chat_file_origins o
+                JOIN conversations c ON c.id=o.thread_id WHERE o.source=? AND o.file_id=?""",(source,fid)).fetchone()
+            check(not origin or not origin[0],"Unlock the original chat before editing image pixels.")
+            row=db.execute(f"SELECT filename,data FROM {table} WHERE id=?",(fid,)).fetchone()
+            check(row and row[0]==meta[0] and len(row[1])==meta[1],"Image changed. Choose it again.")
             name,raw=row
             result={"name":name,"size":len(raw),"sha256":hashlib.sha256(raw).hexdigest()}
             if d["includeBytes"]:result["data"]=base64.b64encode(raw).decode('ascii')
@@ -456,7 +503,7 @@ def handle(handler):
         # Bounded expensive file work even for small but highly compressed
         # documents. Ordinary lists, navigation and metadata remain responsive.
         heavy = is_code or data.get("action") in {"create","upload","project-file-upload","project-file-save-response",
-                                                 "preview","project-file-preview","draft-save","page-create-child", "edit-copy-preview","edit-copy-save","pdf-device-source"}
+                                                 "preview","project-file-preview","draft-save","page-create-child", "edit-copy-preview","edit-copy-save","pdf-device-source","image-device-source"}
         slot = getattr(handler.server,"expensive_work_slot",None) if heavy else None
         if slot is not None and not slot.acquire(blocking=False):
             return handler._json(429, {"error":"Hosted file processing is busy. Try again shortly."})
