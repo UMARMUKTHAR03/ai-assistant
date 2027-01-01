@@ -137,15 +137,15 @@ def exercise(browser,origin,width,height,touch,local,fixtures,engine,srv):
     d=open_saved('saved.pdf');v=extract(d).input_value();assert 'Invoice 1234' in v
     name,text=download(d,'Download TXT')
     # Test-only diagnostic for the synthetic saved invoice. Keep both prior
-    # filename/content requirements, and also compare the complete reviewed
-    # text to the actual download. Do not relax browser-specific outcomes.
+    # filename/content expectations, and compare the complete reviewed text
+    # to the actual download. Accept only the observed exact WebKit variant.
     evidence=(f'engine={engine} {width}x{height} filename={name!r} '
               f'expected_preview_chars={len(v)} actual_chars={len(text)} '
               f'expected_sha256={hashlib.sha256(v.encode()).hexdigest()} '
               f'actual_sha256={hashlib.sha256(text.encode()).hexdigest()} '
               f'expected_preview={v[:180]!r} actual_download={text[:180]!r}')
     print('Saved PDF download diagnostic:',evidence,flush=True)
-    assert 'saved - extracted text' in name,evidence
+    assert saved_pdf_filename_matches(engine,name),evidence
     assert 'Invoice 1234' in text,evidence
     assert text==v,evidence
     assert len(files())==1
@@ -229,7 +229,29 @@ def exercise_warm_offline(browser,origin,srv,fixture):
     c.close()
 
 
+def saved_pdf_filename_matches(engine,name):
+    # Ubuntu WebKit 27.2 normalizes spaces in the suggested filename (CI
+    # job 164300628863); it still downloads the same complete text bytes.
+    # Only these two exact filenames, and the second only on WebKit.
+    return name=='saved - extracted text.txt' or (engine=='webkit' and name=='saved_-_extracted_text.txt')
+
+
+def check_saved_pdf_filename_contract():
+    canonical='saved - extracted text.txt'
+    normalized='saved_-_extracted_text.txt'
+    assert saved_pdf_filename_matches('chromium',canonical)
+    assert saved_pdf_filename_matches('webkit',canonical)
+    assert saved_pdf_filename_matches('webkit',normalized)
+    assert not saved_pdf_filename_matches('chromium',normalized)
+    for invalid in ('saved_-_extracted_text.md','saved - extracted text.txt.exe',
+                    'other - extracted text.txt','prefix-saved - extracted text.txt',
+                    'saved - extracted text (1).txt','saved_extracted_text.txt','unknown.txt'):
+        assert not saved_pdf_filename_matches('webkit',invalid),invalid
+        assert not saved_pdf_filename_matches('chromium',invalid),invalid
+
+
 def main():
+    check_saved_pdf_filename_contract()
     assert available(),'Run scripts/prepare_pdf_device.py before this exact browser test.'
     fixtures=fixture_variants()
     with TemporaryDirectory() as tmp,sync_playwright() as pw:
