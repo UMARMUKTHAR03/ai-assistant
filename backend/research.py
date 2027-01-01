@@ -4,27 +4,21 @@ import html
 import json
 import math
 import os
-import socket
 from concurrent.futures import ThreadPoolExecutor
 import re
-from contextlib import closing
 from contextvars import Context
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal, InvalidOperation
 from email.utils import parsedate_to_datetime
-from http.client import HTTPSConnection, HTTPException
 from urllib.parse import quote, urlsplit, urlunsplit
 from xml.etree import ElementTree
 
 import httpx
 from backend.live_sources import DAILY_RE, daily_weather, sports_intent, sports_sources, weather_place, location_sources
 from backend import source_budget, source_diagnostics as diagnostic
+from backend.public_source_transport import (FEED_HOST, FEEDS, WIKI_HOSTS, FEED_LIMIT,
+                                             PublicReadError, approved_source_host, read_public_source)
 
-
-FEED_HOST = "feeds.bbci.co.uk"
-FEEDS = {"news": "/news/world/rss.xml", "cricket": "/sport/cricket/rss.xml"}
-WIKI_HOSTS = {"en": "en.wikipedia.org", "ta": "ta.wikipedia.org"}
-FEED_LIMIT = 512 * 1024
 FRESH = re.compile(r"\b(?:today|latest|recent|now|current|currently|yesterday|live|this week)\b|இன்று|இன்றைய|சமீப|தற்போ|நேற்று|நேரலை")
 CRICKET = re.compile(r"\b(?:cricket|ipl|t20|odi|test match)\b|கிரிக்கெட்|கிரிக்கெட|ஐபிஎல்")
 NEWS = re.compile(r"\b(?:news|headlines)\b|செய்தி|தலைப்புச்")
@@ -157,82 +151,50 @@ def research_unavailable(message, *, enabled, reason=None):
     return "I couldn't verify a relevant, dated public source for this question." + (" "+diagnostic.failure_text(reason) if reason else "")
 
 
-USER_AGENT = "DotAssistant/1.0 (+https://github.com/UMARMUKTHAR03/ai-assistant)"
+def _source_response(status, body, stage):
+    if status == 200:
+        return body
+    diagnostic.note("rate_limited" if status == 429 else "http_denied" if status in (401, 403)
+                    else "upstream_unavailable", stage)
+    return b""
 
 
 def _public_read(url):
-    # Fixed public API origins only. Do not follow links returned by providers.
-    stage="source"
+    # Validate before cache or budget; never follow links returned by providers.
+    host = approved_source_host(url)
+    if host is None:
+        diagnostic.note("unsupported");return b""
+    stage = {"geocoding-api.open-meteo.com":"geocoding", "api.open-meteo.com":"forecast",
+             FEED_HOST:"news_feed", "sportscore.com":"score_feed", "api.frankfurter.dev":"currency",
+             "api.openalex.org":"literature", **{host:"wiki" for host in WIKI_HOSTS.values()}}.get(host, "source")
+    cached = source_budget.cached(url)
+    if cached is not None:return cached
+    if not source_budget.allow():
+        diagnostic.note("budget", stage);return b""
     try:
-        parsed = urlsplit(url)
-        paths = {
-            FEED_HOST: set(FEEDS.values()),
-            "api.openalex.org": {"/works"},
-            "api.frankfurter.dev": {"/v2/rate/"},
-            "api.open-meteo.com": {"/v1/forecast"},
-            "geocoding-api.open-meteo.com": {"/v1/search"},
-            "sportscore.com": {"/api/widget/matches/"},
-            **{host: {"/w/api.php", "/api/rest_v1/page/summary/"} for host in WIKI_HOSTS.values()},
-        }
-        allowed = paths.get(parsed.hostname, set())
-        if (parsed.scheme != "https" or parsed.username or parsed.password or parsed.port is not None
-            or parsed.fragment or not any(parsed.path == path or path.endswith("/") and path != "/api/widget/matches/" and parsed.path.startswith(path) for path in allowed)):
-            diagnostic.note("unsupported");return b""
-        stage={"geocoding-api.open-meteo.com":"geocoding","api.open-meteo.com":"forecast",
-               FEED_HOST:"news_feed","sportscore.com":"score_feed","api.frankfurter.dev":"currency",
-               "api.openalex.org":"literature",**{host:"wiki" for host in WIKI_HOSTS.values()}}.get(parsed.hostname,"source")
-        # A fresh bounded cache hit performs no network request, so do not
-        # charge request quota. Caller still validates source freshness/units.
-        cached=source_budget.cached(url)
-        if cached is not None:return cached
-        if not source_budget.allow():diagnostic.note("budget",stage);return b""
-        with httpx.stream("GET", url, headers={"User-Agent": USER_AGENT}, timeout=6,
-                          follow_redirects=False, trust_env=False) as response:
-            if response.status_code != 200:
-                diagnostic.note("rate_limited" if response.status_code==429 else "http_denied" if response.status_code in (401,403) else "upstream_unavailable",stage)
-                return b""
-            body = bytearray()
-            for block in response.iter_bytes():
-                if len(body) + len(block) > FEED_LIMIT:
-                    diagnostic.note("invalid_response",stage);return b""
-                body.extend(block)
-            result=bytes(body)
-            source_budget.cache(url,result)
-            return result
-    except httpx.TimeoutException:
-        diagnostic.note("timeout",stage);return b""
-    except httpx.TransportError as exc:
-        # Classify DNS only from exception types/error numbers, never echo
-        # raw exception strings that may contain query/URL/private details.
-        pending=[exc];seen=set();dns=False
-        while pending and len(seen)<10:
-            item=pending.pop()
-            if id(item) in seen:continue
-            seen.add(id(item))
-            if isinstance(item,socket.gaierror) or isinstance(item,OSError) and item.errno in (socket.EAI_AGAIN,socket.EAI_NONAME):
-                dns=True;break
-            pending.extend(v for v in (item.__cause__,item.__context__) if v is not None)
-        diagnostic.note("dns" if dns else "network",stage);return b""
-    except (httpx.HTTPError, ValueError):
-        diagnostic.note("invalid_response",stage);return b""
+        status, body = read_public_source(url)
+    except PublicReadError as exc:
+        diagnostic.note(exc.reason, stage);return b""
+    result = _source_response(status, body, stage)
+    if status == 200:
+        source_budget.cache(url, result)
+    return result
 
 
 def fetch_feed(topic):
-    # The only outbound request is a fixed provider URL. No prompt, memory, query, or cookies.
+    # The only outbound request is a fixed provider URL. No prompt, memory,
+    # query or cookies. Keep local success uncached and charge before reading;
+    # unlike the old direct connection, do not make a second failure attempt.
+    url = "https://" + FEED_HOST + FEEDS[topic]
     if os.getenv("BOT_HOSTED") == "1":
-        return _public_read("https://" + FEED_HOST + FEEDS[topic])
-    if not source_budget.allow(): return b""
+        return _public_read(url)
+    if not source_budget.allow():
+        diagnostic.note("budget", "news_feed");return b""
     try:
-        with closing(HTTPSConnection(FEED_HOST, timeout=6)) as connection:
-            connection.request("GET", FEEDS[topic], headers={"Accept": "application/rss+xml, application/xml"})
-            response = connection.getresponse()
-            if response.status == 200:
-                body = response.read(FEED_LIMIT + 1)
-                if len(body) <= FEED_LIMIT:
-                    return body
-    except (OSError, HTTPException):
-        return _public_read("https://" + FEED_HOST + FEEDS[topic])
-    return b""
+        status, body = read_public_source(url, local_feed=True)
+    except PublicReadError as exc:
+        diagnostic.note(exc.reason, "news_feed");return b""
+    return _source_response(status, body, "news_feed")
 
 
 def parse_feed(body, *, now=None):

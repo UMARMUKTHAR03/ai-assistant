@@ -121,15 +121,24 @@ def exercise(browser,origin,w,h,touch,local,engine,srv,raw,*,ready=False):
         run("flip this image horizontally","PNG",(80,60),[COLORS[1],COLORS[0],COLORS[3],COLORS[2]])
         run("convert this image to JPEG","JPEG",(80,60),[*COLORS[:3],(255,255,255,255)],tolerance=18)
         # Do not silently degrade or send generative edits, multi-intent
-        # edits, image-to-PDF or ordinary vision Q&A to any provider.
+        # edits or ordinary vision Q&A to any provider. The new exact
+        # image-to-PDF lane is separate and private in signed-in General.
         for command in ("remove the background from this image","crop this image to 1:1 and add text","இந்த படத்தின் பின்னணியை நீக்கு","rotate this image\n90 degrees clockwise","rotate this image "+" "*200+"90 degrees clockwise"):
             field.fill(command);expect(hint).to_have_text(REFUSAL);expect(send).to_be_enabled()
             tap(send);expect(p.locator("#turn-status")).to_contain_text("No file sent; your draft is retained.")
             assert not d.count() and field.input_value()==command;exact_draft()
-        for command in ("What colors are in this image?","convert this image to PDF"):
-            field.fill(command);expect(send).to_be_disabled();expect(hint).to_be_hidden()
-            p.evaluate("()=>form.requestSubmit()")
-            assert not d.count() and field.input_value()==command;exact_draft()
+        command="What colors are in this image?"
+        field.fill(command);expect(send).to_be_disabled();expect(hint).to_be_hidden()
+        p.evaluate("()=>form.requestSubmit()");assert not d.count() and field.input_value()==command;exact_draft()
+        command="convert this image to PDF"
+        field.fill(command);expect(hint).to_be_hidden()
+        if p.evaluate("()=>imagePdfAllowed()"):
+            expect(send).to_be_enabled();expect(send).to_have_attribute("aria-describedby","image-pdf-recipient-description")
+            tap(send);pdf=p.get_by_role("dialog",name="Create PDF from images on device",exact=True)
+            expect(pdf).to_be_visible();tap(pdf.get_by_role("button",name="Cancel",exact=True));expect(pdf).to_have_count(0)
+        else:
+            expect(send).to_be_disabled();p.evaluate("()=>form.requestSubmit()")
+        assert not d.count() and field.input_value()==command;exact_draft()
         # Exact grammar requested an impossible/resolution excess; existing
         # worker/config refusal, never silently changed to a plausible output.
         field.fill("resize this image to 9999x9999");expect(send).to_be_enabled();tap(send)

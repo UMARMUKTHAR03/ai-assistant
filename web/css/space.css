@@ -325,6 +325,16 @@
 .table-combine-dialog .table-combine-sources {display:grid;grid-template-columns:repeat(auto-fit,minmax(min(14rem,100%),1fr));gap:.5rem;margin:.5rem 0}
 .table-combine-dialog .table-combine-sources>section {min-width:0;border:1px solid var(--line);border-radius:.35rem;padding:.5rem;overflow-wrap:anywhere;unicode-bidi:isolate}
 .table-combine-dialog :is(p,small,strong) {overflow-wrap:anywhere;unicode-bidi:isolate}
+/* Generated-only local image PDF: bounded ordered source and page preview. */
+.image-pdf-dialog {box-sizing:border-box}
+.image-pdf-dialog .image-pdf-sources {display:grid;gap:.5rem;margin:.5rem 0}
+.image-pdf-dialog .image-pdf-sources>section,.image-pdf-previews>section {min-width:0;border:1px solid var(--line);border-radius:.35rem;padding:.5rem;overflow-wrap:anywhere;unicode-bidi:isolate}
+.image-pdf-dialog .image-pdf-sources>section>div {display:flex;flex-wrap:wrap;gap:.4rem;margin-top:.4rem}
+.image-pdf-dialog :is(p,small,strong) {overflow-wrap:anywhere;unicode-bidi:isolate}
+.image-pdf-previews {display:grid;gap:.75rem}
+.image-pdf-page {display:flex;align-items:center;justify-content:center;background:#fff;width:min(100%,25rem);margin:.5rem auto;border:1px solid #aaa;box-sizing:border-box;overflow:hidden}
+.image-pdf-page img {display:block;object-fit:contain;max-width:100%;max-height:100%}
+
 
 
 /* Private literal diff: bounded page, no rendered Markdown or wide content. */

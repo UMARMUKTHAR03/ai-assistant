@@ -121,6 +121,7 @@
         if (e.clipboardData.files.length) {
             e.preventDefault();
             window.noteTableCombineLocalFiles?.(e.clipboardData.files);
+            window.noteImagePdfLocalFiles?.(e.clipboardData.files);
             addFiles(e.clipboardData.files);
         }
     });
@@ -137,6 +138,7 @@
         e.preventDefault();
         form.classList.remove("dragging");
         window.noteTableCombineLocalFiles?.(e.dataTransfer.files);
+        window.noteImagePdfLocalFiles?.(e.dataTransfer.files);
         addFiles(e.dataTransfer.files);
     });
 
@@ -1154,6 +1156,7 @@
         tinyFileTool.hidden = !window.tinyAsrSelected?.();
         const pdfTool=$("#pdf-device-file-tool");if(pdfTool)pdfTool.hidden=!window.pdfDeviceAllowed?.()||activeThreadId==="__temp__";
         const imageTool=$("#image-device-file-tool");if(imageTool)imageTool.hidden=!window.imageDeviceAllowed?.()||activeThreadId==="__temp__";
+        const imagePdfTool=$("#image-pdf-file-tool");if(imagePdfTool)imagePdfTool.hidden=!window.imagePdfAllowed?.();
         const tableTool=$("#table-device-file-tool");if(tableTool)tableTool.hidden=!window.tableDeviceAllowed?.()||activeThreadId==="__temp__"||dot;
         const combineTool=$("#table-combine-file-tool");if(combineTool)combineTool.hidden=!window.tableCombineAllowed?.();
         const compareTool=$("#text-compare-file-tool");if(compareTool)compareTool.hidden=!window.textCompareAllowed?.();
@@ -1174,6 +1177,13 @@
         window.openImageDevice?.(null,one);
     });
     imageFileTool.id="image-device-file-tool";
+    const imagePdfFileTool=tool("Create PDF from images on device", "1–4 local images, reviewed image-only PDF; no upload", "images", () => {
+        setAttachmentMenu(false);
+        window.openImagePdfDevice?.(window.imagePdfSelection?.(selectedFiles)?[...selectedFiles]:null);
+    });
+    imagePdfFileTool.id="image-pdf-file-tool";
+    imagePdfFileTool.hidden=!window.imagePdfAllowed?.();
+
     const tableFileTool=tool("Analyze table on device", "CSV/TSV/XLSX statistics and charts; no upload", "edit", () => {
         setAttachmentMenu(false);
         const one=selectedFiles.length===1&&window.tableDeviceName?.(selectedFiles[0].name)?selectedFiles[0]:null;

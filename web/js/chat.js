@@ -400,6 +400,12 @@ combineRecipientDesc.className="turn-status";
 combineRecipientDesc.hidden=true;
 combineRecipientDesc.setAttribute("aria-live","polite");
 turnStatus.before(combineRecipientDesc);
+const imagePdfRecipientDesc=document.createElement("p");
+imagePdfRecipientDesc.id="image-pdf-recipient-description";
+imagePdfRecipientDesc.className="turn-status";
+imagePdfRecipientDesc.hidden=true;
+imagePdfRecipientDesc.setAttribute("aria-live","polite");
+turnStatus.before(imagePdfRecipientDesc);
 function syncSharedDemoNotice(){
     const clock=Boolean(currentClockDraft()&&!activeSendingTurn());
     const math=Boolean(localMathDraft()&&!activeSendingTurn());
@@ -407,7 +413,8 @@ function syncSharedDemoNotice(){
     const compare=Boolean(localCompareDraft()&&!activeSendingTurn());
     const docx=Boolean(localDocxDraft()&&!activeSendingTurn());
     const pptx=Boolean(localPptxDraft()&&!activeSendingTurn());
-    const image=!activeSendingTurn()&&localImageDraft();
+    const imagePdf=!activeSendingTurn()&&localImagePdfDraft();
+    const image=!imagePdf&&!activeSendingTurn()&&localImageDraft();
     const pdf=!activeSendingTurn()&&localPdfDraft();
     const combine=!activeSendingTurn()&&localCombineDraft();
     const imageHint=image==="edit"?"On-device image edit. No model or upload.":image==="missing"?"Choose one PNG, JPEG or WebP image. No model needed.":image==="refuse"?"This edit needs a supported on-device image operation. Nothing uploaded.":"";
@@ -419,7 +426,10 @@ function syncSharedDemoNotice(){
     const combineHint=combine==="combine"?"On-device table combination. No model or upload.":combine==="missing"?"Choose two CSV or two TSV files. No model needed.":combine==="refuse"?"Choose two distinct same-format tables. Nothing uploaded.":"";
     const combineHintChanged=combineRecipientDesc.textContent!==combineHint||combineRecipientDesc.hidden===Boolean(combineHint);
     if(combineHintChanged){combineRecipientDesc.textContent=combineHint;combineRecipientDesc.hidden=!combineHint;}
-    const active=window.sharedDemoSelected()&&!activeSendingTurn()&&!clock&&!math&&!table&&!compare&&!docx&&!pptx&&!image&&!pdf&&!combine;
+    const imagePdfHint=imagePdf==="create"?"Create PDF on this device. No model or upload.":imagePdf==="missing"?"Choose local PNG, JPEG or WebP images. No model needed.":imagePdf==="refuse"?"Choose supported local images for private PDF creation. Nothing uploaded.":"";
+    const imagePdfHintChanged=imagePdfRecipientDesc.textContent!==imagePdfHint||imagePdfRecipientDesc.hidden===Boolean(imagePdfHint);
+    if(imagePdfHintChanged){imagePdfRecipientDesc.textContent=imagePdfHint;imagePdfRecipientDesc.hidden=!imagePdfHint;}
+    const active=window.sharedDemoSelected()&&!activeSendingTurn()&&!clock&&!math&&!table&&!compare&&!docx&&!pptx&&!image&&!pdf&&!combine&&!imagePdf;
     clockRecipientDesc.hidden=!clock;
     mathRecipientDesc.hidden=!math;
     tableRecipientDesc.hidden=!table;
@@ -427,7 +437,8 @@ function syncSharedDemoNotice(){
     docxRecipientDesc.hidden=!docx;
     pptxRecipientDesc.hidden=!pptx;
     sharedRecipientDesc.hidden=!active;
-    if(image)send.setAttribute("aria-describedby",imageRecipientDesc.id);
+    if(imagePdf)send.setAttribute("aria-describedby",imagePdfRecipientDesc.id);
+    else if(image)send.setAttribute("aria-describedby",imageRecipientDesc.id);
     else if(pdf)send.setAttribute("aria-describedby",pdfRecipientDesc.id);
     else if(combine)send.setAttribute("aria-describedby",combineRecipientDesc.id);
     else if(clock)send.setAttribute("aria-describedby",clockRecipientDesc.id);
@@ -437,8 +448,8 @@ function syncSharedDemoNotice(){
     else if(docx)send.setAttribute("aria-describedby",docxRecipientDesc.id);
     else if(pptx)send.setAttribute("aria-describedby",pptxRecipientDesc.id);
     else if(active)send.setAttribute("aria-describedby",sharedRecipientDesc.id);
-    else if([sharedRecipientDesc.id,clockRecipientDesc.id,mathRecipientDesc.id,tableRecipientDesc.id,compareRecipientDesc.id,docxRecipientDesc.id,pptxRecipientDesc.id,imageRecipientDesc.id,pdfRecipientDesc.id,combineRecipientDesc.id].includes(send.getAttribute("aria-describedby")))send.removeAttribute("aria-describedby");
-    if(imageHintChanged||pdfHintChanged||combineHintChanged)resizeComposer();
+    else if([sharedRecipientDesc.id,clockRecipientDesc.id,mathRecipientDesc.id,tableRecipientDesc.id,compareRecipientDesc.id,docxRecipientDesc.id,pptxRecipientDesc.id,imageRecipientDesc.id,pdfRecipientDesc.id,combineRecipientDesc.id,imagePdfRecipientDesc.id].includes(send.getAttribute("aria-describedby")))send.removeAttribute("aria-describedby");
+    if(imageHintChanged||pdfHintChanged||combineHintChanged||imagePdfHintChanged)resizeComposer();
 }
 window.updateSharedDemoStatus=status=>{ensureSharedMode(status);window.sharedMain=status?.sharedMain||null;syncSharedDemoNotice();syncGeminiContextControl();window.syncSearch?.();};
 function textProviderRevision() {
@@ -542,6 +553,7 @@ function exactToolDraft(message=input.value){
 }
 function currentClockDraft(message=input.value){return exactToolDraft(message)?.kind==="localClock";}
 function localMathDraft(message=input.value){return exactToolDraft(message)?.kind==="localMath";}
+function localImagePdfDraft(message=input.value){return window.imagePdfDraftRoute?.(composerCommand(message),selectedFiles)||null;}
 function localCombineDraft(message=input.value){return window.tableCombineDraftRoute?.(composerCommand(message),selectedFiles)||null;}
 function localTableDraft(message=input.value){
     return currentClockScope()&&activeThreadId!=="__temp__"&&window.tableDeviceAllowed?.()&&selectedFiles.length===1&&window.tableDeviceMatches?.(composerCommand(message),selectedFiles[0].name)&&!activeReplyQuote&&!readingFiles&&!composing&&!handleCallText&&!capture&&!activeCall;
@@ -583,7 +595,7 @@ function syncSendButton() {
         send.setAttribute("aria-label", "Send message");
         send.title = "Send message";
         sendIcon.setAttribute("href", "#icon-send");
-        send.disabled = (!chatReady&&!currentClockDraft()&&!localMathDraft()&&!localTableDraft()&&!localCompareDraft()&&!localDocxDraft()&&!localPptxDraft()&&!localImageDraft()&&!localPdfDraft()&&!localCombineDraft()) || workspaceThreadHistoryBlocked() || assistantPaused || readingFiles || inDictation || Boolean(window.providerMutationBusy?.());
+        send.disabled = (!chatReady&&!currentClockDraft()&&!localMathDraft()&&!localTableDraft()&&!localCompareDraft()&&!localDocxDraft()&&!localPptxDraft()&&!localImageDraft()&&!localPdfDraft()&&!localCombineDraft()&&!localImagePdfDraft()) || workspaceThreadHistoryBlocked() || assistantPaused || readingFiles || inDictation || Boolean(window.providerMutationBusy?.());
     }
 }
 
@@ -617,7 +629,7 @@ function resizeComposer() {
     const headerHeight = document.querySelector(".chat-header")?.getBoundingClientRect().height || 64;
     const attachmentsHeight = attachmentArea.hidden ? 0 : attachmentArea.getBoundingClientRect().height + 8;
     const replyHeight = (!replyPreviewEl || replyPreviewEl.hidden) ? 0 : replyPreviewEl.getBoundingClientRect().height + 8;
-    const statusHeight = (turnStatus.textContent ? 28 : 0) + (imageRecipientDesc.hidden ? 0 : imageRecipientDesc.getBoundingClientRect().height + 8) + (combineRecipientDesc.hidden ? 0 : combineRecipientDesc.getBoundingClientRect().height + 8);
+    const statusHeight = (turnStatus.textContent ? 28 : 0) + (imageRecipientDesc.hidden ? 0 : imageRecipientDesc.getBoundingClientRect().height + 8) + (combineRecipientDesc.hidden ? 0 : combineRecipientDesc.getBoundingClientRect().height + 8) + (imagePdfRecipientDesc.hidden ? 0 : imagePdfRecipientDesc.getBoundingClientRect().height + 8);
     const availableMax = Math.max(Math.ceil(lineHeight * 3 + pad), viewportHeight - headerHeight - attachmentsHeight - replyHeight - statusHeight - 130);
     const maxHeight = Math.min(tenLineHeight, availableMax);
     input.style.maxHeight = `${maxHeight}px`;
@@ -3086,8 +3098,9 @@ function appendDraftFiles(chosen) {
     const localImage=!chatReady&&window.keylessImageSelection?.(pair);
     const localPdf=!chatReady&&window.keylessPdfSelection?.(pair);
     const localCombine=!chatReady&&window.tableCombineSelection?.(pair);
+    const localImagePdf=!chatReady&&window.imagePdfComposerSelection?.(pair,composerCommand());
     if (!chosen.length || assistantPaused || readingFiles || input.readOnly || input.disabled) return;
-    if(!chatReady&&!localTable&&!localCompare&&!localDocx&&!localPptx&&!localImage&&!localPdf&&!localCombine){
+    if(!chatReady&&!localTable&&!localCompare&&!localDocx&&!localPptx&&!localImage&&!localPdf&&!localCombine&&!localImagePdf){
         if(window.keylessPdfSelectionIssue?.(pair))showTurnStatus("For private PDF extraction, choose exactly one nonempty PDF within the 5 MiB and current attachment limit. Your draft is retained.",true);
         else if(window.keylessImageSelectionIssue?.(pair))showTurnStatus("For on-device image edits, choose exactly one nonempty PNG, JPEG or WebP within the 8 MiB and current attachment limit. Your draft is retained.",true);
         return;
@@ -3124,6 +3137,7 @@ attachmentPicker.addEventListener("change", () => {
     attachmentPickerOrigin = null;
     if (origin && !matchesDraftPicker(origin)) return;
     window.noteTableCombineLocalFiles?.(chosen);
+    window.noteImagePdfLocalFiles?.(chosen);
     appendDraftFiles(chosen);
 });
 
@@ -3239,6 +3253,7 @@ form.addEventListener("submit", async (event) => {
     // Explicit supported image imperatives remain local, even when the
     // currently selected chat model cannot receive files. Never run them
     // through provider consent, extraction or asset upload as a fallback.
+    if(window.routeDeviceImagePdf?.(rawMessage,files))return;
     if(window.routeDeviceImageEdit?.(rawMessage,files))return;
     if(window.routeDevicePdf?.(rawMessage,files))return;
     if(window.routeDeviceTableCombine?.(rawMessage,files))return;
