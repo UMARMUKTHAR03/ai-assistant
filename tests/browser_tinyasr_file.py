@@ -24,7 +24,7 @@ def wave(samples,rate=16000,channels=1):
     return b'RIFF'+struct.pack('<I',36+len(pcm))+b'WAVEfmt '+struct.pack('<IHHIIHH',16,1,channels,rate,rate*channels*2,channels*2,16)+b'data'+struct.pack('<I',len(pcm))+pcm
 
 def exercise(page,w,h,t):
-    page.wait_for_function("window.account && !input.disabled && typeof window.openTinyAsrSession==='function'")
+    page.wait_for_function("() => window.account && !input.disabled && typeof window.openTinyAsrSession==='function'")
     # PCM boundary is real; test a known 48k stereo fixture, malformed
     # declared duration and unsupported tags before any worker is contacted.
     stereo=wave([.25,-.125]*4800,48000,2)
