@@ -136,6 +136,9 @@ def exercise(browser,origin,w,h,touch,local,engine,srv):
         open_tool();choose(right=STYLED);run();verify(OLD,STYLED,records(),records(),{"equal":11,"removed":0,"added":0})
         expect(d.get_by_text("11 unchanged records · 0 removed · 0 added. No stored-record changes; source digests differ. Formatting and other metadata were not compared.",exact=True)).to_be_visible();close()
         assert not requests
+    # Independent engine fixtures must not inherit previously saved sources.
+    # Local review/download must not have created any workspace files.
+    if local:assert api("list")["files"]==[], "Local comparison fixture is not empty before explicit uploads"
     a=api("upload",name="original.docx",data=base64.b64encode(OLD).decode())["id"]
     b=api("upload",name="revised.docx",data=base64.b64encode(NEW).decode())["id"]
     if not p.locator("#sidebar-space-btn").is_visible():tap(p.locator("#sidebar-toggle"))
@@ -284,7 +287,10 @@ def main():
             browser=getattr(pw,engine).launch(**kwargs)
             try:
                 for local in (False,True):
-                    srv=ThreadingHTTPServer(("127.0.0.1",0),partial(RecordedQuiet,chat=Chat(root/"local.sqlite3",MockAdapter()) if local else None,transcriber=TranscriptionJobs(TestTranscriptionAdapter())))
+                    # Each browser engine has its own local workspace, just
+                    # as the signed-in account store below is engine-scoped.
+                    # Keep all same-session saved-source checks within that DB.
+                    srv=ThreadingHTTPServer(("127.0.0.1",0),partial(RecordedQuiet,chat=Chat(root/(engine+"-local.sqlite3"),MockAdapter()) if local else None,transcriber=TranscriptionJobs(TestTranscriptionAdapter())))
                     srv.asset_requests=[]
                     if not local:srv.accounts=Accounts(root/(engine+"-accounts"),lambda path:Chat(path,Adapter(False)));srv.local_personal_keys=False
                     origin=f"http://127.0.0.1:{srv.server_port}";Thread(target=srv.serve_forever,daemon=True).start()
