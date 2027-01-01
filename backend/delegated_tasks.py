@@ -1,5 +1,6 @@
 """Reviewed, durable one-shot algebra tasks in separate ordinary chats."""
 
+from collections import OrderedDict, deque
 from contextlib import closing
 from dataclasses import dataclass
 from datetime import datetime, timezone
@@ -9,7 +10,8 @@ import json
 import re
 import secrets
 import sqlite3
-from threading import Event, Thread
+from threading import Condition, Event, Thread
+from time import monotonic
 from uuid import uuid4
 
 from backend import storage, tool_registry
@@ -336,6 +338,24 @@ class DelegatedTasks:
         with self.state.lock,closing(storage.connect(self.state.database)) as db:
             return metadata(db).get(thread)
 
+    def hosted_due_delay(self):
+        """Read only: scheduler hint, never authority to claim or publish."""
+        with self.state.lock,closing(storage.connect(self.state.database)) as db:
+            row=db.execute("""SELECT CAST(strftime('%s','now') AS INTEGER), p.paused,
+                (SELECT MIN(t.due) FROM delegated_tasks t
+                    WHERE t.epoch=e.epoch AND t.state='queued'),
+                (SELECT MIN(t.lease_until) FROM delegated_tasks t
+                    WHERE t.epoch=e.epoch AND t.state='running')
+                FROM assistant_profile p CROSS JOIN durable_task_policy e
+                WHERE p.id=1 AND e.id=1""").fetchone()
+        if (not row or type(row[0]) is not int or row[1] not in (0,1)
+                or any(v is not None and type(v) is not int for v in row[2:])):
+            raise storage.StorageUnavailable("Task eligibility unavailable.")
+        if row[1]:
+            return None
+        dates=[value for value in row[2:] if value is not None]
+        return max(0,min(dates)-row[0]) if dates else None
+
     def claim(self,owner_current):
         if not owner_current():
             return None
@@ -470,3 +490,200 @@ class TaskPump:
     def stop(self):
         self._stop.set();self._wake.set()
         if self._thread:self._thread.join(1.0)
+
+
+# Provisional test-only bounds for an INACTIVE hosted prototype. These limit
+# dispatcher cycles, not individual SQL operations, service quotas or cost.
+# Do not activate until authoritative single-writer topology, actual durable
+# storage and whole-service free-budget/load gates have all been reviewed.
+HOSTED_MIN_SCAN_SECONDS = 15
+HOSTED_MAX_SCANS_PER_HOUR = 120
+HOSTED_MAX_OWNER_HINTS = 98  # existing storage.parse_config slot cap
+_HOSTED_BACKOFF_SECONDS = (30, 60, 120, 300)
+
+
+class HostedTaskPump:
+    """One paced process-local hint dispatcher; workspace DB remains authority.
+
+    Empty owners are removed after one startup scan. Only trusted owner
+    mutation notifications or this process restarting rediscover work. This
+    is not a cross-instance queue or a service keepalive.
+    """
+    def __init__(self,accounts,allowed,*,clock=monotonic):
+        self.accounts,self.allowed,self._clock=accounts,allowed,clock
+        self._cv=Condition()
+        self._stop=Event()
+        self._hints=OrderedDict()
+        self._scans=deque()
+        self._seeded=False
+        self._capacity_bad=False
+        self._inflight=False
+        self._not_before=0.0
+        self._backoff_until=0.0
+        self._failures=0
+        self._thread=None
+
+    def enabled(self):
+        # Startup readiness and explicit activation only. A successful probe
+        # is not cached as a guarantee of continued storage availability.
+        return bool(self.allowed() and not self._stop.is_set() and not self._capacity_bad)
+
+    def wake(self,owner):
+        # Owner comes only from authenticated server endpoints. Never open a
+        # DB or admit arbitrary owner identifiers in response to a wake.
+        if not self.enabled() or not isinstance(owner,str) or not storage.OWNER.fullmatch(owner):
+            return False
+        if not any(uid==owner for uid,_ in self.accounts.workspaces_snapshot()):
+            return False
+        with self._cv:
+            if not self.enabled():
+                return False
+            now=self._clock()
+            old=self._hints.get(owner)
+            if old is None:
+                if len(self._hints)>=HOSTED_MAX_OWNER_HINTS:
+                    self._capacity_bad=True
+                    self._cv.notify_all()
+                    return False
+                self._hints[owner]=now
+                self._cv.notify()
+            elif old>now:
+                self._hints[owner]=now
+                self._cv.notify()
+            # Same-owner repeated wakes are coalesced, never reset a throttle.
+            return True
+
+    def _seed(self,now):
+        if self._seeded:
+            return
+        self._seeded=True
+        owners=tuple(uid for uid,_ in self.accounts.workspaces_snapshot())
+        if (len(set(owners)|set(self._hints))>HOSTED_MAX_OWNER_HINTS or
+                any(not isinstance(uid,str) or not storage.OWNER.fullmatch(uid) for uid in owners)):
+            self._capacity_bad=True
+            return
+        for owner in owners:
+            self._hints.setdefault(owner,now)
+
+    def _deadline(self,now):
+        # Caller holds _cv. No polling if there are no hints, and no busy
+        # wait while a cycle is in flight, throttled or in outage backoff.
+        if not self.enabled() or self._inflight:
+            return None
+        if not self._seeded:
+            return now
+        if not self._hints:
+            return None
+        while self._scans and now-self._scans[0]>=3600:
+            self._scans.popleft()
+        hourly=self._scans[0]+3600 if len(self._scans)>=HOSTED_MAX_SCANS_PER_HOUR else 0.0
+        return max(min(self._hints.values()),self._not_before,self._backoff_until,hourly)
+
+    def tick(self):
+        with self._cv:
+            if not self.enabled():
+                return False
+            now=self._clock()
+            self._seed(now)
+            due=self._deadline(now)
+            if due is None or now<due:
+                return False
+            # Insertion order among eligible owners; a busy owner requeues at
+            # the tail. A wake received during an in-flight cycle is a separate
+            # coalesced hint which the completed readback cannot erase.
+            owner=next(uid for uid,when in self._hints.items() if when<=now)
+            del self._hints[owner]
+            self._scans.append(now)
+            self._not_before=now+HOSTED_MIN_SCAN_SECONDS
+            self._inflight=True
+        retry=None
+        failed=False
+        completed=False
+        try:
+            if not self.enabled():
+                retry=0
+                return False
+            workspace=next((ws for uid,ws in self.accounts.workspaces_snapshot() if uid==owner),None)
+            if workspace is None or not self.accounts.owner_current(owner,strict=True):
+                return False
+            if not self.enabled():
+                retry=0
+                return False
+            delay=workspace.delegated_tasks.hosted_due_delay()
+            if delay is None:
+                return False
+            if delay>0:
+                retry=delay
+                return False
+            if not self.enabled():
+                retry=0
+                return False
+            # Existing DB claim/fence/epoch/receipt/solver path unchanged.
+            # A false result can mean a race, cancellation, retirement or DB
+            # uncertainty; reconcile the owner later, conservatively paced.
+            current=lambda:self.enabled() and self.accounts.owner_current(owner)
+            retry=0
+            completed=workspace.delegated_tasks.run_once(current)
+            failed=not completed
+            return completed
+        except (sqlite3.Error,TaskError):
+            failed=True
+            retry=0  # unknown commit: never assume rollback or replay directly
+            return False
+        finally:
+            with self._cv:
+                now=self._clock()
+                # Pace from completion too: a slow DB operation cannot make
+                # the next scan start immediately after it finally returns.
+                self._not_before=max(self._not_before,now+HOSTED_MIN_SCAN_SECONDS)
+                if failed:
+                    self._failures=min(self._failures+1,len(_HOSTED_BACKOFF_SECONDS))
+                    self._backoff_until=now+_HOSTED_BACKOFF_SECONDS[self._failures-1]
+                else:
+                    self._failures=0
+                    self._backoff_until=0.0
+                if retry is not None and not self._stop.is_set():
+                    old=self._hints.get(owner)
+                    if old is None and len(self._hints)>=HOSTED_MAX_OWNER_HINTS:
+                        self._capacity_bad=True
+                    else:
+                        self._hints[owner]=now+retry if old is None else min(old,now+retry)
+                self._inflight=False
+                self._cv.notify_all()
+
+    def start(self):
+        with self._cv:
+            if self._thread is not None or not self.enabled():
+                return
+            def loop():
+                while not self._stop.is_set():
+                    self.tick()
+                    with self._cv:
+                        if self._stop.is_set():
+                            return
+                        now=self._clock()
+                        deadline=self._deadline(now)
+                        self._cv.wait(None if deadline is None else max(0,deadline-now))
+            self._thread=Thread(target=loop,daemon=True,name="hosted-delegated-task-pump")
+            self._thread.start()
+
+    def stop(self):
+        self._stop.set()
+        with self._cv:
+            self._cv.notify_all()
+        if self._thread:
+            self._thread.join(1.0)
+
+
+def notify_owner(pump,owner,*,hosted_only=False):
+    """Preserve local wake semantics; hosted hints never query storage here."""
+    if isinstance(pump,HostedTaskPump):
+        pump.wake(owner)
+    elif not hosted_only and pump:
+        pump.wake()
+
+
+def hosted_startup_status(storage_verified,execution_enabled):
+    """Fixed nonsecret startup observation, not ongoing persistence proof."""
+    return ("hosted-delegated-task-startup storage="+("verified" if storage_verified is True else "unavailable")+
+            " execution="+("enabled" if storage_verified is True and execution_enabled is True else "disabled"))

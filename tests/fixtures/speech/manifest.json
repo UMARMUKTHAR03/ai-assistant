@@ -19,6 +19,21 @@
       "sha256": "ec091f5a9d5ae9c70ccd21262d66cc8e762fbbf911f9ca0ec402e5f0364dc638",
       "format": "f32le",
       "voice_rate_wpm": 145
+    },
+    "ta": {
+      "target": "நாளை காலை பத்து மணிக்கு கூட்டம் இருக்கிறது.",
+      "segments": [
+        [
+          "ta",
+          "நாளை காலை பத்து மணிக்கு கூட்டம் இருக்கிறது."
+        ]
+      ],
+      "sample_count": 58116,
+      "seconds": 3.63225,
+      "sha256": "df1cb9a839f8bb4fb4a2179eaa2d07f6f9a750ca66c70a0776256ea5b79e15c4",
+      "format": "f32le",
+      "voice_rate_wpm": 145,
+      "provenance": "Original script synthesized from pre-existing staged eSpeak NG 1.52.0 espeakng-loader 0.2.4 runtime. Same bounded resampling and silence/normalization as generate.py; no archive download or human recording. Float64 scalar peak normalization may differ slightly from numpy regeneration."
     }
   },
   "engine_version": "1.52.0"

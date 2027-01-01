@@ -169,7 +169,7 @@ engines do not supply the chat/LLM answer, an API entitlement, or online search.
 
 | Engine | Scope | Language and resource limits |
 | --- | --- | --- |
-| **TinyASR** · speech → text | Normal and TOD composer mic → live editable draft → Stop; ordinary/non-managed TOD call turns; Sky Dive reviewed instruction; explicit bounded PCM WAV → reviewed draft. | Upstream advertises 75 languages plus variants; pinned catalog has 94 selectable language/script/dialect codes. Explicit selected-language mode remains. The guarded publisher installer also offers automatic TinyLID recognition in normal/TOD dictation after consent: ~6.7 MB language detector, then one explicitly installed detected ASR pack (~31–41 MB). 74 mapped spoken-language classes; short/mixed speech may require retry. One ASR pack retained, no automatic switch/download. Eligible ordinary local or connected-model foreground calls can explicitly use automatic language detection with the retained matching pack; no automatic Sky Dive or managed shared-call support. |
+| **TinyASR** · speech → text | Normal and TOD composer mic → live editable draft → Stop; ordinary/non-managed TOD call turns; Sky Dive reviewed instruction; explicit bounded PCM WAV → reviewed draft or TXT copy. | Upstream advertises 75 languages plus variants; pinned catalog has 94 selectable language/script/dialect codes. Explicit selected-language mode remains. The guarded publisher installer also offers automatic TinyLID recognition in normal/TOD dictation after consent: ~6.7 MB language detector, then one explicitly installed detected ASR pack (~31–41 MB). 74 mapped spoken-language classes; short/mixed speech may require retry. One ASR pack retained, no automatic switch/download. Eligible ordinary local or connected-model foreground calls can explicitly use automatic language detection with the retained matching pack; no automatic Sky Dive or managed shared-call support. |
 | **Mithi Tiny** · text → speech | Existing Read aloud, ordinary/TOD device reply, shared TOD device voice and optional Sky Dive reply readout. | Satvik and Charvi in English, Hindi, Bengali, Gujarati, Kannada, Malayalam, Marathi, Odia, Punjabi, Tamil and Telugu. About 43 MB runtime/model download plus an optional ~1.5 MB broad text-language detector. An explicit one-time device setup is offered from Read aloud and eligible ordinary calls; language resolution uses the complete reply. Ambiguous/unsupported replies do not guess or silently invoke another service. |
 
 In Settings → Voice, explicitly choose TinyASR and its language, then decide
@@ -192,6 +192,56 @@ managed shared-call receipt requirements are unchanged: a managed WAV+receipt
 call cannot switch to TinyASR; use the configured engine or local dictation.
 Sky Dive never performs an action based solely on speech; review and existing
 controls are still required. No automatic paid or alternate provider fallback.
+
+### Private local speech file review (PCM WAV)
+
+In an ordinary signed-in **General** chat, attach one real local `.wav` and
+request `Transcribe this WAV recording` (or `இந்த ஒலிப்பதிவை உரையாக மாற்று`).
+The exact supported English/Tamil command routes to the on-device review, even
+without a ready chat model. An empty selection offers an explicit file picker.
+Choose **TinyASR** and an explicit language in Voice settings first; an absent
+publisher-installed pack offers Voice setup, never a new automatic download,
+language switch, microphone capture or server/provider fallback. The existing
+manual **Transcribe audio on device** entry still requires the selected engine
+and retains its prior eligibility, except that a queued, running or paused separate task target blocks both manual and automatic speech file review until terminal. Another ordinary chat remains available. Ordinary model-backed unrelated questions
+retain their existing deliberately selected recipient.
+
+The selected source must be one immutable local PCM16 mono/stereo WAV (8–48 kHz,
+0.1–60 s, 12 MiB absolute cap and the workspace's smaller attach limit where
+applicable); no compressed audio/video, arbitrary URL, saved-chat file fetch,
+OCR, automatic file-language detection or music recognition. RIFF chunk/format
+and decoded-frame bounds are checked before the existing pinned TinyASR worker.
+Local source read/digest is bounded to 10 s, session check to 5 s, the attempted
+transcription to 120 s; the worker retains its existing narrower internal
+bounds. A one-time explicitly approved pre-provisioned model may retrieve only
+its pinned public app-hosted assets; installed publisher packs are not newly
+installed by this operation. The raw recording does not leave the device.
+
+Review and correct recognized speech before **Download reviewed TXT**. The
+UTF-8 copy contains exactly the reviewed editable text. The original file is
+unchanged, and Download/Cancel preserves the draft and selected attachment.
+**Add reviewed text and remove WAV attachment** in the attached-source flow is
+an explicit separate action: append the reviewed text, remove only the exact
+selected WAV from the composer (not from the device), and do not send. The
+picker/manual flow instead appends reviewed text without removing other draft
+attachments. Source identity/SHA-256, draft, account/session, conversation,
+view and engine/language are checked again immediately before preview/export;
+switching workspace, cancelling, or selecting a changed source retires the old
+operation. Temporary/shared conversations, unsupported or ambiguous exact
+requests do not automatically upload. Warm model assets help offline processing,
+but this signed-in review requires a current authenticated app session check;
+do not assume the hosted app works without its server connection.
+
+Speech recognition is imperfect and selected-language pack availability varies.
+No natural-speech accuracy, physical phone or universal language promise is made.
+The enabled browser suite uses original scripted synthetic English and Tamil
+speech and reports actual outputs. The scripted English fixture produced a
+usable but imperfect transcript (3 edits over 58 reference characters in
+local Chromium and WebKit); the scripted Tamil clip returned no usable words
+in both engines and was refused. Tamil prompt routing was separately verified with the explicitly
+selected English speech pack; it is not proof of Tamil recognition. The pinned
+Telegram TinyASR and Silero model
+licenses/asset identities remain those already documented below.
 
 ### Prepare local or hosted voice assets
 

@@ -83,11 +83,13 @@ class Accounts:
         with self.lock:
             return tuple(self.workspaces.items())
 
-    def owner_current(self, owner):
+    def owner_current(self, owner, *, strict=False):
         try:
             with closing(storage.connect(self.db)) as db:
                 return bool(db.execute("SELECT 1 FROM accounts WHERE id=?",(owner,)).fetchone())
         except sqlite3.Error:
+            if strict:
+                raise
             return False
 
     def allow(self, key, limit):

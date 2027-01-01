@@ -393,3 +393,9 @@
 .delegated-task-status { width:min(100%,48rem); box-sizing:border-box; margin:0.5rem auto 1rem; padding:0.5rem 0.8rem; border:1px solid var(--border); border-radius:12px; color:inherit; }
 .delegated-task-status[hidden] { display:none; }
 .delegated-task-status p { margin:0.25rem 0; }
+
+/* On-device speech review: literal long hashes and transcript fit a phone. */
+.private-speech-file-dialog {box-sizing:border-box;overflow-wrap:anywhere}
+.private-speech-file-dialog :is(p,small,section) {min-width:0;overflow-wrap:anywhere;unicode-bidi:isolate}
+.private-speech-file-dialog :is(textarea,input[type=file]) {box-sizing:border-box;max-width:100%;width:100%;min-width:0}
+.private-speech-file-dialog section>div {display:flex;flex-wrap:wrap;gap:.4rem}

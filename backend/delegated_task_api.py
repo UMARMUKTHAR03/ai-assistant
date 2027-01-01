@@ -58,6 +58,7 @@ def handle(h):
         return h._json(405,{"error":"Use a reviewed task request."})
     if not enabled:
         return h._json(503,{"error":"Durable separate tasks are unavailable on this host. Nothing was created."})
+    mutating=False
     try:
         data=_body(h)
         action=data.get("action")
@@ -76,15 +77,17 @@ def handle(h):
         elif action=="create":
             if set(data)!={"action","message","sourceThread","requestId","generation","epoch","sourceRevision","digest","expires","proof"} or type(data["sourceThread"]) is not str:
                 raise delegated_tasks.TaskError("Review this exact task again.")
+            mutating=True
             result=manager.create(message=data["message"],source=data["sourceThread"],request_id=data["requestId"],
                 generation=gen,epoch=data["epoch"],revision=data["sourceRevision"],digest=data["digest"],expires=data["expires"],
                 proof=data["proof"],owner=owner,session=session,session_current=lambda:current() and pump.enabled())
-            pump.wake()
+            delegated_tasks.notify_owner(pump,owner)
         elif action in ("pause","resume","cancel","reset"):
             if set(data)!=( {"action","generation","confirmation"} if action=="reset" else {"action","generation","taskId"} ):
                 raise delegated_tasks.TaskError("Choose a reviewed task action.")
+            mutating=True
             result=manager.control(action,data.get("taskId"),gen,lambda:current() and pump.enabled(),data.get("confirmation"))
-            pump.wake()
+            delegated_tasks.notify_owner(pump,owner)
         else:
             raise delegated_tasks.TaskError("Choose a supported task action.")
         if not current():
@@ -95,4 +98,8 @@ def handle(h):
     except (ValueError,TypeError,RecursionError):
         return h._json(400,{"error":"Use a valid reviewed task request."})
     except sqlite3.Error:
+        if mutating:
+            # The approved mutation may have committed before its ACK was lost.
+            # A hosted readback hint is not a second mutation or direct retry.
+            delegated_tasks.notify_owner(pump,owner,hosted_only=True)
         return h._json(503,{"error":"Task state is uncertain. Recheck your chats or retry this exact review; do not create another task automatically."})

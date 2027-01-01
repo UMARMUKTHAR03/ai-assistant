@@ -2,9 +2,11 @@
 import json,os,struct,sys,pathlib,hashlib
 from tests import browser_dictation_live as base
 from playwright.sync_api import expect
-ROOT=pathlib.Path(os.environ['TINY_PROOF'])
-UP=pathlib.Path(os.environ['TINY_UPSTREAM'])
-FIX=ROOT/'fixtures'
+REPO=pathlib.Path(__file__).resolve().parents[1]
+ROOT=pathlib.Path(os.environ.get('TINY_PROOF',REPO/'web/tinyasr'))
+UP=pathlib.Path(os.environ['TINY_UPSTREAM']) if 'TINY_UPSTREAM' in os.environ else None
+DIRECT=pathlib.Path(os.environ['TINYASR_TEST_ASSET_DIR']) if 'TINYASR_TEST_ASSET_DIR' in os.environ else None
+FIX=ROOT/'fixtures' if 'TINY_PROOF' in os.environ else REPO/'tests/fixtures/speech'
 catalog=json.loads((ROOT/'catalog.json').read_text())
 prefix='/tinyasr/assets/'+catalog['upstream']+'/'
 assets=[]
@@ -14,7 +16,7 @@ class Live(base.Quiet):
         elif self.path=='/tinyasr/worker.js':
             data=(ROOT/'worker.js').read_bytes();ct='text/javascript';csp="default-src 'none'; script-src 'wasm-unsafe-eval'; connect-src http://127.0.0.1:"+str(self.server.server_port)+prefix+"; worker-src 'none'"
         elif self.path.startswith(prefix) and self.path[len(prefix):] in catalog['assets']:
-            name=self.path[len(prefix):];data=(UP/('web' if name.endswith('.wasm') else 'models')/name).read_bytes();ct='application/wasm' if name.endswith('.wasm') else 'application/octet-stream';csp="default-src 'none'";assets.append((name,bool(self.headers.get('Cookie'))))
+            name=self.path[len(prefix):];source=DIRECT/name if DIRECT else UP/('web' if name.endswith('.wasm') else 'models')/name;data=source.read_bytes();ct='application/wasm' if name.endswith('.wasm') else 'application/octet-stream';csp="default-src 'none'";assets.append((name,bool(self.headers.get('Cookie'))))
         else:return super().do_GET()
         self.send_response(200);self.send_header('Content-Type',ct);self.send_header('Content-Length',str(len(data)));self.send_header('Content-Security-Policy',csp);self.send_header('Cache-Control','no-store');self.send_header('Cross-Origin-Resource-Policy','same-origin');self.send_header('X-Content-Type-Options','nosniff');self.end_headers()
         try:self.wfile.write(data)

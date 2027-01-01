@@ -107,7 +107,7 @@ PLUGIN_REFERENCE_ASSETS = {
 
 # Keep public URLs stable. Only serve these bundled scripts and styles.
 for folder, assets in {
-    "js": ("appearance-bootstrap", "drive-picker", "account", "current-clock", "math-solver", "chat", "delegated-task-tools", "mic", "mic-auto", "mic-capture", "mithi", "publisher-voice", "call", "call-auto", "profile", "memory",
+    "js": ("appearance-bootstrap", "drive-picker", "account", "current-clock", "math-solver", "chat", "delegated-task-tools", "mic", "mic-auto", "mic-capture", "speech-file-tools", "mithi", "publisher-voice", "call", "call-auto", "profile", "memory",
            "space", "pdf-tools", "image-tools", "image-pdf-tools", "table-tools", "csv-xlsx-tools", "table-combine-tools", "docx-compare-records", "text-compare-tools", "docx-tools", "pptx-tools", "browser", "shell", "login", "runner", "mobile", "providers", "platform", "vision", "sky-companion", "skydive", "shared-voice", "owner-shared-text", "general-free-text", "shared-image", "media-diagnostics", "dot", "study", "reply-tools"),
     "css": ("styles", "profile", "voice", "space", "browser", "shell", "login", "mobile", "platform", "skydive"),
 }.items():
@@ -2391,6 +2391,9 @@ class Handler(BaseHTTPRequestHandler):
                 raise ValueError("Choose an assistant action.")
             before_generation=self.chat.state.generation
             result = self.chat.state.change(data)
+            if data["action"] in ("pause","resume","delete"):
+                delegated_tasks.notify_owner(getattr(self.server,"delegated_task_pump",None),
+                    getattr(self,"owner",None),hosted_only=True)
             current_generation=self.chat.state.generation
             if current_generation!=before_generation:
                 connections=getattr(getattr(getattr(self.server,"accounts",None),"providers",None),"audio",None)
@@ -2400,6 +2403,9 @@ class Handler(BaseHTTPRequestHandler):
         except (ValueError, RecursionError) as exc:
             self._json(HTTPStatus.BAD_REQUEST, {"error": str(exc)})
         except sqlite3.Error as exc:
+            if data.get("action") in ("pause","resume","delete"):
+                delegated_tasks.notify_owner(getattr(self.server,"delegated_task_pump",None),
+                    getattr(self,"owner",None),hosted_only=True)
             if data.get("action") == "delete":
                 # A remote connection failure can also leave the result of
                 # COMMIT uncertain. Do not claim either deletion or recovery.
@@ -3047,10 +3053,14 @@ def main():
     accounts = chat = None
     if hosted:
         from backend.accounts import Accounts
-        storage.configure(args.data_dir)
-        accounts = Accounts(args.data_dir, factory)
-        accounts.resume()
-        storage.verify_startup()
+        try:
+            storage.configure(args.data_dir)
+            accounts = Accounts(args.data_dir, factory)
+            accounts.resume()
+            storage.verify_startup()
+        except Exception:
+            print(delegated_tasks.hosted_startup_status(False,False),flush=True)
+            raise
     else:
         chat = factory(db_path)
         Thread(target=chat.adapter.warmup, daemon=True, name="model-warmup").start()
@@ -3069,8 +3079,20 @@ def main():
         local_tasks = bool(accounts and not storage.remote_enabled() and
                            local_personal_keys_allowed(args.host,os.environ) and os.getenv("BOT_EPHEMERAL")!="1")
         hosted_tasks = os.getenv("OXYGEN_DELEGATED_TASKS_APPROVED")=="1"
-        server.delegated_task_pump = (delegated_tasks.TaskPump(accounts,
-            lambda:local_tasks or (hosted_tasks and storage.production_ready())) if accounts else None)
+        # The hosted prototype is distinct from the unchanged local pump.
+        # Its in-memory hints require a separately reviewed single-writer
+        # deployment and budget; the existing explicit flag stays OFF.
+        if local_tasks:
+            server.delegated_task_pump=delegated_tasks.TaskPump(accounts,lambda:local_tasks)
+        elif accounts:
+            server.delegated_task_pump=delegated_tasks.HostedTaskPump(accounts,
+                lambda:hosted_tasks and storage.production_ready())
+        else:
+            server.delegated_task_pump=None
+        if hosted:
+            print(delegated_tasks.hosted_startup_status(storage.production_ready(),
+                bool(hosted_tasks and isinstance(server.delegated_task_pump,delegated_tasks.HostedTaskPump)
+                     and server.delegated_task_pump.enabled())),flush=True)
         server.tinyasr_assets = tinyasr_assets.from_env(os.environ, ROOT / "web" / "tinyasr")
         server.local_personal_keys = local_personal_keys_allowed(args.host, os.environ)
         server.local_text_byok = bool(server.local_personal_keys and os.getenv("OXYGEN_LOCAL_TEXT_BYOK")=="1")

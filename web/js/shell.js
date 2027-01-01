@@ -107,7 +107,7 @@
         input.focus();
     };
     const addFiles = files => {
-        if (readingFiles) return;
+        if (readingFiles || window.delegatedTaskPending?.()) return;
         const next = selectedFiles.concat([...files]);
         try {
             validateFiles(next);
@@ -123,6 +123,7 @@
             window.noteTableCombineLocalFiles?.(e.clipboardData.files);
             window.noteImagePdfLocalFiles?.(e.clipboardData.files);
             window.noteCsvXlsxLocalFiles?.(e.clipboardData.files);
+            window.noteSpeechFileLocalFiles?.(e.clipboardData.files);
             addFiles(e.clipboardData.files);
         }
     });
@@ -141,6 +142,7 @@
         window.noteTableCombineLocalFiles?.(e.dataTransfer.files);
         window.noteImagePdfLocalFiles?.(e.dataTransfer.files);
         window.noteCsvXlsxLocalFiles?.(e.dataTransfer.files);
+        window.noteSpeechFileLocalFiles?.(e.dataTransfer.files);
         addFiles(e.dataTransfer.files);
     });
 
@@ -1146,7 +1148,7 @@
     cameraQuick.id = "dot-attach-camera";
     photosQuick.id = "dot-attach-photos";
     attachmentMenu.prepend(cameraQuick, photosQuick);
-    const tinyFileTool = tool("Transcribe audio on device", "PCM WAV → editable draft; no upload", "audio", () => window.openTinyAudioFile?.());
+    const tinyFileTool = tool("Transcribe audio on device", "PCM WAV → reviewed TXT or draft; no upload", "audio", () => window.openTinyAudioFile?.());
     tinyFileTool.id = "tinyasr-file-tool";
     window.syncAttachmentChoices = () => {
         const dot = activeThreadId === "dot";
@@ -1155,7 +1157,7 @@
         attach.setAttribute("aria-label", attachmentLabel);
         attach.title = dot ? "Add files or tools" : attachmentLabel;
         cameraQuick.hidden = photosQuick.hidden = !phoneDot;
-        tinyFileTool.hidden = !window.tinyAsrSelected?.();
+        tinyFileTool.hidden = !window.tinyAsrSelected?.() || Boolean(window.delegatedTaskPending?.());
         const pdfTool=$("#pdf-device-file-tool");if(pdfTool)pdfTool.hidden=!window.pdfDeviceAllowed?.()||activeThreadId==="__temp__";
         const imageTool=$("#image-device-file-tool");if(imageTool)imageTool.hidden=!window.imageDeviceAllowed?.()||activeThreadId==="__temp__";
         const imagePdfTool=$("#image-pdf-file-tool");if(imagePdfTool)imagePdfTool.hidden=!window.imagePdfAllowed?.();

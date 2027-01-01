@@ -135,6 +135,20 @@ def run_case(browser,width,height):
                 local_xlsx.get_by_role('button',name='Cancel',exact=True).click()
                 expect(local_xlsx).to_have_count(0,timeout=10000);page.evaluate('()=>clearAttachments()')
                 assert len(posts)==before and not payloads and not personal and not source_calls and page.evaluate('!profile?.onlineResearch&&window.sharedDemoSelected()')
+                # A private selected WAV request with the existing shared
+                # *provider* selected has its own on-device recipient. A
+                # missing engine/pack offers setup only; never trigger Groq
+                # disclosure, consume quota, upload WAV or change provider.
+                before=len(posts)
+                page.locator('#attachments').set_input_files({'name':'recording.wav','mimeType':'audio/wav','buffer':bytes(48)})
+                page.locator('#message').fill('Transcribe this WAV recording')
+                expect(page.locator('#send')).to_have_accessible_description('Choose TinyASR and a language in Voice settings. Nothing uploaded.')
+                page.locator('#send').click()
+                wav=page.get_by_role('dialog',name='Transcribe audio on this device',exact=True)
+                expect(wav).to_be_visible();expect(wav.get_by_role('button',name='Open Voice settings')).to_be_visible();expect(wav.get_by_role('button',name='Transcribe on device')).to_be_disabled()
+                wav.get_by_role('button',name='Cancel',exact=True).click();expect(wav).to_have_count(0);assert page.evaluate('()=>selectedFiles.length===1&&selectedFiles[0].name==="recording.wav"')
+                page.evaluate('()=>clearAttachments()')
+                assert len(posts)==before and not payloads and not personal and not source_calls and page.evaluate('!profile?.onlineResearch&&window.sharedDemoSelected()')
                 page.locator('#message').fill('Main first')
                 expect(page.locator('.shared-main-notice')).to_have_count(0)
                 expect(page.locator('#send')).to_have_accessible_description(re.compile('Groq.*public sources.*No|Groq.*public sources.*no chat history',re.I))

@@ -15,6 +15,10 @@ on:
       - 'web/mithi_integrity.mjs'
       - 'web/js/mithi.js'
       - 'web/js/mic.js'
+      - 'web/js/speech-file-tools.js'
+      - 'tests/browser_private_speech_file.py'
+      - 'tests/browser_task_wav_integration.py'
+      - 'tests/fixtures/speech/ta.f32'
       - 'web/js/mic-auto.js'
       - 'tests/*auto_lid*'
       - 'tests/browser_dictation_live.py'
@@ -88,6 +92,8 @@ jobs:
           python -m tests.browser_tinyasr_delayed_grant
           python -m tests.browser_tinyasr_composer
           python -m tests.browser_tinyasr_file
+          python -m tests.browser_private_speech_file
+          python -m tests.browser_task_wav_integration
           python -m tests.browser_tinyasr_offline_local
           python -m tests.browser_sky_tinyasr
           python -m tests.browser_call_tinyasr
