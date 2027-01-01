@@ -45,6 +45,8 @@ jobs:
         run: python -m tests.browser_xlsx_device
       - name: Verify private two-file text comparison in Chromium and WebKit
         run: python -m tests.browser_text_compare_device
+      - name: Verify private DOCX main-body review in Chromium and WebKit
+        run: python -m tests.browser_docx_device
       - name: Verify automatic keyless current time in ordinary chat
         run: python -m tests.browser_current_clock
       - name: Verify automatic exact algebra in ordinary chat

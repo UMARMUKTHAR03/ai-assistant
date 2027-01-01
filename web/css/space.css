@@ -337,3 +337,14 @@
 .text-compare-dialog button:disabled {opacity:.5}
 @media(max-width:42rem){.text-compare-dialog .text-compare-sources,.text-compare-dialog .text-compare-row {grid-template-columns:minmax(0,1fr)}.text-compare-dialog {padding:12px}}
 @media(pointer:coarse){.text-compare-dialog button {min-height:44px}}
+
+/* Literal private DOCX review: bounded panel, no document-supplied markup. */
+.docx-device-dialog {box-sizing:border-box;width:min(44rem,calc(100vw - 1rem));max-height:calc(100dvh - 1rem);overflow:auto;overflow-wrap:anywhere}
+.docx-device-dialog [hidden] {display:none!important}
+.docx-device-dialog label {display:grid;gap:.3rem;min-width:0;font-size:.9rem}
+.docx-device-dialog :is(input,textarea) {width:100%;box-sizing:border-box;min-width:0;font-size:16px}
+.docx-device-dialog textarea {height:min(32dvh,280px);min-height:100px;resize:vertical;white-space:pre-wrap;overflow-wrap:anywhere;unicode-bidi:isolate}
+.docx-device-dialog nav {align-items:stretch;gap:.4rem}
+.docx-device-dialog nav button {border:1px solid var(--line);white-space:normal;min-width:0;flex:1 1 auto}
+.docx-device-dialog nav button:disabled {opacity:.5}
+@media(pointer:coarse){.docx-device-dialog button {min-height:44px}}

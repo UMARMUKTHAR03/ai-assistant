@@ -379,6 +379,28 @@ def space(chat, d):
             result={"name":name,"size":len(raw),"sha256":hashlib.sha256(raw).hexdigest()}
             if d["includeBytes"]:result["data"]=base64.b64encode(raw).decode('ascii')
             return result
+        if action == "docx-device-source":
+            # Explicit owner-local known original only. Never parse, upload,
+            # generate or send a document. Metadata is revalidated before use.
+            unavailable = "The selected saved DOCX is unavailable or its original chat is locked."
+            check(set(d)=={"action","id","source","name","includeBytes"} and
+                  isinstance(fid,str) and 0<len(fid)<=64 and type(d.get("includeBytes")) is bool and
+                  isinstance(d.get("name"),str) and 0<len(d["name"])<=160 and
+                  Path(d["name"]).suffix.lower()==".docx",unavailable)
+            cap=min(2*1024*1024,storage.REMOTE_BLOB_MAX if storage.remote_enabled() else 2*1024*1024)
+            origin=db.execute("""SELECT o.thread_id,o.kind,c.id,c.locked FROM chat_file_origins o
+                LEFT JOIN conversations c ON c.id=o.thread_id WHERE o.source=? AND o.file_id=?""",(source,fid)).fetchone()
+            check(origin and origin[1] in ("uploaded","created") and
+                  (not origin[0] or origin[2] and not origin[3]),unavailable)
+            meta=db.execute(f"SELECT filename,length(data) FROM {table} WHERE id=?",(fid,)).fetchone()
+            check(meta and meta[0]==d["name"] and 0<meta[1]<=cap,unavailable)
+            row=db.execute(f"SELECT filename,data FROM {table} WHERE id=?",(fid,)).fetchone()
+            check(row and row[0]==meta[0] and len(row[1])==meta[1],unavailable)
+            name,raw=row
+            result={"name":name,"size":len(raw),"sha256":hashlib.sha256(raw).hexdigest()}
+            if d["includeBytes"]:result["data"]=base64.b64encode(raw).decode("ascii")
+            return result
+
         if action == "table-device-source":
             # Read an explicitly selected saved owner file; no parser, model,
             # upload, copy or raw identifier from conversation history.
@@ -574,7 +596,7 @@ def handle(handler):
         # Bounded expensive file work even for small but highly compressed
         # documents. Ordinary lists, navigation and metadata remain responsive.
         heavy = is_code or data.get("action") in {"create","upload","project-file-upload","project-file-save-response",
-                                                 "preview","project-file-preview","draft-save","page-create-child", "edit-copy-preview","edit-copy-save","pdf-device-source","image-device-source","table-device-source","text-compare-sources"}
+                                                 "preview","project-file-preview","draft-save","page-create-child", "edit-copy-preview","edit-copy-save","pdf-device-source","image-device-source","table-device-source","text-compare-sources","docx-device-source"}
         slot = getattr(handler.server,"expensive_work_slot",None) if heavy else None
         if slot is not None and not slot.acquire(blocking=False):
             return handler._json(429, {"error":"Hosted file processing is busy. Try again shortly."})

@@ -1154,6 +1154,7 @@
         const imageTool=$("#image-device-file-tool");if(imageTool)imageTool.hidden=!window.imageDeviceAllowed?.()||activeThreadId==="__temp__";
         const tableTool=$("#table-device-file-tool");if(tableTool)tableTool.hidden=!window.tableDeviceAllowed?.()||activeThreadId==="__temp__"||dot;
         const compareTool=$("#text-compare-file-tool");if(compareTool)compareTool.hidden=!window.textCompareAllowed?.();
+        const docxTool=$("#docx-device-file-tool");if(docxTool)docxTool.hidden=!window.docxDeviceAllowed?.();
         attachFiles.querySelector(".tool-name").textContent = phoneDot ? "Files" : "Add photos & files";
         attachFiles.querySelector("small").textContent = phoneDot ? "Choose a document or media file" : "Upload from computer";
     };
@@ -1183,6 +1184,14 @@
     });
     compareFileTool.id="text-compare-file-tool";
     compareFileTool.hidden=!window.textCompareAllowed?.();
+
+    const docxFileTool=tool("Read Word on device", "DOCX main-body text; no upload", "edit", () => {
+        setAttachmentMenu(false);
+        const one=selectedFiles.length===1&&window.docxDeviceLocal?.(selectedFiles[0])?selectedFiles[0]:null;
+        window.openDocxDevice?.(null,one);
+    });
+    docxFileTool.id="docx-device-file-tool";
+    docxFileTool.hidden=!window.docxDeviceAllowed?.();
 
     tool("Add Space files", "Browse and search your files", "sidebar-space-stack", pick);
     const projectFileTool = tool("Project files", "Link, remove or attach files in this project", "space", () => {

@@ -370,23 +370,31 @@ compareRecipientDesc.id="compare-recipient-description";
 compareRecipientDesc.className="sr-only";
 compareRecipientDesc.textContent="Open private text comparison. Both selected files stay on this device.";
 form.append(compareRecipientDesc);
+const docxRecipientDesc=document.createElement("span");
+docxRecipientDesc.id="docx-recipient-description";
+docxRecipientDesc.className="sr-only";
+docxRecipientDesc.textContent="Open private Word main-body review. The selected DOCX stays on this device.";
+form.append(docxRecipientDesc);
 function syncSharedDemoNotice(){
     const clock=Boolean(window.currentClockIntent?.(input.value)&&currentClockDraft()&&!activeSendingTurn());
     const math=Boolean(localMathDraft()&&!activeSendingTurn());
     const table=Boolean(localTableDraft()&&!activeSendingTurn());
     const compare=Boolean(localCompareDraft()&&!activeSendingTurn());
-    const active=window.sharedDemoSelected()&&!activeSendingTurn()&&!clock&&!math&&!table&&!compare;
+    const docx=Boolean(localDocxDraft()&&!activeSendingTurn());
+    const active=window.sharedDemoSelected()&&!activeSendingTurn()&&!clock&&!math&&!table&&!compare&&!docx;
     clockRecipientDesc.hidden=!clock;
     mathRecipientDesc.hidden=!math;
     tableRecipientDesc.hidden=!table;
     compareRecipientDesc.hidden=!compare;
+    docxRecipientDesc.hidden=!docx;
     sharedRecipientDesc.hidden=!active;
     if(clock)send.setAttribute("aria-describedby",clockRecipientDesc.id);
     else if(math)send.setAttribute("aria-describedby",mathRecipientDesc.id);
     else if(table)send.setAttribute("aria-describedby",tableRecipientDesc.id);
     else if(compare)send.setAttribute("aria-describedby",compareRecipientDesc.id);
+    else if(docx)send.setAttribute("aria-describedby",docxRecipientDesc.id);
     else if(active)send.setAttribute("aria-describedby",sharedRecipientDesc.id);
-    else if([sharedRecipientDesc.id,clockRecipientDesc.id,mathRecipientDesc.id,tableRecipientDesc.id,compareRecipientDesc.id].includes(send.getAttribute("aria-describedby")))send.removeAttribute("aria-describedby");
+    else if([sharedRecipientDesc.id,clockRecipientDesc.id,mathRecipientDesc.id,tableRecipientDesc.id,compareRecipientDesc.id,docxRecipientDesc.id].includes(send.getAttribute("aria-describedby")))send.removeAttribute("aria-describedby");
 }
 window.updateSharedDemoStatus=status=>{ensureSharedMode(status);window.sharedMain=status?.sharedMain||null;syncSharedDemoNotice();syncGeminiContextControl();window.syncSearch?.();};
 function textProviderRevision() {
@@ -480,6 +488,9 @@ function localTableDraft(message=input.value){
 function localCompareDraft(message=input.value){
     return window.textCompareAllowed?.()&&window.textCompareIntent?.(message)&&window.textComparePair?.(selectedFiles);
 }
+function localDocxDraft(message=input.value){
+    return window.docxDeviceAllowed?.()&&window.docxDeviceIntent?.(message)&&selectedFiles.length===1&&window.docxDeviceLocal?.(selectedFiles[0]);
+}
 function syncSendButton() {
     syncSharedDemoNotice();
     window.syncVoiceButton?.();
@@ -500,7 +511,7 @@ function syncSendButton() {
         send.setAttribute("aria-label", "Send message");
         send.title = "Send message";
         sendIcon.setAttribute("href", "#icon-send");
-        send.disabled = (!chatReady&&!currentClockDraft()&&!localMathDraft()&&!localTableDraft()&&!localCompareDraft()) || workspaceThreadHistoryBlocked() || assistantPaused || readingFiles || inDictation || Boolean(window.providerMutationBusy?.());
+        send.disabled = (!chatReady&&!currentClockDraft()&&!localMathDraft()&&!localTableDraft()&&!localCompareDraft()&&!localDocxDraft()) || workspaceThreadHistoryBlocked() || assistantPaused || readingFiles || inDictation || Boolean(window.providerMutationBusy?.());
     }
 }
 
@@ -2997,7 +3008,8 @@ function appendDraftFiles(chosen) {
         !selectedFiles.length&&chosen.length===1&&window.tableDeviceName?.(chosen[0].name);
     const pair=[...selectedFiles,...chosen];
     const localCompare=!chatReady&&window.textCompareAllowed?.()&&pair.length<=2&&pair.every(f=>window.textCompareName?.(f.name)&&f.size<=512*1024);
-    if (!chosen.length || (!chatReady&&!localTable&&!localCompare) || assistantPaused || readingFiles || input.readOnly || input.disabled) return;
+    const localDocx=!chatReady&&window.docxDeviceAllowed?.()&&pair.length===1&&window.docxDeviceLocal?.(pair[0]);
+    if (!chosen.length || (!chatReady&&!localTable&&!localCompare&&!localDocx) || assistantPaused || readingFiles || input.readOnly || input.disabled) return;
     const files = [...selectedFiles, ...chosen];
     try {
         validateFiles(files);
@@ -3147,6 +3159,7 @@ form.addEventListener("submit", async (event) => {
     if(window.routeDeviceImageEdit?.(rawMessage,files))return;
     if(window.routeDeviceTableAnalysis?.(rawMessage,files))return;
     if(window.routeDeviceTextCompare?.(rawMessage,files))return;
+    if(window.routeDeviceDocx?.(rawMessage,files))return;
     // Recognize plain current-time/date before any model readiness, recipient
     // disclosure, provider context or upload path. No retry/fallback to model.
     const clock=window.currentClockIntent?.(rawMessage),math=window.localMathIntent?.(rawMessage);

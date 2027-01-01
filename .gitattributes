@@ -41,3 +41,5 @@ web/vendor/sax-2.0.1/LICENSE.md -text
 
 # Exact on-device text comparison worker bytes across Windows/Linux.
 web/text_compare_worker.js -text
+
+web/docx_device_worker.js -text
