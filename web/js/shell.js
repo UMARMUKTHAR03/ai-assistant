@@ -122,6 +122,7 @@
             e.preventDefault();
             window.noteTableCombineLocalFiles?.(e.clipboardData.files);
             window.noteImagePdfLocalFiles?.(e.clipboardData.files);
+            window.noteCsvXlsxLocalFiles?.(e.clipboardData.files);
             addFiles(e.clipboardData.files);
         }
     });
@@ -139,6 +140,7 @@
         form.classList.remove("dragging");
         window.noteTableCombineLocalFiles?.(e.dataTransfer.files);
         window.noteImagePdfLocalFiles?.(e.dataTransfer.files);
+        window.noteCsvXlsxLocalFiles?.(e.dataTransfer.files);
         addFiles(e.dataTransfer.files);
     });
 
@@ -1158,6 +1160,7 @@
         const imageTool=$("#image-device-file-tool");if(imageTool)imageTool.hidden=!window.imageDeviceAllowed?.()||activeThreadId==="__temp__";
         const imagePdfTool=$("#image-pdf-file-tool");if(imagePdfTool)imagePdfTool.hidden=!window.imagePdfAllowed?.();
         const tableTool=$("#table-device-file-tool");if(tableTool)tableTool.hidden=!window.tableDeviceAllowed?.()||activeThreadId==="__temp__"||dot;
+        const csvXlsxTool=$("#csv-xlsx-file-tool");if(csvXlsxTool)csvXlsxTool.hidden=!window.csvXlsxAllowed?.();
         const combineTool=$("#table-combine-file-tool");if(combineTool)combineTool.hidden=!window.tableCombineAllowed?.();
         const compareTool=$("#text-compare-file-tool");if(compareTool)compareTool.hidden=!window.textCompareAllowed?.();
         const docxTool=$("#docx-device-file-tool");if(docxTool)docxTool.hidden=!window.docxDeviceAllowed?.();
@@ -1191,6 +1194,13 @@
     });
     tableFileTool.id="table-device-file-tool";
     tableFileTool.hidden=!window.tableDeviceAllowed?.()||activeThreadId==="__temp__"||activeThreadId==="dot";
+
+    const csvXlsxFileTool=tool("Create XLSX from table on device", "One CSV/TSV to literal-text Excel; no upload", "edit", () => {
+        setAttachmentMenu(false);
+        window.openCsvXlsxDevice?.(window.csvXlsxSelection?.(selectedFiles)?selectedFiles[0]:null);
+    });
+    csvXlsxFileTool.id="csv-xlsx-file-tool";
+    csvXlsxFileTool.hidden=!window.csvXlsxAllowed?.();
 
     const combineFileTool=tool("Combine tables on device", "Append two CSV or two TSV files; no upload", "edit", () => {
         setAttachmentMenu(false);

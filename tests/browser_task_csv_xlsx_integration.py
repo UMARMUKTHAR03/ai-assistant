@@ -1,0 +1,197 @@
+"""Same-owner pending algebra task and private XLSX dispatch integration."""
+import os
+import re
+import secrets
+from functools import partial
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from threading import Thread
+from time import monotonic, sleep
+
+from playwright.sync_api import expect, sync_playwright
+
+from app import Chat, ThreadingHTTPServer
+from backend.accounts import Accounts
+from backend.delegated_tasks import TaskPump
+from backend.transcribe import TestTranscriptionAdapter, TranscriptionJobs
+from tests.browser_current_clock import Adapter
+from tests.browser_csv_xlsx_device import CSV, CSV_GRID, EN, file
+from tests.browser_delegated_tasks import COMMAND
+from tests.browser_workspace_entry import Quiet
+from tests.test_csv_xlsx_device import verify_workbook
+
+
+def exercise(browser, server, origin, engine):
+    ctx = browser.new_context(viewport={"width": 390, "height": 844},
+                              has_touch=True, is_mobile=True, service_workers="block",
+                              accept_downloads=True)
+    outside, forbidden, posts, errors, workers = [], [], [], [], []
+    def guard(route):
+        r = route.request
+        if r.method == "GET" and re.fullmatch(re.escape("blob:" + origin + "/") + r"[0-9a-fA-F-]{36}", r.url):
+            return route.continue_()
+        if not r.url.startswith(origin + "/"):
+            outside.append("external")
+            return route.abort()
+        if r.method == "POST":
+            posts.append(r.url.removeprefix(origin))
+            if r.url.endswith("/api/delegated-tasks"):
+                assert "x-oxygen-provider" not in r.headers
+            elif not (r.url.endswith("/api/workspace") and r.post_data_json.get("action") in {"list", "favorite-state"}):
+                forbidden.append(r.url.removeprefix(origin))
+                return route.abort()
+        if "/csv-xlsx-" in r.url and r.url.endswith(".js") and "/table-device/" in r.url:
+            workers.append("bundle")
+        return route.continue_()
+    ctx.route("**/*", guard)
+    registration = ctx.request.post(origin + "/auth/register", headers={"Origin": origin},
+        data={"name": "Synthetic task and workbook", "email": secrets.token_hex(8) + "@example.test",
+              "password": secrets.token_urlsafe(20)})
+    assert registration.status == 200
+    page = ctx.new_page()
+    page.on("pageerror", lambda e: errors.append(str(e)))
+    page.goto(origin, wait_until="domcontentloaded")
+    page.wait_for_function("()=>workspaceStatusResolved&&!input.disabled&&csvXlsxAllowed()")
+    assert not page.evaluate("()=>chatReady")
+    field = page.locator("#message")
+    send = page.get_by_role("button", name="Send message", exact=True)
+    xlsx = page.get_by_role("dialog", name="Create XLSX from table on device", exact=True)
+    task_dialog = page.get_by_role("dialog", name="Review separate task")
+    card = page.get_by_role("region", name="Separate task status")
+    # The task prefix owns its route even with a local CSV. It cannot fall
+    # through to any file worker, task preview, model or upload.
+    page.locator("#attachments").set_input_files(file("synthetic.csv", CSV))
+    field.fill(COMMAND)
+    expect(send).to_have_attribute("aria-describedby", "delegated-task-recipient-description")
+    before = (len(posts), len(workers))
+    page.evaluate("()=>form.dispatchEvent(new Event('submit',{bubbles:true,cancelable:true}))")
+    expect(page.locator("#turn-status")).to_contain_text("Separate algebra tasks do not take files")
+    expect(task_dialog).to_have_count(0)
+    expect(xlsx).to_have_count(0)
+    assert before == (len(posts), len(workers))
+    page.evaluate("()=>{clearAttachments();syncSendButton();}")
+    expect(send).to_be_enabled()
+    send.tap()
+    expect(task_dialog.get_by_text("Solve 2x+5=13", exact=True)).to_be_visible()
+    task_dialog.get_by_role("button", name="Create task", exact=True).tap()
+    expect(task_dialog).to_have_count(0)
+    page.wait_for_function("()=>activeThreadId!=='dot'&&activeThreadId!=='__draft__'&&delegatedTaskPending()")
+    tid = page.evaluate("()=>activeThreadId")
+    _, workspace = server.accounts.workspaces_snapshot()[0]
+    def assert_pending(state, status):
+        expect(card.get_by_role("status")).to_contain_text(status)
+        expect(field).to_be_disabled()
+        expect(send).to_be_disabled()
+        assert workspace.delegated_tasks.status(tid)["state"] == state
+        assert not page.evaluate("()=>currentClockScope()||csvXlsxAllowed()")
+        page.locator("#attach").tap()
+        expect(page.locator("#csv-xlsx-file-tool")).to_be_hidden()
+        page.evaluate("()=>setAttachmentMenu(false)")
+        before = (len(posts), len(workers))
+        # Simulate stale enabled composer and a programmatic submit; both the
+        # direct local API and form dispatch must fail even in this window.
+        assert page.evaluate("""command=>{
+            input.disabled=false;input.value=command;
+            const denied=!csvXlsxAllowed() && openCsvXlsxDevice()===false &&
+                         routeDeviceCsvXlsx(command,[])===true;
+            form.dispatchEvent(new Event('submit',{bubbles:true,cancelable:true}));
+            syncLockState();
+            return denied;
+        }""", EN)
+        expect(page.locator("#turn-status")).to_contain_text("Wait for the separate task or cancel it first")
+        expect(xlsx).to_have_count(0)
+        expect(field).to_be_disabled()
+        assert before == (len(posts), len(workers))
+    assert_pending("queued", "Queued")
+    card.get_by_role("button", name="Pause task").tap()
+    assert_pending("paused", "Task paused")
+
+    def convert():
+        page.wait_for_function("()=>workspaceStatusResolved&&!input.disabled&&csvXlsxAllowed()")
+        assert not page.evaluate("()=>chatReady")
+        field.fill(EN)
+        page.locator("#attachments").set_input_files(file("synthetic.csv", CSV))
+        expect(send).to_have_attribute("aria-describedby", "csv-xlsx-recipient-description")
+        expect(send).to_be_enabled()
+        before = len(posts)
+        send.tap()
+        expect(xlsx).to_be_visible()
+        xlsx.get_by_role("button", name="Create XLSX", exact=True).tap()
+        expect(xlsx.get_by_text("Verified values-as-text XLSX", exact=True)).to_be_visible(timeout=30000)
+        with page.expect_download(timeout=20000) as event:
+            xlsx.get_by_role("button", name="Download XLSX", exact=True).tap()
+        dl = event.value
+        assert dl.suggested_filename == "table-values.xlsx"
+        verify_workbook(Path(dl.path()).read_bytes(), CSV_GRID)
+        xlsx.get_by_role("button", name="Cancel", exact=True).tap()
+        expect(xlsx).to_have_count(0)
+        assert len(posts) == before
+        page.evaluate("()=>clearAttachments()")
+        field.fill("")
+
+    # A distinct ordinary saved chat for the same owner remains usable while
+    # the first task is paused. Fixture creates the thread, real UI opens it.
+    other = workspace.state.create_conversation("Synthetic unrelated ordinary chat")["id"]
+    page.goto(origin + "/?thread=" + other, wait_until="domcontentloaded")
+    page.wait_for_function("id=>activeThreadId===id&&!workspaceThreadHistoryBlocked()", arg=other)
+    convert()
+    assert workspace.delegated_tasks.status(tid)["state"] == "paused"
+    assert not page.evaluate("()=>visibleMessages.length")
+    # No cross-thread receipt or output. Resume exact task, close the page,
+    # and allow one bounded app-owned pump to produce a unique result.
+    page.goto(origin + "/?thread=" + tid, wait_until="domcontentloaded")
+    page.wait_for_function("id=>activeThreadId===id&&delegatedTaskPending()", arg=tid)
+    card.get_by_role("button", name="Resume task").tap()
+    expect(card.get_by_role("status")).to_contain_text("Queued")
+    assert workspace.delegated_tasks.status(tid)["state"] == "queued"
+    page.close()
+    server.delegated_task_pump.start()
+    until = monotonic() + 8
+    while monotonic() < until and workspace.delegated_tasks.status(tid)["state"] != "completed":
+        sleep(0.03)
+    assert workspace.delegated_tasks.status(tid)["state"] == "completed"
+    page = ctx.new_page()
+    page.on("pageerror", lambda e: errors.append(str(e)))
+    field = page.locator("#message")
+    send = page.get_by_role("button", name="Send message", exact=True)
+    xlsx = page.get_by_role("dialog", name="Create XLSX from table on device", exact=True)
+    page.goto(origin + "/?thread=" + tid, wait_until="domcontentloaded")
+    page.wait_for_function("id=>activeThreadId===id&&visibleMessages.some(m=>m.role==='assistant'&&m.content.includes('x = 4'))", arg=tid)
+    expect(page.get_by_role("region", name="Separate task status").get_by_role("status")).to_contain_text("Task completed")
+    # Same target may now convert a private workbook, without adding any
+    # ordinary chat messages or duplicating the completed task result.
+    convert()
+    assert page.evaluate("()=>visibleMessages.length===2&&visibleMessages.filter(m=>m.role==='assistant'&&m.content.includes('x = 4')).length===1")
+    assert len(workers) >= 2 and not outside and not forbidden and not errors, (workers, outside, forbidden, errors)
+    assert workspace.delegated_tasks.status(tid)["state"] == "completed"
+    ctx.close()
+    print(f"PASS {engine} 390: pending queued/paused all-submit and XLSX deny, task prefix precedence, other saved chat private exact XLSX, terminal task XLSX + unique x=4; zero provider/upload/external.", flush=True)
+
+
+def main():
+    engine = os.getenv("TASK_CSV_XLSX_ENGINE", "chromium")
+    with TemporaryDirectory() as tmp, sync_playwright() as pw:
+        args = {"headless": True}
+        custom = os.getenv("OXYGEN_TEST_" + engine.upper())
+        if custom: args["executable_path"] = custom
+        if engine == "chromium": args["args"] = ["--disable-background-networking"]
+        browser = getattr(pw, engine).launch(**args)
+        adapter = Adapter(False)
+        server = ThreadingHTTPServer(("127.0.0.1", 0), partial(Quiet, chat=None, transcriber=TranscriptionJobs(TestTranscriptionAdapter())))
+        server.accounts = Accounts(Path(tmp), lambda path: Chat(path, adapter))
+        server.local_personal_keys = False
+        server.delegated_task_pump = TaskPump(server.accounts, lambda: True)
+        origin = f"http://127.0.0.1:{server.server_port}"
+        Thread(target=server.serve_forever, daemon=True).start()
+        try:
+            exercise(browser, server, origin, engine)
+            assert adapter.calls == []
+        finally:
+            server.delegated_task_pump.stop()
+            server.shutdown()
+            server.server_close()
+            browser.close()
+
+
+if __name__ == "__main__":
+    main()

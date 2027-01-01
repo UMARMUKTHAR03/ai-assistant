@@ -28,6 +28,14 @@ URL=PREFIX+'worker.js'
 COMBINE_WORKER=ROOT/'web/table_combine_worker.js'
 COMBINE_PINS={COMBINE_WORKER:(8953,'dfe69798bef346988d8c22e558c1d596e8b33487bccb306f3ee98e6995e9c9b3')}
 COMBINE_URL=PREFIX+'combine-dfe69798bef3.js'
+# Fixed generated-only values-as-text workbook; exact existing parser/reader
+# assets remain unchanged, and only this new worker can create the five parts.
+CONVERT_WORKER=ROOT/'web/csv_xlsx_worker.js'
+CONVERT_PINS={CONVERT_WORKER:(13101,'0dc1e320f3cfb0aa3ac0249470c8bc65b21e956618d42782a60090b7c39b408b')}
+CONVERT_URL=PREFIX+'csv-xlsx-2.0.1-dc96c5f3b8d5.js'
+CONVERT_BUNDLE_BYTES=94821
+CONVERT_BUNDLE_SHA='dc96c5f3b8d56eb78c2d6f5ad578fc72a73811b2c323faa9013d08c22a7a5d3d'
+
 
 def snapshot(path,pins=None):
     size,digest=(PINS if pins is None else pins)[path]
@@ -56,11 +64,20 @@ def handle(h):
             candidate='http://'+host[0]
             if h.headers.get_all('Origin') in (None,[candidate]) and h.headers.get_all('Sec-Fetch-Site') in (None,['same-origin'],['none']):origin=candidate
     if not origin:_respond(h,403,b'Open ChatTPG at its own address.');return True
-    if h.path not in (URL,PREFIX+'LICENSE',XLSX_URL,SAX_LICENSE,COMBINE_URL):
+    if h.path not in (URL,PREFIX+'LICENSE',XLSX_URL,SAX_LICENSE,COMBINE_URL,CONVERT_URL):
         _respond(h,404,b'On-device table tool unavailable.');return True
     try:
         license=snapshot(VENDOR/'LICENSE')
-        if h.path==COMBINE_URL:
+        if h.path==CONVERT_URL:
+            sax_license=snapshot(SAX_VENDOR/'LICENSE.md',XLSX_PINS)
+            body=(b'/*\n'+sax_license+b'\n*/\nconst DeviceSaxParser=(()=>{const exports={};\n'
+                  +snapshot(SAX_VENDOR/'index.min.js',XLSX_PINS)+b'\n;return exports.parser;})();\n'
+                  +snapshot(XLSX_WORKER,XLSX_PINS)+b'\n;\n/*\n'+license+b'\n*/\n'
+                  +snapshot(VENDOR/'papaparse.min.js')+b'\n;\n'+snapshot(CONVERT_WORKER,CONVERT_PINS))
+            if len(body)!=CONVERT_BUNDLE_BYTES or hashlib.sha256(body).hexdigest()!=CONVERT_BUNDLE_SHA:
+                raise ValueError('Workbook conversion bundle integrity mismatch.')
+            mime='text/javascript; charset=utf-8'
+        elif h.path==COMBINE_URL:
             body=b'/*\n'+license+b'\n*/\n'+snapshot(VENDOR/'papaparse.min.js')+b'\n;\n'+snapshot(COMBINE_WORKER,COMBINE_PINS)
             mime='text/javascript; charset=utf-8'
         elif h.path in (URL,XLSX_URL):

@@ -325,6 +325,10 @@
 .table-combine-dialog .table-combine-sources {display:grid;grid-template-columns:repeat(auto-fit,minmax(min(14rem,100%),1fr));gap:.5rem;margin:.5rem 0}
 .table-combine-dialog .table-combine-sources>section {min-width:0;border:1px solid var(--line);border-radius:.35rem;padding:.5rem;overflow-wrap:anywhere;unicode-bidi:isolate}
 .table-combine-dialog :is(p,small,strong) {overflow-wrap:anywhere;unicode-bidi:isolate}
+/* One literal-text spreadsheet review reuses the bounded table preview. */
+.csv-xlsx-dialog {box-sizing:border-box}
+.csv-xlsx-dialog :is(p,small,strong) {overflow-wrap:anywhere;unicode-bidi:isolate}
+
 /* Generated-only local image PDF: bounded ordered source and page preview. */
 .image-pdf-dialog {box-sizing:border-box}
 .image-pdf-dialog .image-pdf-sources {display:grid;gap:.5rem;margin:.5rem 0}

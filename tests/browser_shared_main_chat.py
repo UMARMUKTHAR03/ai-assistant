@@ -117,6 +117,24 @@ def run_case(browser,width,height):
                 image_pdf.get_by_role('button',name='Cancel',exact=True).click()
                 expect(image_pdf).to_have_count(0,timeout=10000);page.evaluate('()=>clearAttachments()')
                 assert len(posts)==before and not payloads and not personal and not source_calls and page.evaluate('!profile?.onlineResearch&&window.sharedDemoSelected()')
+                # Automatic private one-table literal XLSX creation under the
+                # normal shared-demo provider selection: no quota/POST.
+                from tests.browser_csv_xlsx_device import CSV,CSV_GRID
+                from tests.test_csv_xlsx_device import verify_workbook
+                before=len(posts)
+                page.locator('#attachments').set_input_files({'name':'private.csv','mimeType':'text/csv','buffer':CSV})
+                page.locator('#message').fill('Convert this CSV to XLSX')
+                expect(page.locator('#send')).to_have_accessible_description('Create text-only XLSX on this device. No model or upload.')
+                page.locator('#send').click()
+                local_xlsx=page.get_by_role('dialog',name='Create XLSX from table on device',exact=True)
+                expect(local_xlsx).to_be_visible()
+                local_xlsx.get_by_role('button',name='Create XLSX',exact=True).click()
+                expect(local_xlsx.get_by_text('Verified values-as-text XLSX',exact=True)).to_be_visible(timeout=30000)
+                with page.expect_download() as event:local_xlsx.get_by_role('button',name='Download XLSX',exact=True).click()
+                verify_workbook(Path(event.value.path()).read_bytes(),CSV_GRID)
+                local_xlsx.get_by_role('button',name='Cancel',exact=True).click()
+                expect(local_xlsx).to_have_count(0,timeout=10000);page.evaluate('()=>clearAttachments()')
+                assert len(posts)==before and not payloads and not personal and not source_calls and page.evaluate('!profile?.onlineResearch&&window.sharedDemoSelected()')
                 page.locator('#message').fill('Main first')
                 expect(page.locator('.shared-main-notice')).to_have_count(0)
                 expect(page.locator('#send')).to_have_accessible_description(re.compile('Groq.*public sources.*No|Groq.*public sources.*no chat history',re.I))

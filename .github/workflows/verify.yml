@@ -50,6 +50,10 @@ jobs:
         run: python -m tests.browser_table_device
       - name: Verify private two-table literal combination in Chromium and WebKit
         run: python -m tests.browser_table_combine_device
+      - name: Verify private CSV or TSV to literal-text XLSX in Chromium and WebKit
+        run: python -m tests.browser_csv_xlsx_device
+      - name: Verify pending task and private workbook routing isolation in Chromium
+        run: python -m tests.browser_task_csv_xlsx_integration
       - name: Verify private selected-sheet XLSX analysis in Chromium and WebKit
         run: python -m tests.browser_xlsx_device
       - name: Verify private two-file text comparison in Chromium and WebKit
