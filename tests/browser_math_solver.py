@@ -5,6 +5,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from threading import Thread
 from playwright.sync_api import sync_playwright,expect
+from tests.browser_local_command_preflight import not_local, prepare_local
 from app import Chat,ThreadingHTTPServer
 from backend.accounts import Accounts
 from backend.model import HybridRouterAdapter
@@ -68,14 +69,16 @@ def exercise(browser,origin,width,height,touch,*,local=False,model_ready=False):
             page.wait_for_function("m=>!activeSendingTurn()&&visibleMessages.at(-1)?.role==='assistant'&&visibleMessages.at(-1).content===m",arg=expected)
             page.evaluate("()=>switchThread('__draft__')")
             page.wait_for_function("()=>activeThreadId==='__draft__'&&!input.disabled")
-    def ask(message,wanted):
-        field.fill(message);expect(send).to_be_enabled()
+    def ask(message,wanted,wrapped=False):
+        if wrapped:prepare_local(page,field,send,message,"math-recipient-description")
+        else:field.fill(message);expect(send).to_be_enabled()
         expect(send).to_have_attribute("aria-describedby","math-recipient-description")
         before=len(math);(send.tap if touch else send.click)()
         page.wait_for_function("w=>!activeSendingTurn()&&visibleMessages.at(-1)?.role==='assistant'&&visibleMessages.at(-1).content.includes(w)",arg=wanted)
         assert len(math)==before+1,(math,ordinary,errors)
+        assert math[-1]["message"]==message
         return page.evaluate("()=>visibleMessages.at(-1)")
-    first=ask("Solve 2x+5=13","**Answer:** `x = 4`")
+    first=ask("Solve 2x+5=13","**Answer:** `x = 4`",wrapped=True)
     assert "LHS = 13, RHS = 13" in first["content"] and "No model or external internet lookup" in first["content"]
     assert not first.get("sources")
     # Verify actual rendered visible result as well as structured state.
@@ -84,7 +87,7 @@ def exercise(browser,origin,width,height,touch,*,local=False,model_ready=False):
     page.reload(wait_until="domcontentloaded")
     page.wait_for_function("tid=>activeThreadId===tid&&visibleMessages.some(m=>m.role==='assistant'&&m.content.includes('LHS = 13'))",arg=tid)
     assert page.evaluate("()=>visibleMessages.find(m=>m.role==='assistant').content")==first["content"]
-    ta=ask("தீர்க்கவும்: x/2+1/3=5/6","**விடை:** `x = 1`")
+    ta=ask("தீர்க்கவும்: x/2+1/3=5/6","**விடை:** `x = 1`",wrapped=True)
     assert "மூலச் சமன்பாட்டில் சரிபார்ப்பு" in ta["content"] and "LHS = 5/6" in ta["content"]
     two=ask("x²−5x+6=0","**Answer:** `x = 2`, `x = 3`")
     assert "D = (-5)² − 4×1×(6) = 1" in two["content"]

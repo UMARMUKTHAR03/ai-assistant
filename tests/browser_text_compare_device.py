@@ -11,6 +11,7 @@ from tempfile import TemporaryDirectory
 from threading import Thread
 
 from playwright.sync_api import sync_playwright,expect
+from tests.browser_local_command_preflight import not_local, prepare_local
 from app import Chat,ThreadingHTTPServer
 from backend.accounts import Accounts
 from backend.model import MockAdapter
@@ -117,10 +118,11 @@ def exercise(browser,origin,w,h,touch,local,srv,engine):
     assert not requests
     # Exactly selected local pair triggers reviewed dialog before any model/upload
     # even on keyless signed-in account; downloads leave composer untouched.
+    not_local(p,field,send,"\n"+COMMAND_EN+"\n","compare-recipient-description")
     p.locator("#attachments").set_input_files([file("first.txt",OLD),file("second.md",NEW)])
-    field.fill(COMMAND_TA if touch else COMMAND_EN);expect(send).to_be_enabled();tap(send);expect(d).to_be_visible()
+    wrapped=prepare_local(p,field,send,COMMAND_TA if touch else COMMAND_EN,"compare-recipient-description");tap(send);expect(d).to_be_visible()
     run();verify(counts=counts);close()
-    assert field.input_value()==(COMMAND_TA if touch else COMMAND_EN)
+    assert field.input_value()==wrapped
     assert p.evaluate("()=>selectedFiles.map(f=>f.name)")==["first.txt","second.md"]
     p.evaluate("()=>{clearAttachments();input.value='';input.dispatchEvent(new Event('input',{bubbles:true}));}")
     open_tool();choose_pair(b'',b'\n');run();assert_report(download("json"),b'',b'\n',{"equal":0,"removed":0,"added":1});close()

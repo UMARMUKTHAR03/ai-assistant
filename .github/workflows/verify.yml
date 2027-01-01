@@ -37,6 +37,7 @@ jobs:
           python scripts/prepare_pdf_device.py
           python -m playwright install --with-deps webkit
           python -m tests.browser_pdf_device
+          python -m tests.browser_pdf_command_routing
       - name: Verify private device image edit workflows in Chromium and WebKit
         run: python -m tests.browser_image_device
       - name: Verify keyless automatic device image routing in Chromium and WebKit

@@ -388,18 +388,28 @@ imageRecipientDesc.className="turn-status";
 imageRecipientDesc.hidden=true;
 imageRecipientDesc.setAttribute("aria-live","polite");
 turnStatus.before(imageRecipientDesc);
+const pdfRecipientDesc=document.createElement("p");
+pdfRecipientDesc.id="pdf-recipient-description";
+pdfRecipientDesc.className="turn-status";
+pdfRecipientDesc.hidden=true;
+pdfRecipientDesc.setAttribute("aria-live","polite");
+turnStatus.before(pdfRecipientDesc);
 function syncSharedDemoNotice(){
-    const clock=Boolean(window.currentClockIntent?.(input.value)&&currentClockDraft()&&!activeSendingTurn());
+    const clock=Boolean(currentClockDraft()&&!activeSendingTurn());
     const math=Boolean(localMathDraft()&&!activeSendingTurn());
     const table=Boolean(localTableDraft()&&!activeSendingTurn());
     const compare=Boolean(localCompareDraft()&&!activeSendingTurn());
     const docx=Boolean(localDocxDraft()&&!activeSendingTurn());
     const pptx=Boolean(localPptxDraft()&&!activeSendingTurn());
     const image=!activeSendingTurn()&&localImageDraft();
+    const pdf=!activeSendingTurn()&&localPdfDraft();
     const imageHint=image==="edit"?"On-device image edit. No model or upload.":image==="missing"?"Choose one PNG, JPEG or WebP image. No model needed.":image==="refuse"?"This edit needs a supported on-device image operation. Nothing uploaded.":"";
     const imageHintChanged=imageRecipientDesc.textContent!==imageHint||imageRecipientDesc.hidden===Boolean(imageHint);
     if(imageHintChanged){imageRecipientDesc.textContent=imageHint;imageRecipientDesc.hidden=!imageHint;}
-    const active=window.sharedDemoSelected()&&!activeSendingTurn()&&!clock&&!math&&!table&&!compare&&!docx&&!pptx&&!image;
+    const pdfHint=pdf==="read"?"On-device PDF text extraction. No model or upload.":pdf==="missing"?"Choose one PDF. No model needed.":pdf==="refuse"?"Choose one supported PDF for private extraction. Nothing uploaded.":"";
+    const pdfHintChanged=pdfRecipientDesc.textContent!==pdfHint||pdfRecipientDesc.hidden===Boolean(pdfHint);
+    if(pdfHintChanged){pdfRecipientDesc.textContent=pdfHint;pdfRecipientDesc.hidden=!pdfHint;}
+    const active=window.sharedDemoSelected()&&!activeSendingTurn()&&!clock&&!math&&!table&&!compare&&!docx&&!pptx&&!image&&!pdf;
     clockRecipientDesc.hidden=!clock;
     mathRecipientDesc.hidden=!math;
     tableRecipientDesc.hidden=!table;
@@ -408,6 +418,7 @@ function syncSharedDemoNotice(){
     pptxRecipientDesc.hidden=!pptx;
     sharedRecipientDesc.hidden=!active;
     if(image)send.setAttribute("aria-describedby",imageRecipientDesc.id);
+    else if(pdf)send.setAttribute("aria-describedby",pdfRecipientDesc.id);
     else if(clock)send.setAttribute("aria-describedby",clockRecipientDesc.id);
     else if(math)send.setAttribute("aria-describedby",mathRecipientDesc.id);
     else if(table)send.setAttribute("aria-describedby",tableRecipientDesc.id);
@@ -415,8 +426,8 @@ function syncSharedDemoNotice(){
     else if(docx)send.setAttribute("aria-describedby",docxRecipientDesc.id);
     else if(pptx)send.setAttribute("aria-describedby",pptxRecipientDesc.id);
     else if(active)send.setAttribute("aria-describedby",sharedRecipientDesc.id);
-    else if([sharedRecipientDesc.id,clockRecipientDesc.id,mathRecipientDesc.id,tableRecipientDesc.id,compareRecipientDesc.id,docxRecipientDesc.id,pptxRecipientDesc.id,imageRecipientDesc.id].includes(send.getAttribute("aria-describedby")))send.removeAttribute("aria-describedby");
-    if(imageHintChanged)resizeComposer();
+    else if([sharedRecipientDesc.id,clockRecipientDesc.id,mathRecipientDesc.id,tableRecipientDesc.id,compareRecipientDesc.id,docxRecipientDesc.id,pptxRecipientDesc.id,imageRecipientDesc.id,pdfRecipientDesc.id].includes(send.getAttribute("aria-describedby")))send.removeAttribute("aria-describedby");
+    if(imageHintChanged||pdfHintChanged)resizeComposer();
 }
 window.updateSharedDemoStatus=status=>{ensureSharedMode(status);window.sharedMain=status?.sharedMain||null;syncSharedDemoNotice();syncGeminiContextControl();window.syncSearch?.();};
 function textProviderRevision() {
@@ -496,30 +507,38 @@ function currentClockScope(thread=activeThreadId) {
     const meta=threadListData.find(c=>c.id===thread)||(routeConversationMeta?.id===thread?routeConversationMeta:null);
     return Boolean(meta&&!meta.locked&&!meta.archived&&(!meta.space||meta.space==="General")&&(!meta.mode||meta.mode==="chat")&&!meta.study);
 }
+// Normalize only the candidate command, exactly as existing form submission.
+// Leave the editable draft, interior text, classifier bounds and history intact.
+function composerCommand(message=input.value){
+    return typeof message==="string"?message.trim():message;
+}
 function currentClockDraft(message=input.value) {
-    return currentClockScope()&&window.currentClockIntent?.(message)&&!selectedFiles.length&&!activeReplyQuote&&
+    return currentClockScope()&&window.currentClockIntent?.(composerCommand(message))&&!selectedFiles.length&&!activeReplyQuote&&
         !readingFiles&&!composing&&!handleCallText&&!capture&&!activeCall;
 }
 function localMathDraft(message=input.value){
-    return currentClockScope()&&window.localMathIntent?.(message)&&!selectedFiles.length&&!activeReplyQuote&&
+    return currentClockScope()&&window.localMathIntent?.(composerCommand(message))&&!selectedFiles.length&&!activeReplyQuote&&
         !readingFiles&&!composing&&!handleCallText&&!capture&&!activeCall;
 }
 function localTableDraft(message=input.value){
-    return currentClockScope()&&activeThreadId!=="__temp__"&&window.tableDeviceAllowed?.()&&selectedFiles.length===1&&window.tableDeviceMatches?.(message,selectedFiles[0].name)&&!activeReplyQuote&&!readingFiles&&!composing&&!handleCallText&&!capture&&!activeCall;
+    return currentClockScope()&&activeThreadId!=="__temp__"&&window.tableDeviceAllowed?.()&&selectedFiles.length===1&&window.tableDeviceMatches?.(composerCommand(message),selectedFiles[0].name)&&!activeReplyQuote&&!readingFiles&&!composing&&!handleCallText&&!capture&&!activeCall;
 }
 function localCompareDraft(message=input.value){
-    return window.textCompareAllowed?.()&&window.textCompareMatches?.(message,selectedFiles);
+    return window.textCompareAllowed?.()&&window.textCompareMatches?.(composerCommand(message),selectedFiles);
 }
 function localDocxDraft(message=input.value){
-    return window.docxDeviceAllowed?.()&&window.docxDeviceIntent?.(message)&&selectedFiles.length===1&&window.docxDeviceLocal?.(selectedFiles[0]);
+    return window.docxDeviceAllowed?.()&&window.docxDeviceIntent?.(composerCommand(message))&&selectedFiles.length===1&&window.docxDeviceLocal?.(selectedFiles[0]);
 }
 function localPptxDraft(message=input.value){
-    return window.pptxDeviceAllowed?.()&&window.pptxDeviceIntent?.(message)&&selectedFiles.length===1&&window.pptxDeviceLocal?.(selectedFiles[0]);
+    return window.pptxDeviceAllowed?.()&&window.pptxDeviceIntent?.(composerCommand(message))&&selectedFiles.length===1&&window.pptxDeviceLocal?.(selectedFiles[0]);
+}
+function localPdfDraft(message=input.value){
+    return window.pdfDeviceDraftRoute?.(composerCommand(message),selectedFiles)||null;
 }
 function localImageDraft(message=input.value){
     // Use the same outer-whitespace normalization as the form submit path.
     // The image grammar still rejects internal line breaks/extra text.
-    return window.imageDeviceDraftRoute?.(typeof message==="string"?message.trim():message,selectedFiles)||null;
+    return window.imageDeviceDraftRoute?.(composerCommand(message),selectedFiles)||null;
 }
 function syncSendButton() {
     syncSharedDemoNotice();
@@ -541,7 +560,7 @@ function syncSendButton() {
         send.setAttribute("aria-label", "Send message");
         send.title = "Send message";
         sendIcon.setAttribute("href", "#icon-send");
-        send.disabled = (!chatReady&&!currentClockDraft()&&!localMathDraft()&&!localTableDraft()&&!localCompareDraft()&&!localDocxDraft()&&!localPptxDraft()&&!localImageDraft()) || workspaceThreadHistoryBlocked() || assistantPaused || readingFiles || inDictation || Boolean(window.providerMutationBusy?.());
+        send.disabled = (!chatReady&&!currentClockDraft()&&!localMathDraft()&&!localTableDraft()&&!localCompareDraft()&&!localDocxDraft()&&!localPptxDraft()&&!localImageDraft()&&!localPdfDraft()) || workspaceThreadHistoryBlocked() || assistantPaused || readingFiles || inDictation || Boolean(window.providerMutationBusy?.());
     }
 }
 
@@ -3041,9 +3060,11 @@ function appendDraftFiles(chosen) {
     const localDocx=!chatReady&&window.docxDeviceAllowed?.()&&pair.length===1&&window.docxDeviceLocal?.(pair[0]);
     const localPptx=!chatReady&&window.pptxDeviceAllowed?.()&&pair.length===1&&window.pptxDeviceLocal?.(pair[0]);
     const localImage=!chatReady&&window.keylessImageSelection?.(pair);
+    const localPdf=!chatReady&&window.keylessPdfSelection?.(pair);
     if (!chosen.length || assistantPaused || readingFiles || input.readOnly || input.disabled) return;
-    if(!chatReady&&!localTable&&!localCompare&&!localDocx&&!localPptx&&!localImage){
-        if(window.keylessImageSelectionIssue?.(pair))showTurnStatus("For on-device image edits, choose exactly one nonempty PNG, JPEG or WebP within the 8 MiB and current attachment limit. Your draft is retained.",true);
+    if(!chatReady&&!localTable&&!localCompare&&!localDocx&&!localPptx&&!localImage&&!localPdf){
+        if(window.keylessPdfSelectionIssue?.(pair))showTurnStatus("For private PDF extraction, choose exactly one nonempty PDF within the 5 MiB and current attachment limit. Your draft is retained.",true);
+        else if(window.keylessImageSelectionIssue?.(pair))showTurnStatus("For on-device image edits, choose exactly one nonempty PNG, JPEG or WebP within the 8 MiB and current attachment limit. Your draft is retained.",true);
         return;
     }
     const files = [...selectedFiles, ...chosen];
@@ -3187,12 +3208,13 @@ form.addEventListener("submit", async (event) => {
         return;
     }
     const epoch = threadEpoch;
-    const rawMessage = input.value.trim();
+    const rawMessage = composerCommand();
     const files = [...selectedFiles];
     // Explicit supported image imperatives remain local, even when the
     // currently selected chat model cannot receive files. Never run them
     // through provider consent, extraction or asset upload as a fallback.
     if(window.routeDeviceImageEdit?.(rawMessage,files))return;
+    if(window.routeDevicePdf?.(rawMessage,files))return;
     if(window.routeDeviceTableAnalysis?.(rawMessage,files))return;
     if(window.routeDeviceTextCompare?.(rawMessage,files))return;
     if(window.routeDeviceDocx?.(rawMessage,files))return;

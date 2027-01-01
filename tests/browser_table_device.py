@@ -13,6 +13,7 @@ from threading import Thread
 
 from PIL import Image
 from playwright.sync_api import sync_playwright,expect
+from tests.browser_local_command_preflight import not_local, prepare_local
 from app import Chat,ThreadingHTTPServer
 from backend.accounts import Accounts
 from backend.model import MockAdapter
@@ -165,6 +166,7 @@ def exercise(browser,origin,w,h,touch,local,srv,engine,model_ready):
         cancel()
     # Actual composer routing before provider/upload, with unavailable-model
     # account in three viewport rows. Ordinary question is never intercepted.
+    not_local(p,field,send,'\nAnalyze this CSV\n','table-recipient-description')
     p.locator('#attachments').set_input_files({'name':'auto.csv','mimeType':'text/csv','buffer':SALES})
     assert p.evaluate('()=>selectedFiles.length===1')
     field.fill('What is in this file?')
@@ -173,14 +175,14 @@ def exercise(browser,origin,w,h,touch,local,srv,engine,model_ready):
     assert p.evaluate("()=>tableDeviceMatches('Analyze this table','sample.xlsx')===true")
     assert p.evaluate("()=>routeDeviceTableAnalysis('Analyze this CSV',[new File(['fixture'],'sample.xlsx')])===false")
     assert p.evaluate("()=>routeDeviceTableAnalysis('Analyze this CSV and forecast next month',selectedFiles)===false")
-    field.fill('Analyze this CSV');expect(send).to_be_enabled();tap(send);expect(d).to_be_visible()
-    assert field.input_value()=='Analyze this CSV' and p.evaluate('()=>selectedFiles[0].name')=='auto.csv'
+    wrapped=prepare_local(p,field,send,'Analyze this CSV','table-recipient-description');tap(send);expect(d).to_be_visible()
+    assert field.input_value()==wrapped and p.evaluate('()=>selectedFiles[0].name')=='auto.csv'
     start();analyze();verify_report();cancel()
-    assert field.input_value()=='Analyze this CSV' and p.evaluate('()=>selectedFiles.length')==1
+    assert field.input_value()==wrapped and p.evaluate('()=>selectedFiles.length')==1
     # Tamil exact command (not general translated model intent).
-    field.fill('இந்த csv கோப்பை பகுப்பாய்வு செய்');expect(send).to_be_enabled();tap(send);expect(d).to_be_visible();start();analyze()
+    wrapped=prepare_local(p,field,send,'இந்த csv கோப்பை பகுப்பாய்வு செய்','table-recipient-description');tap(send);expect(d).to_be_visible();start();analyze()
     close_table(lambda:tap(d.get_by_role('button',name='Add summary and remove original attachment',exact=True)),transition_timeout=10000)
-    assert field.input_value().startswith('இந்த csv கோப்பை பகுப்பாய்வு செய்') and 'Sum: 3.5' in field.input_value()
+    assert field.input_value().startswith(wrapped) and 'Sum: 3.5' in field.input_value()
     assert p.evaluate('()=>selectedFiles.length')==0 and not sent and files()==[]
     if not model_ready:expect(send).to_be_disabled()
     field.fill('')

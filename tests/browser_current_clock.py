@@ -6,6 +6,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from threading import Thread
 from playwright.sync_api import sync_playwright,expect
+from tests.browser_local_command_preflight import not_local, prepare_local
 from app import Chat,ThreadingHTTPServer
 from backend.accounts import Accounts
 from backend.model import MockAdapter
@@ -59,14 +60,17 @@ def exercise(browser,origin,width,height,touch,*,local=False,model_ready=False):
         page.wait_for_function("()=>visibleMessages.some(m=>m.content==='Mock reply: What is time?')")
         page.evaluate("()=>switchThread('__draft__')")
         expect(field).to_be_enabled()
-    def ask(message,expected):
-        field.fill(message);expect(send).to_be_enabled()
+    def ask(message,expected,wrapped=False):
+        if wrapped:prepare_local(page,field,send,message,"clock-recipient-description")
+        else:field.fill(message);expect(send).to_be_enabled()
+        expect(send).to_have_attribute("aria-describedby","clock-recipient-description")
         count=len(clock_payloads)
         (send.tap if touch else send.click)()
         page.wait_for_function("expected=>visibleMessages.some(m=>m.role==='assistant'&&m.content.includes(expected))",arg=expected)
         assert len(clock_payloads)==count+1,(clock_payloads,post,errors)
+        assert clock_payloads[-1]["message"]==message
         return page.evaluate("()=>visibleMessages.at(-1)")
-    first=ask("What's the time in Abu Dhabi now?","Abu Dhabi, UAE")
+    first=ask("What's the time in Abu Dhabi now?","Abu Dhabi, UAE",wrapped=True)
     assert "UTC+04:00" in first["content"] and "no internet lookup" in first["content"]
     assert first["sources"][0]["title"]=="IANA time zone database 2026f"
     checked=datetime.fromisoformat(first["sources"][0]["retrieved"])
@@ -84,7 +88,7 @@ def exercise(browser,origin,width,height,touch,*,local=False,model_ready=False):
     page.reload(wait_until="domcontentloaded")
     page.wait_for_function("tid=>activeThreadId===tid&&visibleMessages.some(m=>m.role==='assistant'&&m.sources?.[0]?.publisher==='IANA')",arg=tid)
     assert page.evaluate("()=>visibleMessages.find(m=>m.role==='assistant').sources[0].retrieved")==first["sources"][0]["retrieved"]
-    ta=ask("சென்னையில் இப்போ என்ன நேரம்?","சென்னை, இந்தியா")
+    ta=ask("சென்னையில் இப்போ என்ன நேரம்?","சென்னை, இந்தியா",wrapped=True)
     assert "UTC+05:30" in ta["content"] and "சரிபார்த்த நேரம்" in ta["content"]
     pair=ask("Current time in Dubai and Chennai","Dubai, UAE")
     assert "Chennai, India" in pair["content"] and pair["content"].count("Checked")==1

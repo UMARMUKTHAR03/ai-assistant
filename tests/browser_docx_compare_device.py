@@ -11,6 +11,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from threading import Thread
 from playwright.sync_api import sync_playwright,expect
+from tests.browser_local_command_preflight import not_local, prepare_local
 from app import Chat,ThreadingHTTPServer
 from backend.accounts import Accounts
 from backend.model import MockAdapter
@@ -119,11 +120,12 @@ def exercise(browser,origin,w,h,touch,local,engine,srv):
     tap(d.get_by_role("button",name="Swap Original and Revised"));expect(d.get_by_text("Reviewed comparison",exact=True)).to_be_hidden()
     run();verify(NEW,OLD,records(True),records());close()
     # Exact automatically routed selected pair in ordinary chat, no raw send.
+    not_local(p,field,send,"\n"+EN+"\n","compare-recipient-description")
     p.locator("#attachments").set_input_files([file("a.docx",OLD),file("b.docx",NEW)])
     command=TA if w==390 else "Compare these two files" if w==320 else EN
-    field.fill(command);expect(send).to_be_enabled();assert send.get_attribute("aria-describedby")=="compare-recipient-description"
+    wrapped=prepare_local(p,field,send,command,"compare-recipient-description");assert send.get_attribute("aria-describedby")=="compare-recipient-description"
     tap(send);expect(d).to_be_visible();run();verify();close()
-    assert field.input_value()==command and p.evaluate("()=>selectedFiles.map(f=>f.name)")==["a.docx","b.docx"]
+    assert field.input_value()==wrapped and p.evaluate("()=>selectedFiles.map(f=>f.name)")==["a.docx","b.docx"]
     p.evaluate("()=>{clearAttachments();input.value='';input.dispatchEvent(new Event('input',{bubbles:true}));}")
     # A refused revision must return no partial successful original report.
     open_tool();choose(right=HIDDEN);tap(d.get_by_role("button",name="Compare",exact=True))

@@ -12,6 +12,7 @@ from tempfile import TemporaryDirectory
 from threading import Thread
 
 from playwright.sync_api import sync_playwright,expect
+from tests.browser_local_command_preflight import not_local, prepare_local
 from app import Chat,ThreadingHTTPServer
 from backend.accounts import Accounts
 from backend.model import MockAdapter
@@ -109,14 +110,16 @@ def exercise(browser,origin,w,h,touch,local,engine):
     assert p.evaluate(f"()=>docxDeviceIntent({json.dumps(COMMAND_TA)})")
     open_tool();choose();elapsed=run();review=verify();close()
     # Exact local automatic route before upload/provider even without a model.
-    field.fill(COMMAND_TA if w==390 else COMMAND_EN)
-    p.locator("#attachments").set_input_files(file());expect(send).to_be_enabled()
+    command=COMMAND_TA if w==390 else COMMAND_EN
+    not_local(p,field,send,"\n"+command+"\n","docx-recipient-description")
+    p.locator("#attachments").set_input_files(file())
+    wrapped=prepare_local(p,field,send,command,"docx-recipient-description")
     assert "docx-recipient-description"==send.get_attribute("aria-describedby")
     tap(send);expect(d).to_be_visible();run()
     assert_report(download("json"))
-    assert field.input_value() in {COMMAND_EN,COMMAND_TA} and p.evaluate("()=>selectedFiles.length")==1
+    assert field.input_value()==wrapped and p.evaluate("()=>selectedFiles.length")==1
     close(lambda:tap(d.get_by_role("button",name="Add reviewed text and remove original attachment",exact=True)))
-    value=field.input_value();assert value.startswith(COMMAND_TA if w==390 else COMMAND_EN) and TEXT in value and "[Table 1" in value
+    value=field.input_value();assert value.startswith(wrapped) and TEXT in value and "[Table 1" in value
     assert p.evaluate("()=>selectedFiles.length")==0
     field.fill("Keep earlier draft  ");open_tool();choose();run()
     close(lambda:tap(d.get_by_role("button",name="Add reviewed text to chat draft",exact=True)))
