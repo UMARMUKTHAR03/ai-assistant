@@ -1155,6 +1155,7 @@
         const tableTool=$("#table-device-file-tool");if(tableTool)tableTool.hidden=!window.tableDeviceAllowed?.()||activeThreadId==="__temp__"||dot;
         const compareTool=$("#text-compare-file-tool");if(compareTool)compareTool.hidden=!window.textCompareAllowed?.();
         const docxTool=$("#docx-device-file-tool");if(docxTool)docxTool.hidden=!window.docxDeviceAllowed?.();
+        const pptxTool=$("#pptx-device-file-tool");if(pptxTool)pptxTool.hidden=!window.pptxDeviceAllowed?.();
         attachFiles.querySelector(".tool-name").textContent = phoneDot ? "Files" : "Add photos & files";
         attachFiles.querySelector("small").textContent = phoneDot ? "Choose a document or media file" : "Upload from computer";
     };
@@ -1192,6 +1193,14 @@
     });
     docxFileTool.id="docx-device-file-tool";
     docxFileTool.hidden=!window.docxDeviceAllowed?.();
+
+    const pptxFileTool=tool("Read PowerPoint on device", "PPTX slide text; no upload", "edit", () => {
+        setAttachmentMenu(false);
+        const one=selectedFiles.length===1&&window.pptxDeviceLocal?.(selectedFiles[0])?selectedFiles[0]:null;
+        window.openPptxDevice?.(null,one);
+    });
+    pptxFileTool.id="pptx-device-file-tool";
+    pptxFileTool.hidden=!window.pptxDeviceAllowed?.();
 
     tool("Add Space files", "Browse and search your files", "sidebar-space-stack", pick);
     const projectFileTool = tool("Project files", "Link, remove or attach files in this project", "space", () => {

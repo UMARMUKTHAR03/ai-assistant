@@ -43,3 +43,5 @@ web/vendor/sax-2.0.1/LICENSE.md -text
 web/text_compare_worker.js -text
 
 web/docx_device_worker.js -text
+
+web/pptx_device_worker.js -text
