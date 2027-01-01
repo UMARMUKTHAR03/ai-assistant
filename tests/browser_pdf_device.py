@@ -2,6 +2,7 @@
 No private documents, provider calls, remote resources, or browser security bypass.
 """
 import base64
+import hashlib
 import io
 import os
 import secrets
@@ -133,7 +134,21 @@ def exercise(browser,origin,width,height,touch,local,fixtures,engine,srv):
     tap(p.locator('#sidebar-space-btn'));expect(p.locator('#space-view')).to_be_visible();tap(p.locator('#space-view').get_by_role('button',name='All',exact=True))
     def open_saved(name):
         tap(p.get_by_role('button',name='More options for '+name,exact=True));menu=p.get_by_role('dialog',name=name,exact=True);tap(menu.get_by_role('button',name='Read PDF on device',exact=True));d=p.get_by_role('dialog',name='Read PDF on device',exact=True);expect(d).to_be_visible();return d
-    d=open_saved('saved.pdf');v=extract(d).input_value();assert 'Invoice 1234' in v;name,text=download(d,'Download TXT');assert 'saved - extracted text' in name and 'Invoice 1234' in text;assert len(files())==1
+    d=open_saved('saved.pdf');v=extract(d).input_value();assert 'Invoice 1234' in v
+    name,text=download(d,'Download TXT')
+    # Test-only diagnostic for the synthetic saved invoice. Keep both prior
+    # filename/content requirements, and also compare the complete reviewed
+    # text to the actual download. Do not relax browser-specific outcomes.
+    evidence=(f'engine={engine} {width}x{height} filename={name!r} '
+              f'expected_preview_chars={len(v)} actual_chars={len(text)} '
+              f'expected_sha256={hashlib.sha256(v.encode()).hexdigest()} '
+              f'actual_sha256={hashlib.sha256(text.encode()).hexdigest()} '
+              f'expected_preview={v[:180]!r} actual_download={text[:180]!r}')
+    print('Saved PDF download diagnostic:',evidence,flush=True)
+    assert 'saved - extracted text' in name,evidence
+    assert 'Invoice 1234' in text,evidence
+    assert text==v,evidence
+    assert len(files())==1
     original=space('download',source='generated',id=fid);assert base64.b64decode(original['data'])==fixtures['invoice']
     if engine=='chromium' and width==1363 and not local:
         # Preserve the actual source API response; delay only its delivery to
