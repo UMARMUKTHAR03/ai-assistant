@@ -8,15 +8,24 @@ ROOT=Path(__file__).resolve().parents[1]
 WORKER=ROOT/'web/table_device_worker.js'
 VENDOR=ROOT/'web/vendor/papaparse-5.7.2'
 PINS={
-    WORKER:(8053,'bb2ef4d47e2dad08b832062450d7095406d6d88ece01e63e86af6d1d02c92283'),
+    WORKER:(9373,'69040596480435164812f972e1516821dfd55fd7d422d3b90f41daac384fafd7'),
     VENDOR/'papaparse.min.js':(19025,'d2009fd09efaec312e3174c4b6c91ea9b6bf7896cab171de79794d535cb1910a'),
     VENDOR/'LICENSE':(1079,'99aa68e4b42758b09828a46515f70369e5463458ab7a990189f641af2b8d9b4e'),
 }
-PREFIX='/table-device/5.7.2-bb2ef4d47e2d-d2009fd09efa/'
+PREFIX='/table-device/5.7.2-690405964804-d2009fd09efa/'
+XLSX_WORKER=ROOT/'web/xlsx_device_worker.js'
+SAX_VENDOR=ROOT/'web/vendor/sax-2.0.1'
+XLSX_PINS={
+    XLSX_WORKER:(30751,'90b35924418f1f1e9120f3b8f2946dc96021431402490fbd841d13928fdb153a'),
+    SAX_VENDOR/'index.min.js':(29217,'0e27a928cb68509a1e1e4698662144dee1f8395bd5bcd9541083a0f490b27a88'),
+    SAX_VENDOR/'LICENSE.md':(1552,'8a1af140fdfbf5afd3df27f7e662f989c5b963a300020dfafce42033cae9e004'),
+}
+XLSX_URL=PREFIX+'workbook-2.0.1-90b35924418f-0e27a928cb68.js'
+SAX_LICENSE=PREFIX+'sax-2.0.1-LICENSE.md'
 URL=PREFIX+'worker.js'
 
-def snapshot(path):
-    size,digest=PINS[path]
+def snapshot(path,pins=None):
+    size,digest=(PINS if pins is None else pins)[path]
     opened,identity=_open_asset(path,size)
     with opened as f:
         body=f.read(size+1)
@@ -42,15 +51,24 @@ def handle(h):
             candidate='http://'+host[0]
             if h.headers.get_all('Origin') in (None,[candidate]) and h.headers.get_all('Sec-Fetch-Site') in (None,['same-origin'],['none']):origin=candidate
     if not origin:_respond(h,403,b'Open ChatTPG at its own address.');return True
-    if h.path not in (URL,PREFIX+'LICENSE'):
+    if h.path not in (URL,PREFIX+'LICENSE',XLSX_URL,SAX_LICENSE):
         _respond(h,404,b'On-device table tool unavailable.');return True
     try:
         license=snapshot(VENDOR/'LICENSE')
-        if h.path==URL:
+        if h.path in (URL,XLSX_URL):
             # One classic worker response, verified code + full notice. No
             # imports/CDN, network, subordinate workers or dynamic execution.
             body=b'/*\n'+license+b'\n*/\n'+snapshot(VENDOR/'papaparse.min.js')+b'\n;\n'+snapshot(WORKER)
+            if h.path==XLSX_URL:
+                sax_license=snapshot(SAX_VENDOR/'LICENSE.md',XLSX_PINS)
+                # Static classic-worker closure for the official dependency-free
+                # CJS bundle. No require/import/eval, extra requests or scripts.
+                workbook=(b'/*\n'+sax_license+b'\n*/\nconst DeviceSaxParser=(()=>{const exports={};\n'
+                          +snapshot(SAX_VENDOR/'index.min.js',XLSX_PINS)+b'\n;return exports.parser;})();\n'
+                          +snapshot(XLSX_WORKER,XLSX_PINS)+b'\n;\n')
+                body=workbook+body
             mime='text/javascript; charset=utf-8'
+        elif h.path==SAX_LICENSE:body=snapshot(SAX_VENDOR/'LICENSE.md',XLSX_PINS);mime='text/plain; charset=utf-8'
         else:body=license;mime='text/plain; charset=utf-8'
         _respond(h,200,body,content_type=mime,
                  policy=DENY_POLICY+"; script-src 'none'; worker-src 'none'; connect-src 'none'",

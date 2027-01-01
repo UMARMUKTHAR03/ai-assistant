@@ -1168,9 +1168,9 @@
         window.openImageDevice?.(null,one);
     });
     imageFileTool.id="image-device-file-tool";
-    const tableFileTool=tool("Analyze table on device", "CSV/TSV statistics and charts; no upload", "edit", () => {
+    const tableFileTool=tool("Analyze table on device", "CSV/TSV/XLSX statistics and charts; no upload", "edit", () => {
         setAttachmentMenu(false);
-        const one=selectedFiles.length===1&&/\.(csv|tsv)$/i.test(selectedFiles[0].name)?selectedFiles[0]:null;
+        const one=selectedFiles.length===1&&window.tableDeviceName?.(selectedFiles[0].name)?selectedFiles[0]:null;
         window.openTableDevice?.(null,one);
     });
     tableFileTool.id="table-device-file-tool";

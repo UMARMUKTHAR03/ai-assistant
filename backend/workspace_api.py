@@ -333,11 +333,11 @@ def space(chat, d):
         if action == "table-device-source":
             # Read an explicitly selected saved owner file; no parser, model,
             # upload, copy or raw identifier from conversation history.
-            unavailable="Choose an available saved CSV or TSV within this workspace’s file limit."
+            unavailable="Choose an available saved CSV, TSV or XLSX within this workspace’s file limit."
             check(set(d)=={"action","id","source","includeBytes"} and isinstance(fid,str) and 0<len(fid)<=64 and type(d["includeBytes"]) is bool,unavailable)
             cap=_device_table_cap()
             meta=db.execute(f"SELECT filename,length(data) FROM {table} WHERE id=?",(fid,)).fetchone()
-            check(meta and Path(meta[0]).suffix.lower() in {".csv",".tsv"} and 0<meta[1]<=cap,unavailable)
+            check(meta and Path(meta[0]).suffix.lower() in {".csv",".tsv",".xlsx"} and 0<meta[1]<=cap,unavailable)
             origin=db.execute("""SELECT o.thread_id,o.kind,c.id,c.locked FROM chat_file_origins o
                 LEFT JOIN conversations c ON c.id=o.thread_id WHERE o.source=? AND o.file_id=?""",(source,fid)).fetchone()
             check(not origin or (origin[1]!="pending-upload" and (not origin[0] or origin[2] and not origin[3])),

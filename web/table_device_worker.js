@@ -4,7 +4,7 @@
 "use strict";
 const LIMIT={bytes:2097152,rows:2000,cols:40,cells:40000,cell:2000,header:160};
 const SCALE=1000000n,SCALE_DIGITS=6;
-let table=null;
+let table=null,workbook=null,xlsxBusy=false;
 const fail=(message)=>{throw Error(message);};
 // Strict linear lexical preflight before Papa's row callback. It bounds work
 // even for 2 MiB of delimiters/newlines, rejects ambiguous/malformed syntax,
@@ -120,11 +120,29 @@ function analyze(numeric,category){
         categoryColumn:category===null?null:{index:category+1,label:table.headers[category]},
         valid:count,missing,invalid:0,min:format(values[0]),max:format(values[count-1]),sum:format(sum),mean:mean.value,meanRounded:mean.rounded,median,groups:groupRows};
 }
+async function workbookJob(v,id){
+    if(xlsxBusy){self.postMessage({id,ok:false,message:"A workbook is already being inspected."});return;}
+    xlsxBusy=true;table=null;
+    try{
+        if(typeof DeviceXlsx==="undefined")fail("This worker does not support XLSX.");
+        if(v.action==="open-workbook"){
+            DeviceXlsx.clear(workbook);workbook=null;workbook=await DeviceXlsx.open(v.buffer);
+            self.postMessage({id,ok:true,action:v.action,data:DeviceXlsx.list(workbook)});
+        }else{
+            const result=await DeviceXlsx.select(workbook,v.sheet,v.cached);
+            const parsed=load(result.buffer,",");
+            self.postMessage({id,ok:true,action:v.action,data:{...parsed,sheet:result.sheet,csv:result.csv}});
+        }
+    }catch(error){table=null;if(v.action==="open-workbook"){if(workbook)DeviceXlsx.clear(workbook);workbook=null;}self.postMessage({id,ok:false,message:String(error?.message||"XLSX analysis failed.").slice(0,200)});}
+    finally{xlsxBusy=false;}
+}
 self.onmessage=e=>{
     const v=e.data,id=v?.id;
     if(!Number.isSafeInteger(id)||id<1)return;
+    if(v.action==="open-workbook"||v.action==="load-sheet"){void workbookJob(v,id);return;}
+    if(xlsxBusy){self.postMessage({id,ok:false,message:"A workbook is already being inspected."});return;}
     try{
-        if(v.action==="load"){table=null;const data=load(v.buffer,v.delimiter);self.postMessage({id,ok:true,action:"load",data});}
+        if(v.action==="load"){if(workbook&&typeof DeviceXlsx!=="undefined"){DeviceXlsx.clear(workbook);workbook=null;}table=null;const data=load(v.buffer,v.delimiter);self.postMessage({id,ok:true,action:"load",data});}
         else if(v.action==="analyze"){const data=analyze(v.numeric,v.category);self.postMessage({id,ok:true,action:"analyze",data});}
         else fail("Unsupported analysis operation.");
     }catch(error){if(v?.action==="load")table=null;self.postMessage({id,ok:false,message:String(error?.message||"Table analysis failed.").slice(0,200)});}

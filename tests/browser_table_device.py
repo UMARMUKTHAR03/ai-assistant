@@ -57,7 +57,7 @@ def exercise(browser,origin,w,h,touch,local,srv,engine,model_ready):
         assert d.evaluate('d=>{const r=d.getBoundingClientRect();return r.left>=-1&&r.right<=innerWidth+1&&d.scrollWidth<=d.clientWidth+2}'),d.evaluate('d=>({w:d.clientWidth,scroll:d.scrollWidth,viewport:innerWidth})')
     def open_tool():
         tap(p.get_by_role('button',name='Add files and more',exact=True));tap(p.locator('#table-device-file-tool'));expect(d).to_be_visible();fits()
-    def pick(name,raw):d.get_by_label('Choose CSV or TSV').set_input_files({'name':name,'mimeType':'text/csv' if name.endswith('.csv') else 'text/tab-separated-values','buffer':raw})
+    def pick(name,raw):d.get_by_label('Choose CSV, TSV or XLSX').set_input_files({'name':name,'mimeType':'text/csv' if name.endswith('.csv') else 'text/tab-separated-values','buffer':raw})
     def start():
         tap(d.get_by_role('button',name='Open table',exact=True));expect(d.get_by_label('Numeric column (required)')).to_be_visible(timeout=20000);fits()
     def analyze(numeric='1',category='0'):
@@ -132,8 +132,8 @@ def exercise(browser,origin,w,h,touch,local,srv,engine,model_ready):
             };}""")
         tap(d.get_by_role('button',name='Add reviewed summary to chat draft',exact=True))
         p.wait_for_function("()=>typeof tableLocalGate.release==='function'")
-        assert d.get_by_label('Choose CSV or TSV').is_disabled()
-        d.get_by_label('Choose CSV or TSV').evaluate(r"""el=>{const dt=new DataTransfer();dt.items.add(new File(['a,b\n3,4'],'new.csv',{type:'text/csv'}));el.files=dt.files;el.dispatchEvent(new Event('change',{bubbles:true}));}""")
+        assert d.get_by_label('Choose CSV, TSV or XLSX').is_disabled()
+        d.get_by_label('Choose CSV, TSV or XLSX').evaluate(r"""el=>{const dt=new DataTransfer();dt.items.add(new File(['a,b\n3,4'],'new.csv',{type:'text/csv'}));el.files=dt.files;el.dispatchEvent(new Event('change',{bubbles:true}));}""")
         p.evaluate("()=>tableLocalGate.release()")
         expect(d.get_by_role('status')).to_contain_text('selected table changed')
         assert field.input_value()==before and d.get_by_role('button',name='Download JSON report').is_disabled()
@@ -170,7 +170,8 @@ def exercise(browser,origin,w,h,touch,local,srv,engine,model_ready):
     field.fill('What is in this file?')
     if not model_ready:expect(send).to_be_disabled()
     assert p.evaluate("()=>routeDeviceTableAnalysis('What is in this file?',selectedFiles)===false")
-    assert p.evaluate("()=>routeDeviceTableAnalysis('Analyze this table',[new File(['fixture'],'sample.xlsx')])===false")
+    assert p.evaluate("()=>tableDeviceMatches('Analyze this table','sample.xlsx')===true")
+    assert p.evaluate("()=>routeDeviceTableAnalysis('Analyze this CSV',[new File(['fixture'],'sample.xlsx')])===false")
     assert p.evaluate("()=>routeDeviceTableAnalysis('Analyze this CSV and forecast next month',selectedFiles)===false")
     field.fill('Analyze this CSV');expect(send).to_be_enabled();tap(send);expect(d).to_be_visible()
     assert field.input_value()=='Analyze this CSV' and p.evaluate('()=>selectedFiles[0].name')=='auto.csv'
@@ -282,7 +283,7 @@ def warm_offline(browser,origin,srv):
     p=c.new_page();p.goto(origin);p.wait_for_function('()=>workspaceStatusResolved&&!input.disabled&&tableDeviceAllowed()')
     def review():
         p.get_by_role('button',name='Add files and more',exact=True).click();p.locator('#table-device-file-tool').click()
-        d=p.get_by_role('dialog',name='Analyze table on device',exact=True);d.get_by_label('Choose CSV or TSV').set_input_files({'name':'local.csv','mimeType':'text/csv','buffer':SALES})
+        d=p.get_by_role('dialog',name='Analyze table on device',exact=True);d.get_by_label('Choose CSV, TSV or XLSX').set_input_files({'name':'local.csv','mimeType':'text/csv','buffer':SALES})
         d.get_by_role('button',name='Open table',exact=True).click();expect(d.get_by_label('Numeric column (required)')).to_be_visible(timeout=20000)
         d.get_by_label('Numeric column (required)').select_option('1');d.get_by_role('button',name='Analyze selected columns',exact=True).click();expect(d.get_by_text('Reviewed analysis',exact=True)).to_be_visible(timeout=20000)
         return d

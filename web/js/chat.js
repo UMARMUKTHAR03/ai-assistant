@@ -467,8 +467,7 @@ function localMathDraft(message=input.value){
         !readingFiles&&!composing&&!handleCallText&&!capture&&!activeCall;
 }
 function localTableDraft(message=input.value){
-    return currentClockScope()&&activeThreadId!=="__temp__"&&window.tableDeviceAllowed?.()&&window.tableDeviceIntent?.(message)&&
-        selectedFiles.length===1&&/\.(csv|tsv)$/i.test(selectedFiles[0].name)&&!activeReplyQuote&&!readingFiles&&!composing&&!handleCallText&&!capture&&!activeCall;
+    return currentClockScope()&&activeThreadId!=="__temp__"&&window.tableDeviceAllowed?.()&&selectedFiles.length===1&&window.tableDeviceMatches?.(message,selectedFiles[0].name)&&!activeReplyQuote&&!readingFiles&&!composing&&!handleCallText&&!capture&&!activeCall;
 }
 function syncSendButton() {
     syncSharedDemoNotice();
@@ -2981,10 +2980,10 @@ document.addEventListener("pointerdown", (event) => {
     }
 });
 function appendDraftFiles(chosen) {
-    // Without a model, allow only the single CSV/TSV selection needed for
+    // Without a model, allow only the single CSV/TSV/XLSX selection needed for
     // explicit device analysis. Ordinary sends remain disabled.
     const localTable=!chatReady&&currentClockScope()&&activeThreadId!=="__temp__"&&window.tableDeviceAllowed?.()&&
-        !selectedFiles.length&&chosen.length===1&&/\.(csv|tsv)$/i.test(chosen[0].name);
+        !selectedFiles.length&&chosen.length===1&&window.tableDeviceName?.(chosen[0].name);
     if (!chosen.length || (!chatReady&&!localTable) || assistantPaused || readingFiles || input.readOnly || input.disabled) return;
     const files = [...selectedFiles, ...chosen];
     try {
