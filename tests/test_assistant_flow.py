@@ -70,12 +70,19 @@ class AssistantFlowTests(unittest.TestCase):
         self.assertEqual(topic_for("Who won the cricket final?"), "cricket")
         self.assertEqual(len(parse_feed(feed())), 1)
         self.assertEqual(parse_feed(b"<!DOCTYPE rss><rss/>"), [])
-        with patch("backend.research.read_public_source",return_value=(200,feed())) as transport:
+        with patch("backend.research.HTTPSConnection") as transport:
+            connection = transport.return_value
+            response = connection.getresponse.return_value
+            response.status = 200
+            response.read.return_value = feed()
             articles = find_sources("cricket", "latest cricket news India")
             self.assertEqual(len(articles), 1)
-            transport.assert_called_once_with("https://" + FEED_HOST + FEEDS["cricket"],local_feed=True)
+            transport.assert_called_once_with(FEED_HOST, timeout=6)
+            connection.request.assert_called_once_with(
+                "GET", FEEDS["cricket"], headers={"Accept": "application/rss+xml, application/xml"}
+            )
             self.assertEqual(find_sources("cricket", "latest cricket news private-needle"), [])
-            transport.return_value=(302,b"")
+            response.status = 302
             self.assertEqual(fetch_feed("news"), b"")
 
     def test_opt_in_offline_and_saved_links_for_text_and_voice(self):

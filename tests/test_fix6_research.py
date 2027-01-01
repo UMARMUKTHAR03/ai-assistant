@@ -3,12 +3,13 @@ from datetime import datetime,timedelta,timezone
 import json
 import os
 import sqlite3
+import socket
 import unittest
 from unittest.mock import patch
 from backend import research,source_diagnostics,source_budget
 from tests import test_shared_main_chat as shared_fixture
 from tests import test_assistant_flow
-from backend.public_source_transport import PublicReadError
+import httpx
 
 CITY="What is the weather in Abu Dhabi now?"
 UNITS={"time":"unixtime","temperature_2m":"°C","apparent_temperature":"°C","wind_speed_10m":"km/h","relative_humidity_2m":"%"}
@@ -47,24 +48,25 @@ class WeatherSourceTests(unittest.TestCase):
     def test_cache_hit_not_reserved_and_dns_classification(self):
         url="https://api.open-meteo.com/v1/forecast?latitude=24.45118&longitude=54.39696"
         source_budget.cache(url,b"fixture")
-        with patch.object(source_budget,"allow") as budget,patch("backend.research.read_public_source") as read:
+        with patch.object(source_budget,"allow") as budget,patch("backend.research.httpx.stream") as read:
             self.assertEqual(research._public_read(url),b"fixture")
             budget.assert_not_called();read.assert_not_called()
         with source_budget._LOCK:source_budget._CACHE.clear()
-        error=PublicReadError("dns")
-        with source_diagnostics.capture() as d,patch("backend.research.read_public_source",side_effect=error):
+        error=httpx.ConnectError("private body")
+        error.__cause__=socket.gaierror(socket.EAI_AGAIN,"private dns")
+        with source_diagnostics.capture() as d,patch("backend.research.httpx.stream",side_effect=error):
             self.assertEqual(research._public_read(url),b"")
             self.assertEqual((d.stage,d.reason),("forecast","dns"))
             self.assertNotIn("private",source_diagnostics.failure_text(d.reason))
     def test_dns_http_rate_and_offline_failure(self):
-        for exc,reason in ((PublicReadError("network"),"network"),(PublicReadError("timeout"),"timeout")):
-            with source_diagnostics.capture() as d,patch("backend.research.read_public_source",side_effect=exc) as read:
+        for exc,reason in ((httpx.ConnectError("private diagnostic"),"network"),(httpx.ReadTimeout("private diagnostic"),"timeout")):
+            with source_diagnostics.capture() as d,patch("backend.research.httpx.stream",side_effect=exc) as read:
                 self.assertEqual(research.find_sources("weather",CITY),[])
                 self.assertEqual(d.reason,reason)
                 read.assert_called_once()
                 self.assertNotIn("private diagnostic",source_diagnostics.failure_text(d.reason))
-        with source_diagnostics.capture() as d,patch("backend.research.read_public_source") as read:
-            read.return_value=(429,b"")
+        with source_diagnostics.capture() as d,patch("backend.research.httpx.stream") as read:
+            read.return_value.__enter__.return_value.status_code=429
             self.assertEqual(research.find_sources("weather",CITY),[]);self.assertEqual(d.reason,"rate_limited")
             read.assert_called_once()
         with source_diagnostics.capture() as d,patch.dict(os.environ,{"CHATTPG_OFFLINE_RESEARCH":"1"}),patch("backend.research._public_read") as read:
@@ -101,7 +103,7 @@ class SharedResearch(unittest.TestCase):
             self.assertEqual(source.call_count,1);model.assert_not_called()
         # Weather source outage never dispatches Qwen or personal key; source
         # error reports accurate reason, no fabricated value or fake link.
-        with patch.object(upstream,"complete") as model,patch("backend.research.read_public_source",side_effect=PublicReadError("network")):
+        with patch.object(upstream,"complete") as model,patch("backend.research.httpx.stream",side_effect=httpx.ConnectError("PRIVATE query material")):
             with self.assertLogs("app",level="WARNING") as log:
                 row=self.b.post("/api/chat",json=self.message(CITY))
             self.assertEqual(row.status_code,200,row.text)

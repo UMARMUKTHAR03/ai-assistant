@@ -1,7 +1,4 @@
 httpx>=0.27,<1
-# Existing HTTPX dependencies, accessed directly by the bounded public source transport.
-httpcore==1.0.9
-certifi
 opencv-python-headless>=4.10
 numpy>=1.26
 Pillow>=10

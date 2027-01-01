@@ -22,7 +22,7 @@ class DeepSourceContextTests(unittest.TestCase):
         self.now = self.enterContext(patch.object(budget, "monotonic", return_value=100))
         self.enterContext(patch.dict(os.environ, {"CHATTPG_OFFLINE_RESEARCH": "0"}))
         # All source callbacks below are fixtures; guard against accidental live calls.
-        for api in ("read_public_source", "httpx.get", "httpx.post"):
+        for api in ("httpx.stream", "httpx.get", "httpx.post", "HTTPSConnection"):
             self.enterContext(patch("backend.research." + api, side_effect=AssertionError("unexpected transport")))
 
     @contextmanager

@@ -63,14 +63,13 @@ class CurrentSources(unittest.TestCase):
         with patch("backend.research.fetch_feed",return_value=feed(date=format_datetime(datetime.now(timezone.utc)-timedelta(days=5)))):
             self.assertFalse(research.find_sources("news","latest news"))
     def test_no_arbitrary_url_or_redirects(self):
-        with patch("backend.research.read_public_source") as stream:
+        with patch("backend.research.httpx.stream") as stream:
             for url in ["https://localhost/v1/forecast","https://api.open-meteo.com:444/v1/forecast","https://api.open-meteo.com/private","https://user@api.open-meteo.com/v1/forecast"]:
                 self.assertEqual(research._public_read(url),b"")
             stream.assert_not_called()
-            stream.return_value=(302,b"")
+            stream.return_value.__enter__.return_value.status_code=302
             self.assertEqual(research._public_read("https://sportscore.com/api/widget/matches/?sport=cricket"),b"")
-            self.assertEqual(stream.call_count,1)
-            stream.assert_called_once_with("https://sportscore.com/api/widget/matches/?sport=cricket")
-            # Real no-proxy/no-redirect transport is exercised in test_public_source_transport.
+            self.assertFalse(stream.call_args.kwargs["follow_redirects"])
+            self.assertFalse(stream.call_args.kwargs["trust_env"])
 
 if __name__=="__main__": unittest.main()
