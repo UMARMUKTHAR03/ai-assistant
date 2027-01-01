@@ -1,5 +1,11 @@
 name: Verify assistant
-on: [push, pull_request]
+# Isolated source-contract experiment branch only (never merge this filter to main).
+# Production push/PR verification jobs and requirements are otherwise unchanged.
+on:
+  push:
+    branches-ignore:
+      - source-contract-aed-inr
+  pull_request:
 permissions:
   contents: read
 jobs:

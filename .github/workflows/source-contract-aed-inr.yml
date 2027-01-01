@@ -1,0 +1,35 @@
+name: One-time AED INR source contract
+# Isolated project integration test on the first creation of this exact branch.
+# NEVER merge into main or use as a data proxy, cron, or application dependency.
+on:
+  push:
+    branches:
+      - source-contract-aed-inr
+    paths:
+      - '.github/workflows/source-contract-aed-inr.yml'
+      - 'scripts/currency_source_contract.py'
+      - 'tests/test_currency_source_contract.py'
+      - 'docs/SOURCE_CONTRACT_AED_INR_EXPERIMENT.md'
+permissions:
+  contents: read
+jobs:
+  source-contract:
+    name: Validate one fixed anonymous daily reference contract
+    if: ${{ github.repository == 'UMARMUKTHAR03/ai-assistant' && github.event.created == true }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+      - name: Confirm exact checkout
+        run: test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+      - name: Verify disconnected contract fixtures
+        run: python -m unittest -v tests.test_currency_source_contract
+      - name: Check fixed public source once (no user data)
+        env:
+          SOURCE_CONTRACT_NEW_REF: ${{ github.event.created && 'true' || 'false' }}
+        run: python scripts/currency_source_contract.py --live-contract
