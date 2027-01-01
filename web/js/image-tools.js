@@ -46,24 +46,50 @@ function editLike(text){
     if(/^இந்த (?:படத்தை|புகைப்படத்தை) .*(?:சுழற்று|வெட்டு|மாற்று|புரட்டு|திருத்து|நீக்கு|உருவாக்கு)(?:[.!?]?$|\s+)|^இந்த (?:படத்தின்|புகைப்படத்தின்) பின்னணியை (?:நீக்கு|மாற்று)(?:[.!?]?$|\s+)/u.test(String(text||'').trim()))return true;
     return /^(?:please\s+)?(?:(?:can|could|would) you\s+)?(?:(?:crop|resize|rotate|flip|convert|edit|retouch|enhance|restore|recolor|colourise|colorize|upscale|blur)\s+(?:(?:this|the|my|attached|an?)\s+)?(?:image|photo|picture|background|it)\b|(?:remove|replace|change)\s+(?:(?:this|the|my|attached)\s+)?(?:image|photo|picture|background|object|person)\b|(?:generate|create)\s+(?:an?\s+)?(?:image|photo|picture)\b|make\s+(?:(?:this|the|my|attached)\s+)?(?:image|photo|picture)\b|(?:remove|change|replace)\s+(?:(?:this|the|my)\s+)?background\b)/i.test(String(text||'').trim());
 }
+// Ordinary General keyless review is deliberately narrower than the
+// pre-existing model-ready editor. Selection, recipient and actual route
+// share the same pure request classification and workspace predicates.
+const normalComposer=()=>activeThreadId!=="dot"&&!chat.hidden&&space.hidden&&!handleCallText&&!activeCall;
+const idleComposer=()=>canStartWorkspaceCapture()&&!assistantPaused&&!readingFiles&&!composing&&!capture&&!input.disabled&&!input.readOnly&&!activeSendingTurn()&&!window.providerMutationBusy?.();
+const keylessScope=()=>normalComposer()&&activeThreadId!=="__temp__"&&currentClockScope()&&!activeReplyQuote&&allowed()&&idleComposer();
+const imageLike=f=>/\.(png|jpe?g|webp|gif|bmp|svg|heic|heif|avif)$/i.test(f?.name||"")||String(f?.type||"").startsWith("image/");
+const deviceFile=f=>f instanceof File&&imageName(f.name)&&f.name.length<=160&&!/[\\/:\x00-\x1f\x7f-\x9f]/u.test(f.name)&&f.size>0&&f.size<=Math.min(MAX_INPUT,ATTACHMENT_UPLOAD_BYTES);
+const singleDeviceFile=files=>Array.isArray(files)&&files.length===1&&deviceFile(files[0]);
+window.keylessImageSelection=files=>!chatReady&&keylessScope()&&singleDeviceFile(files);
+window.keylessImageSelectionIssue=files=>!chatReady&&keylessScope()&&Array.isArray(files)&&files.some(imageLike)&&!singleDeviceFile(files);
+function routeDecision(raw,files){
+    if(!normalComposer()||!Array.isArray(files)||typeof raw!=="string")return null;
+    const plan=intent(raw);
+    // Only a closed exact keyless command with no selected source may
+    // request a local clarification; do not intercept ordinary ready Q&A.
+    if(!files.length)return !chatReady&&plan&&keylessScope()?{kind:"missing"}:null;
+    const imageFiles=files.filter(imageLike);
+    if(!imageFiles.length||!plan&&!editLike(raw))return null;
+    // Preserve existing explicit ordinary image-to-PDF generation.
+    if(activeThreadId!=="__temp__"&&!plan&&files.length===1&&/^(?:please )?(?:convert|turn|save|export) (?:this |the )?(?:image|photo|picture) (?:to|into|as) (?:a )?pdf[.!]?$/i.test(raw.trim()))return null;
+    if(activeThreadId==="__temp__"||!plan||files.length!==1||imageFiles.length!==1||!imageName(files[0].name)||activeReplyQuote||window.planForThisTurn?.()||window.studyForThisTurn?.()||!allowed())return {kind:"refuse"};
+    if(!idleComposer()||!chatReady&&!keylessScope())return {kind:"blocked"};
+    if(!chatReady&&!singleDeviceFile(files))return {kind:"refuse"};
+    return {kind:"edit",plan};
+}
+window.imageDeviceDraftRoute=(raw,files)=>{
+    const decision=routeDecision(raw,files);
+    return decision&&decision.kind!=="blocked"&&(chatReady||keylessScope())?decision.kind:null;
+};
 window.routeDeviceImageEdit=(raw,files)=>{
-    // Only normal chat, a local selected image, with no call/quote/plan/study
-    // cross-purpose. Do not let a clear image operation fall through to send.
-    if(activeThreadId==="dot"||chat.hidden||!space.hidden||handleCallText||activeCall||!files.length)return false;
-    const imageFiles=files.filter(f=>/\.(png|jpe?g|webp|gif|bmp|svg|heic|heif|avif)$/i.test(f.name)||f.type.startsWith('image/'));
-    if(!imageFiles.length)return false;
-    const parsed=intent(raw);
-    if(!parsed&&!editLike(raw))return false;
-    // The existing explicit image-to-PDF file-generation workflow remains
-    // the existing ordinary Send/attachment path, with its established gates.
-    if(activeThreadId!=="__temp__"&&!parsed&&files.length===1&&/^(?:please )?(?:convert|turn|save|export) (?:this |the )?(?:image|photo|picture) (?:to|into|as) (?:a )?pdf[.!]?$/i.test(raw.trim()))return false;
-    if(activeThreadId==="__temp__"||!parsed||files.length!==1||imageFiles.length!==1||!imageName(files[0].name)||activeReplyQuote||window.planForThisTurn?.()||window.studyForThisTurn?.()||!allowed()){
+    const decision=routeDecision(raw,files);
+    if(!decision)return false;
+    if(decision.kind==="missing"){
+        showTurnStatus("Choose one PNG, JPEG or WebP image with Add photos & files, then send your edit request. No model or upload needed.",true);return true;
+    }
+    if(decision.kind==="refuse"){
         showTurnStatus("This image edit cannot be performed automatically on this device. Use + → Edit image on device for supported pixel edits. No file sent; your draft is retained.",true);return true;
     }
-    if(!canStartWorkspaceCapture()||assistantPaused||readingFiles||composing||capture||!chatReady||input.disabled||input.readOnly||activeSendingTurn()){
+    if(decision.kind==="blocked"){
         showTurnStatus("Finish the current operation before editing. No file sent; your draft is retained.",true);return true;
     }
-    open(null,files[0],parsed);return true;
+    if(!open(null,files[0],decision.plan))showTurnStatus("The image editor is unavailable. No file sent; your draft is retained.",true);
+    return true;
 };
 
 function open(f=null,chosen=null,plan=null){
@@ -71,6 +97,7 @@ function open(f=null,chosen=null,plan=null){
     if(!allowed()||(!fromChat&&!fromSpace)||activeThreadId==='__temp__'||f&&!supported(f)||chosen&&(!fromChat||!selectedFiles.includes(chosen)))return false;
     if(activePanel?.open)return false;
     const owner=window.account,context=workspaceSessionContext,generation=assistantGeneration,thread=activeThreadId,epoch=threadEpoch,view=workspaceViewEpoch;
+    const startedKeyless=Boolean(chosen&&plan&&!chatReady);
     const startingDraft=input.value,startingFiles=[...selectedFiles];
     const d=el('dialog',null,document.body);d.className='ws-dialog image-device-dialog';d.setAttribute('aria-label','Edit image on device');activePanel=d;
     const header=el('header',null,d);el('strong','Edit image on device',header);const close=button('×',header,()=>d.close());close.setAttribute('aria-label','Close');
@@ -107,15 +134,15 @@ function open(f=null,chosen=null,plan=null){
     const controls=el('nav',null,d);
     const download=button('Download edited copy',controls,()=>void finish(false));
     const add=button(chosen?'Replace selected image in draft':'Attach edited copy to draft',controls,()=>void finish(true));
-    el('small',chosen?'Replace changes only this selected attachment; your existing message text stays as-is. Change the edit request to your next question before sending.':'Attach adds only the reviewed new file to your draft. It does not send or upload it.',d);
+    el('small',startedKeyless?'Download the reviewed copy without a model. Replace in draft requires a separate model-ready edit. The selected image and typed request stay unchanged.':chosen?'Replace changes only this selected attachment; your existing message text stays as-is. Change the edit request to your next question before sending.':'Attach adds only the reviewed new file to your draft. It does not send or upload it.',d);
     button('Cancel',controls,()=>d.close());
     const settings=[x,y,cw,ch,aspect,resetCrop,rotation,flipX,flipY,ow,oh,format,previewBtn];
     let busy=false,worker=null,pending=null,timer=0,id=0,closed=false,info=null,reviewed=null,source=null,sourceName='',sourceUrl='',resultUrl='',controller=new AbortController();
     const current=()=>d.open&&!closed&&!controller.signal.aborted&&allowed()&&window.account===owner&&workspaceSessionContext===context&&assistantGeneration===generation&&activeThreadId===thread&&threadEpoch===epoch&&workspaceViewEpoch===view&&
-        activeThreadId!=='__temp__'&&(fromSpace?!space.hidden:!chat.hidden&&space.hidden);
+        activeThreadId!=='__temp__'&&(!startedKeyless||keylessScope()&&draftSame())&&(fromSpace?!space.hidden:!chat.hidden&&space.hidden);
     const visible=()=>current()&&!document.hidden;
     const draftSame=()=>input.value===startingDraft&&selectedFiles.length===startingFiles.length&&selectedFiles.every((v,i)=>v===startingFiles[i]);
-    const canAdd=()=>visible()&&canStartWorkspaceCapture()&&!assistantPaused&&chatReady&&!input.disabled&&!input.readOnly&&!readingFiles&&!composing&&!capture&&!activeCall&&!handleCallText&&!activeSendingTurn()&&(!chosen||draftSame());
+    const canAdd=()=>!startedKeyless&&visible()&&canStartWorkspaceCapture()&&!assistantPaused&&chatReady&&!input.disabled&&!input.readOnly&&!readingFiles&&!composing&&!capture&&!activeCall&&!handleCallText&&!activeSendingTurn()&&(!chosen||draftSame());
     const retire=()=>{if(d.open&&!current())d.close();};
     const hide=()=>{if(document.hidden&&(busy||info||reviewed)&&d.open)d.close();else retire();};
     const storage=e=>{if(e.key==='chattpg-workspace-changed'&&d.open)d.close();};

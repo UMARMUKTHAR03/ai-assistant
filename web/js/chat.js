@@ -380,6 +380,14 @@ pptxRecipientDesc.id="pptx-recipient-description";
 pptxRecipientDesc.className="sr-only";
 pptxRecipientDesc.textContent="Open private PowerPoint slide review. The selected PPTX stays on this device.";
 form.append(pptxRecipientDesc);
+// Show only for a claimed local image command, not ordinary chat/provider
+// turns. Keep independent from the transient send/error status.
+const imageRecipientDesc=document.createElement("p");
+imageRecipientDesc.id="image-recipient-description";
+imageRecipientDesc.className="turn-status";
+imageRecipientDesc.hidden=true;
+imageRecipientDesc.setAttribute("aria-live","polite");
+turnStatus.before(imageRecipientDesc);
 function syncSharedDemoNotice(){
     const clock=Boolean(window.currentClockIntent?.(input.value)&&currentClockDraft()&&!activeSendingTurn());
     const math=Boolean(localMathDraft()&&!activeSendingTurn());
@@ -387,7 +395,11 @@ function syncSharedDemoNotice(){
     const compare=Boolean(localCompareDraft()&&!activeSendingTurn());
     const docx=Boolean(localDocxDraft()&&!activeSendingTurn());
     const pptx=Boolean(localPptxDraft()&&!activeSendingTurn());
-    const active=window.sharedDemoSelected()&&!activeSendingTurn()&&!clock&&!math&&!table&&!compare&&!docx&&!pptx;
+    const image=!activeSendingTurn()&&localImageDraft();
+    const imageHint=image==="edit"?"On-device image edit. No model or upload.":image==="missing"?"Choose one PNG, JPEG or WebP image. No model needed.":image==="refuse"?"This edit needs a supported on-device image operation. Nothing uploaded.":"";
+    const imageHintChanged=imageRecipientDesc.textContent!==imageHint||imageRecipientDesc.hidden===Boolean(imageHint);
+    if(imageHintChanged){imageRecipientDesc.textContent=imageHint;imageRecipientDesc.hidden=!imageHint;}
+    const active=window.sharedDemoSelected()&&!activeSendingTurn()&&!clock&&!math&&!table&&!compare&&!docx&&!pptx&&!image;
     clockRecipientDesc.hidden=!clock;
     mathRecipientDesc.hidden=!math;
     tableRecipientDesc.hidden=!table;
@@ -395,14 +407,16 @@ function syncSharedDemoNotice(){
     docxRecipientDesc.hidden=!docx;
     pptxRecipientDesc.hidden=!pptx;
     sharedRecipientDesc.hidden=!active;
-    if(clock)send.setAttribute("aria-describedby",clockRecipientDesc.id);
+    if(image)send.setAttribute("aria-describedby",imageRecipientDesc.id);
+    else if(clock)send.setAttribute("aria-describedby",clockRecipientDesc.id);
     else if(math)send.setAttribute("aria-describedby",mathRecipientDesc.id);
     else if(table)send.setAttribute("aria-describedby",tableRecipientDesc.id);
     else if(compare)send.setAttribute("aria-describedby",compareRecipientDesc.id);
     else if(docx)send.setAttribute("aria-describedby",docxRecipientDesc.id);
     else if(pptx)send.setAttribute("aria-describedby",pptxRecipientDesc.id);
     else if(active)send.setAttribute("aria-describedby",sharedRecipientDesc.id);
-    else if([sharedRecipientDesc.id,clockRecipientDesc.id,mathRecipientDesc.id,tableRecipientDesc.id,compareRecipientDesc.id,docxRecipientDesc.id,pptxRecipientDesc.id].includes(send.getAttribute("aria-describedby")))send.removeAttribute("aria-describedby");
+    else if([sharedRecipientDesc.id,clockRecipientDesc.id,mathRecipientDesc.id,tableRecipientDesc.id,compareRecipientDesc.id,docxRecipientDesc.id,pptxRecipientDesc.id,imageRecipientDesc.id].includes(send.getAttribute("aria-describedby")))send.removeAttribute("aria-describedby");
+    if(imageHintChanged)resizeComposer();
 }
 window.updateSharedDemoStatus=status=>{ensureSharedMode(status);window.sharedMain=status?.sharedMain||null;syncSharedDemoNotice();syncGeminiContextControl();window.syncSearch?.();};
 function textProviderRevision() {
@@ -502,6 +516,11 @@ function localDocxDraft(message=input.value){
 function localPptxDraft(message=input.value){
     return window.pptxDeviceAllowed?.()&&window.pptxDeviceIntent?.(message)&&selectedFiles.length===1&&window.pptxDeviceLocal?.(selectedFiles[0]);
 }
+function localImageDraft(message=input.value){
+    // Use the same outer-whitespace normalization as the form submit path.
+    // The image grammar still rejects internal line breaks/extra text.
+    return window.imageDeviceDraftRoute?.(typeof message==="string"?message.trim():message,selectedFiles)||null;
+}
 function syncSendButton() {
     syncSharedDemoNotice();
     window.syncVoiceButton?.();
@@ -522,7 +541,7 @@ function syncSendButton() {
         send.setAttribute("aria-label", "Send message");
         send.title = "Send message";
         sendIcon.setAttribute("href", "#icon-send");
-        send.disabled = (!chatReady&&!currentClockDraft()&&!localMathDraft()&&!localTableDraft()&&!localCompareDraft()&&!localDocxDraft()&&!localPptxDraft()) || workspaceThreadHistoryBlocked() || assistantPaused || readingFiles || inDictation || Boolean(window.providerMutationBusy?.());
+        send.disabled = (!chatReady&&!currentClockDraft()&&!localMathDraft()&&!localTableDraft()&&!localCompareDraft()&&!localDocxDraft()&&!localPptxDraft()&&!localImageDraft()) || workspaceThreadHistoryBlocked() || assistantPaused || readingFiles || inDictation || Boolean(window.providerMutationBusy?.());
     }
 }
 
@@ -556,7 +575,7 @@ function resizeComposer() {
     const headerHeight = document.querySelector(".chat-header")?.getBoundingClientRect().height || 64;
     const attachmentsHeight = attachmentArea.hidden ? 0 : attachmentArea.getBoundingClientRect().height + 8;
     const replyHeight = (!replyPreviewEl || replyPreviewEl.hidden) ? 0 : replyPreviewEl.getBoundingClientRect().height + 8;
-    const statusHeight = turnStatus.textContent ? 28 : 0;
+    const statusHeight = (turnStatus.textContent ? 28 : 0) + (imageRecipientDesc.hidden ? 0 : imageRecipientDesc.getBoundingClientRect().height + 8);
     const availableMax = Math.max(Math.ceil(lineHeight * 3 + pad), viewportHeight - headerHeight - attachmentsHeight - replyHeight - statusHeight - 130);
     const maxHeight = Math.min(tenLineHeight, availableMax);
     input.style.maxHeight = `${maxHeight}px`;
@@ -3021,7 +3040,12 @@ function appendDraftFiles(chosen) {
     const localCompare=!chatReady&&window.textCompareAllowed?.()&&window.textCompareSelection?.(pair);
     const localDocx=!chatReady&&window.docxDeviceAllowed?.()&&pair.length===1&&window.docxDeviceLocal?.(pair[0]);
     const localPptx=!chatReady&&window.pptxDeviceAllowed?.()&&pair.length===1&&window.pptxDeviceLocal?.(pair[0]);
-    if (!chosen.length || (!chatReady&&!localTable&&!localCompare&&!localDocx&&!localPptx) || assistantPaused || readingFiles || input.readOnly || input.disabled) return;
+    const localImage=!chatReady&&window.keylessImageSelection?.(pair);
+    if (!chosen.length || assistantPaused || readingFiles || input.readOnly || input.disabled) return;
+    if(!chatReady&&!localTable&&!localCompare&&!localDocx&&!localPptx&&!localImage){
+        if(window.keylessImageSelectionIssue?.(pair))showTurnStatus("For on-device image edits, choose exactly one nonempty PNG, JPEG or WebP within the 8 MiB and current attachment limit. Your draft is retained.",true);
+        return;
+    }
     const files = [...selectedFiles, ...chosen];
     try {
         validateFiles(files);
