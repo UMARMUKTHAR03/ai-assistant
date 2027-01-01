@@ -498,6 +498,19 @@ function refreshPendingTextRetryLabels() {
     }
 }
 
+// Client preflight mirror of backend/tool_registry.py. This is a closed
+// dispatch table, not an authority, provider/tool discovery, or executable plan.
+// Existing endpoint payload and receipt/kind flags remain stable.
+const exactToolRegistry=Object.freeze([
+    Object.freeze({id:"local.current_clock",endpoint:"/api/current-clock",label:"Current time",kind:"localClock",revision:"local-clock",intent:message=>window.currentClockIntent?.(message)===true}),
+    Object.freeze({id:"local.exact_algebra",endpoint:"/api/math-solve",label:"Algebra",kind:"localMath",revision:"local-math",intent:message=>window.localMathIntent?.(message)===true}),
+]);
+function selectExactTool(message){
+    return exactToolRegistry.find(tool=>tool.intent(message));
+}
+function turnExactTool(turn){
+    return exactToolRegistry.find(tool=>turn[tool.kind]);
+}
 function currentClockScope(thread=activeThreadId) {
     if(workspaceSessionBlocked||!workspaceStatusResolved||workspaceModelPendingEpoch!==null||
        workspaceThreadHistoryBlocked()||assistantPaused||thread!==activeThreadId||
@@ -512,14 +525,12 @@ function currentClockScope(thread=activeThreadId) {
 function composerCommand(message=input.value){
     return typeof message==="string"?message.trim():message;
 }
-function currentClockDraft(message=input.value) {
-    return currentClockScope()&&window.currentClockIntent?.(composerCommand(message))&&!selectedFiles.length&&!activeReplyQuote&&
-        !readingFiles&&!composing&&!handleCallText&&!capture&&!activeCall;
+function exactToolDraft(message=input.value){
+    if(!currentClockScope()||selectedFiles.length||activeReplyQuote||readingFiles||composing||handleCallText||capture||activeCall)return undefined;
+    return selectExactTool(composerCommand(message));
 }
-function localMathDraft(message=input.value){
-    return currentClockScope()&&window.localMathIntent?.(composerCommand(message))&&!selectedFiles.length&&!activeReplyQuote&&
-        !readingFiles&&!composing&&!handleCallText&&!capture&&!activeCall;
-}
+function currentClockDraft(message=input.value){return exactToolDraft(message)?.kind==="localClock";}
+function localMathDraft(message=input.value){return exactToolDraft(message)?.kind==="localMath";}
 function localTableDraft(message=input.value){
     return currentClockScope()&&activeThreadId!=="__temp__"&&window.tableDeviceAllowed?.()&&selectedFiles.length===1&&window.tableDeviceMatches?.(composerCommand(message),selectedFiles[0].name)&&!activeReplyQuote&&!readingFiles&&!composing&&!handleCallText&&!capture&&!activeCall;
 }
@@ -814,14 +825,14 @@ function queueReply(send, shouldSend = () => true, visible = () => true) {
 
 function submitTextTurn(turn) {
     const exactCandidate=!turn.attachments?.length&&!turn.files?.length&&!turn.reuseAttachmentsFrom&&!turn.editMessageId&&!turn.planOnly&&!window.studyForThisTurn?.()&&!handleCallText&&!activeCall&&!capture;
-    const clockCandidate=exactCandidate&&window.currentClockIntent?.(turn.message);
-    const mathCandidate=exactCandidate&&window.localMathIntent?.(turn.message);
-    if(turn.localClock||turn.localMath||clockCandidate||mathCandidate){
-        const clock=Boolean(turn.localClock||clockCandidate);
-        if((clock&&!clockCandidate)||(!clock&&!mathCandidate)||turn.localMath&&clock||!currentClockScope(turn.threadId??activeThreadId)){
-            showTurnStatus((clock?"Current time":"Algebra")+" is available in an ordinary typed chat. No provider was used.",true);return false;
+    const selected=exactCandidate&&selectExactTool(turn.message);
+    const bound=turnExactTool(turn);
+    if(bound||selected){
+        const tool=bound||selected;
+        if(!selected||tool!==selected||turn.localClock&&turn.localMath||!currentClockScope(turn.threadId??activeThreadId)){
+            showTurnStatus(tool.label+" is available in an ordinary typed chat. No provider was used.",true);return false;
         }
-        turn.localClock=clock;turn.localMath=!clock;
+        turn.localClock=tool.kind==="localClock";turn.localMath=tool.kind==="localMath";
     }
     const localExact=turn.localClock||turn.localMath;
     // Retry/edit controls also enter here; a disabled composer alone does not
@@ -867,7 +878,7 @@ function submitTextTurn(turn) {
     // Bind each explicitly submitted attempt to the provider selected now,
     // including a retry after a model switch. Never silently reroute a queued
     // attempt if the selected connection changes before dispatch.
-    turn.providerRevision = turn.localClock?"local-clock":turn.localMath?"local-math":textProviderRevision();
+    turn.providerRevision = turnExactTool(turn)?.revision || textProviderRevision();
     turn.state = "queued";
     turn.error = "";
     turn.streamingText = "";
@@ -931,12 +942,13 @@ async function sendChatMessage(turn) {
     try {
         const data = await queueReply(async () => {
             const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(turn.sharedDemo ? 60_000 : TEXT_REPLY_TIMEOUT)]);
-            if(turn.localClock||turn.localMath){
-                const clock=turn.localClock,label=clock?"Current time":"Algebra";
-                if(!currentClockScope(turn.threadId)||!(clock?window.currentClockIntent?.(turn.message):window.localMathIntent?.(turn.message)))throw Error(label+" request stopped. No provider was used.");
+            const exactTool=turnExactTool(turn);
+            if(exactTool){
+                const label=exactTool.label;
+                if(!currentClockScope(turn.threadId)||selectExactTool(turn.message)!==exactTool||turn.providerRevision!==exactTool.revision)throw Error(label+" request stopped. No provider was used.");
                 // Authenticated deterministic route. No provider revision,
                 // sharing envelope or temporary history is transmitted.
-                const response=await workspaceFetch(clock?"/api/current-clock":"/api/math-solve",{
+                const response=await workspaceFetch(exactTool.endpoint,{
                     method:"POST",headers:{"Content-Type":"application/json"},
                     body:JSON.stringify({message:turn.message,requestId:turn.id,generation,threadId:turn.threadId}),signal
                 });
@@ -3221,13 +3233,13 @@ form.addEventListener("submit", async (event) => {
     if(window.routeDevicePptx?.(rawMessage,files))return;
     // Recognize plain current-time/date before any model readiness, recipient
     // disclosure, provider context or upload path. No retry/fallback to model.
-    const clock=window.currentClockIntent?.(rawMessage),math=window.localMathIntent?.(rawMessage);
-    if((clock||math)&&!files.length&&!activeReplyQuote&&
+    const exactTool=selectExactTool(rawMessage);
+    if(exactTool&&!files.length&&!activeReplyQuote&&
        !window.studyForThisTurn?.()&&!window.planForThisTurn?.()&&!handleCallText&&!activeCall&&!capture){
         if(!currentClockScope()||input.disabled||input.readOnly||readingFiles||composing){
-            showTurnStatus((clock?"Current time":"Algebra")+" is available in an ordinary typed chat. No provider was used.",true);return;
+            showTurnStatus(exactTool.label+" is available in an ordinary typed chat. No provider was used.",true);return;
         }
-        const turn={id:crypto.randomUUID(),message:rawMessage,attachments:[],files:[],localClock:Boolean(clock),localMath:!clock};
+        const turn={id:crypto.randomUUID(),message:rawMessage,attachments:[],files:[],localClock:exactTool.kind==="localClock",localMath:exactTool.kind==="localMath"};
         if(submitTextTurn(turn)){
             rememberSendRecovery(turn,rawMessage);
             window.clearPlanSelection?.();window.clearSentDraft?.();

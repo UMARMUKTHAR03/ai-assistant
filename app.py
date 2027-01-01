@@ -46,7 +46,7 @@ from backend.model import (
     ReplyCancelled, VoiceTurnCancelled, detect_auto_memory,
 )
 from backend.research import find_sources, research_unavailable, topic_for, search_browser_web, browser_search_provider, current_topic, automatic_source_allowed
-from backend import source_budget, source_diagnostics, shared_demo_capabilities, current_clock, math_solver
+from backend import source_budget, source_diagnostics, shared_demo_capabilities, current_clock, math_solver, tool_registry
 from backend.scheduler import DotScheduler
 from backend.tts_engine import synthesize_speech, tts_capabilities
 from backend.transcribe import (
@@ -601,21 +601,26 @@ class Chat:
         local_math=math_query is not None
         local_exact=local_clock or local_math
         local_label="current time" if local_clock else "algebra"
-        if local_clock and local_math:
-            raise AssistantUnavailable("Choose one deterministic reply kind.")
-        if local_exact and ((current_clock.parse(content)!=clock_query if local_clock else math_solver.parse(content)!=math_query) or attachments or personal or shared_demo or
-                voice[0] is not None or visual_frame or plan_only or study_mode or draft_project not in ("","General")
-                or draft_project_id is not None or edit_message_id is not None or reuse_attachments_from is not None
-                or gemini_context_consent or personalized or thread_id=="dot"
-                or not isinstance(request_id,str) or not re.fullmatch(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}",request_id)):
-            raise AssistantUnavailable("Use an ordinary typed chat for "+local_label+".")
+        local_tool=local_scope=None
+        if local_exact:
+            try:
+                local_tool=tool_registry.bind_legacy(content,clock_query=clock_query,math_query=math_query)
+                local_scope=tool_registry.TurnScope(thread_id,request_id,draft_project,
+                    has_project_id=draft_project_id is not None,has_files=bool(attachments),
+                    has_personal_provider=bool(personal),has_shared_provider=bool(shared_demo),
+                    has_voice=voice[0] is not None or voice[1] is not None or bool(personal_voice) or bool(personal_voice_context),
+                    has_visual=bool(visual_frame),plan=bool(plan_only),study=bool(study_mode),
+                    edit=edit_message_id is not None,reuse=reuse_attachments_from is not None,
+                    context_consent=bool(gemini_context_consent),personalized=bool(personalized),
+                    has_temporary_context=bool(temporary_context))
+                tool_registry.authorize(local_tool,local_scope)
+            except tool_registry.ToolRejected as exc:
+                raise AssistantUnavailable(str(exc)) from exc
         # Durable route-kind provenance for all ordinary deterministic lanes,
         # including clarification/error receipts. Expose only the original UUID.
         # All three namespaces are checked before replay and under the commit.
-        clock_receipt=current_clock.RECEIPT_PREFIX+request_id if request_id is not None else None
-        math_receipt=math_solver.RECEIPT_PREFIX+request_id if request_id is not None else None
-        stored_request_id=clock_receipt if local_clock else math_receipt if local_math else request_id
-        all_receipts=(request_id,clock_receipt,math_receipt)
+        all_receipts=tool_registry.receipt_keys(request_id)
+        stored_request_id=local_tool.capability.receipt_prefix+request_id if local_tool is not None else request_id
         alternate_receipts=tuple(i for i in all_receipts if i!=stored_request_id)
         current_text_only=bool(local_exact or shared_demo or personal and (personal.provider=="openrouter" or personal.provider in providers.TEXT_PILOTS))
         context_enabled=bool(gemini_context_consent is True and personal and personal.provider in gemini_context.SUPPORTED_PROVIDERS and personal_current)
@@ -907,14 +912,18 @@ class Chat:
             if file_action is not None and thread_id == "__temp__":
                 raise AssistantUnavailable("Use a saved chat to generate files.")
             notices = shared_demo_capabilities.notice_text(unsupported, research_enabled=research_enabled) if unsupported else ()
-            if local_clock:
-                verify_personal_session()
-                if cancelled():raise ReplyCancelled
-                answer,sources=current_clock.clock_answer(clock_query)
-            elif local_math:
-                verify_personal_session()
-                if cancelled():raise ReplyCancelled
-                answer,sources=math_solver.solve(math_query),[]
+            if local_exact:
+                # Actual local tool dispatch is brokered. The owner DB/thread
+                # checks above and at commit are unchanged; no provider/tool
+                # call can be selected by model output or arbitrary input.
+                try:
+                    result=tool_registry.execute(local_tool,local_scope,current=lambda:not cancelled() and
+                        (personal_current is None or bool(personal_current())))
+                except tool_registry.ToolCancelled as exc:
+                    raise ReplyCancelled from exc
+                except tool_registry.ToolRejected as exc:
+                    raise AssistantUnavailable(str(exc)) from exc
+                answer,sources=result.answer,result.message_sources()
             elif selected_current:
                 verify_personal_session()
                 if cancelled():raise ReplyCancelled
@@ -1794,10 +1803,9 @@ class Handler(BaseHTTPRequestHandler):
             return
         if not self._is_local():
             return
-        if self.path == "/api/current-clock":
-            return self._clock_chat()
-        if self.path == "/api/math-solve":
-            return self._math_chat()
+        local_capability=tool_registry.by_route(self.path)
+        if local_capability is not None:
+            return self._exact_chat(spec=local_capability)
         if self.path.startswith("/provider-auth/"):
             from backend.hosted_oauth import handle
             return handle(self, ROOT)
@@ -2082,37 +2090,32 @@ class Handler(BaseHTTPRequestHandler):
                           edit_message_id=edit_message_id, thread_id=thread_id,
                           study_mode=study_mode, plan_only=plan_only, personalized=payload.get("personalized") is True, draft_project=payload.get("draftProject", "General"), draft_project_id=payload.get("draftProjectId"), gemini_context_consent=context_consent)
 
-    def _clock_chat(self):
-        return self._exact_chat(clock=True)
-
-    def _math_chat(self):
-        return self._exact_chat(clock=False)
-
-    def _exact_chat(self, *, clock):
+    def _exact_chat(self, *, spec):
         """Authenticated deterministic typed chat; never consult a provider."""
-        label="current time" if clock else "algebra"
+        clock=spec is tool_registry.CLOCK
         accounts=getattr(self.server,"accounts",None)
-        # Account handler already checks the exact cookie/origin/context. For
-        # this independent route require the current context even if the normal
-        # non-provider account path accepts its absence for compatibility.
-        if accounts and (not getattr(self,"owner",None) or not getattr(self,"session_id",None)
-                         or len(self.headers.get_all("X-Oxygen-Workspace-Context",[]))!=1):
-            self.close_connection=True
-            return self._json(403,{"error":"Open "+label+" from your workspace."})
-        if not accounts and self.server.server_address[0] not in ("127.0.0.1","localhost","::1"):
-            return self._json(403,{"error":"Open the local workspace on this computer."})
+        # Account handler still compares cookie/origin/context itself. Broker
+        # requires that strict existing ingress even for non-provider tools.
         try:
-            data=self._read_json_body(2048)
+            tool_registry.authorize_ingress(spec,accounts=bool(accounts),owner_present=bool(getattr(self,"owner",None)),
+                session_present=bool(getattr(self,"session_id",None)),
+                context_headers=len(self.headers.get_all("X-Oxygen-Workspace-Context",[])),
+                local_loopback=self.server.server_address[0] in ("127.0.0.1","localhost","::1"))
+        except tool_registry.ToolRejected as exc:
+            if accounts:self.close_connection=True
+            return self._json(403,{"error":str(exc)})
+        try:
+            data=self._read_json_body(spec.max_body_bytes)
             if not isinstance(data,dict) or set(data)!={"message","threadId","requestId","generation"}:raise ValueError
             message=data["message"]
-            query=(current_clock.parse if clock else math_solver.parse)(message)
+            query=tool_registry.prepare(spec,message).legacy_query()
             thread=data["threadId"];rid=data["requestId"];generation=data["generation"]
             if (query is None or type(generation) is not int or generation<0
                 or not isinstance(thread,str) or (thread not in ("__draft__","__temp__") and call_uuid(thread)!=thread)
                 or not isinstance(rid,str) or call_uuid(rid)!=rid):raise ValueError
         except (ValueError,TypeError,KeyError,RecursionError):
             return self._json(400,{"error":"Ask a supported "+("current time or date question" if clock else "equation in x")+" in an ordinary chat."})
-        if accounts and not accounts.allow(("clock:" if clock else "math:")+self.owner,30):
+        if accounts and not accounts.allow(spec.receipt_prefix+self.owner,spec.account_calls_per_minute):
             return self._json(429,{"error":"Please wait a minute before another "+("clock check" if clock else "equation")+"."})
         def scope_current():
             return (not self._client_disconnected() and

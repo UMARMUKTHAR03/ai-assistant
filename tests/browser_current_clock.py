@@ -52,6 +52,15 @@ def exercise(browser,origin,width,height,touch,*,local=False,model_ready=False):
     assert page.evaluate("()=>!profile?.onlineResearch")
     field=page.locator("#message")
     send=page.get_by_role("button",name="Send message",exact=True)
+    # Same closed registry supplies preflight and dispatch. Representative
+    # unsupported language wrappers remain ordinary text, not invented tool calls.
+    assert page.evaluate("()=>exactToolRegistry.map(t=>[t.id,t.endpoint])")==[["local.current_clock","/api/current-clock"],["local.exact_algebra","/api/math-solve"]]
+    for message in ('दुबई में अभी कितना समय है?', 'كم الساعة الآن في دبي؟', 'దుబాయ్\u200cలో ఇప్పుడు సమయం ఎంత?', 'Quelle heure est-il à Dubaï ?', '東京は今何時ですか？'):
+        field.fill(message)
+        assert page.evaluate("()=>selectExactTool(input.value)===undefined")
+        if model_ready:expect(send).to_be_enabled()
+        else:expect(send).to_be_disabled()
+        assert send.get_attribute("aria-describedby") not in ("clock-recipient-description","math-recipient-description")
     # Ordinary unrelated text remains gated if there is no usable model.
     field.fill("What is time?")
     if not model_ready:expect(send).to_be_disabled()
