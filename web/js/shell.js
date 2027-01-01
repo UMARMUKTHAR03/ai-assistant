@@ -1152,6 +1152,7 @@
         tinyFileTool.hidden = !window.tinyAsrSelected?.();
         const pdfTool=$("#pdf-device-file-tool");if(pdfTool)pdfTool.hidden=!window.pdfDeviceAllowed?.()||activeThreadId==="__temp__";
         const imageTool=$("#image-device-file-tool");if(imageTool)imageTool.hidden=!window.imageDeviceAllowed?.()||activeThreadId==="__temp__";
+        const tableTool=$("#table-device-file-tool");if(tableTool)tableTool.hidden=!window.tableDeviceAllowed?.()||activeThreadId==="__temp__"||dot;
         attachFiles.querySelector(".tool-name").textContent = phoneDot ? "Files" : "Add photos & files";
         attachFiles.querySelector("small").textContent = phoneDot ? "Choose a document or media file" : "Upload from computer";
     };
@@ -1167,6 +1168,13 @@
         window.openImageDevice?.(null,one);
     });
     imageFileTool.id="image-device-file-tool";
+    const tableFileTool=tool("Analyze table on device", "CSV/TSV statistics and charts; no upload", "edit", () => {
+        setAttachmentMenu(false);
+        const one=selectedFiles.length===1&&/\.(csv|tsv)$/i.test(selectedFiles[0].name)?selectedFiles[0]:null;
+        window.openTableDevice?.(null,one);
+    });
+    tableFileTool.id="table-device-file-tool";
+    tableFileTool.hidden=!window.tableDeviceAllowed?.()||activeThreadId==="__temp__"||activeThreadId==="dot";
 
     tool("Add Space files", "Browse and search your files", "sidebar-space-stack", pick);
     const projectFileTool = tool("Project files", "Link, remove or attach files in this project", "space", () => {

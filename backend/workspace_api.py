@@ -66,6 +66,10 @@ def _device_image_cap():
     return min(8*1024*1024,storage.REMOTE_BLOB_MAX if storage.remote_enabled() else 8*1024*1024)
 
 
+def _device_table_cap():
+    return min(2*1024*1024,storage.REMOTE_BLOB_MAX if storage.remote_enabled() else 2*1024*1024)
+
+
 def project_files(db, d, now):
     """Explicit account-local links to saved files; never automatic model context."""
     action = d["action"]
@@ -326,6 +330,24 @@ def space(chat, d):
             result={"name":name,"size":len(raw),"sha256":hashlib.sha256(raw).hexdigest()}
             if d["includeBytes"]:result["data"]=base64.b64encode(raw).decode('ascii')
             return result
+        if action == "table-device-source":
+            # Read an explicitly selected saved owner file; no parser, model,
+            # upload, copy or raw identifier from conversation history.
+            unavailable="Choose an available saved CSV or TSV within this workspace’s file limit."
+            check(set(d)=={"action","id","source","includeBytes"} and isinstance(fid,str) and 0<len(fid)<=64 and type(d["includeBytes"]) is bool,unavailable)
+            cap=_device_table_cap()
+            meta=db.execute(f"SELECT filename,length(data) FROM {table} WHERE id=?",(fid,)).fetchone()
+            check(meta and Path(meta[0]).suffix.lower() in {".csv",".tsv"} and 0<meta[1]<=cap,unavailable)
+            origin=db.execute("""SELECT o.thread_id,o.kind,c.id,c.locked FROM chat_file_origins o
+                LEFT JOIN conversations c ON c.id=o.thread_id WHERE o.source=? AND o.file_id=?""",(source,fid)).fetchone()
+            check(not origin or (origin[1]!="pending-upload" and (not origin[0] or origin[2] and not origin[3])),
+                  "The original table is unavailable or its chat is locked.")
+            row=db.execute(f"SELECT filename,data FROM {table} WHERE id=?",(fid,)).fetchone()
+            check(row and row[0]==meta[0] and len(row[1])==meta[1],"Table changed. Choose it again.")
+            name,raw=row
+            result={"name":name,"size":len(raw),"sha256":hashlib.sha256(raw).hexdigest()}
+            if d["includeBytes"]:result["data"]=base64.b64encode(raw).decode("ascii")
+            return result
         if action in {"edit-copy-preview","edit-copy-save"}:
             check(isinstance(fid,str) and 0<len(fid)<=64,"Choose a saved file.")
             meta=db.execute(f"SELECT filename,length(data) FROM {table} WHERE id=?",(fid,)).fetchone()
@@ -503,7 +525,7 @@ def handle(handler):
         # Bounded expensive file work even for small but highly compressed
         # documents. Ordinary lists, navigation and metadata remain responsive.
         heavy = is_code or data.get("action") in {"create","upload","project-file-upload","project-file-save-response",
-                                                 "preview","project-file-preview","draft-save","page-create-child", "edit-copy-preview","edit-copy-save","pdf-device-source","image-device-source"}
+                                                 "preview","project-file-preview","draft-save","page-create-child", "edit-copy-preview","edit-copy-save","pdf-device-source","image-device-source","table-device-source"}
         slot = getattr(handler.server,"expensive_work_slot",None) if heavy else None
         if slot is not None and not slot.acquire(blocking=False):
             return handler._json(429, {"error":"Hosted file processing is busy. Try again shortly."})

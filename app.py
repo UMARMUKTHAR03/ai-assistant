@@ -26,7 +26,7 @@ from uuid import uuid4
 
 from backend import conversations, content_search, projects, file_privacy, file_trash, providers, screen_guide
 from backend.local_images import visitor_workspace, loopback_origin
-from backend import mithi_assets, voice_install, pdf_device, image_device
+from backend import mithi_assets, voice_install, pdf_device, image_device, table_device
 from backend import tod_lookup_activity, deepseek_byok
 from backend.assistant_state import AssistantState, AssistantUnavailable, call_uuid, record_activity
 from backend.attachments import (
@@ -108,7 +108,7 @@ PLUGIN_REFERENCE_ASSETS = {
 # Keep public URLs stable. Only serve these bundled scripts and styles.
 for folder, assets in {
     "js": ("appearance-bootstrap", "drive-picker", "account", "current-clock", "chat", "mic", "mic-auto", "mic-capture", "mithi", "publisher-voice", "call", "call-auto", "profile", "memory",
-           "space", "pdf-tools", "image-tools", "browser", "shell", "login", "runner", "mobile", "providers", "platform", "vision", "sky-companion", "skydive", "shared-voice", "owner-shared-text", "general-free-text", "shared-image", "media-diagnostics", "dot", "study", "reply-tools"),
+           "space", "pdf-tools", "image-tools", "table-tools", "browser", "shell", "login", "runner", "mobile", "providers", "platform", "vision", "sky-companion", "skydive", "shared-voice", "owner-shared-text", "general-free-text", "shared-image", "media-diagnostics", "dot", "study", "reply-tools"),
     "css": ("styles", "profile", "voice", "space", "browser", "shell", "login", "mobile", "platform", "skydive"),
 }.items():
     for asset in assets:
@@ -1491,7 +1491,7 @@ class Handler(BaseHTTPRequestHandler):
         return True
 
     def do_HEAD(self):
-        if voice_install.handle(self) or tinyasr_assets.handle(self) or mithi_assets.handle(self) or pdf_device.handle(self) or image_device.handle(self):
+        if voice_install.handle(self) or tinyasr_assets.handle(self) or mithi_assets.handle(self) or pdf_device.handle(self) or image_device.handle(self) or table_device.handle(self):
             return
         unified = getattr(self.server, "oxygen_unified", None)
         if unified and unified.handle(self):
@@ -1503,7 +1503,7 @@ class Handler(BaseHTTPRequestHandler):
         self.do_GET()
 
     def do_GET(self):
-        if voice_install.handle(self) or tinyasr_assets.handle(self) or mithi_assets.handle(self) or pdf_device.handle(self) or image_device.handle(self):
+        if voice_install.handle(self) or tinyasr_assets.handle(self) or mithi_assets.handle(self) or pdf_device.handle(self) or image_device.handle(self) or table_device.handle(self):
             return
         unified = getattr(self.server, "oxygen_unified", None)
         if unified and unified.handle(self):
@@ -1740,7 +1740,7 @@ class Handler(BaseHTTPRequestHandler):
             self._json(HTTPStatus.NOT_FOUND, {"error": "Page not found."})
 
     def do_POST(self):
-        if voice_install.handle(self) or tinyasr_assets.handle(self) or mithi_assets.handle(self) or pdf_device.handle(self) or image_device.handle(self):
+        if voice_install.handle(self) or tinyasr_assets.handle(self) or mithi_assets.handle(self) or pdf_device.handle(self) or image_device.handle(self) or table_device.handle(self):
             return
         if not getattr(self.server, "public_host_guarded", False):
             return self._post()

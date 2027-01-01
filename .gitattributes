@@ -29,3 +29,8 @@ web/pdf_device_worker.mjs -text
 
 # Exact native image-worker identity across Windows and Linux.
 web/image_device_worker.js -text
+
+# Exact parser, license and native table-worker bytes across Windows/Linux.
+web/table_device_worker.js -text
+web/vendor/papaparse-5.7.2/papaparse.min.js -text
+web/vendor/papaparse-5.7.2/LICENSE -text

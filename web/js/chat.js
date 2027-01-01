@@ -355,14 +355,22 @@ clockRecipientDesc.id="clock-recipient-description";
 clockRecipientDesc.className="sr-only";
 clockRecipientDesc.textContent="Current time only. No model or Internet lookup.";
 form.append(clockRecipientDesc);
+const tableRecipientDesc=document.createElement("span");
+tableRecipientDesc.id="table-recipient-description";
+tableRecipientDesc.className="sr-only";
+tableRecipientDesc.textContent="Open private table analysis. The selected CSV or TSV stays on this device.";
+form.append(tableRecipientDesc);
 function syncSharedDemoNotice(){
     const clock=Boolean(window.currentClockIntent?.(input.value)&&currentClockDraft()&&!activeSendingTurn());
-    const active=window.sharedDemoSelected()&&!activeSendingTurn()&&!clock;
+    const table=Boolean(localTableDraft()&&!activeSendingTurn());
+    const active=window.sharedDemoSelected()&&!activeSendingTurn()&&!clock&&!table;
     clockRecipientDesc.hidden=!clock;
+    tableRecipientDesc.hidden=!table;
     sharedRecipientDesc.hidden=!active;
     if(clock)send.setAttribute("aria-describedby",clockRecipientDesc.id);
+    else if(table)send.setAttribute("aria-describedby",tableRecipientDesc.id);
     else if(active)send.setAttribute("aria-describedby",sharedRecipientDesc.id);
-    else if([sharedRecipientDesc.id,clockRecipientDesc.id].includes(send.getAttribute("aria-describedby")))send.removeAttribute("aria-describedby");
+    else if([sharedRecipientDesc.id,clockRecipientDesc.id,tableRecipientDesc.id].includes(send.getAttribute("aria-describedby")))send.removeAttribute("aria-describedby");
 }
 window.updateSharedDemoStatus=status=>{ensureSharedMode(status);window.sharedMain=status?.sharedMain||null;syncSharedDemoNotice();syncGeminiContextControl();window.syncSearch?.();};
 function textProviderRevision() {
@@ -445,6 +453,10 @@ function currentClockDraft(message=input.value) {
     return currentClockScope()&&window.currentClockIntent?.(message)&&!selectedFiles.length&&!activeReplyQuote&&
         !readingFiles&&!composing&&!handleCallText&&!capture&&!activeCall;
 }
+function localTableDraft(message=input.value){
+    return currentClockScope()&&activeThreadId!=="__temp__"&&window.tableDeviceAllowed?.()&&window.tableDeviceIntent?.(message)&&
+        selectedFiles.length===1&&/\.(csv|tsv)$/i.test(selectedFiles[0].name)&&!activeReplyQuote&&!readingFiles&&!composing&&!handleCallText&&!capture&&!activeCall;
+}
 function syncSendButton() {
     syncSharedDemoNotice();
     window.syncVoiceButton?.();
@@ -465,7 +477,7 @@ function syncSendButton() {
         send.setAttribute("aria-label", "Send message");
         send.title = "Send message";
         sendIcon.setAttribute("href", "#icon-send");
-        send.disabled = (!chatReady&&!currentClockDraft()) || workspaceThreadHistoryBlocked() || assistantPaused || readingFiles || inDictation || Boolean(window.providerMutationBusy?.());
+        send.disabled = (!chatReady&&!currentClockDraft()&&!localTableDraft()) || workspaceThreadHistoryBlocked() || assistantPaused || readingFiles || inDictation || Boolean(window.providerMutationBusy?.());
     }
 }
 
@@ -2653,6 +2665,7 @@ function renderAttachments() {
         remove.addEventListener("click", () => {
             selectedFiles.splice(index, 1);
             renderAttachments();
+            syncSendButton();
             (attachmentList.children[index]?.querySelector("button") || attach).focus();
         });
         if (/^image\/(png|jpeg|gif|webp|bmp)$/.test(file.type)) {
@@ -2950,12 +2963,17 @@ document.addEventListener("pointerdown", (event) => {
     }
 });
 function appendDraftFiles(chosen) {
-    if (!chosen.length || !chatReady || assistantPaused || readingFiles || input.readOnly || input.disabled) return;
+    // Without a model, allow only the single CSV/TSV selection needed for
+    // explicit device analysis. Ordinary sends remain disabled.
+    const localTable=!chatReady&&currentClockScope()&&activeThreadId!=="__temp__"&&window.tableDeviceAllowed?.()&&
+        !selectedFiles.length&&chosen.length===1&&/\.(csv|tsv)$/i.test(chosen[0].name);
+    if (!chosen.length || (!chatReady&&!localTable) || assistantPaused || readingFiles || input.readOnly || input.disabled) return;
     const files = [...selectedFiles, ...chosen];
     try {
         validateFiles(files);
         selectedFiles = files;
         renderAttachments();
+        syncSendButton();
         showTurnStatus("");
     } catch (error) {
         showTurnStatus(error.message, true);
@@ -3097,6 +3115,7 @@ form.addEventListener("submit", async (event) => {
     // currently selected chat model cannot receive files. Never run them
     // through provider consent, extraction or asset upload as a fallback.
     if(window.routeDeviceImageEdit?.(rawMessage,files))return;
+    if(window.routeDeviceTableAnalysis?.(rawMessage,files))return;
     // Recognize plain current-time/date before any model readiness, recipient
     // disclosure, provider context or upload path. No retry/fallback to model.
     if(window.currentClockIntent?.(rawMessage)&&!files.length&&!activeReplyQuote&&

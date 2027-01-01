@@ -301,3 +301,19 @@
 .image-device-dialog nav button {flex:1 1 auto}
 .image-device-dialog button:disabled {opacity:.5}
 @media(pointer:coarse){.image-device-dialog button {min-height:44px}}
+
+/* Bounded local table review: horizontal scroll only within the data table. */
+.table-device-dialog {width:min(42rem,calc(100vw - 1rem));max-height:calc(100dvh - 1rem);overflow:auto;overflow-wrap:anywhere}
+.table-device-dialog [hidden] {display:none!important}
+.table-device-dialog label {display:grid;gap:.3rem;min-width:0;font-size:.9rem}
+.table-device-dialog input,.table-device-dialog select {box-sizing:border-box;min-width:0;width:100%;font-size:16px}
+.table-device-dialog .table-device-select {display:grid;grid-template-columns:repeat(auto-fit,minmax(min(13rem,100%),1fr));gap:.6rem}
+.table-device-dialog .table-device-scroll {max-width:100%;overflow-x:auto;margin:.5rem 0}
+.table-device-dialog table {border-collapse:collapse;font-size:.82rem;width:max-content;min-width:100%;max-width:none}
+.table-device-dialog :is(th,td) {max-width:15rem;min-width:4rem;text-align:start;overflow-wrap:anywhere;white-space:pre-wrap;border:1px solid var(--line);padding:.35rem .5rem;unicode-bidi:isolate}
+.table-device-dialog canvas {display:block;width:100%;height:auto;max-height:none;margin:.6rem auto;object-fit:contain;border-radius:.25rem}
+.table-device-dialog nav {align-items:stretch;gap:.4rem}
+.table-device-dialog button {border:1px solid var(--line);white-space:normal;min-width:0}
+.table-device-dialog nav button {flex:1 1 auto}
+.table-device-dialog button:disabled {opacity:.5}
+@media(pointer:coarse){.table-device-dialog button {min-height:44px}}
