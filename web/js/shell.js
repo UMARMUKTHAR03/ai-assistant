@@ -1179,7 +1179,7 @@
     tableFileTool.id="table-device-file-tool";
     tableFileTool.hidden=!window.tableDeviceAllowed?.()||activeThreadId==="__temp__"||activeThreadId==="dot";
 
-    const compareFileTool=tool("Compare files on device", "Exact TXT/MD changes; no upload", "edit", () => {
+    const compareFileTool=tool("Compare files on device", "Exact TXT/MD or Word text changes; no upload", "edit", () => {
         setAttachmentMenu(false);
         window.openTextCompareDevice?.(null,window.textComparePair?.(selectedFiles)?[...selectedFiles]:null);
     });

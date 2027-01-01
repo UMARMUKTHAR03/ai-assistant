@@ -368,7 +368,7 @@ form.append(tableRecipientDesc);
 const compareRecipientDesc=document.createElement("span");
 compareRecipientDesc.id="compare-recipient-description";
 compareRecipientDesc.className="sr-only";
-compareRecipientDesc.textContent="Open private text comparison. Both selected files stay on this device.";
+compareRecipientDesc.textContent="Open private file comparison. Both selected files stay on this device.";
 form.append(compareRecipientDesc);
 const docxRecipientDesc=document.createElement("span");
 docxRecipientDesc.id="docx-recipient-description";
@@ -494,7 +494,7 @@ function localTableDraft(message=input.value){
     return currentClockScope()&&activeThreadId!=="__temp__"&&window.tableDeviceAllowed?.()&&selectedFiles.length===1&&window.tableDeviceMatches?.(message,selectedFiles[0].name)&&!activeReplyQuote&&!readingFiles&&!composing&&!handleCallText&&!capture&&!activeCall;
 }
 function localCompareDraft(message=input.value){
-    return window.textCompareAllowed?.()&&window.textCompareIntent?.(message)&&window.textComparePair?.(selectedFiles);
+    return window.textCompareAllowed?.()&&window.textCompareMatches?.(message,selectedFiles);
 }
 function localDocxDraft(message=input.value){
     return window.docxDeviceAllowed?.()&&window.docxDeviceIntent?.(message)&&selectedFiles.length===1&&window.docxDeviceLocal?.(selectedFiles[0]);
@@ -3018,7 +3018,7 @@ function appendDraftFiles(chosen) {
     const localTable=!chatReady&&currentClockScope()&&activeThreadId!=="__temp__"&&window.tableDeviceAllowed?.()&&
         !selectedFiles.length&&chosen.length===1&&window.tableDeviceName?.(chosen[0].name);
     const pair=[...selectedFiles,...chosen];
-    const localCompare=!chatReady&&window.textCompareAllowed?.()&&pair.length<=2&&pair.every(f=>window.textCompareName?.(f.name)&&f.size<=512*1024);
+    const localCompare=!chatReady&&window.textCompareAllowed?.()&&window.textCompareSelection?.(pair);
     const localDocx=!chatReady&&window.docxDeviceAllowed?.()&&pair.length===1&&window.docxDeviceLocal?.(pair[0]);
     const localPptx=!chatReady&&window.pptxDeviceAllowed?.()&&pair.length===1&&window.pptxDeviceLocal?.(pair[0]);
     if (!chosen.length || (!chatReady&&!localTable&&!localCompare&&!localDocx&&!localPptx) || assistantPaused || readingFiles || input.readOnly || input.disabled) return;

@@ -70,16 +70,19 @@ def _device_table_cap():
     return min(2*1024*1024,storage.REMOTE_BLOB_MAX if storage.remote_enabled() else 2*1024*1024)
 
 
-def text_compare_sources(db, d):
+def text_compare_sources(db, d, *, docx=False):
     """All selected saved slots resolve together under the workspace lock/DB
     transaction. Metadata first, then bounded bytes; never return a partial pair.
     Local file contents and chat history identifiers are not part of this API.
     """
-    unavailable = "One selected saved text file is unavailable or its original chat is locked."
+    unavailable = ("One selected saved DOCX is unavailable or its original chat is locked." if docx else
+                   "One selected saved text file is unavailable or its original chat is locked.")
+    formats, selection = ({".docx"}, "DOCX") if docx else ({".txt",".md"}, "TXT or MD")
     check(set(d)=={"action","sources","includeBytes"} and type(d["includeBytes"]) is bool
           and isinstance(d["sources"],list) and 1<=len(d["sources"])<=2,
-          "Choose one or two explicit saved TXT or MD files.")
-    cap=min(512*1024,storage.REMOTE_BLOB_MAX if storage.remote_enabled() else 512*1024)
+          f"Choose one or two explicit saved {selection} files.")
+    limit = 2*1024*1024 if docx else 512*1024
+    cap=min(limit,storage.REMOTE_BLOB_MAX if storage.remote_enabled() else limit)
     seen=set()
     rows=[]
     for item in d["sources"]:
@@ -87,8 +90,8 @@ def text_compare_sources(db, d):
               isinstance(item["id"],str) and 0<len(item["id"])<=64 and
               item["source"] in ("uploaded","generated") and
               isinstance(item["name"],str) and 0<len(item["name"])<=160 and
-              Path(item["name"]).suffix.lower() in {".txt",".md"},
-              "Choose a saved TXT or MD file.")
+              Path(item["name"]).suffix.lower() in formats,
+              f"Choose a saved {selection} file.")
         fid,source,name=item["id"],item["source"],item["name"]
         check((source,fid) not in seen,"Choose distinct saved file references.")
         seen.add((source,fid))
@@ -103,9 +106,9 @@ def text_compare_sources(db, d):
               (not origin[0] or origin[2] and not origin[3]),unavailable)
         table="attachment_blobs" if source=="uploaded" else "generated_files"
         meta=db.execute(f"SELECT filename,length(data) FROM {table} WHERE id=?",(fid,)).fetchone()
-        check(meta and meta[0]==name and 0<=meta[1]<=cap,unavailable)
+        check(meta and meta[0]==name and (1 if docx else 0)<=meta[1]<=cap,unavailable)
         rows.append((table,fid,name,meta[1]))
-    check(sum(row[3] for row in rows)<=1024*1024,"Selected text files exceed the combined byte limit.")
+    check(sum(row[3] for row in rows)<=2*limit,f"Selected {'DOCX' if docx else 'text'} files exceed the combined byte limit.")
     result=[]
     for table,fid,name,size in rows:
         row=db.execute(f"SELECT filename,data FROM {table} WHERE id=?",(fid,)).fetchone()
@@ -304,6 +307,8 @@ def space(chat, d):
             return {"id": fid}
         if action == "text-compare-sources":
             return text_compare_sources(db,d)
+        if action == "docx-compare-sources":
+            return text_compare_sources(db,d,docx=True)
         # Never add attachment blob IDs/content to serialized chat history.
         # An explicit image-editor action may resolve only the selected message
         # slot to a currently bound, unlocked original in this owner database.
@@ -618,7 +623,7 @@ def handle(handler):
         # Bounded expensive file work even for small but highly compressed
         # documents. Ordinary lists, navigation and metadata remain responsive.
         heavy = is_code or data.get("action") in {"create","upload","project-file-upload","project-file-save-response",
-                                                 "preview","project-file-preview","draft-save","page-create-child", "edit-copy-preview","edit-copy-save","pdf-device-source","image-device-source","table-device-source","text-compare-sources","docx-device-source","pptx-device-source"}
+                                                 "preview","project-file-preview","draft-save","page-create-child", "edit-copy-preview","edit-copy-save","pdf-device-source","image-device-source","table-device-source","text-compare-sources","docx-compare-sources","docx-device-source","pptx-device-source"}
         slot = getattr(handler.server,"expensive_work_slot",None) if heavy else None
         if slot is not None and not slot.acquire(blocking=False):
             return handler._json(429, {"error":"Hosted file processing is busy. Try again shortly."})
