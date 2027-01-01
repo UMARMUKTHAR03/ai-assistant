@@ -355,6 +355,11 @@ clockRecipientDesc.id="clock-recipient-description";
 clockRecipientDesc.className="sr-only";
 clockRecipientDesc.textContent="Current time only. No model or Internet lookup.";
 form.append(clockRecipientDesc);
+const mathRecipientDesc=document.createElement("span");
+mathRecipientDesc.id="math-recipient-description";
+mathRecipientDesc.className="sr-only";
+mathRecipientDesc.textContent="Built-in algebra calculator. No model or external Internet lookup.";
+form.append(mathRecipientDesc);
 const tableRecipientDesc=document.createElement("span");
 tableRecipientDesc.id="table-recipient-description";
 tableRecipientDesc.className="sr-only";
@@ -362,15 +367,18 @@ tableRecipientDesc.textContent="Open private table analysis. The selected CSV or
 form.append(tableRecipientDesc);
 function syncSharedDemoNotice(){
     const clock=Boolean(window.currentClockIntent?.(input.value)&&currentClockDraft()&&!activeSendingTurn());
+    const math=Boolean(localMathDraft()&&!activeSendingTurn());
     const table=Boolean(localTableDraft()&&!activeSendingTurn());
-    const active=window.sharedDemoSelected()&&!activeSendingTurn()&&!clock&&!table;
+    const active=window.sharedDemoSelected()&&!activeSendingTurn()&&!clock&&!math&&!table;
     clockRecipientDesc.hidden=!clock;
+    mathRecipientDesc.hidden=!math;
     tableRecipientDesc.hidden=!table;
     sharedRecipientDesc.hidden=!active;
     if(clock)send.setAttribute("aria-describedby",clockRecipientDesc.id);
+    else if(math)send.setAttribute("aria-describedby",mathRecipientDesc.id);
     else if(table)send.setAttribute("aria-describedby",tableRecipientDesc.id);
     else if(active)send.setAttribute("aria-describedby",sharedRecipientDesc.id);
-    else if([sharedRecipientDesc.id,clockRecipientDesc.id,tableRecipientDesc.id].includes(send.getAttribute("aria-describedby")))send.removeAttribute("aria-describedby");
+    else if([sharedRecipientDesc.id,clockRecipientDesc.id,mathRecipientDesc.id,tableRecipientDesc.id].includes(send.getAttribute("aria-describedby")))send.removeAttribute("aria-describedby");
 }
 window.updateSharedDemoStatus=status=>{ensureSharedMode(status);window.sharedMain=status?.sharedMain||null;syncSharedDemoNotice();syncGeminiContextControl();window.syncSearch?.();};
 function textProviderRevision() {
@@ -427,6 +435,7 @@ geminiContextCheck.addEventListener("change",()=>{
 });
 function pendingTextRetryLabel(turn) {
     if(turn.localClock)return "Retry current time";
+    if(turn.localMath)return "Retry algebra";
     return (turn.providerRevision || "") === textProviderRevision()
         ? "Retry" : "Retry with " + (window.sharedDemoSelected()?"Qwen":window.personalProvider?.model || "host model");
 }
@@ -453,6 +462,10 @@ function currentClockDraft(message=input.value) {
     return currentClockScope()&&window.currentClockIntent?.(message)&&!selectedFiles.length&&!activeReplyQuote&&
         !readingFiles&&!composing&&!handleCallText&&!capture&&!activeCall;
 }
+function localMathDraft(message=input.value){
+    return currentClockScope()&&window.localMathIntent?.(message)&&!selectedFiles.length&&!activeReplyQuote&&
+        !readingFiles&&!composing&&!handleCallText&&!capture&&!activeCall;
+}
 function localTableDraft(message=input.value){
     return currentClockScope()&&activeThreadId!=="__temp__"&&window.tableDeviceAllowed?.()&&window.tableDeviceIntent?.(message)&&
         selectedFiles.length===1&&/\.(csv|tsv)$/i.test(selectedFiles[0].name)&&!activeReplyQuote&&!readingFiles&&!composing&&!handleCallText&&!capture&&!activeCall;
@@ -477,7 +490,7 @@ function syncSendButton() {
         send.setAttribute("aria-label", "Send message");
         send.title = "Send message";
         sendIcon.setAttribute("href", "#icon-send");
-        send.disabled = (!chatReady&&!currentClockDraft()&&!localTableDraft()) || workspaceThreadHistoryBlocked() || assistantPaused || readingFiles || inDictation || Boolean(window.providerMutationBusy?.());
+        send.disabled = (!chatReady&&!currentClockDraft()&&!localMathDraft()&&!localTableDraft()) || workspaceThreadHistoryBlocked() || assistantPaused || readingFiles || inDictation || Boolean(window.providerMutationBusy?.());
     }
 }
 
@@ -730,19 +743,23 @@ function queueReply(send, shouldSend = () => true, visible = () => true) {
 }
 
 function submitTextTurn(turn) {
-    const clockCandidate=window.currentClockIntent?.(turn.message)&&!turn.attachments?.length&&!turn.files?.length&&!turn.reuseAttachmentsFrom&&!turn.editMessageId&&!turn.planOnly&&!window.studyForThisTurn?.()&&!handleCallText&&!activeCall&&!capture;
-    if(turn.localClock||clockCandidate){
-        if(!clockCandidate||!currentClockScope(turn.threadId??activeThreadId)){
-            showTurnStatus("Current time is available in an ordinary typed chat. No provider was used.",true);return false;
+    const exactCandidate=!turn.attachments?.length&&!turn.files?.length&&!turn.reuseAttachmentsFrom&&!turn.editMessageId&&!turn.planOnly&&!window.studyForThisTurn?.()&&!handleCallText&&!activeCall&&!capture;
+    const clockCandidate=exactCandidate&&window.currentClockIntent?.(turn.message);
+    const mathCandidate=exactCandidate&&window.localMathIntent?.(turn.message);
+    if(turn.localClock||turn.localMath||clockCandidate||mathCandidate){
+        const clock=Boolean(turn.localClock||clockCandidate);
+        if((clock&&!clockCandidate)||(!clock&&!mathCandidate)||turn.localMath&&clock||!currentClockScope(turn.threadId??activeThreadId)){
+            showTurnStatus((clock?"Current time":"Algebra")+" is available in an ordinary typed chat. No provider was used.",true);return false;
         }
-        turn.localClock=true;
+        turn.localClock=clock;turn.localMath=!clock;
     }
+    const localExact=turn.localClock||turn.localMath;
     // Retry/edit controls also enter here; a disabled composer alone does not
     // protect a direct retry after an uncertain or unfinished model change.
-    if(workspaceSessionBlocked||!workspaceStatusResolved||workspaceModelPendingEpoch!==null||(!chatReady&&!handleCallText&&!turn.localClock)){
+    if(workspaceSessionBlocked||!workspaceStatusResolved||workspaceModelPendingEpoch!==null||(!chatReady&&!handleCallText&&!localExact)){
         showTurnStatus("Confirm the current model connection before sending.",true);return false;
     }
-    if(!turn.localClock&&window.sharedDemoSelected()&&!sharedDisclosureAccepted()){showTurnStatus("Review the free demo recipient before sending.",true);return false;}
+    if(!localExact&&window.sharedDemoSelected()&&!sharedDisclosureAccepted()){showTurnStatus("Review the free demo recipient before sending.",true);return false;}
     if(workspaceThreadHistoryBlocked()){showTurnStatus("Load this conversation before sending. Retry the conversation.",true);return false;}
     if(window.providerMutationBusy?.()){showTurnStatus("Wait for the model connection to finish changing.",true);return false;}
     if (assistantPaused) {
@@ -756,7 +773,7 @@ function submitTextTurn(turn) {
     if (window.studyChanging?.()) {showTurnStatus("Wait for the Study setting to finish saving.");return false;}
     turn.studyMode = window.studyForThisTurn?.();
     turn.threadId ??= activeThreadId;
-    turn.sharedDemo=!turn.localClock&&window.sharedDemoSelected();
+    turn.sharedDemo=!localExact&&window.sharedDemoSelected();
     if(turn.sharedDemo){
         if(!window.sharedDemoReady()){showTurnStatus("Qwen shared demo is unavailable. Recheck the model or explicitly choose your connected provider.",true);return false;}
         if(turn.threadId==="dot"){showSharedTodChoice();return false;}
@@ -765,13 +782,13 @@ function submitTextTurn(turn) {
         }
         turn.work=false;
     }
-    turn.geminiContextConsent=!turn.localClock&&geminiContextForThread(turn.threadId);
-    if(!turn.localClock&&!turn.sharedDemo && window.personalProvider?.contextFiles===true && turn.attachments?.length && !turn.geminiContextConsent){
+    turn.geminiContextConsent=!localExact&&geminiContextForThread(turn.threadId);
+    if(!localExact&&!turn.sharedDemo && window.personalProvider?.contextFiles===true && turn.attachments?.length && !turn.geminiContextConsent){
         showTurnStatus("Select Share recent chat + selected file excerpts before sending files.",true);return false;
     }
     turn.project ??= window.draftProject;
     if (turn.projectId === undefined) turn.projectId = window.draftProjectId || null;
-    if(turn.localClock)turn.work=false;
+    if(localExact)turn.work=false;
     turn.work ??= !turn.studyMode && !turn.planOnly && !["dot", "__temp__"].includes(turn.threadId) &&
         (workMode === "work" || Boolean(turn.project || turn.attachments?.length) ||
          /^(deep research|search online|create |generate |build |make |write a )/i.test(turn.message));
@@ -780,7 +797,7 @@ function submitTextTurn(turn) {
     // Bind each explicitly submitted attempt to the provider selected now,
     // including a retry after a model switch. Never silently reroute a queued
     // attempt if the selected connection changes before dispatch.
-    turn.providerRevision = turn.localClock?"local-clock":textProviderRevision();
+    turn.providerRevision = turn.localClock?"local-clock":turn.localMath?"local-math":textProviderRevision();
     turn.state = "queued";
     turn.error = "";
     turn.streamingText = "";
@@ -844,17 +861,18 @@ async function sendChatMessage(turn) {
     try {
         const data = await queueReply(async () => {
             const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(turn.sharedDemo ? 60_000 : TEXT_REPLY_TIMEOUT)]);
-            if(turn.localClock){
-                if(!currentClockScope(turn.threadId)||!window.currentClockIntent?.(turn.message))throw Error("Current time request stopped. No provider was used.");
-                // A separate authenticated source-only route. No provider
-                // revision, prompt envelope or temporary history is transmitted.
-                const response=await workspaceFetch("/api/current-clock",{
+            if(turn.localClock||turn.localMath){
+                const clock=turn.localClock,label=clock?"Current time":"Algebra";
+                if(!currentClockScope(turn.threadId)||!(clock?window.currentClockIntent?.(turn.message):window.localMathIntent?.(turn.message)))throw Error(label+" request stopped. No provider was used.");
+                // Authenticated deterministic route. No provider revision,
+                // sharing envelope or temporary history is transmitted.
+                const response=await workspaceFetch(clock?"/api/current-clock":"/api/math-solve",{
                     method:"POST",headers:{"Content-Type":"application/json"},
                     body:JSON.stringify({message:turn.message,requestId:turn.id,generation,threadId:turn.threadId}),signal
                 });
                 signal.throwIfAborted();
                 const result=await response.json();
-                if(!response.ok)throw Error(result.error||"Could not check current time. No provider was used.");
+                if(!response.ok)throw Error(result.error||"Could not complete "+label.toLowerCase()+". No provider was used.");
                 return result;
             }
             if (turn.providerRevision !== textProviderRevision() || turn.sharedDemo && !window.sharedDemoReady())
@@ -3118,12 +3136,13 @@ form.addEventListener("submit", async (event) => {
     if(window.routeDeviceTableAnalysis?.(rawMessage,files))return;
     // Recognize plain current-time/date before any model readiness, recipient
     // disclosure, provider context or upload path. No retry/fallback to model.
-    if(window.currentClockIntent?.(rawMessage)&&!files.length&&!activeReplyQuote&&
+    const clock=window.currentClockIntent?.(rawMessage),math=window.localMathIntent?.(rawMessage);
+    if((clock||math)&&!files.length&&!activeReplyQuote&&
        !window.studyForThisTurn?.()&&!window.planForThisTurn?.()&&!handleCallText&&!activeCall&&!capture){
         if(!currentClockScope()||input.disabled||input.readOnly||readingFiles||composing){
-            showTurnStatus("Current time is available in an ordinary typed chat. No provider was used.",true);return;
+            showTurnStatus((clock?"Current time":"Algebra")+" is available in an ordinary typed chat. No provider was used.",true);return;
         }
-        const turn={id:crypto.randomUUID(),message:rawMessage,attachments:[],files:[],localClock:true};
+        const turn={id:crypto.randomUUID(),message:rawMessage,attachments:[],files:[],localClock:Boolean(clock),localMath:!clock};
         if(submitTextTurn(turn)){
             rememberSendRecovery(turn,rawMessage);
             window.clearPlanSelection?.();window.clearSentDraft?.();

@@ -72,6 +72,14 @@ def run_case(browser,width,height):
                 expect(page.get_by_role('dialog',name='Free demo',exact=True)).to_have_count(0)
                 assert len(payloads)==0 and not personal and not source_calls and page.evaluate('!profile?.onlineResearch')
                 assert posts[-1]==origin+'/api/current-clock'
+                # Algebra is another deterministic lane. The first ordinary
+                # recipient disclosure is still required after the result.
+                page.locator('#message').fill('Solve 2x+5=13')
+                expect(page.locator('#send')).to_have_accessible_description('Built-in algebra calculator. No model or external Internet lookup.')
+                page.locator('#send').click()
+                ready(page,"document.body.innerText.includes('LHS = 13, RHS = 13') && !pendingTextTurns.size")
+                expect(page.get_by_role('dialog',name='Free demo',exact=True)).to_have_count(0)
+                assert posts[-1]==origin+'/api/math-solve' and not payloads and not personal and not source_calls and page.evaluate('!profile?.onlineResearch')
                 page.locator('#message').fill('Main first')
                 expect(page.locator('.shared-main-notice')).to_have_count(0)
                 expect(page.locator('#send')).to_have_accessible_description(re.compile('Groq.*public sources.*No|Groq.*public sources.*no chat history',re.I))
@@ -151,6 +159,9 @@ def run_case(browser,width,height):
                 ready(page,"document.body.innerText.includes('Chennai, India') && !pendingTextTurns.size")
                 assert posts[-1]==origin+'/api/current-clock' and len(payloads)==1 and not personal
                 assert page.evaluate('window.personalProvider.revision')==rev
+                page.locator('#message').fill('தீர்க்கவும்: x/2=7');page.locator('#send').click()
+                ready(page,"document.body.innerText.includes('LHS = 7, RHS = 7') && !pendingTextTurns.size")
+                assert posts[-1]==origin+'/api/math-solve' and len(payloads)==1 and not personal and page.evaluate('window.personalProvider.revision')==rev
                 page.locator('#message').fill('Use retained key');page.locator('#send').click()
                 ready(page,"document.body.innerText.includes('Own fixture reply: Use retained key') && !pendingTextTurns.size")
                 reselected=[[{"role":"user","content":"Use retained key"}]]

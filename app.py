@@ -46,7 +46,7 @@ from backend.model import (
     ReplyCancelled, VoiceTurnCancelled, detect_auto_memory,
 )
 from backend.research import find_sources, research_unavailable, topic_for, search_browser_web, browser_search_provider, current_topic, automatic_source_allowed
-from backend import source_budget, source_diagnostics, shared_demo_capabilities, current_clock
+from backend import source_budget, source_diagnostics, shared_demo_capabilities, current_clock, math_solver
 from backend.scheduler import DotScheduler
 from backend.tts_engine import synthesize_speech, tts_capabilities
 from backend.transcribe import (
@@ -107,7 +107,7 @@ PLUGIN_REFERENCE_ASSETS = {
 
 # Keep public URLs stable. Only serve these bundled scripts and styles.
 for folder, assets in {
-    "js": ("appearance-bootstrap", "drive-picker", "account", "current-clock", "chat", "mic", "mic-auto", "mic-capture", "mithi", "publisher-voice", "call", "call-auto", "profile", "memory",
+    "js": ("appearance-bootstrap", "drive-picker", "account", "current-clock", "math-solver", "chat", "mic", "mic-auto", "mic-capture", "mithi", "publisher-voice", "call", "call-auto", "profile", "memory",
            "space", "pdf-tools", "image-tools", "table-tools", "browser", "shell", "login", "runner", "mobile", "providers", "platform", "vision", "sky-companion", "skydive", "shared-voice", "owner-shared-text", "general-free-text", "shared-image", "media-diagnostics", "dot", "study", "reply-tools"),
     "css": ("styles", "profile", "voice", "space", "browser", "shell", "login", "mobile", "platform", "skydive"),
 }.items():
@@ -345,7 +345,7 @@ class Chat:
             if context_after is None and (sources := json.loads(source_json)):
                 message["sources"] = sources
             if context_after is None and role == "user" and client_turn is not None:
-                message["requestId"] = client_turn.removeprefix(current_clock.RECEIPT_PREFIX)
+                message["requestId"] = client_turn.removeprefix(current_clock.RECEIPT_PREFIX).removeprefix(math_solver.RECEIPT_PREFIX)
             if context_after is None and (reactions := json.loads(react_json)):
                 message["reactions"] = reactions
             if context_after is None and (generated := json.loads(files_json)):
@@ -595,21 +595,29 @@ class Chat:
 
     def turn(self, content, attachments=(), *, voice=(None, None), progress=None, disconnected=None,
              request_id=None, generation=None, timing=None, reuse_attachments_from=None,
-             edit_message_id=None, thread_id="dot", resolved_thread=None, temporary_context=None, personalized=False, personal=None, visual_frame=None, draft_project="General", draft_project_id=None, study_mode=None, plan_only=False, personal_current=None, personal_voice=False, personal_voice_context=(), gemini_context_consent=False, shared_demo=None, clock_query=None):
+             edit_message_id=None, thread_id="dot", resolved_thread=None, temporary_context=None, personalized=False, personal=None, visual_frame=None, draft_project="General", draft_project_id=None, study_mode=None, plan_only=False, personal_current=None, personal_voice=False, personal_voice_context=(), gemini_context_consent=False, shared_demo=None, clock_query=None, math_query=None):
         attachments = list(attachments)
         local_clock=clock_query is not None
-        if local_clock and (current_clock.parse(content)!=clock_query or attachments or personal or shared_demo or
+        local_math=math_query is not None
+        local_exact=local_clock or local_math
+        local_label="current time" if local_clock else "algebra"
+        if local_clock and local_math:
+            raise AssistantUnavailable("Choose one deterministic reply kind.")
+        if local_exact and ((current_clock.parse(content)!=clock_query if local_clock else math_solver.parse(content)!=math_query) or attachments or personal or shared_demo or
                 voice[0] is not None or visual_frame or plan_only or study_mode or draft_project not in ("","General")
                 or draft_project_id is not None or edit_message_id is not None or reuse_attachments_from is not None
                 or gemini_context_consent or personalized or thread_id=="dot"
                 or not isinstance(request_id,str) or not re.fullmatch(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}",request_id)):
-            raise AssistantUnavailable("Use an ordinary typed chat for current time.")
-        # Route-kind provenance survives clarification/errors and ordinary edits
-        # without schema changes or leaking a private namespace to the client.
+            raise AssistantUnavailable("Use an ordinary typed chat for "+local_label+".")
+        # Durable route-kind provenance for all ordinary deterministic lanes,
+        # including clarification/error receipts. Expose only the original UUID.
+        # All three namespaces are checked before replay and under the commit.
         clock_receipt=current_clock.RECEIPT_PREFIX+request_id if request_id is not None else None
-        stored_request_id=clock_receipt if local_clock else request_id
-        alternate_request_id=request_id if local_clock else clock_receipt
-        current_text_only=bool(local_clock or shared_demo or personal and (personal.provider=="openrouter" or personal.provider in providers.TEXT_PILOTS))
+        math_receipt=math_solver.RECEIPT_PREFIX+request_id if request_id is not None else None
+        stored_request_id=clock_receipt if local_clock else math_receipt if local_math else request_id
+        all_receipts=(request_id,clock_receipt,math_receipt)
+        alternate_receipts=tuple(i for i in all_receipts if i!=stored_request_id)
+        current_text_only=bool(local_exact or shared_demo or personal and (personal.provider=="openrouter" or personal.provider in providers.TEXT_PILOTS))
         context_enabled=bool(gemini_context_consent is True and personal and personal.provider in gemini_context.SUPPORTED_PROVIDERS and personal_current)
         context_action=detect_file_action(content) if context_enabled else None
         if gemini_context_consent and not context_enabled:
@@ -617,7 +625,7 @@ class Chat:
         if context_enabled and (thread_id in ("dot","__temp__") or voice[0] is not None or context_action and (
                 context_action not in gemini_context.DOCUMENT_ACTIONS or not gemini_context.DIRECT_DOCUMENT.search(content))):
             raise AssistantUnavailable("Use an ordinary chat for personal-provider context and supported PDF, DOCX, XLSX or PPTX document creation.")
-        text_provider = "Current time" if local_clock else "Shared demo" if shared_demo else providers.text_pilot_name(personal.provider)+" pilot" if personal and personal.provider in providers.TEXT_PILOTS else "OpenRouter free"
+        text_provider = "Current time" if local_clock else "Algebra" if local_math else "Shared demo" if shared_demo else providers.text_pilot_name(personal.provider)+" pilot" if personal and personal.provider in providers.TEXT_PILOTS else "OpenRouter free"
         if current_text_only and ((attachments and not context_enabled) or reuse_attachments_from is not None or edit_message_id is not None or
                 (voice[0] is not None and not personal_voice) or visual_frame or plan_only or study_mode is True or (detect_file_action(content) and not context_enabled and not shared_demo)):
             raise AssistantUnavailable(text_provider+" is for a new typed text message only, without files, voice, Study or Plan.")
@@ -686,8 +694,8 @@ class Chat:
                 raise ReplyCancelled
 
         def shared_thread_check(connection):
-            if (shared_demo or local_clock and thread_id!="__temp__") and not is_draft and not connection.execute("SELECT 1 FROM conversations WHERE id=? AND mode='chat' AND space='General' AND locked=0 AND archived=0 AND study=0",(thread_id,)).fetchone():
-                raise AssistantUnavailable("Choose an active ordinary chat for current time." if local_clock else "Choose an active ordinary chat for the shared demo.")
+            if (shared_demo or local_exact and thread_id!="__temp__") and not is_draft and not connection.execute("SELECT 1 FROM conversations WHERE id=? AND mode='chat' AND space='General' AND locked=0 AND archived=0 AND study=0",(thread_id,)).fetchone():
+                raise AssistantUnavailable("Choose an active ordinary chat for "+local_label+"." if local_exact else "Choose an active ordinary chat for the shared demo.")
 
         def check_voice(connection):
             if voice_session is not None and (cancelled() or connection.execute(
@@ -702,7 +710,7 @@ class Chat:
         # Strict typed BYOK can answer supported public current questions
         # directly, using existing separate Online research consent, never
         # a provider web/tool call or a private context envelope.
-        selected_current = bool(not local_clock and ((current_text_only and personal_current) or (not current_text_only and not personal)) and not context_action and
+        selected_current = bool(not local_exact and ((current_text_only and personal_current) or (not current_text_only and not personal)) and not context_action and
             not attachments and not voice_session and not visual_frame and not plan_only and not reminder and
             (not shared_demo or automatic_source_allowed(content)) and not detect_file_action(shared_text) and current_topic(shared_text))
         if current_text_only and personal and personal.key in content:raise ModelError("Remove API credentials from the message before sending.")
@@ -747,12 +755,12 @@ class Chat:
                 user = {"role": "user", "content": content}
                 if attachments:
                     user["attachments"] = attachments
-                if request_id is not None and not (local_clock and thread_id=="__temp__"):
+                if request_id is not None and not (local_exact and thread_id=="__temp__"):
                     if cancelled():
                         raise ReplyCancelled
                     saved_rows = connection.execute(
-                        "SELECT content,attachments,thread_id,client_turn,active_version FROM messages WHERE client_turn IN (?,?) AND role='user'",
-                        (stored_request_id,alternate_request_id),
+                        "SELECT content,attachments,thread_id,client_turn,active_version FROM messages WHERE client_turn IN (?,?,?) AND role='user'",
+                        all_receipts,
                     ).fetchall()
                     if saved_rows:
                         if len(saved_rows)!=1 or saved_rows[0][3]!=stored_request_id:
@@ -760,13 +768,13 @@ class Chat:
                         saved=saved_rows[0]
                         if saved[0] != content or json.loads(saved[1]) != list(attachments):
                             raise AssistantUnavailable("This send ID belongs to a different message.")
-                        if local_clock:
+                        if local_exact:
                             if saved[2]!=thread_id and not is_draft:
                                 raise AssistantUnavailable("This send ID belongs to another conversation.")
                             if (saved[4]!=1 or not connection.execute(
                                     "SELECT 1 FROM messages WHERE client_turn=? AND thread_id=? AND role='assistant'",
                                     (stored_request_id,saved[2])).fetchone()):
-                                raise AssistantUnavailable("This current-time receipt was edited or is incomplete. Send a new request.")
+                                raise AssistantUnavailable("This "+local_label+" receipt was edited or is incomplete. Send a new request.")
                             if not connection.execute("SELECT 1 FROM conversations WHERE id=? AND mode='chat' AND space='General' AND locked=0 AND archived=0 AND study=0",(saved[2],)).fetchone():
                                 raise AssistantUnavailable("This conversation is unavailable.")
                             verify_personal_session()
@@ -903,6 +911,10 @@ class Chat:
                 verify_personal_session()
                 if cancelled():raise ReplyCancelled
                 answer,sources=current_clock.clock_answer(clock_query)
+            elif local_math:
+                verify_personal_session()
+                if cancelled():raise ReplyCancelled
+                answer,sources=math_solver.solve(math_query),[]
             elif selected_current:
                 verify_personal_session()
                 if cancelled():raise ReplyCancelled
@@ -1009,7 +1021,7 @@ class Chat:
                 # commits. Also deny a concurrent opposite-kind commit while
                 # holding the DB write transaction, even across Chat instances.
                 if request_id is not None and connection.execute(
-                        "SELECT 1 FROM messages WHERE client_turn=? AND role='user'",(alternate_request_id,)).fetchone():
+                        "SELECT 1 FROM messages WHERE client_turn IN (?,?) AND role='user'",alternate_receipts).fetchone():
                     raise AssistantUnavailable("This send ID belongs to another reply kind.")
                 if personal_voice and not personal_audio.call_thread_allowed(connection,thread_id,voice_session):
                     raise VoiceTurnCancelled
@@ -1097,7 +1109,7 @@ class Chat:
                     if lookup_id is not None:
                         tod_lookup_activity.link_answer(connection, lookup_id)
                 self.state.touch_conversation(connection, thread_id, fallback_title=content)
-                if not local_clock and not shared_demo and not personal_voice and not plan_only and not context_enabled and prefs.get("memory", True) and cfg.get("auto_memory", "1") == "1":
+                if not local_exact and not shared_demo and not personal_voice and not plan_only and not context_enabled and prefs.get("memory", True) and cfg.get("auto_memory", "1") == "1":
                     existing = self.state._memories(connection)
                     if candidate := detect_auto_memory(content, existing):
                         now = datetime.now(timezone.utc).isoformat()
@@ -1225,7 +1237,7 @@ class Handler(BaseHTTPRequestHandler):
         /api/avatar-image /api/calls /api/memory /api/skydive /api/workspace
         /api/shared-free-text /api/shared-free-text/status /api/shared-free-text/cancel /api/transcribe
         /api/transcribe/preview /api/slack /api/tts /api/call-end /api/attachments
-        /api/reactions /api/messages/version /api/chat /api/current-clock /api/image/convert /v1/text /v1/mic
+        /api/reactions /api/messages/version /api/chat /api/current-clock /api/math-solve /api/image/convert /v1/text /v1/mic
         /v1/mic/preview /v1/mic-draft /v1/files /v1/images /v1/search /v1/research
         /auth/register /auth/login /auth/logout /auth/password /auth/logout-others
         /auth/firebase/login /auth/firebase/session /auth/firebase/verification-email
@@ -1784,6 +1796,8 @@ class Handler(BaseHTTPRequestHandler):
             return
         if self.path == "/api/current-clock":
             return self._clock_chat()
+        if self.path == "/api/math-solve":
+            return self._math_chat()
         if self.path.startswith("/provider-auth/"):
             from backend.hosted_oauth import handle
             return handle(self, ROOT)
@@ -2069,7 +2083,14 @@ class Handler(BaseHTTPRequestHandler):
                           study_mode=study_mode, plan_only=plan_only, personalized=payload.get("personalized") is True, draft_project=payload.get("draftProject", "General"), draft_project_id=payload.get("draftProjectId"), gemini_context_consent=context_consent)
 
     def _clock_chat(self):
-        """Authenticated deterministic normal-chat time; never consult a provider."""
+        return self._exact_chat(clock=True)
+
+    def _math_chat(self):
+        return self._exact_chat(clock=False)
+
+    def _exact_chat(self, *, clock):
+        """Authenticated deterministic typed chat; never consult a provider."""
+        label="current time" if clock else "algebra"
         accounts=getattr(self.server,"accounts",None)
         # Account handler already checks the exact cookie/origin/context. For
         # this independent route require the current context even if the normal
@@ -2077,22 +2098,22 @@ class Handler(BaseHTTPRequestHandler):
         if accounts and (not getattr(self,"owner",None) or not getattr(self,"session_id",None)
                          or len(self.headers.get_all("X-Oxygen-Workspace-Context",[]))!=1):
             self.close_connection=True
-            return self._json(403,{"error":"Open current time from your workspace."})
+            return self._json(403,{"error":"Open "+label+" from your workspace."})
         if not accounts and self.server.server_address[0] not in ("127.0.0.1","localhost","::1"):
             return self._json(403,{"error":"Open the local workspace on this computer."})
         try:
             data=self._read_json_body(2048)
             if not isinstance(data,dict) or set(data)!={"message","threadId","requestId","generation"}:raise ValueError
             message=data["message"]
-            query=current_clock.parse(message)
+            query=(current_clock.parse if clock else math_solver.parse)(message)
             thread=data["threadId"];rid=data["requestId"];generation=data["generation"]
             if (query is None or type(generation) is not int or generation<0
                 or not isinstance(thread,str) or (thread not in ("__draft__","__temp__") and call_uuid(thread)!=thread)
                 or not isinstance(rid,str) or call_uuid(rid)!=rid):raise ValueError
         except (ValueError,TypeError,KeyError,RecursionError):
-            return self._json(400,{"error":"Ask a supported current time or date question in an ordinary chat."})
-        if accounts and not accounts.allow("clock:"+self.owner,30):
-            return self._json(429,{"error":"Please wait a minute before another clock check."})
+            return self._json(400,{"error":"Ask a supported "+("current time or date question" if clock else "equation in x")+" in an ordinary chat."})
+        if accounts and not accounts.allow(("clock:" if clock else "math:")+self.owner,30):
+            return self._json(429,{"error":"Please wait a minute before another "+("clock check" if clock else "equation")+"."})
         def scope_current():
             return (not self._client_disconnected() and
                     (not accounts or accounts.session_current(self.session_id,self.owner)))
@@ -2102,7 +2123,7 @@ class Handler(BaseHTTPRequestHandler):
         try:
             messages=self.chat.turn(message.strip(),thread_id=thread,request_id=rid,generation=generation,
                                     resolved_thread=resolved,disconnected=lambda:not scope_current(),
-                                    personal_current=scope_current,clock_query=query)
+                                    personal_current=scope_current,clock_query=query if clock else None,math_query=None if clock else query)
             if not scope_current():raise ReplyCancelled
             with self.chat.state.lock,closing(storage.connect(self.chat.database)) as db:
                 self.chat.state.check_generation(generation)
@@ -2114,7 +2135,7 @@ class Handler(BaseHTTPRequestHandler):
             if thread=="__draft__":out["conversations"]=self.chat.state.list_conversations()
             return self._json(200,out)
         except (AssistantUnavailable,ReplyCancelled):
-            return self._json(409,{"error":"Current time request stopped, or the conversation is unavailable. Open an active ordinary chat and retry."})
+            return self._json(409,{"error":("Current time" if clock else "Algebra")+" request stopped, or the conversation is unavailable. Open an active ordinary chat and retry."})
         except sqlite3.Error:
             return self._database_error(None)
 

@@ -14,6 +14,7 @@ ChatTPG is an independent, responsive AI workspace for conversational assistance
 - **Space:** private documents, uploads, generated files, editing copies and version history, Trash and export.
 - **Research and Sky Dive:** source-linked search where configured, reviewed public browser actions, and optional local document assistance. No arbitrary remote computer control.
 - **Current time and date:** ask a supported named-city question directly in normal chat, such as “Time in Abu Dhabi” or “சென்னையில் இப்போ என்ன நேரம்?”. The independent local clock uses pinned IANA 2026f time-zone rules; no model, API key, Internet lookup, location inference or paid fallback. Local app works offline; hosted app needs connection to the app. [Supported cities, source and limits](docs/CURRENT_CLOCK.md).
+- **Exact algebra:** solve supported typed one-variable linear/quadratic equations in ordinary chat, such as `Solve 2x+5=13` or `தீர்க்கவும்: x²−5x+6=0`. Exact fractions, worked steps and checked real-number roots; no model, API key or external lookup. [Scope and verification](docs/EXACT_ALGEBRA.md).
 - **Provider choice:** discover available models using the user's own restricted key; attach compatible speech models where supported. Provider catalog access does not establish inference quality, quota or free entitlement.
 - **Responsive web:** desktop and phone-sized interfaces, accessible controls and independent ChatTPG branding.
 
