@@ -350,11 +350,19 @@ sharedRecipientDesc.id="shared-recipient-description";
 sharedRecipientDesc.className="sr-only";
 sharedRecipientDesc.textContent=sharedDisclosure;
 form.append(sharedRecipientDesc);
+const clockRecipientDesc=document.createElement("span");
+clockRecipientDesc.id="clock-recipient-description";
+clockRecipientDesc.className="sr-only";
+clockRecipientDesc.textContent="Current time only. No model or Internet lookup.";
+form.append(clockRecipientDesc);
 function syncSharedDemoNotice(){
-    const active=window.sharedDemoSelected()&&!activeSendingTurn();
+    const clock=Boolean(window.currentClockIntent?.(input.value)&&currentClockDraft()&&!activeSendingTurn());
+    const active=window.sharedDemoSelected()&&!activeSendingTurn()&&!clock;
+    clockRecipientDesc.hidden=!clock;
     sharedRecipientDesc.hidden=!active;
-    if(active)send.setAttribute("aria-describedby",sharedRecipientDesc.id);
-    else if(send.getAttribute("aria-describedby")===sharedRecipientDesc.id)send.removeAttribute("aria-describedby");
+    if(clock)send.setAttribute("aria-describedby",clockRecipientDesc.id);
+    else if(active)send.setAttribute("aria-describedby",sharedRecipientDesc.id);
+    else if([sharedRecipientDesc.id,clockRecipientDesc.id].includes(send.getAttribute("aria-describedby")))send.removeAttribute("aria-describedby");
 }
 window.updateSharedDemoStatus=status=>{ensureSharedMode(status);window.sharedMain=status?.sharedMain||null;syncSharedDemoNotice();syncGeminiContextControl();window.syncSearch?.();};
 function textProviderRevision() {
@@ -410,6 +418,7 @@ geminiContextCheck.addEventListener("change",()=>{
     if(!geminiContextCheck.checked && activeSendingTurn()?.geminiContextConsent)stopPendingTurn();
 });
 function pendingTextRetryLabel(turn) {
+    if(turn.localClock)return "Retry current time";
     return (turn.providerRevision || "") === textProviderRevision()
         ? "Retry" : "Retry with " + (window.sharedDemoSelected()?"Qwen":window.personalProvider?.model || "host model");
 }
@@ -423,6 +432,19 @@ function refreshPendingTextRetryLabels() {
     }
 }
 
+function currentClockScope(thread=activeThreadId) {
+    if(workspaceSessionBlocked||!workspaceStatusResolved||workspaceModelPendingEpoch!==null||
+       workspaceThreadHistoryBlocked()||assistantPaused||thread!==activeThreadId||
+       thread==="dot"||window.studyForThisTurn?.()||window.planForThisTurn?.())return false;
+    if(thread==="__temp__")return true;
+    if(thread==="__draft__")return !window.draftProjectId&&(!window.draftProject||window.draftProject==="General");
+    const meta=threadListData.find(c=>c.id===thread)||(routeConversationMeta?.id===thread?routeConversationMeta:null);
+    return Boolean(meta&&!meta.locked&&!meta.archived&&(!meta.space||meta.space==="General")&&(!meta.mode||meta.mode==="chat")&&!meta.study);
+}
+function currentClockDraft(message=input.value) {
+    return currentClockScope()&&window.currentClockIntent?.(message)&&!selectedFiles.length&&!activeReplyQuote&&
+        !readingFiles&&!composing&&!handleCallText&&!capture&&!activeCall;
+}
 function syncSendButton() {
     syncSharedDemoNotice();
     window.syncVoiceButton?.();
@@ -443,7 +465,7 @@ function syncSendButton() {
         send.setAttribute("aria-label", "Send message");
         send.title = "Send message";
         sendIcon.setAttribute("href", "#icon-send");
-        send.disabled = !chatReady || workspaceThreadHistoryBlocked() || assistantPaused || readingFiles || inDictation || Boolean(window.providerMutationBusy?.());
+        send.disabled = (!chatReady&&!currentClockDraft()) || workspaceThreadHistoryBlocked() || assistantPaused || readingFiles || inDictation || Boolean(window.providerMutationBusy?.());
     }
 }
 
@@ -696,12 +718,19 @@ function queueReply(send, shouldSend = () => true, visible = () => true) {
 }
 
 function submitTextTurn(turn) {
+    const clockCandidate=window.currentClockIntent?.(turn.message)&&!turn.attachments?.length&&!turn.files?.length&&!turn.reuseAttachmentsFrom&&!turn.editMessageId&&!turn.planOnly&&!window.studyForThisTurn?.()&&!handleCallText&&!activeCall&&!capture;
+    if(turn.localClock||clockCandidate){
+        if(!clockCandidate||!currentClockScope(turn.threadId??activeThreadId)){
+            showTurnStatus("Current time is available in an ordinary typed chat. No provider was used.",true);return false;
+        }
+        turn.localClock=true;
+    }
     // Retry/edit controls also enter here; a disabled composer alone does not
     // protect a direct retry after an uncertain or unfinished model change.
-    if(workspaceSessionBlocked||!workspaceStatusResolved||workspaceModelPendingEpoch!==null||(!chatReady&&!handleCallText)){
+    if(workspaceSessionBlocked||!workspaceStatusResolved||workspaceModelPendingEpoch!==null||(!chatReady&&!handleCallText&&!turn.localClock)){
         showTurnStatus("Confirm the current model connection before sending.",true);return false;
     }
-    if(window.sharedDemoSelected()&&!sharedDisclosureAccepted()){showTurnStatus("Review the free demo recipient before sending.",true);return false;}
+    if(!turn.localClock&&window.sharedDemoSelected()&&!sharedDisclosureAccepted()){showTurnStatus("Review the free demo recipient before sending.",true);return false;}
     if(workspaceThreadHistoryBlocked()){showTurnStatus("Load this conversation before sending. Retry the conversation.",true);return false;}
     if(window.providerMutationBusy?.()){showTurnStatus("Wait for the model connection to finish changing.",true);return false;}
     if (assistantPaused) {
@@ -715,7 +744,7 @@ function submitTextTurn(turn) {
     if (window.studyChanging?.()) {showTurnStatus("Wait for the Study setting to finish saving.");return false;}
     turn.studyMode = window.studyForThisTurn?.();
     turn.threadId ??= activeThreadId;
-    turn.sharedDemo=window.sharedDemoSelected();
+    turn.sharedDemo=!turn.localClock&&window.sharedDemoSelected();
     if(turn.sharedDemo){
         if(!window.sharedDemoReady()){showTurnStatus("Qwen shared demo is unavailable. Recheck the model or explicitly choose your connected provider.",true);return false;}
         if(turn.threadId==="dot"){showSharedTodChoice();return false;}
@@ -724,12 +753,13 @@ function submitTextTurn(turn) {
         }
         turn.work=false;
     }
-    turn.geminiContextConsent=geminiContextForThread(turn.threadId);
-    if(!turn.sharedDemo && window.personalProvider?.contextFiles===true && turn.attachments?.length && !turn.geminiContextConsent){
+    turn.geminiContextConsent=!turn.localClock&&geminiContextForThread(turn.threadId);
+    if(!turn.localClock&&!turn.sharedDemo && window.personalProvider?.contextFiles===true && turn.attachments?.length && !turn.geminiContextConsent){
         showTurnStatus("Select Share recent chat + selected file excerpts before sending files.",true);return false;
     }
     turn.project ??= window.draftProject;
     if (turn.projectId === undefined) turn.projectId = window.draftProjectId || null;
+    if(turn.localClock)turn.work=false;
     turn.work ??= !turn.studyMode && !turn.planOnly && !["dot", "__temp__"].includes(turn.threadId) &&
         (workMode === "work" || Boolean(turn.project || turn.attachments?.length) ||
          /^(deep research|search online|create |generate |build |make |write a )/i.test(turn.message));
@@ -738,7 +768,7 @@ function submitTextTurn(turn) {
     // Bind each explicitly submitted attempt to the provider selected now,
     // including a retry after a model switch. Never silently reroute a queued
     // attempt if the selected connection changes before dispatch.
-    turn.providerRevision = textProviderRevision();
+    turn.providerRevision = turn.localClock?"local-clock":textProviderRevision();
     turn.state = "queued";
     turn.error = "";
     turn.streamingText = "";
@@ -802,6 +832,19 @@ async function sendChatMessage(turn) {
     try {
         const data = await queueReply(async () => {
             const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(turn.sharedDemo ? 60_000 : TEXT_REPLY_TIMEOUT)]);
+            if(turn.localClock){
+                if(!currentClockScope(turn.threadId)||!window.currentClockIntent?.(turn.message))throw Error("Current time request stopped. No provider was used.");
+                // A separate authenticated source-only route. No provider
+                // revision, prompt envelope or temporary history is transmitted.
+                const response=await workspaceFetch("/api/current-clock",{
+                    method:"POST",headers:{"Content-Type":"application/json"},
+                    body:JSON.stringify({message:turn.message,requestId:turn.id,generation,threadId:turn.threadId}),signal
+                });
+                signal.throwIfAborted();
+                const result=await response.json();
+                if(!response.ok)throw Error(result.error||"Could not check current time. No provider was used.");
+                return result;
+            }
             if (turn.providerRevision !== textProviderRevision() || turn.sharedDemo && !window.sharedDemoReady())
                 throw new Error("Model connection changed. Retry using the selected model.");
             if(turn.geminiContextConsent && !geminiContextForThread(turn.threadId))
@@ -2527,7 +2570,7 @@ const PASTE_LIMIT = 10000, PASTE_CONTEXT_LIMIT = 16000;
 input.addEventListener("paste", event => {
     const clip = event.clipboardData;
     if (event.defaultPrevented || !clip || clip.files.length || !clip.types.includes("text/plain") ||
-        composing || event.isComposing || readingFiles || input.readOnly || input.disabled) return;
+        composing || event.isComposing || readingFiles || !chatReady || input.readOnly || input.disabled) return;
     const raw = clip.getData("text/plain");
     if (raw.length <= PASTE_LIMIT) return;
     // The composer limit is in UTF-16 units, as enforced by textarea.maxLength.
@@ -2571,7 +2614,7 @@ function addPasteRestore(item, file) {
         try{
             const text=await file.text();
             if(saved.epoch!==threadEpoch || saved.thread!==activeThreadId || !selectedFiles.includes(file) ||
-               readingFiles || input.readOnly || input.disabled || composing)return;
+               readingFiles || !chatReady || input.readOnly || input.disabled || composing)return;
             // Unchanged draft: replace the original highlighted range. With
             // intervening edits, keep all existing text and insert at the caret.
             const same=input.value===saved.before;
@@ -2757,7 +2800,7 @@ window.openTinyAudioFile = () => {
     if(!window.tinyAsrSelected?.() || typeof window.openTinyAsrSession!=="function"){
         showTurnStatus("Select TinyASR in Speech settings first. Regular uploads keep their configured speech engine.",true);return;
     }
-    if(!canStartWorkspaceCapture()||assistantPaused||input.disabled||input.readOnly||readingFiles||composing||capture||activeCall||activeSendingTurn()||document.hidden||document.querySelector(".chat")?.hidden)return;
+    if(!canStartWorkspaceCapture()||!chatReady||assistantPaused||input.disabled||input.readOnly||readingFiles||composing||capture||activeCall||activeSendingTurn()||document.hidden||document.querySelector(".chat")?.hidden)return;
     stopReading();
     setAttachmentMenu(false);
     const account=window.account,context=workspaceSessionContext,origin=draftPickerOrigin(),lang=window.tinyAsrLanguage?.(),
@@ -2774,7 +2817,7 @@ window.openTinyAudioFile = () => {
     const close=document.createElement("button");close.type="button";close.textContent="Cancel";
     const abort=new AbortController();let session=null,busy=false,ready=false;
     const valid=()=>dlg.open&&!abort.signal.aborted&&!document.hidden&&canStartWorkspaceCapture()&&window.account===account&&(!account||account.sessionContext===context)&&workspaceSessionContext===context&&matchesDraftPicker(origin)&&
-        !assistantPaused&&!input.readOnly&&!input.disabled&&!readingFiles&&!composing&&!capture&&!activeCall&&!activeSendingTurn()&&
+        !assistantPaused&&chatReady&&!input.readOnly&&!input.disabled&&!readingFiles&&!composing&&!capture&&!activeCall&&!activeSendingTurn()&&
         !document.querySelector(".chat")?.hidden&&window.tinyAsrSelected?.()&&window.tinyAsrLanguage?.()===lang&&(window.prefs?.tinyAsrRememberModel===true)===rememberModel;
     const checkOwner=async()=>{if(!valid())return false;if(!account)return !context;if(!context)return false;try{const data=await boundedDictationRequest("/api/session",{method:"GET",cache:"no-store"},5000,abort.signal,"Workspace could not be confirmed.");return data?.ok===true&&valid();}catch{return false;}};
     const cancel=()=>{if(dlg.open)dlg.close();};
@@ -2907,7 +2950,7 @@ document.addEventListener("pointerdown", (event) => {
     }
 });
 function appendDraftFiles(chosen) {
-    if (!chosen.length || assistantPaused || readingFiles || input.readOnly || input.disabled) return;
+    if (!chosen.length || !chatReady || assistantPaused || readingFiles || input.readOnly || input.disabled) return;
     const files = [...selectedFiles, ...chosen];
     try {
         validateFiles(files);
@@ -3009,6 +3052,7 @@ form.addEventListener("focusin", fitComposerToViewport);
 form.addEventListener("focusout", () => requestAnimationFrame(fitComposerToViewport));
 
 input.addEventListener("input", resizeComposer);
+input.addEventListener("input",syncSendButton);
 input.addEventListener("input",syncSendRecovery);
 input.addEventListener("compositionstart", () => {
     composing = true;
@@ -3053,6 +3097,21 @@ form.addEventListener("submit", async (event) => {
     // currently selected chat model cannot receive files. Never run them
     // through provider consent, extraction or asset upload as a fallback.
     if(window.routeDeviceImageEdit?.(rawMessage,files))return;
+    // Recognize plain current-time/date before any model readiness, recipient
+    // disclosure, provider context or upload path. No retry/fallback to model.
+    if(window.currentClockIntent?.(rawMessage)&&!files.length&&!activeReplyQuote&&
+       !window.studyForThisTurn?.()&&!window.planForThisTurn?.()&&!handleCallText&&!activeCall&&!capture){
+        if(!currentClockScope()||input.disabled||input.readOnly||readingFiles||composing){
+            showTurnStatus("Current time is available in an ordinary typed chat. No provider was used.",true);return;
+        }
+        const turn={id:crypto.randomUUID(),message:rawMessage,attachments:[],files:[],localClock:true};
+        if(submitTextTurn(turn)){
+            rememberSendRecovery(turn,rawMessage);
+            window.clearPlanSelection?.();window.clearSentDraft?.();
+            input.value="";clearReplyQuote();clearAttachments();resizeComposer();syncSendButton();
+        }
+        return;
+    }
     // Reject before quote concatenation, task offers or attachment extraction/upload.
     if(window.sharedDemoSelected()){
         if(!window.sharedDemoReady()){showTurnStatus("Qwen shared demo unavailable. Choose a model explicitly; your draft is retained.",true);return;}
@@ -3375,7 +3434,7 @@ function syncLockState() {
     const activeMeta = threadListData.find((c) => c.id === activeThreadId) || (routeConversationMeta?.id===activeThreadId?routeConversationMeta:null);
     const locked = Boolean(activeMeta?.locked);
     if (input) {
-        input.disabled = !chatReady || workspaceThreadHistoryBlocked() || locked || assistantPaused;
+        input.disabled = (!chatReady&&!currentClockScope()) || workspaceThreadHistoryBlocked() || locked || assistantPaused;
         input.placeholder = locked ? "Read-only chat. Unlock to reply or retrieve hidden chat files." : "Send a message";
     }
     document.body.classList.toggle("assistant-paused",assistantPaused);
@@ -3924,7 +3983,7 @@ async function start() {
             if(status.value.download){download.href=status.value.download;download.hidden=false;}
             syncLockState();
             if(chatReady)resizeComposer();
-            else showTurnStatus("No model available. Choose a model or configure a provider in the composer.",true);
+            else showTurnStatus("No model available. Current time/date questions work without a model. Choose a model for other messages.",true);
         }else{
             workspaceStatusResolved=false;chatReady=false;syncLockState();
             modelStatus.textContent="Could not check the model. Make sure the app is running, then reload.";

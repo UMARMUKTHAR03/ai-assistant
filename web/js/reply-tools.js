@@ -91,7 +91,7 @@
         const box=range.getBoundingClientRect(), view=document.querySelector("#conversation").getBoundingClientRect();
         if(!box.width || box.bottom<=view.top || box.top>=view.bottom)return dismissSelection();
         pending={text,body,epoch:threadEpoch};
-        quote.disabled=input.disabled || text.length>2000;
+        quote.disabled=!chatReady || input.disabled || text.length>2000;
         quote.title=text.length>2000?"Select up to 2,000 characters to quote":"Use this excerpt in your draft";
         save.hidden=!validSource();controls.hidden=false;
         const height=controls.offsetHeight,width=controls.offsetWidth;
@@ -110,7 +110,7 @@
         if(!picked || picked.epoch!==threadEpoch || !picked.body.isConnected)return;
         window.getSelection()?.removeAllRanges();fn(picked.text,picked.body);
     };
-    quote.onclick=()=>act(text=>{if(!input.disabled && text.length<=2000)replyToMessage(text,true);});
+    quote.onclick=()=>act(text=>{if(chatReady&&!input.disabled && text.length<=2000)replyToMessage(text,true);});
     save.onclick=()=>act((text,body)=>reviewNote(text,body.closest(".message")?.querySelector("[data-save-note]")));
     document.addEventListener("keydown",e=>{
         if(e.key==="Escape" && pending && !document.querySelector("dialog[open]")){dismissSelection();window.getSelection()?.removeAllRanges();}
@@ -158,7 +158,7 @@
     let versionsDialog;
     async function previewVersions(message, opener) {
         const id = message.id, tid = activeThreadId, epoch = threadEpoch;
-        if (versionsDialog?.open || !id || !tid || input.disabled) return;
+        if (versionsDialog?.open || !id || !tid || !chatReady || input.disabled) return;
         const dlg=node("dialog");versionsDialog=dlg;dlg.className="ws-dialog prompt-versions-dialog";
         dlg.setAttribute("aria-label","Message versions");
         const heading=node("h2","Message versions"), hint=node("p","Preview just this prompt and its reply. Browsing does not change your chat.");
@@ -273,7 +273,7 @@
         if(event.defaultPrevented||event.repeat||event.isComposing||event.keyCode===229||event.altKey||
            !(event.ctrlKey||event.metaKey)||!event.shiftKey||
            !(event.code==="Semicolon"||event.key===":"||event.key===";")||
-           document.querySelector("dialog[open]")||chatRootEl.hidden||input.disabled||
+           document.querySelector("dialog[open]")||chatRootEl.hidden||!chatReady||input.disabled||
            activeCall||document.querySelector(".phone-more:not([hidden])"))return;
         if(event.target.matches?.("input,textarea,[contenteditable=true]")&&event.target!==input)return;
         const cards=messageList.querySelectorAll(":scope > li.message.assistant:not([data-streaming-turn]) .message-body .code-block-card");

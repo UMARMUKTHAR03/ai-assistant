@@ -436,7 +436,7 @@ function showPreviewIssue(session, message, seconds=0) {
 function syncDictationUI() {
     const active = capture !== null;
     const transcribing = capture?.phase === "transcribing";
-    const ready = Boolean(canStartWorkspaceCapture() && (window.tinyAsrSelected() || window.tinyAsrAutoSelected?.() || micConfig?.ready || sharedDictationAvailable() || ownerDictationConfigured()) && micSupported);
+    const ready = Boolean(chatReady && canStartWorkspaceCapture() && (window.tinyAsrSelected() || window.tinyAsrAutoSelected?.() || micConfig?.ready || sharedDictationAvailable() || ownerDictationConfigured()) && micSupported);
     dictationBar.hidden = !active;
     mic.hidden = active || window.prefs?.dictation === false;
     // A stopped recording no longer has a waveform. Keep one genuine
@@ -1154,7 +1154,7 @@ async function startMic() {
         showMicError("Resume the assistant before dictating.");
         return;
     }
-    if (input.disabled || input.readOnly || composing) {
+    if (!chatReady || input.disabled || input.readOnly || composing) {
         return;
     }
 

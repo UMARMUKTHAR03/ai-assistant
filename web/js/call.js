@@ -2015,7 +2015,7 @@ callOpen.addEventListener("click", async () => {
         }
         // The normal draft call creates a saved conversation. Don't
         // silently discard unsent attachments or an unresolved message.
-        if(input.readOnly || input.disabled || assistantPaused || capture || selectedFiles.length || readingFiles ||
+        if(input.readOnly || input.disabled || !chatReady || assistantPaused || capture || selectedFiles.length || readingFiles ||
             activeSendingTurn() || pendingTextTurns.size || chatSurface.hidden){
             showTurnStatus("Finish the active recording, message or attachment before starting the call.",true);return;
         }
@@ -2167,7 +2167,7 @@ callOpen.addEventListener("click", async () => {
                 "Shared call is not available for this sign-in. Configure compatible speech to make a local call." : micDiagnostic.textContent, true);
             return;
         }
-        if (activeCall || (!sharedSession&&input.disabled) || input.readOnly || capture) {
+        if (activeCall || (!sharedSession&&(input.disabled||!chatReady)) || input.readOnly || capture) {
             if(sharedSession)sharedTODControl("end",sharedSession);
             showTurnStatus("Call requires a ready microphone and chat. Finish any active recording or message first.", true);
             return;
@@ -2235,7 +2235,7 @@ callOpen.addEventListener("click", async () => {
                 threadListData = conversations;
                 const expectedEpoch = threadEpoch + 1;
                 await switchThread(created.id);
-                if (threadEpoch !== expectedEpoch || activeCall || activeThreadId !== created.id || input.disabled || document.hidden || chatSurface.hidden || workspaceSessionBlocked) return;
+                if (threadEpoch !== expectedEpoch || activeCall || activeThreadId !== created.id || input.disabled || !chatReady || document.hidden || chatSurface.hidden || workspaceSessionBlocked) return;
             } catch (error) {
                 showTurnStatus(error.message,true);
                 return;

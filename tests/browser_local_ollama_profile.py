@@ -88,7 +88,17 @@ def run(width,height):
                     loc("#cfg-provider").select_option("gemini");save()
                     expect(loc("#settings-save-status")).to_contain_text("Enter a Gemini API key")
                     expect(note).to_contain_text("explicitly chosen API provider")
-                    close();expect(loc("#message")).to_be_disabled()
+                    close();expect(loc("#message")).to_be_enabled()
+                    # Only the independent current-time tool may be sent; the
+                    # unavailable selected model remains strictly unavailable.
+                    assert page.evaluate("workspaceStatusResolved && !chatReady")
+                    loc("#message").fill("Explain this ordinary text")
+                    expect(page.get_by_role("button",name="Send message",exact=True)).to_be_disabled()
+                    assert page.evaluate("!submitTextTurn({id:crypto.randomUUID(),message:'Blocked ordinary text',attachments:[]}) && !pendingTextTurns.size")
+                    loc("#message").fill("Time in Dubai")
+                    expect(page.get_by_role("button",name="Send message",exact=True)).to_be_enabled()
+                    loc("#message").fill("")
+                    expect(page.get_by_role("button",name="Send message",exact=True)).to_be_disabled()
                     # Hold the next exact dialog GET. Previously its late
                     # response overwrote an already editable Ollama choice.
                     page.evaluate("""()=>{const original=request;window.qaHold=true;request=async(p,opts)=>{const result=await original(p,opts);if(p==='/api/settings'&&document.querySelector('#settings-dialog').open){if(window.qaHold&&!opts?.method){window.qaHold=false;return new Promise(resolve=>window.releaseSettings=()=>resolve(result))}if(window.qaHoldSave&&opts?.method==='POST'){window.qaHoldSave=false;return new Promise(resolve=>window.releaseSave=()=>resolve(result))}if(window.qaFail&&!opts?.method){window.qaFail=false;throw Error('Synthetic settings load failure')}}return result}}""")

@@ -60,7 +60,7 @@ window.routeDeviceImageEdit=(raw,files)=>{
     if(activeThreadId==="__temp__"||!parsed||files.length!==1||imageFiles.length!==1||!imageName(files[0].name)||activeReplyQuote||window.planForThisTurn?.()||window.studyForThisTurn?.()||!allowed()){
         showTurnStatus("This image edit cannot be performed automatically on this device. Use + → Edit image on device for supported pixel edits. No file sent; your draft is retained.",true);return true;
     }
-    if(!canStartWorkspaceCapture()||assistantPaused||readingFiles||composing||capture||input.disabled||input.readOnly||activeSendingTurn()){
+    if(!canStartWorkspaceCapture()||assistantPaused||readingFiles||composing||capture||!chatReady||input.disabled||input.readOnly||activeSendingTurn()){
         showTurnStatus("Finish the current operation before editing. No file sent; your draft is retained.",true);return true;
     }
     open(null,files[0],parsed);return true;
@@ -115,7 +115,7 @@ function open(f=null,chosen=null,plan=null){
         activeThreadId!=='__temp__'&&(fromSpace?!space.hidden:!chat.hidden&&space.hidden);
     const visible=()=>current()&&!document.hidden;
     const draftSame=()=>input.value===startingDraft&&selectedFiles.length===startingFiles.length&&selectedFiles.every((v,i)=>v===startingFiles[i]);
-    const canAdd=()=>visible()&&canStartWorkspaceCapture()&&!assistantPaused&&!input.disabled&&!input.readOnly&&!readingFiles&&!composing&&!capture&&!activeCall&&!handleCallText&&!activeSendingTurn()&&(!chosen||draftSame());
+    const canAdd=()=>visible()&&canStartWorkspaceCapture()&&!assistantPaused&&chatReady&&!input.disabled&&!input.readOnly&&!readingFiles&&!composing&&!capture&&!activeCall&&!handleCallText&&!activeSendingTurn()&&(!chosen||draftSame());
     const retire=()=>{if(d.open&&!current())d.close();};
     const hide=()=>{if(document.hidden&&(busy||info||reviewed)&&d.open)d.close();else retire();};
     const storage=e=>{if(e.key==='chattpg-workspace-changed'&&d.open)d.close();};

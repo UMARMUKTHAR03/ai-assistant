@@ -13,6 +13,7 @@ ChatTPG is an independent, responsive AI workspace for conversational assistance
 - **Voice and TOD:** editable mic dictation, live draft transcription where supported, optional [on-device speech engines](#optional-on-device-speech), conversation history, reminders, and calls with an explicit background-audio choice. TOD can keep the same authorized call active while navigating within the workspace; Mute and End remain accessible.
 - **Space:** private documents, uploads, generated files, editing copies and version history, Trash and export.
 - **Research and Sky Dive:** source-linked search where configured, reviewed public browser actions, and optional local document assistance. No arbitrary remote computer control.
+- **Current time and date:** ask a supported named-city question directly in normal chat, such as “Time in Abu Dhabi” or “சென்னையில் இப்போ என்ன நேரம்?”. The independent local clock uses pinned IANA 2026f time-zone rules; no model, API key, Internet lookup, location inference or paid fallback. Local app works offline; hosted app needs connection to the app. [Supported cities, source and limits](docs/CURRENT_CLOCK.md).
 - **Provider choice:** discover available models using the user's own restricted key; attach compatible speech models where supported. Provider catalog access does not establish inference quality, quota or free entitlement.
 - **Responsive web:** desktop and phone-sized interfaces, accessible controls and independent ChatTPG branding.
 

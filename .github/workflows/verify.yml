@@ -39,6 +39,8 @@ jobs:
           python -m tests.browser_pdf_device
       - name: Verify private device image edit workflows in Chromium and WebKit
         run: python -m tests.browser_image_device
+      - name: Verify automatic keyless current time in ordinary chat
+        run: python -m tests.browser_current_clock
       - name: Check expired workspace session and replacement-cookie isolation
         run: |
           python -m tests.browser_workspace_session

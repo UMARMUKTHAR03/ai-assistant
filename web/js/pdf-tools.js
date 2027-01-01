@@ -43,7 +43,7 @@ function open(f=null){
         assistantGeneration===generation&&activeThreadId===thread&&threadEpoch===epoch&&workspaceViewEpoch===view&&
         (fromSpace?!space.hidden:!chat.hidden&&space.hidden&&activeThreadId!=='__temp__');
     const visible=()=>current()&&!document.hidden;
-    const canAdd=()=>visible()&&activeThreadId!=='__temp__'&&canStartWorkspaceCapture()&&!assistantPaused&&!input.disabled&&!input.readOnly&&!readingFiles&&!composing&&!capture&&!activeCall&&!activeSendingTurn();
+    const canAdd=()=>visible()&&activeThreadId!=='__temp__'&&canStartWorkspaceCapture()&&!assistantPaused&&chatReady&&!input.disabled&&!input.readOnly&&!readingFiles&&!composing&&!capture&&!activeCall&&!activeSendingTurn();
     const retire=()=>{if(d.open&&!current())d.close();};
     const retireVisibility=()=>{if(document.hidden&&(busy||ready)&&d.open)d.close();else retire();};
     const retireStorage=e=>{if(e.key==='chattpg-workspace-changed'&&d.open)d.close();};
