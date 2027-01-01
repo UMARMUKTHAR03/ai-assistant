@@ -1,6 +1,7 @@
 """Ephemeral fixed-enum source failure classification; never query or user logging."""
 from contextlib import contextmanager
 from contextvars import ContextVar
+from threading import Lock
 
 _CODES={"dns","network","timeout","http_denied","rate_limited","upstream_unavailable","invalid_response",
         "stale","no_location","unmatched","offline","budget","unsupported"}
@@ -10,13 +11,31 @@ _STAGES={"geocoding","forecast","news_feed","score_feed","currency","wiki","lite
 _current=ContextVar("source_diagnostic",default=None)
 
 class Attempt:
-    def __init__(self):self.codes={}
+    def __init__(self):
+        self._codes = {}
+        self._lock = Lock()
+
+    def _record(self, code, stage):
+        with self._lock:
+            self._codes.setdefault(code, stage)
+
+    def _snapshot(self):
+        with self._lock:
+            reason = next((code for code in _PRIORITY if code in self._codes), "unmatched")
+            return reason, self._codes.get(reason, "source")
+
     @property
     def reason(self):
-        return next((code for code in _PRIORITY if code in self.codes),"unmatched")
+        return self._snapshot()[0]
+
     @property
     def stage(self):
-        return self.codes.get(self.reason,"source")
+        return self._snapshot()[1]
+
+
+def copy_attempt_to(context):
+    """Share this capture's enum-only accumulator in a fresh source worker context."""
+    context.run(_current.set, _current.get())
 
 @contextmanager
 def capture():
@@ -27,7 +46,7 @@ def capture():
 def note(code,stage="source"):
     attempt=_current.get()
     if attempt is not None and code in _CODES and stage in _STAGES:
-        attempt.codes.setdefault(code,stage)
+        attempt._record(code,stage)
 
 def failure_text(reason,tamil=False):
     en={

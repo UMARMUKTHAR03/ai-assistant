@@ -27,6 +27,11 @@ def source_account(identity):
     try: yield
     finally: _ACCOUNT.reset(token)
 
+def copy_account_to(context):
+    """Bind the current opaque budget key inside a fresh source worker context."""
+    context.run(_ACCOUNT.set, _ACCOUNT.get())
+
+
 def _prune(q, now):
     while q and q[0]<=now-DAY:q.popleft()
 

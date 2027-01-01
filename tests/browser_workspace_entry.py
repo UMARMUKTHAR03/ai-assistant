@@ -116,7 +116,7 @@ def exercise(page, width, height, touch):
     # deployed baseline, with device image and table analysis following. Preserve
     # exact keyboard traversal across each visible tool rather than skipping
     # these accessible rows or reordering the menu to satisfy an old assertion.
-    for name in ("Edit a file","Read PDF on device","Edit image on device","Analyze table on device","Compare files on device","Read Word on device","Read PowerPoint on device","Add Space files"):
+    for name in ("Edit a file","Read PDF on device","Edit image on device","Analyze table on device","Combine tables on device","Compare files on device","Read Word on device","Read PowerPoint on device","Add Space files"):
         page.keyboard.press("ArrowDown")
         expect(menu.get_by_role("button",name=name,exact=False)).to_be_focused()
     expect(menu.get_by_role("button",name="Skydive",exact=False)).to_have_count(1)

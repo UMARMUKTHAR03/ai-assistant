@@ -319,6 +319,13 @@
 .table-device-dialog nav button {flex:1 1 auto}
 .table-device-dialog button:disabled {opacity:.5}
 @media(pointer:coarse){.table-device-dialog button {min-height:44px}}
+/* Private two-local-table review inherits the bounded table preview and
+   controls; source order cards do not widen the mobile composer. */
+.table-combine-dialog {box-sizing:border-box}
+.table-combine-dialog .table-combine-sources {display:grid;grid-template-columns:repeat(auto-fit,minmax(min(14rem,100%),1fr));gap:.5rem;margin:.5rem 0}
+.table-combine-dialog .table-combine-sources>section {min-width:0;border:1px solid var(--line);border-radius:.35rem;padding:.5rem;overflow-wrap:anywhere;unicode-bidi:isolate}
+.table-combine-dialog :is(p,small,strong) {overflow-wrap:anywhere;unicode-bidi:isolate}
+
 
 /* Private literal diff: bounded page, no rendered Markdown or wide content. */
 .text-compare-dialog {box-sizing:border-box;width:min(54rem,calc(100vw - 1rem));max-height:calc(100dvh - 1rem);overflow:auto;overflow-wrap:anywhere}

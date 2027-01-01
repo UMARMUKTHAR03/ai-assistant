@@ -8,6 +8,7 @@ import socket
 from concurrent.futures import ThreadPoolExecutor
 import re
 from contextlib import closing
+from contextvars import Context
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal, InvalidOperation
 from email.utils import parsedate_to_datetime
@@ -524,9 +525,17 @@ def search_openalex(message):
 def deep_sources(message, config):
     # Run independent overview and primary literature lookups. Add web results when configured.
     with ThreadPoolExecutor(max_workers=3) as pool:
+        def submit(fn, *args):
+            # Each worker gets this lookup's budget and diagnostics only. Do not
+            # inherit unrelated request bindings or enter one Context concurrently.
+            ctx = Context()
+            source_budget.copy_account_to(ctx)
+            diagnostic.copy_attempt_to(ctx)
+            return pool.submit(ctx.run, fn, *args)
+
         jobs = [
-            pool.submit(search_wikipedia, message), pool.submit(search_openalex, message),
-            pool.submit(search_configured_web, message, config),
+            submit(search_wikipedia, message), submit(search_openalex, message),
+            submit(search_configured_web, message, config),
         ]
         batches = [job.result() or [] for job in jobs]
     seen = set()

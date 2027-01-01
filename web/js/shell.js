@@ -120,6 +120,7 @@
     input.addEventListener("paste", e => {
         if (e.clipboardData.files.length) {
             e.preventDefault();
+            window.noteTableCombineLocalFiles?.(e.clipboardData.files);
             addFiles(e.clipboardData.files);
         }
     });
@@ -135,6 +136,7 @@
     chatRootEl.addEventListener("drop", e => {
         e.preventDefault();
         form.classList.remove("dragging");
+        window.noteTableCombineLocalFiles?.(e.dataTransfer.files);
         addFiles(e.dataTransfer.files);
     });
 
@@ -1153,6 +1155,7 @@
         const pdfTool=$("#pdf-device-file-tool");if(pdfTool)pdfTool.hidden=!window.pdfDeviceAllowed?.()||activeThreadId==="__temp__";
         const imageTool=$("#image-device-file-tool");if(imageTool)imageTool.hidden=!window.imageDeviceAllowed?.()||activeThreadId==="__temp__";
         const tableTool=$("#table-device-file-tool");if(tableTool)tableTool.hidden=!window.tableDeviceAllowed?.()||activeThreadId==="__temp__"||dot;
+        const combineTool=$("#table-combine-file-tool");if(combineTool)combineTool.hidden=!window.tableCombineAllowed?.();
         const compareTool=$("#text-compare-file-tool");if(compareTool)compareTool.hidden=!window.textCompareAllowed?.();
         const docxTool=$("#docx-device-file-tool");if(docxTool)docxTool.hidden=!window.docxDeviceAllowed?.();
         const pptxTool=$("#pptx-device-file-tool");if(pptxTool)pptxTool.hidden=!window.pptxDeviceAllowed?.();
@@ -1178,6 +1181,13 @@
     });
     tableFileTool.id="table-device-file-tool";
     tableFileTool.hidden=!window.tableDeviceAllowed?.()||activeThreadId==="__temp__"||activeThreadId==="dot";
+
+    const combineFileTool=tool("Combine tables on device", "Append two CSV or two TSV files; no upload", "edit", () => {
+        setAttachmentMenu(false);
+        window.openTableCombineDevice?.(window.tableCombineSelection?.(selectedFiles)?[...selectedFiles]:null);
+    });
+    combineFileTool.id="table-combine-file-tool";
+    combineFileTool.hidden=!window.tableCombineAllowed?.();
 
     const compareFileTool=tool("Compare files on device", "Exact TXT/MD or Word text changes; no upload", "edit", () => {
         setAttachmentMenu(false);

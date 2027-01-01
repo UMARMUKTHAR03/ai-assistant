@@ -23,6 +23,11 @@ XLSX_PINS={
 XLSX_URL=PREFIX+'workbook-2.0.1-90b35924418f-0e27a928cb68.js'
 SAX_LICENSE=PREFIX+'sax-2.0.1-LICENSE.md'
 URL=PREFIX+'worker.js'
+# New private combine worker uses the exact already-vetted Papa/notice;
+# existing immutable table/XLSX response bytes and URLs are unchanged.
+COMBINE_WORKER=ROOT/'web/table_combine_worker.js'
+COMBINE_PINS={COMBINE_WORKER:(8953,'dfe69798bef346988d8c22e558c1d596e8b33487bccb306f3ee98e6995e9c9b3')}
+COMBINE_URL=PREFIX+'combine-dfe69798bef3.js'
 
 def snapshot(path,pins=None):
     size,digest=(PINS if pins is None else pins)[path]
@@ -51,11 +56,14 @@ def handle(h):
             candidate='http://'+host[0]
             if h.headers.get_all('Origin') in (None,[candidate]) and h.headers.get_all('Sec-Fetch-Site') in (None,['same-origin'],['none']):origin=candidate
     if not origin:_respond(h,403,b'Open ChatTPG at its own address.');return True
-    if h.path not in (URL,PREFIX+'LICENSE',XLSX_URL,SAX_LICENSE):
+    if h.path not in (URL,PREFIX+'LICENSE',XLSX_URL,SAX_LICENSE,COMBINE_URL):
         _respond(h,404,b'On-device table tool unavailable.');return True
     try:
         license=snapshot(VENDOR/'LICENSE')
-        if h.path in (URL,XLSX_URL):
+        if h.path==COMBINE_URL:
+            body=b'/*\n'+license+b'\n*/\n'+snapshot(VENDOR/'papaparse.min.js')+b'\n;\n'+snapshot(COMBINE_WORKER,COMBINE_PINS)
+            mime='text/javascript; charset=utf-8'
+        elif h.path in (URL,XLSX_URL):
             # One classic worker response, verified code + full notice. No
             # imports/CDN, network, subordinate workers or dynamic execution.
             body=b'/*\n'+license+b'\n*/\n'+snapshot(VENDOR/'papaparse.min.js')+b'\n;\n'+snapshot(WORKER)
