@@ -88,7 +88,32 @@ def exercise(browser,origin,w,h,touch,local,srv,engine,model_ready):
         # Actual downloaded bytes equal image source from the exact reviewed canvas.
         rendered=p.evaluate('''async()=>{const c=document.querySelector('.table-device-dialog canvas');const b=await new Promise(r=>c.toBlob(r,'image/png'));return Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',await b.arrayBuffer())),v=>v.toString(16).padStart(2,'0')).join('')}''')
         assert hashlib.sha256(raw).hexdigest()==rendered
-    def cancel():tap(d.get_by_role('button',name='Cancel',exact=True));expect(d).to_have_count(0)
+    # Dialog.close() hides the accessible role synchronously, but the native
+    # close event (which terminates the worker and removes the DOM node) runs
+    # in a subsequent browser task. Require the actual terminal state, not
+    # only hidden role count. When the browser exposes the live Worker target,
+    # arm its close event before initiating cancellation/scope retirement.
+    native_closes=0
+    def closed(transition_timeout=5000):
+        expect(d).to_have_count(0,timeout=transition_timeout)
+        expect(p.locator('.table-device-dialog')).to_have_count(0,timeout=5000)
+        p.wait_for_function('()=>tableWorkers.created===tableWorkers.terminated',timeout=5000)
+        assert p.evaluate('()=>tableWorkers.created===tableWorkers.terminated'),p.evaluate('()=>({...tableWorkers})')
+    def close_table(action,transition_timeout=5000,*,explicit_cancel=False):
+        nonlocal native_closes
+        targets=[worker for worker in p.workers if worker.url==origin+PREFIX+'worker.js']
+        assert len(targets)<=1,len(targets)
+        # Direct Cancel has no network transition to await. For Add/scope
+        # transitions preserve their existing action and visibility timeout.
+        if targets and explicit_cancel:
+            with targets[0].expect_event('close',timeout=10000):
+                action()
+                closed(transition_timeout)
+            native_closes+=1
+        else:
+            action()
+            closed(transition_timeout)
+    def cancel():close_table(lambda:tap(d.get_by_role('button',name='Cancel',exact=True)),explicit_cancel=True)
     assert files()==[] and not srv.asset_requests
     open_tool();pick('sales.csv',SALES);assert not srv.asset_requests
     assert d.get_by_role('button',name='Download JSON report').is_disabled();start()
@@ -113,7 +138,7 @@ def exercise(browser,origin,w,h,touch,local,srv,engine,model_ready):
         expect(d.get_by_role('status')).to_contain_text('selected table changed')
         assert field.input_value()==before and d.get_by_role('button',name='Download JSON report').is_disabled()
     cancel();assert files()==[]
-    assert p.evaluate('()=>tableWorkers.created===tableWorkers.terminated')
+    assert p.evaluate('()=>tableWorkers.created===tableWorkers.terminated'),p.evaluate('()=>({...tableWorkers})')
     # Real negative values, duplicate heading index, BOM and multiline quote.
     open_tool();pick('negative.tsv',TSV);start()
     expect(d.get_by_label('Numeric column (required)').locator('option').nth(2)).to_have_text('2. name')
@@ -153,17 +178,17 @@ def exercise(browser,origin,w,h,touch,local,srv,engine,model_ready):
     assert field.input_value()=='Analyze this CSV' and p.evaluate('()=>selectedFiles.length')==1
     # Tamil exact command (not general translated model intent).
     field.fill('இந்த csv கோப்பை பகுப்பாய்வு செய்');expect(send).to_be_enabled();tap(send);expect(d).to_be_visible();start();analyze()
-    tap(d.get_by_role('button',name='Add summary and remove original attachment',exact=True));expect(d).to_have_count(0,timeout=10000)
+    close_table(lambda:tap(d.get_by_role('button',name='Add summary and remove original attachment',exact=True)),transition_timeout=10000)
     assert field.input_value().startswith('இந்த csv கோப்பை பகுப்பாய்வு செய்') and 'Sum: 3.5' in field.input_value()
     assert p.evaluate('()=>selectedFiles.length')==0 and not sent and files()==[]
     if not model_ready:expect(send).to_be_disabled()
     field.fill('')
     # Retire while source worker starts and after review; no temp carry-over.
     open_tool();pick('cancel.csv',SALES)
-    p.evaluate("async()=>{document.querySelector('.table-device-dialog .ws-primary').click();await switchThread('__temp__');}");expect(d).to_have_count(0)
+    close_table(lambda:p.evaluate("async()=>{document.querySelector('.table-device-dialog .ws-primary').click();await switchThread('__temp__');}"))
     tap(p.get_by_role('button',name='Add files and more',exact=True));assert not p.locator('#table-device-file-tool').is_visible();p.evaluate("()=>setAttachmentMenu(false)")
     p.evaluate("async()=>await switchThread('__draft__')");p.wait_for_function("()=>activeThreadId==='__draft__'&&!input.disabled")
-    open_tool();pick('review.csv',SALES);start();analyze();p.evaluate("async()=>await switchThread('__temp__')");expect(d).to_have_count(0)
+    open_tool();pick('review.csv',SALES);start();analyze();close_table(lambda:p.evaluate("async()=>await switchThread('__temp__')"))
     assert 'Sum: 3.5' not in field.input_value()
     p.evaluate("async()=>await switchThread('__draft__')");p.wait_for_function("()=>activeThreadId==='__draft__'&&!input.disabled")
     # Saved Space original; explicit exact source read, unchanged raw.
@@ -198,18 +223,19 @@ def exercise(browser,origin,w,h,touch,local,srv,engine,model_ready):
         d.get_by_label('Group by (optional)').evaluate("el=>{el.value='';el.dispatchEvent(new Event('change',{bubbles:true}))}");release()
         expect(d.get_by_role('status')).to_contain_text('Selected columns changed');assert not dl_events and d.get_by_role('button',name='Download JSON report').is_disabled()
         analyze();arm();tap(d.get_by_role('button',name='Add reviewed summary to chat draft',exact=True));gate()
-        p.evaluate("async()=>await switchThread('__temp__')");expect(d).to_have_count(0);release()
+        close_table(lambda:p.evaluate("async()=>await switchThread('__temp__')"));release()
         assert not dl_events and 'Sum: 3.5' not in field.input_value()
         p.evaluate("async()=>await switchThread('__draft__')");p.wait_for_function("()=>activeThreadId==='__draft__'&&!input.disabled");p.evaluate("async()=>await window.openSpaceView('All')")
         saved('saved.csv');start();analyze()
     api('rename',name='renamed.csv',source='generated',id=fid)
     tap(d.get_by_role('button',name='Download JSON report',exact=True));expect(d.get_by_role('status')).to_contain_text('changed');assert d.get_by_role('button',name='Download JSON report').is_disabled();cancel()
     p.evaluate("async()=>await window.openSpaceView('All')");saved('renamed.csv');start();analyze()
-    tap(d.get_by_role('button',name='Add reviewed summary to chat draft',exact=True));expect(d).to_have_count(0,timeout=10000)
+    close_table(lambda:tap(d.get_by_role('button',name='Add reviewed summary to chat draft',exact=True)),transition_timeout=10000)
     assert 'Sum: 3.5' in field.input_value() and p.evaluate('()=>selectedFiles.length')==0
     assert not outside and not sent and not dialogs and not errors,(outside,sent,dialogs,errors)
-    assert p.evaluate('()=>tableWorkers.created===tableWorkers.terminated')
-    print(f'PASS {engine} {w} {"local" if local else "signed-in"} model_ready={model_ready}: exact table/PNG, literal Tamil/multiline/duplicates, invalid/unsupported, EN/Tamil composer, scope retirement and immutable saved source; zero uploads/provider/external',flush=True)
+    assert p.evaluate('()=>tableWorkers.created===tableWorkers.terminated'),p.evaluate('()=>({...tableWorkers})')
+    if engine=='chromium':assert native_closes>0,'No native table Worker target close observed.'
+    print(f'PASS {engine} {w} {"local" if local else "signed-in"} model_ready={model_ready}: exact table/PNG, literal Tamil/multiline/duplicates, invalid/unsupported, EN/Tamil composer, scope retirement and immutable saved source; zero uploads/provider/external; {native_closes} actual Worker close events',flush=True)
     c.close()
 
 def ordinary_and_locked_origin(browser,origin):
@@ -246,6 +272,7 @@ def ordinary_and_locked_origin(browser,origin):
     expect(d.get_by_role('status')).to_contain_text('Unlock')
     assert d.get_by_role('button',name='Download JSON report').is_disabled() and not downloads
     d.get_by_role('button',name='Cancel',exact=True).click()
+    expect(p.locator('.table-device-dialog')).to_have_count(0,timeout=5000)
     assert not outside and writes==['/api/attachments','/api/chat']
     print('PASS Chromium local ordinary model-backed attachment question unchanged; actual persisted file lock prevents reviewed export.',flush=True)
     c.close()
@@ -259,7 +286,7 @@ def warm_offline(browser,origin,srv):
         d.get_by_role('button',name='Open table',exact=True).click();expect(d.get_by_label('Numeric column (required)')).to_be_visible(timeout=20000)
         d.get_by_label('Numeric column (required)').select_option('1');d.get_by_role('button',name='Analyze selected columns',exact=True).click();expect(d.get_by_text('Reviewed analysis',exact=True)).to_be_visible(timeout=20000)
         return d
-    d=review();d.get_by_role('button',name='Cancel',exact=True).click();count=len(srv.asset_requests);c.set_offline(True);d=review()
+    d=review();d.get_by_role('button',name='Cancel',exact=True).click();expect(p.locator('.table-device-dialog')).to_have_count(0,timeout=5000);count=len(srv.asset_requests);c.set_offline(True);d=review()
     with p.expect_download() as event:d.get_by_role('button',name='Download JSON report',exact=True).click()
     assert json.loads(Path(event.value.path()).read_bytes())['sum']=='3.5'
     with p.expect_download() as event:d.get_by_role('button',name='Download PNG chart',exact=True).click()
