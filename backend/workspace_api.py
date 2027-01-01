@@ -70,6 +70,53 @@ def _device_table_cap():
     return min(2*1024*1024,storage.REMOTE_BLOB_MAX if storage.remote_enabled() else 2*1024*1024)
 
 
+def text_compare_sources(db, d):
+    """All selected saved slots resolve together under the workspace lock/DB
+    transaction. Metadata first, then bounded bytes; never return a partial pair.
+    Local file contents and chat history identifiers are not part of this API.
+    """
+    unavailable = "One selected saved text file is unavailable or its original chat is locked."
+    check(set(d)=={"action","sources","includeBytes"} and type(d["includeBytes"]) is bool
+          and isinstance(d["sources"],list) and 1<=len(d["sources"])<=2,
+          "Choose one or two explicit saved TXT or MD files.")
+    cap=min(512*1024,storage.REMOTE_BLOB_MAX if storage.remote_enabled() else 512*1024)
+    seen=set()
+    rows=[]
+    for item in d["sources"]:
+        check(isinstance(item,dict) and set(item)=={"id","source","name"} and
+              isinstance(item["id"],str) and 0<len(item["id"])<=64 and
+              item["source"] in ("uploaded","generated") and
+              isinstance(item["name"],str) and 0<len(item["name"])<=160 and
+              Path(item["name"]).suffix.lower() in {".txt",".md"},
+              "Choose a saved TXT or MD file.")
+        fid,source,name=item["id"],item["source"],item["name"]
+        check((source,fid) not in seen,"Choose distinct saved file references.")
+        seen.add((source,fid))
+        check(not file_privacy.hidden(db,source,fid),unavailable)
+        # Do not inherit the linked-project exception for a locked source.
+        origin=db.execute("""SELECT o.thread_id,o.kind,c.id,c.locked FROM chat_file_origins o
+            LEFT JOIN conversations c ON c.id=o.thread_id WHERE o.source=? AND o.file_id=?""",(source,fid)).fetchone()
+        # Unknown legacy provenance is not enough to establish an unlocked
+        # original for this new two-source capability. Existing preview and
+        # download paths keep their prior policies.
+        check(origin and origin[1] in ("uploaded","created") and
+              (not origin[0] or origin[2] and not origin[3]),unavailable)
+        table="attachment_blobs" if source=="uploaded" else "generated_files"
+        meta=db.execute(f"SELECT filename,length(data) FROM {table} WHERE id=?",(fid,)).fetchone()
+        check(meta and meta[0]==name and 0<=meta[1]<=cap,unavailable)
+        rows.append((table,fid,name,meta[1]))
+    check(sum(row[3] for row in rows)<=1024*1024,"Selected text files exceed the combined byte limit.")
+    result=[]
+    for table,fid,name,size in rows:
+        row=db.execute(f"SELECT filename,data FROM {table} WHERE id=?",(fid,)).fetchone()
+        check(row and row[0]==name and len(row[1])==size,unavailable)
+        raw=row[1]
+        info={"name":name,"size":size,"sha256":hashlib.sha256(raw).hexdigest()}
+        if d["includeBytes"]:info["data"]=base64.b64encode(raw).decode("ascii")
+        result.append(info)
+    return {"sources":result}
+
+
 def project_files(db, d, now):
     """Explicit account-local links to saved files; never automatic model context."""
     action = d["action"]
@@ -255,6 +302,8 @@ def space(chat, d):
             fid = chat._store_generated_files(db, [(name, mime, data)], file_kind="uploaded" if action=="upload" else "created")[0]["id"]
             db.execute("INSERT INTO space_meta VALUES(?,?,?,?)", (fid, folder, now, d.get("text") if action == "create" else None))
             return {"id": fid}
+        if action == "text-compare-sources":
+            return text_compare_sources(db,d)
         # Never add attachment blob IDs/content to serialized chat history.
         # An explicit image-editor action may resolve only the selected message
         # slot to a currently bound, unlocked original in this owner database.
@@ -525,7 +574,7 @@ def handle(handler):
         # Bounded expensive file work even for small but highly compressed
         # documents. Ordinary lists, navigation and metadata remain responsive.
         heavy = is_code or data.get("action") in {"create","upload","project-file-upload","project-file-save-response",
-                                                 "preview","project-file-preview","draft-save","page-create-child", "edit-copy-preview","edit-copy-save","pdf-device-source","image-device-source","table-device-source"}
+                                                 "preview","project-file-preview","draft-save","page-create-child", "edit-copy-preview","edit-copy-save","pdf-device-source","image-device-source","table-device-source","text-compare-sources"}
         slot = getattr(handler.server,"expensive_work_slot",None) if heavy else None
         if slot is not None and not slot.acquire(blocking=False):
             return handler._json(429, {"error":"Hosted file processing is busy. Try again shortly."})

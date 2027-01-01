@@ -818,6 +818,7 @@ async function preview(f,optionsOnly=false){
     if(window.pdfDeviceSupported?.(f))btn(bar,'Read PDF on device',()=>{d.close();window.openPdfDevice?.(f);});
     if(window.imageDeviceSupported?.(f))btn(bar,'Edit image on device',()=>{d.close();window.openImageDevice?.(f);});
     if(activeThreadId!=='__temp__'&&window.tableDeviceSupported?.(f))btn(bar,'Analyze table on device',()=>{d.close();window.openTableDevice?.(f);});
+    if(window.textCompareSupported?.(f))btn(bar,'Compare files on device',()=>{d.close();window.openTextCompareDevice?.(f);});
     btn(bar,'Download',async()=>{const source=await get();if(!source||!current())return;const a=el('a');a.href=source;a.download=f.name;a.click()});
     btn(bar,'Rename',async()=>{
         const name=prompt('Rename file',f.name);

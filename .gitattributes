@@ -38,3 +38,6 @@ web/vendor/papaparse-5.7.2/LICENSE -text
 web/xlsx_device_worker.js -text
 web/vendor/sax-2.0.1/index.min.js -text
 web/vendor/sax-2.0.1/LICENSE.md -text
+
+# Exact on-device text comparison worker bytes across Windows/Linux.
+web/text_compare_worker.js -text

@@ -319,3 +319,21 @@
 .table-device-dialog nav button {flex:1 1 auto}
 .table-device-dialog button:disabled {opacity:.5}
 @media(pointer:coarse){.table-device-dialog button {min-height:44px}}
+
+/* Private literal diff: bounded page, no rendered Markdown or wide content. */
+.text-compare-dialog {box-sizing:border-box;width:min(54rem,calc(100vw - 1rem));max-height:calc(100dvh - 1rem);overflow:auto;overflow-wrap:anywhere}
+.text-compare-dialog [hidden] {display:none!important}
+.text-compare-dialog .text-compare-sources,.text-compare-dialog .text-compare-row {display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:.5rem}
+.text-compare-dialog .text-compare-sources>section,.text-compare-dialog .text-compare-cell {min-width:0;border:1px solid var(--line);padding:.5rem;border-radius:5px;overflow-wrap:anywhere;unicode-bidi:isolate}
+.text-compare-dialog label {display:grid;gap:.25rem;font-size:.9rem;min-width:0}
+.text-compare-dialog :is(input,select) {box-sizing:border-box;width:100%;min-width:0;font-size:16px}
+.text-compare-dialog .text-compare-row {margin:.35rem 0}
+.text-compare-dialog .text-compare-cell span {font-size:.8rem;color:var(--muted)}
+.text-compare-dialog .text-compare-cell pre {margin:.3rem 0;white-space:pre-wrap;overflow-wrap:anywhere;unicode-bidi:isolate}
+.text-compare-dialog .text-compare-row.removed .text-compare-cell:first-child {border-inline-start:4px solid #b74747}
+.text-compare-dialog .text-compare-row.added .text-compare-cell:last-child {border-inline-start:4px solid #398659}
+.text-compare-dialog nav {align-items:stretch;margin:.5rem 0}
+.text-compare-dialog button {border:1px solid var(--line);white-space:normal;min-width:0}
+.text-compare-dialog button:disabled {opacity:.5}
+@media(max-width:42rem){.text-compare-dialog .text-compare-sources,.text-compare-dialog .text-compare-row {grid-template-columns:minmax(0,1fr)}.text-compare-dialog {padding:12px}}
+@media(pointer:coarse){.text-compare-dialog button {min-height:44px}}
