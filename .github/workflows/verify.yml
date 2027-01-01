@@ -66,6 +66,10 @@ jobs:
         run: |
           python -m tests.browser_after_login_journeys
           python -m tests.browser_mobile_composer_viewport
+          OXYGEN_TEST_THEME=light python -m tests.browser_mobile_composer_viewport
+          OXYGEN_TEST_ENGINE=webkit OXYGEN_TEST_THEME=dark python -m tests.browser_mobile_composer_viewport
+          OXYGEN_TEST_ENGINE=webkit OXYGEN_TEST_THEME=light python -m tests.browser_mobile_composer_viewport
+          python -m tests.browser_workspace_entry
       - name: Check signed-in navigation, providers, Space, Settings and TOD entry
         run: |
           python -m tests.browser_native_navigation

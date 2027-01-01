@@ -230,7 +230,7 @@
     min-height:116px;align-content:space-between;
   }
   body.phone-home.is-empty-home .composer-stack:not(.phone-expanded):not(:has(#dictation-bar:not([hidden]))) #message {
-    min-height:26px;line-height:24px;padding-block:1px;margin-inline:9px 17px;width:auto;justify-self:stretch
+    min-height:26px;line-height:24px;padding-block:1px;margin-inline:2px 14px;width:auto;justify-self:stretch
   }
   body.phone-home.is-empty-home #composer-model-pill:not([hidden]) {
     min-width:min(82px,24vw);justify-content:center

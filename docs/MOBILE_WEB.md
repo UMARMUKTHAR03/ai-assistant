@@ -17,9 +17,16 @@ Browser permission and available devices determine microphone, camera, screen an
 
 ## Verification
 
+The empty-home composer on tall mobile views aligns its text inset with the focused editor while keeping Plus, model, microphone and Voice/Send targets in the existing two-row layout. This is spacing polish, not a new keyboard or microphone fix. The focused, expanded, saved chat, Dot and visual-viewport behavior remains separately verified in real browser fixtures. Physical phone keyboard behavior still needs device acceptance.
+
 Run the browser suites from the repository root with the dependencies and Chromium installed as documented in the README:
 
 ```sh
+python -m tests.browser_workspace_entry
+python -m tests.browser_mobile_composer_viewport
+OXYGEN_TEST_THEME=light python -m tests.browser_mobile_composer_viewport
+OXYGEN_TEST_ENGINE=webkit OXYGEN_TEST_THEME=dark python -m tests.browser_mobile_composer_viewport
+OXYGEN_TEST_ENGINE=webkit OXYGEN_TEST_THEME=light python -m tests.browser_mobile_composer_viewport
 python -m tests.browser_native_navigation
 python -m tests.browser_native_profile
 python -m tests.browser_native_voice

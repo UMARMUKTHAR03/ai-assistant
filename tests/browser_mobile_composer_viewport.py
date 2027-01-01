@@ -52,6 +52,7 @@ def geometry(page):
             body:rect('body'),chat:rect('.chat'),header:rect('.chat-header'),
             composer:rect('.composer-wrap'),editor:rect('#message'),
             font:parseFloat(getComputedStyle(document.querySelector('#message')).fontSize),
+            textEdge:rect('#message').left+parseFloat(getComputedStyle(document.querySelector('#message')).paddingInlineStart),
             applied:document.documentElement.style.getPropertyValue('--chat-viewport'),
             documentScroll:scrollY, overflow:document.documentElement.scrollWidth-innerWidth,
         };
@@ -75,6 +76,20 @@ def check(page, stage):
     print(stage,g,flush=True)
     return g
 
+def check_home_touch_targets(page, width):
+    """The empty-home spacing must not steal width from existing controls."""
+    targets=page.evaluate("""() => ['#attach','#composer-model-pill','#mic','#voice-shortcut','#send','#temp-chat-btn']
+        .map(selector => {const el=document.querySelector(selector),r=el.getBoundingClientRect();
+            return {selector,x:r.x,y:r.y,width:r.width,height:r.height,right:r.right,bottom:r.bottom};})
+        .filter(r=>r.width&&r.height)""")
+    assert len(targets)==5,targets  # attach, model, mic, Voice/Send, Temporary
+    for i,a in enumerate(targets):
+        assert min(a["width"],a["height"])>=43.5 and a["x"]>=-1 and a["right"]<=width+1,a
+        for b in targets[i+1:]:
+            assert (min(a["right"],b["right"])-max(a["x"],b["x"])<=1 or
+                    min(a["bottom"],b["bottom"])-max(a["y"],b["y"])<=1),(a,b)
+
+
 def exercise(page, width, height, mobile):
     editor=page.locator("#message")
     page.wait_for_function("() => window.account && !document.querySelector('#message').disabled")
@@ -90,12 +105,22 @@ def exercise(page, width, height, mobile):
             page.locator("#dot-mode-btn").click()
             expect(page.locator("#dot-intro")).to_be_visible()
         initial=geometry(page)
+        if mobile and mode=="new":
+            assert initial["editor"]["width"]>=width-64 and initial["overflow"]<=1,initial
+            check_home_touch_targets(page,width)
         if mobile: editor.tap()
         else: editor.click()
         expect(editor).to_be_focused()
         # Focus resize before visualViewport reports the keyboard.
         settle(page)
+        if mobile and mode=="new":
+            focused=geometry(page)
+            assert abs(focused["textEdge"]-initial["textEdge"])<=1 and focused["editor"]["width"]>=initial["editor"]["width"],(initial,focused)
+            check_home_touch_targets(page,width)
+            print(f"{width} empty-home text edge {initial['textEdge']:.2f} → {focused['textEdge']:.2f}; focus width {focused['editor']['width']:.2f}",flush=True)
         editor.fill("Unsent keyboard fixture")
+        if mobile and mode=="new":
+            settle(page);check_home_touch_targets(page,width)
         if not mobile:
             assert geometry(page)["applied"]==""
             assert geometry(page)["chat"]==initial["chat"]
@@ -164,10 +189,12 @@ def run():
         Thread(target=server.serve_forever,daemon=True).start()
         try:
             engine=os.getenv("OXYGEN_TEST_ENGINE","chromium")
+            theme=os.getenv("OXYGEN_TEST_THEME","dark")
+            assert theme in ("light","dark"),theme
             browser=getattr(pw,engine).launch(**({"executable_path":os.getenv("OXYGEN_TEST_CHROMIUM"),"args":["--disable-background-networking"]} if engine=="chromium" else {}))
             cases=[(320,568,True),(390,844,True),(430,932,True),(1363,936,False)]
             for w,h,m in cases:
-                ctx=browser.new_context(viewport={"width":w,"height":h},is_mobile=m,has_touch=m,reduced_motion="reduce",locale="en-US",service_workers="block",color_scheme="dark")
+                ctx=browser.new_context(viewport={"width":w,"height":h},is_mobile=m,has_touch=m,reduced_motion="reduce",locale="en-US",service_workers="block",color_scheme=theme)
                 blocked=[]
                 def guard(route):
                     if route.request.url.startswith(origin+"/"):return route.continue_()
@@ -176,10 +203,13 @@ def run():
                 result=ctx.request.post(origin+"/auth/register",headers={"Origin":origin},
                   data={"name":"Viewport Fixture","email":f"viewport-{w}@example.test","password":secrets.token_urlsafe(20)})
                 assert result.status==200
+                ctx.add_init_script(f"localStorage.setItem('oxygen-preview-theme','{theme}')")
                 ctx.add_init_script(VIEWPORT_FIXTURE)
                 page=ctx.new_page()
                 page.goto(origin,wait_until="domcontentloaded")
+                expect(page.locator("html")).to_have_attribute("data-theme",theme)
                 exercise(page,w,h,m)
+                expect(page.locator("html")).to_have_attribute("data-theme",theme)
                 assert not blocked
                 ctx.close()
                 print(f"PASS {engine} {w}x{h} three workspace modes",flush=True)
