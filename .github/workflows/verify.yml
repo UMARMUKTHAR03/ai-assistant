@@ -109,6 +109,10 @@ jobs:
         run: python -m tests.browser_docx_device
       - name: Verify private DOCX paragraph edit copies in Chromium and WebKit
         run: python -m tests.browser_docx_paragraph_edit_device
+      - name: Verify private styled Word paragraph and table literal edit copy
+        run: python -m tests.browser_docx_literal_edit_device
+      - name: Verify private Word direct bold and italic run formatting
+        run: python -m tests.browser_docx_direct_format_device
       - name: Verify private DOCX stored-record comparison in Chromium and WebKit
         run: python -m tests.browser_docx_compare_device
       - name: Verify private outline to editable PPTX in Chromium and WebKit

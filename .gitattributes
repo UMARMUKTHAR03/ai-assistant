@@ -47,6 +47,8 @@ web/text_compare_worker.js -text
 
 web/docx_device_worker.js -text
 web/docx_paragraph_edit_worker.js -text
+web/docx_literal_edit_worker.js -text
+web/docx_direct_format_worker.js -text
 
 web/pptx_device_worker.js -text
 

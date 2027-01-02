@@ -31,6 +31,20 @@ EDIT_PINS={EDIT_WORKER:(17630,'1f6dda5a165461c24058a32a14a91f7e0d8ac9053a96a7ec1
 EDIT_URL=PREFIX+'paragraph-edit-427a210ac440.js'
 EDIT_BUNDLE_BYTES=77807
 EDIT_BUNDLE_SHA='427a210ac4406f677ce5cd204ba0948976aad2ec3ec0419562e492f6d93e5724'
+# A separate closed literal edit for already-supported styled body/table text.
+LITERAL_EDIT_WORKER=ROOT/'web/docx_literal_edit_worker.js'
+LITERAL_EDIT_PINS={LITERAL_EDIT_WORKER:(17258,'4bcaedd5139a7b64ec9801c845c78842afaa6fd96fee62c6a4033577845c0b2e')}
+LITERAL_EDIT_URL=PREFIX+'literal-edit-79c20dd1ff7b.js'
+LITERAL_EDIT_BUNDLE_BYTES=77435
+LITERAL_EDIT_BUNDLE_SHA='79c20dd1ff7ba9e63849d24ff863f94180873fafaeb97d661a5dd6df28b9461a'
+# Separate closed direct run formatting; earlier reader/edit routes unchanged.
+DIRECT_FORMAT_WORKER=ROOT/'web/docx_direct_format_worker.js'
+DIRECT_FORMAT_PINS={DIRECT_FORMAT_WORKER:(18713,'931710d7dd98b1c5cec5585ddaeebc3039ab4a621538cb0cfc612a2031a70d85')}
+DIRECT_FORMAT_URL=PREFIX+'direct-format-b1ae85e7b972.js'
+DIRECT_FORMAT_BUNDLE_BYTES=78890
+DIRECT_FORMAT_BUNDLE_SHA='b1ae85e7b972e11c114e39a20e0a9372b284376dd6cfb232b3b81c17a01b4fca'
+
+
 
 
 def handle(h):
@@ -50,14 +64,14 @@ def handle(h):
             candidate='http://'+host[0]
             if h.headers.get_all('Origin') in (None,[candidate]) and h.headers.get_all('Sec-Fetch-Site') in (None,['same-origin'],['none']):origin=candidate
     if not origin:_respond(h,403,b'Open ChatTPG at its own address.');return True
-    if h.path not in (URL,LICENSE,TEXT_URL,SEARCH_URL,EDIT_URL):_respond(h,404,b'On-device DOCX reader unavailable.');return True
+    if h.path not in (URL,LICENSE,TEXT_URL,SEARCH_URL,EDIT_URL,LITERAL_EDIT_URL,DIRECT_FORMAT_URL):_respond(h,404,b'On-device DOCX reader unavailable.');return True
     try:
         opened,identity=_open_asset(WORKER,WORKER_BYTES)
         with opened as f:
             body=f.read(WORKER_BYTES+1)
             if len(body)!=WORKER_BYTES or hashlib.sha256(body).hexdigest()!=WORKER_SHA or _identity(os.fstat(f.fileno()))!=identity:raise ValueError('DOCX worker integrity mismatch.')
         notice=snapshot(SAX_VENDOR/'LICENSE.md',XLSX_PINS)
-        if h.path in (URL,TEXT_URL,SEARCH_URL,EDIT_URL):
+        if h.path in (URL,TEXT_URL,SEARCH_URL,EDIT_URL,LITERAL_EDIT_URL,DIRECT_FORMAT_URL):
             body=(b'/*\n'+notice+b'\n*/\nconst DeviceSaxParser=(()=>{const exports={};\n'
                   +snapshot(SAX_VENDOR/'index.min.js',XLSX_PINS)+b'\n;return exports.parser;})();\n'+body)
             if h.path==TEXT_URL:
@@ -72,6 +86,14 @@ def handle(h):
                 body+=b'\n;\n'+snapshot(EDIT_WORKER,EDIT_PINS)
                 if len(body)!=EDIT_BUNDLE_BYTES or hashlib.sha256(body).hexdigest()!=EDIT_BUNDLE_SHA:
                     raise ValueError('Word paragraph edit bundle integrity mismatch.')
+            if h.path==LITERAL_EDIT_URL:
+                body+=b'\n;\n'+snapshot(LITERAL_EDIT_WORKER,LITERAL_EDIT_PINS)
+                if len(body)!=LITERAL_EDIT_BUNDLE_BYTES or hashlib.sha256(body).hexdigest()!=LITERAL_EDIT_BUNDLE_SHA:
+                    raise ValueError('Word literal edit bundle integrity mismatch.')
+            if h.path==DIRECT_FORMAT_URL:
+                body+=b'\n;\n'+snapshot(DIRECT_FORMAT_WORKER,DIRECT_FORMAT_PINS)
+                if len(body)!=DIRECT_FORMAT_BUNDLE_BYTES or hashlib.sha256(body).hexdigest()!=DIRECT_FORMAT_BUNDLE_SHA:
+                    raise ValueError('Word direct format bundle integrity mismatch.')
             mime='text/javascript; charset=utf-8'
         else:
             body=notice;mime='text/plain; charset=utf-8'
