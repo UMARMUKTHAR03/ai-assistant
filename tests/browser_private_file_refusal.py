@@ -223,12 +223,15 @@ def exercise(browser,server,origin,width,ready):
 def failure_case(browser,origin,mode):
     """Actual failed same-origin script: no selected bytes may fall through."""
     ctx=browser.new_context(viewport={"width":390,"height":844},has_touch=True,is_mobile=True,service_workers="block")
-    outside=[];bad=[];ordinary=[];assets=[];errors=[]
+    outside=[];bad=[];ordinary=[];assets=[];errors=[];asset_requests=[];asset_responses=[]
+    expected_status=503 if mode=="503" else 200
     def guard(route):
         req=route.request;u=req.url
         if not u.startswith(origin+"/"):outside.append("outside");return route.abort()
         if u==origin+"/private-file-intent.js":
             assets.append(mode)
+            asset_requests.append({"method":req.method,"type":req.resource_type,
+                                   "navigation":req.is_navigation_request(),"syntheticStatus":expected_status})
             if mode=="503":return route.fulfill(status=503,body="Synthetic unavailable")
             body={"noncallable":"window.privateFileMustHold=7;",
                   "throws":"window.privateFileMustHold=()=>{throw Error('Synthetic failed decision');};",
@@ -243,6 +246,10 @@ def failure_case(browser,origin,mode):
     ctx.route("**/*",guard)
     r=ctx.request.post(origin+"/auth/register",headers={"Origin":origin},data={"name":"Synthetic failed-script fixture","email":secrets.token_hex(8)+"@example.test","password":secrets.token_urlsafe(20)});assert r.ok
     p=ctx.new_page();p.on("pageerror",lambda e:errors.append(str(e)))
+    def observe_asset(resp):
+        if resp.url==origin+"/private-file-intent.js":
+            asset_responses.append({"status":resp.status,"type":resp.request.resource_type})
+    p.on("response",observe_asset)
     p.add_init_script("""(()=>{
       window.reads=0;window.workers=0;
       const raw=Blob.prototype.arrayBuffer;
@@ -251,8 +258,24 @@ def failure_case(browser,origin,mode):
       for(const k of ['readAsArrayBuffer','readAsDataURL','readAsText','readAsBinaryString']){const old=FileReader.prototype[k];if(old)FileReader.prototype[k]=function(...a){if(a[0] instanceof File)reads++;return old.apply(this,a);};}
       const Real=window.Worker;window.Worker=class extends Real{constructor(...args){super(...args);workers++;}};
     })()""")
-    p.goto(origin,wait_until="domcontentloaded");p.wait_for_function("()=>workspaceStatusResolved&&!input.disabled&&chatReady&&typeof routeDeviceTableAnalysis==='function'")
-    assert assets==[mode]
+    p.goto(origin,wait_until="domcontentloaded");p.wait_for_load_state("load",timeout=10000)
+    p.wait_for_function("()=>workspaceStatusResolved&&!input.disabled&&chatReady&&typeof routeDeviceTableAnalysis==='function'")
+    # This adjacent static defer script has the same logical loading
+    # contract as unit-conversion.js. Bound only the proven engine's 503
+    # duplicate physical observation, never a second element/app retry.
+    def script_shape():
+        return p.evaluate("url=>Array.from(document.scripts).filter(s=>s.src===url).map(s=>({src:s.getAttribute('src'),defer:s.defer,async:s.async}))",origin+"/private-file-intent.js")
+    shape=script_shape();count=len(assets)
+    boot=p.evaluate("()=>({ready:chatReady,statusResolved:workspaceStatusResolved,classifierType:typeof window.privateFileMustHold})")
+    allowed_counts=(1,2) if browser.browser_type.name=="webkit" and mode=="503" else (1,)
+    diagnosis={"engine":browser.browser_type.name,"mode":mode,"boot":boot,"scriptElements":shape,
+               "assetModes":assets,"assetRequests":asset_requests,"assetResponses":asset_responses,"pageErrorCount":len(errors)}
+    assert boot["ready"] is True and boot["statusResolved"] is True,diagnosis
+    assert shape==[{"src":"/private-file-intent.js","defer":True,"async":False}],diagnosis
+    assert count in allowed_counts and assets==[mode]*count,diagnosis
+    assert asset_requests==[{"method":"GET","type":"script","navigation":False,"syntheticStatus":expected_status}]*count,diagnosis
+    assert asset_responses==[{"status":expected_status,"type":"script"}]*count,diagnosis
+    assert boot["classifierType"]==("undefined" if mode=="503" else "number" if mode=="noncallable" else "function"),diagnosis
     field=p.locator("#message");send=p.get_by_role("button",name="Send message",exact=True);hint=p.locator("#"+HINT)
     field.fill("Analyze this CSV");p.locator("#attachments").set_input_files(payload("a.csv"))
     # Earlier independently verified exact handlers retain precedence,
@@ -272,6 +295,9 @@ def failure_case(browser,origin,mode):
     deadline=monotonic()+8
     while not ordinary and monotonic()<deadline:p.wait_for_timeout(20)
     assert ordinary==["typed route"] and not bad and not outside and not errors,(bad,outside,errors)
+    assert script_shape()==shape and assets==[mode]*count,diagnosis
+    assert asset_requests==[{"method":"GET","type":"script","navigation":False,"syntheticStatus":expected_status}]*count,diagnosis
+    assert asset_responses==[{"status":expected_status,"type":"script"}]*count,diagnosis
     ctx.close();print(f"PASS {browser.browser_type.name} synthetic refusal module {mode}: exact local handler retained, selected ordinary and local intent fail closed, no-file chat unchanged, 0 byte reads/worker/attachment POST",flush=True)
 
 def main():

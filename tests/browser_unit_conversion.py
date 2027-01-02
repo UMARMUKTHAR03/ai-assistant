@@ -209,13 +209,21 @@ def degraded(browser,origin,mode,ready):
     p.goto(origin,wait_until="domcontentloaded");p.wait_for_load_state("load",timeout=10000)
     p.wait_for_function("()=>workspaceStatusResolved&&!input.disabled&&typeof routeDeviceTableAnalysis==='function'")
     boot=p.evaluate("q=>({ready:chatReady,statusResolved:workspaceStatusResolved,intentType:typeof window.localUnitIntent,boundedType:typeof window.localUnitBounded,decisionNull:unitDecision(q)===null})",EN)
+    # Modern WebKit27.2 actually observed two identical 503 script GETs
+    # for this single static deferred element. Do not confuse that bounded
+    # physical observation with a second logical script or app retry.
+    def script_shape():
+        return p.evaluate("url=>Array.from(document.scripts).filter(s=>s.src===url).map(s=>({src:s.getAttribute('src'),defer:s.defer,async:s.async}))",origin+"/unit-conversion.js")
+    shape=script_shape();count=len(assets)
+    allowed_counts=(1,2) if browser.browser_type.name=="webkit" and mode=="503" else (1,)
     diagnosis={"engine":browser.browser_type.name,"mode":mode,"expectedReady":ready,
-               "boot":boot,"assetModes":assets,"assetRequests":asset_requests,
+               "boot":boot,"scriptElements":shape,"assetModes":assets,"assetRequests":asset_requests,
                "assetResponses":asset_responses,"pageErrorCount":len(errors)}
     assert boot["ready"] is ready and boot["statusResolved"] is True,diagnosis
-    assert assets==[mode],diagnosis
-    assert len(asset_requests)==1 and asset_requests[0]["method"]=="GET" and not asset_requests[0]["navigation"],diagnosis
-    assert [x["status"] for x in asset_responses]==[expected_status],diagnosis
+    assert shape==[{"src":"/unit-conversion.js","defer":True,"async":False}],diagnosis
+    assert count in allowed_counts and assets==[mode]*count,diagnosis
+    assert asset_requests==[{"method":"GET","type":"script","navigation":False,"syntheticStatus":expected_status}]*count,diagnosis
+    assert asset_responses==[{"status":expected_status,"type":"script"}]*count,diagnosis
     assert boot["decisionNull"] is True,diagnosis
     if mode=="503":
         assert boot["intentType"]==boot["boundedType"]=="undefined",diagnosis
@@ -247,6 +255,9 @@ def degraded(browser,origin,mode,ready):
         assert ordinary==["typed route"]
     else:expect(send).to_be_disabled();assert not ordinary
     assert not bad and not outside and not errors,(bad,outside,errors)
+    assert script_shape()==shape and assets==[mode]*count,diagnosis
+    assert asset_requests==[{"method":"GET","type":"script","navigation":False,"syntheticStatus":expected_status}]*count,diagnosis
+    assert asset_responses==[{"status":expected_status,"type":"script"}]*count,diagnosis
     print(f"PASS {browser.browser_type.name} unit 390 ready={ready} degraded {mode}: earlier exact private source picker, selected unit/ordinary fail closed zero file read/worker/POST, ordinary no-source unchanged.",flush=True);c.close()
 
 def main():
