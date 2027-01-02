@@ -54,6 +54,8 @@ def exercise(browser,origin,w,h,touch,engine,ready):
     r=c.request.post(origin+"/auth/register",headers={"Origin":origin},data={"name":"Synthetic chart fixture","email":secrets.token_hex(8)+"@example.test","password":secrets.token_urlsafe(20)})
     assert r.ok,r.text()
     p=c.new_page();p.on("pageerror",lambda e:errors.append(str(e)));p.on("dialog",lambda d:(dialogs.append(d.message),d.dismiss()));p.on("download",lambda d:downloads.append(d.suggested_filename))
+    from tests.browser_document_search_device import install_observer
+    install_observer(p)
     p.add_init_script(r"""(()=>{const Real=window.Worker;window.chartWorkers={created:0,terminated:0};window.chartBlobs=new Set();
         window.Worker=class extends Real{constructor(...a){super(...a);this.chart=String(a[0]).includes('/table-device/')&&String(a[0]).includes('/line-');if(this.chart)chartWorkers.created++;}terminate(){if(this.chart){this.chart=false;chartWorkers.terminated++;}return super.terminate();}};
         const create=URL.createObjectURL.bind(URL),revoke=URL.revokeObjectURL.bind(URL);
@@ -104,7 +106,19 @@ def exercise(browser,origin,w,h,touch,engine,ready):
                 TA.replace('கோப்பில் "','கோப்பில்\n"'),TA.replace("கோடு வரைபடமாக","கோடு\tவரைபடமாக"),
                 EN+" மற்றும் அனுப்பு","Create a line chart of Revenue by Month from this CSV"):
         field.fill(cmd);expect(hint).to_have_text(REFUSE);tap(send);expect(p.locator("#turn-status")).to_contain_text("No file or chat sent");expect(d).to_have_count(0)
-    for cmd in ("How do I create a line chart in Python?","Create a bar chart from this CSV","Explain this dataset",
+    # Missing-source explicit local bar requests are not supported by this
+    # line chart route or any exact prior route. The shared private refusal
+    # protects them without opening a chart, model review or attachment route.
+    cmd="Create a bar chart from this CSV"
+    before=p.evaluate("()=>[searchAllWorkers,searchFileReads]");prior_downloads=list(downloads)
+    field.fill(cmd);expect(hint).to_be_hidden()
+    expect(p.locator("#private-file-refusal-description")).to_have_text("This local file action is not supported. Nothing uploaded or sent to a model.")
+    expect(send).to_have_attribute("aria-describedby","private-file-refusal-description");expect(send).to_be_enabled();tap(send)
+    expect(p.locator("#turn-status")).to_have_text("This local file action is not supported by the private tools. No file or chat sent; your draft and files are retained.")
+    assert field.input_value()==cmd and p.evaluate("()=>selectedFiles.length===0")
+    assert p.evaluate("()=>[searchAllWorkers,searchFileReads]")==before
+    expect(d).to_have_count(0);assert not p.locator("dialog[open]").count() and not sent and not outside and not errors and downloads==prior_downloads
+    for cmd in ("How do I create a line chart in Python?","Explain this dataset",
                 'Create a line chart of "GDP" by "Year" for India','Create a line chart of "Revenue" by "Month"'):
         field.fill(cmd);expect(hint).to_be_hidden()
         if not ready:expect(send).to_be_disabled()

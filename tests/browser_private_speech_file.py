@@ -10,6 +10,7 @@ from threading import Thread
 from playwright.sync_api import sync_playwright,expect
 from tests.browser_tinyasr_file import Live,wave,assets,catalog,DIRECT,FIX,REPO
 from tests.browser_current_clock import Adapter
+from tests.browser_document_search_device import install_observer
 from app import Chat,ThreadingHTTPServer
 from backend.accounts import Accounts
 from backend.transcribe import TestTranscriptionAdapter,TranscriptionJobs
@@ -39,6 +40,23 @@ def register(c,origin):
     r=c.request.post(origin+'/auth/register',headers={'Origin':origin},data={'name':'Synthetic WAV QA','email':secrets.token_hex(10)+'@example.test','password':secrets.token_urlsafe(24)})
     assert r.ok,r.text()
 
+def assert_compound_refusal(p,command,click,field,send,hint,dialog,raw):
+    """Specific previously ordinary compound is now refusal-only (not speech execution)."""
+    before=p.evaluate("()=>[searchAllWorkers,searchFileReads]")
+    field.fill(command);expect(hint).to_be_hidden()
+    expect(p.locator('#private-file-refusal-description')).to_have_text(
+        'This local file action is not supported. Nothing uploaded or sent to a model.')
+    expect(send).to_have_attribute('aria-describedby','private-file-refusal-description')
+    expect(send).to_be_enabled();click(send)
+    expect(p.locator('#turn-status')).to_have_text(
+        'This local file action is not supported by the private tools. No file or chat sent; your draft and files are retained.')
+    assert field.input_value()==command and p.evaluate('()=>selectedFiles.length===1&&selectedFiles[0]===originalWav')
+    assert p.evaluate("()=>[searchAllWorkers,searchFileReads]")==before
+    expect(dialog).to_have_count(0);assert not p.locator("dialog[open]").count()
+    actual=p.evaluate("async()=>Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',await selectedFiles[0].arrayBuffer())),b=>b.toString(16).padStart(2,'0')).join('')")
+    assert actual==sha(raw)
+
+
 def exercise(browser,origin,w,h,touch,engine,ready,lang,extra):
     c=browser.new_context(viewport={'width':w,'height':h},has_touch=touch,is_mobile=touch,service_workers='block',accept_downloads=True)
     outside=[];posts=[];errors=[];downloads=[];held=[];delay=[False];before=len(assets)
@@ -52,6 +70,7 @@ def exercise(browser,origin,w,h,touch,engine,ready,lang,extra):
         route.continue_()
     c.route('**/*',guard);register(c,origin)
     p=c.new_page();p.set_default_timeout(15000);p.on('pageerror',lambda e:errors.append(str(e)));p.on('download',lambda d:downloads.append(d.suggested_filename))
+    install_observer(p)
     p.add_init_script('''(()=>{const R=FileReader.prototype.readAsArrayBuffer;window.wavReads=0;window.pauseWavRead=0;window.heldWavRead=null;FileReader.prototype.readAsArrayBuffer=function(f){if(f.name==='fixture.wav'){wavReads++;if(wavReads===pauseWavRead){heldWavRead=()=>R.call(this,f);return;}}return R.call(this,f);};const Real=Worker;window.asrWorkers={made:0,ended:0};window.Worker=class extends Real{constructor(...a){super(...a);this.asr=String(a[0]).includes('/tinyasr/worker.js');if(this.asr)asrWorkers.made++;}terminate(){if(this.asr){asrWorkers.ended++;this.asr=false;}return super.terminate();}};})();''')
     p.goto(origin,wait_until='domcontentloaded');p.wait_for_function('()=>workspaceStatusResolved&&!input.disabled&&window.speechFileDraftRoute&&window.fileEditCopyAllowed?.()');p.evaluate('()=>window.prefsReady')
     assert p.evaluate('()=>chatReady') is ready
@@ -70,9 +89,10 @@ def exercise(browser,origin,w,h,touch,engine,ready,lang,extra):
     begin();expect(d.get_by_role('button',name='Open Voice settings')).to_be_visible();expect(approve).to_be_disabled();assert len(assets)==before;close();assert p.evaluate('()=>selectedFiles[0]===originalWav')
     p.evaluate('lang=>{window.prefs.sttEngine="tinyasr";window.prefs.tinyAsrLanguage=lang;window.prefs.tinyAsrRememberModel=false;syncSendButton();}',lang)
     assert p.evaluate('()=>window.tinyAsrLanguage()')==lang
-    # Exact wrapped request retains draft bytes. Unsupported multi-intent stays ordinary.
-    field.fill(msg+'\nWhat is its meaning?');expect(hint).to_be_hidden()
-    if not ready:expect(send).to_be_disabled()
+    # Exact wrapped request retains draft bytes. The explicit local first
+    # clause plus unrelated question is now a refusal-only private file action.
+    assert_compound_refusal(p,msg+'\nWhat is its meaning?',click,field,send,hint,d,raw)
+    assert len(assets)==before and not downloads and not posts and not outside and not errors
     command=' \n'+msg+'\n ';begin(command);expect(approve).to_be_enabled();assert len(assets)==before
     started=time.monotonic();click(approve)
     # A synthetic robotic Tamil clip is a characterization, not a claimed

@@ -45,6 +45,8 @@ def exercise(browser,origin,w,h,touch,local,engine,srv,raw,*,ready=False):
         r=c.request.post(origin+"/auth/register",headers={"Origin":origin},data={"name":"Synthetic keyless routing","email":secrets.token_hex(8)+"@example.test","password":secrets.token_urlsafe(20)})
         assert r.ok,r.text()
     p=c.new_page();p.on("pageerror",lambda e:errors.append(str(e)));p.on("dialog",lambda d:(dialog_events.append(d.message),d.dismiss()))
+    from tests.browser_document_search_device import install_observer
+    install_observer(p)
     p.add_init_script("""(()=>{const create=URL.createObjectURL.bind(URL),revoke=URL.revokeObjectURL.bind(URL);window.imagePreviewBlobs=new Map();
     URL.createObjectURL=v=>{const u=create(v);if(v instanceof Blob&&v.type.startsWith('image/'))imagePreviewBlobs.set(u,v);return u;};
     URL.revokeObjectURL=u=>{imagePreviewBlobs.delete(u);return revoke(u);};
@@ -137,7 +139,20 @@ def exercise(browser,origin,w,h,touch,local,engine,srv,raw,*,ready=False):
             tap(send);pdf=p.get_by_role("dialog",name="Create PDF from images on device",exact=True)
             expect(pdf).to_be_visible();tap(pdf.get_by_role("button",name="Cancel",exact=True));expect(pdf).to_have_count(0)
         else:
-            expect(send).to_be_disabled();p.evaluate("()=>form.requestSubmit()")
+            # Accountless local image→PDF is still unavailable. The shared
+            # refusal-only recipient now allows explaining that same scope
+            # denial, rather than an inert Send button; no conversion starts.
+            assert local and p.evaluate("()=>!window.account&&fileEditCopyAllowed()&&!imagePdfAllowed()")
+            p.evaluate("()=>{window.refusedImageSource=selectedFiles[0]}")
+            before=p.evaluate("()=>[searchAllWorkers,searchFileReads]");prior_assets=list(srv.image_asset_requests)
+            expect(p.locator("#private-file-refusal-description")).to_have_text("This local file action is not supported. Nothing uploaded or sent to a model.")
+            expect(send).to_have_attribute("aria-describedby","private-file-refusal-description");expect(send).to_be_enabled()
+            scope_denial="Choose 1–4 distinct local PNG, JPEG or WebP images in an ordinary signed-in General chat. No file sent; your draft is retained."
+            tap(send);expect(p.locator("#turn-status")).to_have_text(scope_denial)
+            p.evaluate("()=>form.requestSubmit()");expect(p.locator("#turn-status")).to_have_text(scope_denial)
+            assert p.evaluate("()=>[searchAllWorkers,searchFileReads]")==before
+            assert p.evaluate("()=>selectedFiles.length===1&&selectedFiles[0]===refusedImageSource")
+            assert srv.image_asset_requests==prior_assets and not sent and not outside and not errors and not p.locator("dialog[open]").count()
         assert not d.count() and field.input_value()==command;exact_draft()
         # Exact grammar requested an impossible/resolution excess; existing
         # worker/config refusal, never silently changed to a plausible output.

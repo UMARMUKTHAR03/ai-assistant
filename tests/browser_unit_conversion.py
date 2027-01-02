@@ -169,12 +169,15 @@ def degraded(browser,origin,mode,ready):
     """Actual failed unit asset: earlier exact private route retained, later
     ordinary selected-file path denied without a read or upload."""
     c=browser.new_context(viewport={"width":390,"height":844},has_touch=True,is_mobile=True,service_workers="block")
-    outside=[];bad=[];ordinary=[];assets=[];errors=[]
+    outside=[];bad=[];ordinary=[];assets=[];errors=[];asset_requests=[];asset_responses=[]
+    expected_status=503 if mode=="503" else 200
     def guard(route):
         req=route.request;url=req.url
         if not url.startswith(origin+"/"):outside.append("outside");return route.abort()
         if url==origin+"/unit-conversion.js":
             assets.append(mode)
+            asset_requests.append({"method":req.method,"type":req.resource_type,
+                                   "navigation":req.is_navigation_request(),"syntheticStatus":expected_status})
             if mode=="503":return route.fulfill(status=503,body="Synthetic unavailable")
             body={"noncallable":"window.localUnitIntent=7;window.localUnitBounded=()=>false;",
                   "throws":"window.localUnitIntent=()=>false;window.localUnitBounded=()=>{throw Error('Synthetic failed decision');};",
@@ -189,6 +192,10 @@ def degraded(browser,origin,mode,ready):
     c.route("**/*",guard)
     r=c.request.post(origin+"/auth/register",headers={"Origin":origin},data={"name":"Synthetic unavailable unit fixture","email":secrets.token_hex(8)+"@example.test","password":secrets.token_urlsafe(20)});assert r.ok
     p=c.new_page();p.on("pageerror",lambda e:errors.append(str(e)))
+    def observe_asset(resp):
+        if resp.url==origin+"/unit-conversion.js":
+            asset_responses.append({"status":resp.status,"type":resp.request.resource_type})
+    p.on("response",observe_asset)
     p.add_init_script("""(()=>{
       window.unitFileReads=0;window.unitWorkers=0;
       const raw=Blob.prototype.arrayBuffer;
@@ -197,8 +204,25 @@ def degraded(browser,origin,mode,ready):
       for(const k of ['readAsArrayBuffer','readAsDataURL','readAsText','readAsBinaryString']){const old=FileReader.prototype[k];if(old)FileReader.prototype[k]=function(...a){if(a[0] instanceof File)unitFileReads++;return old.apply(this,a);};}
       const Real=window.Worker;window.Worker=class extends Real{constructor(...args){super(...args);unitWorkers++;}};
     })()""")
-    p.goto(origin,wait_until="domcontentloaded");p.wait_for_function("()=>workspaceStatusResolved&&!input.disabled&&typeof routeDeviceTableAnalysis==='function'")
-    assert p.evaluate("()=>chatReady") is ready and assets==[mode]
+    # Both the deferred application boot and the real document load must have
+    # settled; do not relax the exact one fixed-asset interception invariant.
+    p.goto(origin,wait_until="domcontentloaded");p.wait_for_load_state("load",timeout=10000)
+    p.wait_for_function("()=>workspaceStatusResolved&&!input.disabled&&typeof routeDeviceTableAnalysis==='function'")
+    boot=p.evaluate("q=>({ready:chatReady,statusResolved:workspaceStatusResolved,intentType:typeof window.localUnitIntent,boundedType:typeof window.localUnitBounded,decisionNull:unitDecision(q)===null})",EN)
+    diagnosis={"engine":browser.browser_type.name,"mode":mode,"expectedReady":ready,
+               "boot":boot,"assetModes":assets,"assetRequests":asset_requests,
+               "assetResponses":asset_responses,"pageErrorCount":len(errors)}
+    assert boot["ready"] is ready and boot["statusResolved"] is True,diagnosis
+    assert assets==[mode],diagnosis
+    assert len(asset_requests)==1 and asset_requests[0]["method"]=="GET" and not asset_requests[0]["navigation"],diagnosis
+    assert [x["status"] for x in asset_responses]==[expected_status],diagnosis
+    assert boot["decisionNull"] is True,diagnosis
+    if mode=="503":
+        assert boot["intentType"]==boot["boundedType"]=="undefined",diagnosis
+    elif mode=="noncallable":
+        assert boot["intentType"]=="number" and boot["boundedType"]=="function",diagnosis
+    else:
+        assert boot["intentType"]==boot["boundedType"]=="function",diagnosis
     field=p.locator("#message");send=p.get_by_role("button",name="Send message",exact=True);hint=p.locator("#private-file-refusal-description")
     # Independently supported, earlier source-specific local route works
     # even when the later unit classifier is intentionally unavailable.
