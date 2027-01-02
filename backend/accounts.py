@@ -76,6 +76,8 @@ class Accounts:
     def workspace(self, uid):
         with self.lock:
             if uid not in self.workspaces:
+                if storage.recovery_connection_active():
+                    raise storage.StorageUnavailable("Saved task workspace unavailable.")
                 self.workspaces[uid] = self.factory(self.folder / f"{uid}.sqlite3")
             return self.workspaces[uid]
 
@@ -222,6 +224,11 @@ class Accounts:
         context = h.headers.get_all("X-Oxygen-Workspace-Context")
         if context is not None and (not token or len(context) != 1 or
                 context[0] != workspace_context(token)):
+            return sign_in_required()
+        # The existing origin/context checks above remain authoritative. No
+        # session cookie can be denied without touching even an unavailable
+        # durable registry; no recovery readiness or account data disclosed.
+        if storage.recovery_connection_active() and not token:
             return sign_in_required()
         if unified and path in ("/auth/register", "/auth/login") and h.command == "POST":
             h.close_connection = True

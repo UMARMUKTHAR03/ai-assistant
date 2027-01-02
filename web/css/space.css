@@ -421,3 +421,8 @@
 .document-search-results small {display:block;margin:.3rem 0}
 .document-search-results pre {white-space:pre-wrap;word-break:normal;overflow-wrap:anywhere;unicode-bidi:isolate;margin:.4rem 0;min-width:0}
 .document-search-results mark {background:#ffe28a;color:#172139;padding:0 .06em;border-radius:.12em}
+
+/* Complete dedup review: scroll wide tables and wrap literal long fields. */
+.table-dedup-dialog {box-sizing:border-box}
+.table-dedup-dialog :is(p,small,strong) {overflow-wrap:anywhere;unicode-bidi:isolate}
+.table-dedup-dialog .table-dedup-scroll :is(td,th){min-width:5rem;max-width:18rem;white-space:pre-wrap;overflow-wrap:anywhere;unicode-bidi:isolate}

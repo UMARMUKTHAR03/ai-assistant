@@ -108,7 +108,7 @@ PLUGIN_REFERENCE_ASSETS = {
 # Keep public URLs stable. Only serve these bundled scripts and styles.
 for folder, assets in {
     "js": ("appearance-bootstrap", "drive-picker", "account", "current-clock", "math-solver", "chat", "delegated-task-tools", "mic", "mic-auto", "mic-capture", "speech-file-tools", "mithi", "publisher-voice", "call", "call-auto", "profile", "memory",
-           "space", "pdf-tools", "image-tools", "image-pdf-tools", "table-tools", "line-chart-tools", "csv-xlsx-tools", "table-combine-tools", "docx-compare-records", "text-compare-tools", "docx-tools", "document-search-tools", "text-docx-tools", "pptx-tools", "outline-pptx-tools", "browser", "shell", "login", "runner", "mobile", "providers", "platform", "vision", "sky-companion", "skydive", "shared-voice", "owner-shared-text", "general-free-text", "shared-image", "media-diagnostics", "dot", "study", "reply-tools"),
+           "space", "pdf-tools", "image-tools", "image-pdf-tools", "table-tools", "line-chart-tools", "table-dedup-tools", "csv-xlsx-tools", "table-combine-tools", "docx-compare-records", "text-compare-tools", "docx-tools", "document-search-tools", "text-docx-tools", "pptx-tools", "outline-pptx-tools", "browser", "shell", "login", "runner", "mobile", "providers", "platform", "vision", "sky-companion", "skydive", "shared-voice", "owner-shared-text", "general-free-text", "shared-image", "media-diagnostics", "dot", "study", "reply-tools"),
     "css": ("styles", "profile", "voice", "space", "browser", "shell", "login", "mobile", "platform", "skydive"),
 }.items():
     for asset in assets:
@@ -2946,6 +2946,26 @@ class Handler(BaseHTTPRequestHandler):
         if self.command == "GET" and self.path == "/runner.js":
             return True
         if getattr(self.server, "accounts", None):
+            self.delegated_recovery_auth=None
+            recovery=getattr(self.server,"delegated_task_recovery",None)
+            pump=getattr(self.server,"delegated_task_pump",None)
+            recovery_route=(self.command=="GET" and self.path.partition("?")[0]=="/api/delegated-tasks"
+                            or self.command=="POST" and self.path=="/api/delegated-tasks")
+            if recovery is not None and recovery_route and not (pump and pump.enabled()):
+                try:
+                    # Existing account middleware runs its normal complete
+                    # auth/origin/context gates, but recovery cannot use the
+                    # fallback connector or provision a missing workspace.
+                    with storage.task_recovery_connection_scope(recovery.connect):
+                        allowed=self.server.accounts.handle(self)
+                    if not allowed:return False
+                    if not recovery.ready():raise storage.StorageUnavailable("Durable task recovery unavailable.")
+                    self.delegated_recovery_auth=recovery
+                    return True
+                except sqlite3.Error:
+                    self.close_connection=True
+                    self._json(503,{"error":"Saved task access is temporarily unavailable. Recheck manually."})
+                    return False
             return self.server.accounts.handle(self)
         bound_host = getattr(self.server, "server_address", (HOST, 8000))[0]
         if bound_host not in ("127.0.0.1", "localhost"):
@@ -3079,6 +3099,9 @@ def main():
         local_tasks = bool(accounts and not storage.remote_enabled() and
                            local_personal_keys_allowed(args.host,os.environ) and os.getenv("BOT_EPHEMERAL")!="1")
         hosted_tasks = os.getenv("OXYGEN_DELEGATED_TASKS_APPROVED")=="1"
+        # Only an explicitly OFF, non-ephemeral, verified hosted durable
+        # account store can recover existing tasks; never activate execution.
+        server.delegated_task_recovery=delegated_tasks.hosted_recovery_policy(hosted,accounts,os.environ)
         # The hosted prototype is distinct from the unchanged local pump.
         # Its in-memory hints require a separately reviewed single-writer
         # deployment and budget; the existing explicit flag stays OFF.

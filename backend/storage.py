@@ -3,7 +3,8 @@
 The remote slot registry assigns one pre-provisioned database to each exact owner,
 inside the account transaction. The local desktop mode remains default.
 """
-from contextlib import closing
+from contextlib import closing,contextmanager
+from contextvars import ContextVar
 from dataclasses import dataclass
 from hashlib import sha256
 from pathlib import Path
@@ -172,10 +173,44 @@ def install_router(router):
 
 def remote_enabled():return _router is not None
 
+_recovery_connector=ContextVar("delegated_task_recovery_connector",default=None)
+
+@contextmanager
+def task_recovery_connection_scope(connector):
+    """Request-local exact recovery auth connector, never a global override."""
+    if not callable(connector):raise StorageUnavailable("Durable task recovery unavailable.")
+    token=_recovery_connector.set(connector)
+    try:yield
+    finally:_recovery_connector.reset(token)
+
+
+def recovery_connection_active():return _recovery_connector.get() is not None
+
+
 def connect(path,*args,**kwargs):
+    connector=_recovery_connector.get()
+    if connector is not None:
+        if args or kwargs:raise StorageUnavailable("Unsupported durable recovery connection options.")
+        return connector(path) # policy.connect calls captured durable router directly
     if _router is None:return sqlite3.connect(path,*args,**kwargs)
     if args or kwargs:raise StorageUnavailable("Unsupported remote connection options.")
     return _router.connect(path)
+
+def connect_durable_ready(path):
+    """Recovery-only direct production router snapshot; NEVER local fallback.
+
+    Keep the exact verified router reference across connection acquisition.
+    If it is lost, replaced or no longer production-ready, deny rather than
+    falling through to the ordinary desktop connector.
+    """
+    router=_router
+    if router is None or router.production is not True or router.ready is not True:
+        raise StorageUnavailable("Durable task storage is unavailable.")
+    cn=router.connect(path)
+    if _router is not router or router.production is not True or router.ready is not True:
+        try:cn.close()
+        finally:raise StorageUnavailable("Durable task storage is unavailable.")
+    return cn
 
 def initialize_registry(cn):
     if _router is not None:_router.initialize(cn)
@@ -232,7 +267,8 @@ def verify_startup():
 
 def production_ready():
     # Local synthetic fixtures cannot satisfy a production activation gate.
-    return bool(_router is not None and _router.production and _router.ready)
+    router=_router
+    return bool(router is not None and router.production and router.ready)
 
 
 def capacity():return len(_router.slots) if _router is not None else None

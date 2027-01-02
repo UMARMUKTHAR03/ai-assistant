@@ -26,6 +26,7 @@ from tests.browser_outline_pptx_device import TXT as OUTLINE_TXT, SLIDES as OUTL
 from tests.browser_document_search_device import TXT as SEARCH_TXT, QUERY as SEARCH_QUERY, EN as SEARCH_COMMAND, file as search_file, install_observer, verify_review
 from tests.test_pdf_literal_search import PAGES as PDF_SEARCH_PAGES, generated_pdf, pdf_result
 from backend.pdf_device import SEARCH_NAME as PDF_SEARCH_WORKER
+from tests.browser_table_dedup_device import CSV as DEDUP_CSV, EN as DEDUP_COMMAND, file as dedup_file, install_observer as install_dedup_observer, verify_review as verify_dedup_review
 
 
 def exercise(browser, server, origin, engine):
@@ -33,7 +34,7 @@ def exercise(browser, server, origin, engine):
                               has_touch=True, is_mobile=True, service_workers="block",
                               accept_downloads=True)
     outside, forbidden, posts, errors, workers = [], [], [], [], []
-    word_workers=[];chart_workers=[];outline_workers=[];search_workers=[];pdf_search_workers=[]
+    word_workers=[];chart_workers=[];outline_workers=[];search_workers=[];pdf_search_workers=[];dedup_workers=[]
     pdf_search_source=generated_pdf(PDF_SEARCH_PAGES)
     def guard(route):
         r = route.request
@@ -56,6 +57,7 @@ def exercise(browser, server, origin, engine):
         if "/outline-pptx-" in r.url and r.url.endswith(".js") and "/pptx-device/" in r.url:outline_workers.append("bundle")
         if "/literal-search-" in r.url and r.url.endswith(".js") and "/docx-device/" in r.url:search_workers.append("bundle")
         if r.url.endswith("/"+PDF_SEARCH_WORKER):pdf_search_workers.append("bundle")
+        if "/dedup-" in r.url and r.url.endswith(".js") and "/table-device/" in r.url:dedup_workers.append("bundle")
         return route.continue_()
     ctx.route("**/*", guard)
     registration = ctx.request.post(origin + "/auth/register", headers={"Origin": origin},
@@ -63,7 +65,7 @@ def exercise(browser, server, origin, engine):
               "password": secrets.token_urlsafe(20)})
     assert registration.status == 200
     page = ctx.new_page()
-    install_observer(page)
+    install_observer(page);install_dedup_observer(page)
     page.on("pageerror", lambda e: errors.append(str(e)))
     page.goto(origin, wait_until="domcontentloaded")
     page.wait_for_function("()=>workspaceStatusResolved&&!input.disabled&&csvXlsxAllowed()")
@@ -183,6 +185,13 @@ def exercise(browser, server, origin, engine):
         expect(page.locator("#turn-status")).to_contain_text("Wait for the separate task or cancel it first")
         expect(page.get_by_role("dialog",name="Find exact text on device")).to_have_count(0);expect(field).to_be_disabled()
         assert before_pdf==(len(posts),len(pdf_search_workers))
+        before_dedup=(len(posts),len(dedup_workers));page.evaluate("()=>{input.disabled=false;}")
+        page.locator("#attachments").set_input_files(dedup_file("synthetic.csv",DEDUP_CSV));assert page.evaluate("()=>selectedFiles.length===0")
+        assert page.evaluate("""command=>{input.value=command;const f=new File(['synthetic'],'synthetic.csv',{type:'text/csv'});
+            const denied=!tableDedupAllowed()&&selectedFiles.length===0&&routeDeviceTableDedup(command,[f])===true;
+            form.dispatchEvent(new Event('submit',{bubbles:true,cancelable:true}));syncLockState();return denied;
+        }""",DEDUP_COMMAND)
+        expect(page.locator("#turn-status")).to_contain_text("Wait for the separate task or cancel it first");expect(page.get_by_role("dialog",name="Remove duplicate rows on device")).to_have_count(0);expect(field).to_be_disabled();assert before_dedup==(len(posts),len(dedup_workers))
     assert_pending("queued", "Queued")
     card.get_by_role("button", name="Pause task").tap()
     assert_pending("paused", "Task paused")
@@ -244,6 +253,10 @@ def exercise(browser, server, origin, engine):
         result=page.evaluate("()=>searchTestResult");pdf_result(pdf_search_source,PDF_SEARCH_PAGES,SEARCH_QUERY,result);assert result["total"]==3
         search.get_by_role("button",name="Cancel",exact=True).tap();expect(search).to_have_count(0);assert len(posts)==before_pdf;page.evaluate("()=>clearAttachments()");field.fill("")
 
+        before_dedup=len(posts);field.fill(DEDUP_COMMAND);page.locator("#attachments").set_input_files(dedup_file("input.csv",DEDUP_CSV));expect(send).to_have_attribute("aria-describedby","table-dedup-recipient-description");expect(send).to_be_enabled();send.tap()
+        dedup=page.get_by_role("dialog",name="Remove duplicate rows on device",exact=True);result=verify_dedup_review(page,dedup,DEDUP_CSV,"csv",lambda x:x.tap());assert len(result["removed"])==4
+        dedup.get_by_role("button",name="Cancel",exact=True).tap();expect(dedup).to_have_count(0);assert len(posts)==before_dedup;page.evaluate("()=>clearAttachments()");field.fill("")
+
     # A distinct ordinary saved chat for the same owner remains usable while
     # the first task is paused. Fixture creates the thread, real UI opens it.
     other = workspace.state.create_conversation("Synthetic unrelated ordinary chat")["id"]
@@ -266,7 +279,7 @@ def exercise(browser, server, origin, engine):
         sleep(0.03)
     assert workspace.delegated_tasks.status(tid)["state"] == "completed"
     page = ctx.new_page()
-    install_observer(page)
+    install_observer(page);install_dedup_observer(page)
     page.on("pageerror", lambda e: errors.append(str(e)))
     field = page.locator("#message")
     send = page.get_by_role("button", name="Send message", exact=True)
@@ -278,10 +291,10 @@ def exercise(browser, server, origin, engine):
     # ordinary chat messages or duplicating the completed task result.
     convert()
     assert page.evaluate("()=>visibleMessages.length===2&&visibleMessages.filter(m=>m.role==='assistant'&&m.content.includes('x = 4')).length===1")
-    assert len(workers) >= 2 and len(word_workers)>=2 and len(chart_workers)>=2 and len(outline_workers)>=2 and len(search_workers)>=2 and len(pdf_search_workers)>=2 and not outside and not forbidden and not errors, (workers, outside, forbidden, errors)
+    assert len(workers) >= 2 and len(word_workers)>=2 and len(chart_workers)>=2 and len(outline_workers)>=2 and len(search_workers)>=2 and len(pdf_search_workers)>=2 and len(dedup_workers)>=2 and not outside and not forbidden and not errors, (workers, outside, forbidden, errors)
     assert workspace.delegated_tasks.status(tid)["state"] == "completed"
     ctx.close()
-    print(f"PASS {engine} 390: pending queued/paused all-submit and XLSX deny, task prefix precedence, other saved chat private exact XLSX, terminal task XLSX + unique x=4; private Word, ordered line-chart, outline PPTX and TXT/PDF literal search deny/other/terminal also verified; zero provider/upload/external.", flush=True)
+    print(f"PASS {engine} 390: pending queued/paused all-submit and XLSX deny, task prefix precedence, other saved chat private exact XLSX, terminal task XLSX + unique x=4; private Word, ordered line-chart, outline PPTX TXT/PDF literal search and dedup deny/other/terminal also verified; zero provider/upload/external.", flush=True)
 
 
 def main():

@@ -4,6 +4,8 @@
     "use strict";
     const prefix=/^(?:Create a separate task:|தனி பணி உருவாக்கு:)\s*/iu;
     let dialog=null, card=null, task=null, timer=null, routeToken=0, busy=false;
+    let mode="unknown",bound=null,checking=null,notice="",recoveryReload=null;
+    const terminal=new Set(["completed","failed","cancelled"]);
     const states=new Set(["queued","running","paused"]);
     const matches=message=>typeof message==="string"&&prefix.test(message.trim());
     const pending=()=>Boolean(task&&states.has(task.state));
@@ -16,6 +18,17 @@
     window.delegatedTaskAllowed=allowed;
     window.delegatedTaskPending=pending;
     const post=data=>request("/api/delegated-tasks",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(data)});
+    // Only saved-task recovery/discovery has this new bounded wait. The
+    // original known-enabled polling, review and mutation requests are intact.
+    async function recoveryRequest(path,options={}){
+        const controller=new AbortController(),sessionSignal=workspaceSessionAbort.signal;
+        const abort=()=>controller.abort();
+        if(sessionSignal.aborted)abort();
+        else sessionSignal.addEventListener("abort",abort,{once:true});
+        const timer=setTimeout(abort,8000);
+        try{return await request(path,{...options,signal:controller.signal});}
+        finally{clearTimeout(timer);sessionSignal.removeEventListener("abort",abort);}
+    }
     const still=scope=>scope.context===workspaceSessionContext&&!workspaceSessionBlocked&&
         scope.thread===activeThreadId&&scope.epoch===threadEpoch&&scope.generation===assistantGeneration;
     const scope=()=>({context:workspaceSessionContext,thread:activeThreadId,epoch:threadEpoch,generation:assistantGeneration});
@@ -97,39 +110,81 @@
     function visible(){return !document.hidden&&!document.querySelector(".chat")?.hidden&&!workspaceSessionBlocked;}
     function schedule(){
         stopPoll();
-        if(pending()&&visible())timer=setTimeout(poll,1500);
+        // Only an authoritatively enabled execution path may poll. Recovery
+        // (or unresolved/outage status) never schedules idle network checks.
+        if(mode==="enabled"&&pending()&&visible())timer=setTimeout(poll,1500);
     }
     function render(){
         const panel=ensureCard();
         panel.replaceChildren();panel.hidden=!task;
         if(!task)return;
-        const status=el("p",task.state==="queued"?"Queued · runs when the service is awake":
-                           task.state==="running"?"Running one algebra task":
-                           task.state==="paused"?"Task paused":
-                           task.state==="completed"?"Task completed":
-                           task.state==="failed"?"Task failed; no unverified answer was added":
-                           "Task cancelled");
-        status.setAttribute("role","status");
-        if(task.globalPaused&&states.has(task.state))status.textContent+=" · Assistant globally paused";
+        const statusText=task.state==="queued"?"Queued":task.state==="running"?"Running one algebra task":
+                         task.state==="paused"?"Task paused":task.state==="completed"?"Task completed":
+                         task.state==="failed"?"Task failed; no unverified answer was added":"Task cancelled";
+        let text=statusText;
+        if(mode==="enabled"&&task.state==="queued")text+=" · runs when the service is awake";
+        if(mode!=="enabled"){
+            // Running/queued is the persisted prior state, not a claim that
+            // execution continues on a disabled or unavailable host.
+            text="Saved state: "+task.state+" · "+(mode==="unknown"?"Checking task availability":
+                mode==="recovery"?"Task execution disabled on this host":
+                mode==="disabled"?"Task execution unavailable on this host":"Task status unavailable; saved state retained");
+        }
+        if(notice)text+=". "+notice;
+        const status=el("p",text);status.setAttribute("role","status");
+        if(task.globalPaused&&states.has(task.state)&&mode==="enabled")status.textContent+=" · Assistant globally paused";
         panel.append(status);
         const actions=el("div");
-        if(states.has(task.state)){
-            const action=task.state==="paused"?"resume":"pause";
-            actions.append(button(action==="resume"?"Resume task":"Pause task",()=>void control(action)));
-            actions.append(button("Cancel task",()=>void control("cancel")));
+        if(mode==="enabled"){
+            if(states.has(task.state)){
+                const action=task.state==="paused"?"resume":"pause";
+                actions.append(button(action==="resume"?"Resume task":"Pause task",()=>void control(action)));
+                actions.append(button("Cancel task",()=>void control("cancel")));
+            }
+            actions.append(button("Reset task records…",resetReview));
+        }else if(mode==="recovery"||mode==="unavailable"){
+            if(mode==="recovery"&&pending())actions.append(button("Cancel task",()=>void control("cancel")));
+            actions.append(button("Recheck task",()=>{if(!busy&&!checking&&!recoveryReload)void poll();}));
         }
-        actions.append(button("Reset task records…",resetReview));
         panel.append(actions);
+    }
+    function recoveryMeta(status,id){
+        const next=status?.task;
+        return status?.enabled===false&&status.recoveryEnabled===true&&status.executionEnabled===false&&
+            next&&next.id===id&&(states.has(next.state)||terminal.has(next.state))&&
+            typeof next.globalPaused==="boolean"&&(next.reason===null||typeof next.reason==="string")?next:null;
+    }
+    async function reloadRecoveryTerminal(next,captured,token){
+        if(!still(captured)||token!==routeToken||!task||next.id!==task.id||!terminal.has(next.state))return;
+        const guard={captured,token,id:task.id,state:next.state};recoveryReload=guard;
+        notice="Checking saved terminal history before unlocking this chat.";render();
+        // Keep prior pending state until the authoritative reload confirms
+        // the same task and terminal state. An error/mismatch is no unlock.
+        try{await loadThreadHistory(captured.epoch,workspaceViewEpoch,{preserveView:true,boot:true});}
+        catch(e){/* keep prior pending state */}
+        finally{if(recoveryReload===guard){recoveryReload=null;if(still(captured)&&token===routeToken){mode="unavailable";notice="Saved task history could not be confirmed. Recheck manually.";render();syncLockState();}}}
     }
     async function control(action){
         if(!task||busy)return;
-        const captured=scope(),id=task.id;
+        const captured=scope(),id=task.id,token=routeToken,isRecovery=mode==="recovery";
+        if(isRecovery&&(action!=="cancel"||!pending()||checking||recoveryReload)||!isRecovery&&mode!=="enabled")return;
         busy=true;
         try{
-            await post({action,taskId:id,generation:captured.generation});
-            if(still(captured))await poll();
-        }catch(e){if(still(captured))showTurnStatus(e.message||"Task state unavailable.",true);}
-        finally{busy=false;}
+            if(isRecovery){
+                const result=await recoveryRequest("/api/delegated-tasks",{method:"POST",headers:{"Content-Type":"application/json"},
+                    body:JSON.stringify({action:"cancel",taskId:id,targetThread:captured.thread,generation:captured.generation})});
+                if(!still(captured)||token!==routeToken)return;
+                const next=recoveryMeta(result,id);
+                if(!next||!terminal.has(next.state))throw Error("Saved task cancellation is uncertain.");
+                await reloadRecoveryTerminal(next,captured,token);
+            }else{
+                await post({action,taskId:id,generation:captured.generation});
+                if(still(captured))await poll(true);
+            }
+        }catch(e){if(still(captured)&&token===routeToken){
+            if(isRecovery){mode="unavailable";notice="Cancellation status uncertain. Recheck manually; no automatic retry.";render();syncLockState();}
+            else showTurnStatus(e.message||"Task state unavailable.",true);
+        }}finally{busy=false;}
     }
     function resetReview(){
         const captured=scope(),d=newModal("Reset task records");
@@ -152,34 +207,60 @@
         confirm.disabled=true;field.addEventListener("input",()=>confirm.disabled=field.value!=="RESET TASKS"||busy);
         d.append(button("Cancel",closeModal),confirm);
     }
-    async function poll(){
-        stopPoll();if(!task||!visible())return;
-        const captured=scope(),token=routeToken,last=task.state;
+    async function poll(force=false){
+        stopPoll();if(!task||!visible()||checking&&!force)return;
+        const captured=scope(),token=routeToken,last=task.state,id=task.id,mark={};checking=mark;
         try{
-            const status=await request("/api/delegated-tasks?thread="+encodeURIComponent(captured.thread),{cache:"no-store"});
-            if(!still(captured)||token!==routeToken)return;
-            if(!status.enabled){const panel=ensureCard();panel.replaceChildren(el("p","Task execution unavailable on this host."));return;}
-            const next=status.task||null;
-            if(JSON.stringify(task)!==JSON.stringify(next)){task=next;render();syncLockState();}
-            if(!task||states.has(last)&&!states.has(task.state)){
-                await loadThreadHistory(captured.epoch,workspaceViewEpoch,{preserveView:true,boot:true});
-            }else schedule();
+            const read=mode==="enabled"?request:recoveryRequest;
+            const status=await read("/api/delegated-tasks?thread="+encodeURIComponent(captured.thread),{cache:"no-store"});
+            if(!still(captured)||token!==routeToken||checking!==mark)return;
+            notice="";
+            if(status?.enabled===true){
+                mode="enabled";task=status.task||null;render();syncLockState();
+                if(!task||states.has(last)&&!states.has(task.state)){
+                    await loadThreadHistory(captured.epoch,workspaceViewEpoch,{preserveView:true,boot:true});
+                }else schedule();
+            }else if(status?.enabled===false&&status.recoveryEnabled===true&&status.executionEnabled===false){
+                const next=recoveryMeta(status,id);
+                if(!next||terminal.has(last)&&next.state!==last){mode="unavailable";notice="Saved task status could not be confirmed. Recheck manually.";render();return;}
+                mode="recovery";
+                if(states.has(last)&&terminal.has(next.state))await reloadRecoveryTerminal(next,captured,token);
+                else{task=next;render();syncLockState();}
+            }else if(status?.enabled===false){mode="disabled";render();}
+            else throw Error("Invalid task status.");
         }catch(e){
-            if(still(captured)&&token===routeToken){
-                const panel=ensureCard();
-                const p=panel.querySelector("[role=status]");
-                if(p)p.textContent="Task status unavailable. Reopen this chat to check.";
-                stopPoll(); // don't keep sending a failing request automatically
+            if(still(captured)&&token===routeToken&&checking===mark){
+                mode="unavailable";notice="Recheck the saved task manually. No automatic retry.";render();stopPoll();
             }
-        }
+        }finally{if(checking===mark)checking=null;}
     }
     window.syncDelegatedTask=meta=>{
-        routeToken++;stopPoll();
-        task=meta?.id===activeThreadId?meta.delegatedTask||null:null;
-        render();schedule();
+        const next=meta?.id===activeThreadId?meta.delegatedTask||null:null;
+        if(recoveryReload){
+            const guard=recoveryReload;recoveryReload=null;
+            if(still(guard.captured)&&guard.token===routeToken){
+                if(next?.id===guard.id&&next.state===guard.state&&terminal.has(next.state)){
+                    routeToken++;checking=null;stopPoll();task=next;mode="recovery";notice="";render();syncLockState();return;
+                }
+                mode="unavailable";notice="Saved task history could not be confirmed. Recheck manually.";render();syncLockState();return;
+            }
+        }
+        // Repeated history refresh of the same disabled task is not permission
+        // for background polling or clearing a previously confirmed pending lock.
+        if(bound&&still(bound)&&task&&mode!=="enabled"){
+            if(mode==="unknown"&&!checking&&visible())void poll();
+            return;
+        }
+        const keepEnabled=bound&&still(bound)&&mode==="enabled";
+        routeToken++;checking=null;stopPoll();bound=scope();task=next;notice="";
+        // Preserve existing enabled polling across same-thread history reloads,
+        // but never assume execution is enabled on opening a fresh route.
+        if(!task){mode="unknown";render();return;}
+        if(keepEnabled){render();schedule();return;}
+        mode="unknown";render();if(visible())void poll();
     };
     window.addEventListener("threadchange",()=>{
-        routeToken++;stopPoll();closeModal();task=null;render();
+        routeToken++;checking=null;bound=null;recoveryReload=null;mode="unknown";notice="";stopPoll();closeModal();task=null;render();
     });
-    document.addEventListener("visibilitychange",()=>{if(visible())schedule();else stopPoll();});
+    document.addEventListener("visibilitychange",()=>{if(visible()){if(mode==="enabled")schedule();else if(mode==="unknown"&&task&&!checking)void poll();}else stopPoll();});
 })();

@@ -206,6 +206,64 @@ def _terminal(db,tid,state,reason,*,retire=False):
         WHERE task_id=? AND terminal IS NULL""",(state,int(retire),tid))
 
 
+def _recovery_meta(db,target):
+    """One exact eligible owned target metadata row, not owner-wide metadata.
+
+    The caller has the already-authenticated owner's database. No approved
+    text, proof, lease, message contents or unrelated target is selected.
+    A receipt must bind the exact task, epoch, request, digest and target.
+    """
+    row=db.execute("""SELECT t.task_id,t.state,t.reason,p.paused
+        FROM delegated_tasks t
+        JOIN conversations c ON c.id=t.target_thread AND c.created_at=t.target_created
+        JOIN durable_task_policy e ON e.id=1 AND e.epoch=t.epoch
+        JOIN delegated_task_receipts r ON r.task_id=t.task_id AND r.request_id=t.request_id
+            AND r.epoch=t.epoch AND r.digest=t.digest AND r.target_thread=t.target_thread
+        CROSS JOIN assistant_profile p
+        WHERE t.target_thread=? AND p.id=1 AND r.retired=0
+            AND c.mode='chat' AND c.space='General' AND c.locked=0 AND c.archived=0 AND c.study=0
+            AND t.schema_version=? AND t.capability=?
+            AND ((t.state IN ('queued','running','paused') AND r.terminal IS NULL)
+                OR (t.state IN ('completed','failed','cancelled') AND r.terminal=t.state))
+        LIMIT 1""",(target,SCHEMA,CAPABILITY.id)).fetchone()
+    if not row:return None
+    tid,state,reason,paused=row
+    if not _uuid(tid) or state not in ACTIVE+_TERMINAL or paused not in (0,1):
+        raise storage.StorageUnavailable("Task recovery state unavailable.")
+    reason=reason if reason in (None,"conversation_changed","user_cancelled","interrupted","invalid_task","solver_failed") else None
+    return {"id":tid,"state":state,"reason":reason,"globalPaused":bool(paused)}
+
+
+class HostedRecoveryPolicy:
+    """Server-owned recovery authorization; cannot enable execution.
+
+    Created only at reviewed hosted startup with real remote storage,
+    explicit operator execution OFF, and no ephemeral configuration.
+    Recheck these conditions for each operation and each connection.
+    """
+    def __init__(self,env):
+        self._env=env
+
+    def ready(self):
+        return bool(self._env.get("OXYGEN_DELEGATED_TASKS_APPROVED")=="0"
+                    and self._env.get("BOT_EPHEMERAL")!="1"
+                    and storage.remote_enabled() and storage.production_ready())
+
+    def connect(self,path):
+        if not self.ready():raise storage.StorageUnavailable("Durable task recovery unavailable.")
+        cn=storage.connect_durable_ready(path)
+        if not self.ready():
+            try:cn.close()
+            finally:raise storage.StorageUnavailable("Durable task recovery unavailable.")
+        return cn
+
+
+def hosted_recovery_policy(hosted,accounts,env):
+    if hosted is not True or accounts is None:return None
+    policy=HostedRecoveryPolicy(env)
+    return policy if policy.ready() else None
+
+
 @dataclass(frozen=True)
 class Claim:
     task_id: str
@@ -333,6 +391,59 @@ class DelegatedTasks:
             if not session_current():
                 raise TaskError("Your workspace session changed.")
             return {"state":_task(db,tid)["state"]}
+
+    def recover_status(self,target,generation,*,policy,session_current):
+        if not _uuid(target):raise TaskError("Choose an ordinary task conversation.")
+        with self.state.lock,closing(policy.connect(self.state.database)) as db:
+            self._generation(generation)
+            if not session_current():raise TaskError("Your workspace session changed.")
+            result=_recovery_meta(db,target)
+            self._generation(generation)
+            if not session_current():raise TaskError("Your workspace session changed.")
+            return result
+
+    def recover_cancel(self,tid,target,generation,*,policy,session_current):
+        """Only cancellation of this exact existing durable target. No wake,
+        claim, execution, reset, creation, resume, or owner-wide readback.
+        """
+        if not _uuid(tid) or not _uuid(target):raise TaskError("Choose an existing task conversation.")
+        with self.state.lock,closing(policy.connect(self.state.database)) as db,db:
+            db.execute("BEGIN IMMEDIATE")
+            self._generation(generation)
+            if not session_current():raise TaskError("Your workspace session changed.")
+            meta=_recovery_meta(db,target)
+            if not meta or meta["id"]!=tid:raise TaskError("This task is unavailable.")
+            if meta["state"] in _TERMINAL:
+                # Exact replay or an already completed/failed task is read-only.
+                # No second terminal write, result, or fence increment.
+                if not session_current():raise TaskError("Your workspace session changed.")
+                self._generation(generation)
+                return meta
+            task=_task(db,tid)
+            if (not task or task["target_thread"]!=target or task["epoch"]!=_policy(db)
+                    or task["state"] not in ACTIVE or task["schema_version"]!=SCHEMA
+                    or task["capability"]!=CAPABILITY.id or not _eligible(db,task)):
+                # Recovery is not an authority to retire a changed task or
+                # repair a mismatched receipt/target. Refuse without mutation.
+                raise TaskError("Task conversation changed. Recheck the saved task.")
+            if not db.execute("""SELECT 1 FROM delegated_task_receipts WHERE task_id=? AND request_id=?
+                AND epoch=? AND digest=? AND target_thread=? AND terminal IS NULL AND retired=0""",
+                (tid,task["request_id"],task["epoch"],task["digest"],target)).fetchone():
+                raise TaskError("This task is unavailable.")
+            self._generation(generation)
+            if not session_current():raise TaskError("Your workspace session changed.")
+            _terminal(db,tid,"cancelled","user_cancelled")
+            # _terminal is the existing fenced authoritative transition. A
+            # partial/inconsistent row update cannot commit recovery.
+            settled=db.execute("""SELECT state,reason,approved_text,lease_token,lease_until,fence
+                FROM delegated_tasks WHERE task_id=?""",(tid,)).fetchone()
+            expected=("cancelled","user_cancelled",None,None,None,task["fence"]+1)
+            result=_recovery_meta(db,target)
+            if not settled or tuple(settled)!=expected or not result or result["id"]!=tid or result["state"]!="cancelled":
+                raise storage.StorageUnavailable("Task cancellation state is uncertain.")
+            self._generation(generation)
+            if not session_current():raise TaskError("Your workspace session changed.")
+            return result
 
     def status(self,thread):
         with self.state.lock,closing(storage.connect(self.state.database)) as db:

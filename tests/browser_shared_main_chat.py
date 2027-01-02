@@ -60,7 +60,8 @@ def run_case(browser,width,height):
                 ctx=browser.new_context(ignore_https_errors=True,service_workers='block',viewport={'width':width,'height':height});ctx.add_cookies([{'name':'bot_session','value':token,'url':origin,'secure':True,'httpOnly':True}])
                 ctx.route('**/*',lambda r:r.continue_() if r.request.url.startswith(origin+'/') or (r.request.method=='GET' and re.fullmatch(re.escape('blob:'+origin+'/')+r'[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}',r.request.url)) else outside.append(r.request.url) or r.abort())
                 from tests.browser_document_search_device import install_observer
-                page=ctx.new_page();install_observer(page);page.on('pageerror',lambda e:errors.append(str(e)));page.on("request",lambda req:posts.append(req.url) if req.method=="POST" else None);page.goto(origin)
+                from tests.browser_table_dedup_device import install_observer as install_dedup_observer
+                page=ctx.new_page();install_observer(page);install_dedup_observer(page);page.on('pageerror',lambda e:errors.append(str(e)));page.on("request",lambda req:posts.append(req.url) if req.method=="POST" else None);page.goto(origin)
                 ready(page,'(document.querySelector("#message")?.disabled===false) && window.sharedDemoSelected?.() && chatReady')
                 expect(page.locator('#composer-model-label')).to_have_text('Qwen');expect(page.locator('.shared-main-notice')).to_have_count(0);expect(page.locator('#general-free-text-dialog')).to_have_count(0)
                 # Current time is a local factual tool, not consent to send
@@ -186,6 +187,13 @@ def run_case(browser,width,height):
                 search=page.get_by_role('dialog',name='Find exact text on device',exact=True)
                 assert verify_review(page,search,SEARCH_TXT,'txt',SEARCH_QUERY,'source.txt')['total']==3
                 search.get_by_role('button',name='Cancel',exact=True).click();expect(search).to_have_count(0);page.evaluate('()=>clearAttachments()')
+                assert len(posts)==before and not payloads and not personal and not source_calls and page.evaluate('!profile?.onlineResearch&&window.sharedDemoSelected()')
+                # Complete local dedup review with a selected shared text provider.
+                from tests.browser_table_dedup_device import CSV as DEDUP_CSV, EN as DEDUP_COMMAND, file as dedup_file, verify_review as verify_dedup_review
+                before=len(posts);page.locator('#attachments').set_input_files(dedup_file('input.csv',DEDUP_CSV));page.locator('#message').fill(DEDUP_COMMAND)
+                expect(page.locator('#send')).to_have_accessible_description('Review exact duplicate rows on this device. No model or upload.');page.locator('#send').click()
+                dedup=page.get_by_role('dialog',name='Remove duplicate rows on device',exact=True);result=verify_dedup_review(page,dedup,DEDUP_CSV,'csv',lambda x:x.click());assert len(result['removed'])==4
+                dedup.get_by_role('button',name='Cancel',exact=True).click();expect(dedup).to_have_count(0);page.evaluate('()=>clearAttachments()')
                 assert len(posts)==before and not payloads and not personal and not source_calls and page.evaluate('!profile?.onlineResearch&&window.sharedDemoSelected()')
                 page.locator('#message').fill('Main first')
                 expect(page.locator('.shared-main-notice')).to_have_count(0)

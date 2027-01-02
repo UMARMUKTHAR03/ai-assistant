@@ -43,6 +43,13 @@ LINE_URL=PREFIX+'line-01e9a905b6e9.js'
 LINE_BUNDLE_BYTES=28278
 LINE_BUNDLE_SHA='01e9a905b6e9dd13b9859d5fe6a996cda7bcea67ee9c399ed0c2133a49eac1c1'
 
+# Separate closed private duplicate-row review, same vetted Papa + notice.
+DEDUP_WORKER=ROOT/'web/table_dedup_worker.js'
+DEDUP_PINS={DEDUP_WORKER:(9070,'7314a0199165217c11562cc5406f3dbc975198f3118a39a7dd9c84a910fc111d')}
+DEDUP_URL=PREFIX+'dedup-ebeb71f59600.js'
+DEDUP_BUNDLE_BYTES=29184
+DEDUP_BUNDLE_SHA='ebeb71f596005901158ee2ede1e776f7632bb1b9c25c8ec4904fdd98d508cc3c'
+
 
 def snapshot(path,pins=None):
     size,digest=(PINS if pins is None else pins)[path]
@@ -71,7 +78,7 @@ def handle(h):
             candidate='http://'+host[0]
             if h.headers.get_all('Origin') in (None,[candidate]) and h.headers.get_all('Sec-Fetch-Site') in (None,['same-origin'],['none']):origin=candidate
     if not origin:_respond(h,403,b'Open ChatTPG at its own address.');return True
-    if h.path not in (URL,PREFIX+'LICENSE',XLSX_URL,SAX_LICENSE,COMBINE_URL,CONVERT_URL,LINE_URL):
+    if h.path not in (URL,PREFIX+'LICENSE',XLSX_URL,SAX_LICENSE,COMBINE_URL,CONVERT_URL,LINE_URL,DEDUP_URL):
         _respond(h,404,b'On-device table tool unavailable.');return True
     try:
         license=snapshot(VENDOR/'LICENSE')
@@ -88,6 +95,11 @@ def handle(h):
             body=b'/*\n'+license+b'\n*/\n'+snapshot(VENDOR/'papaparse.min.js')+b'\n;\n'+snapshot(LINE_WORKER,LINE_PINS)
             if len(body)!=LINE_BUNDLE_BYTES or hashlib.sha256(body).hexdigest()!=LINE_BUNDLE_SHA:
                 raise ValueError('Line chart bundle integrity mismatch.')
+            mime='text/javascript; charset=utf-8'
+        elif h.path==DEDUP_URL:
+            body=b'/*\n'+license+b'\n*/\n'+snapshot(VENDOR/'papaparse.min.js')+b'\n;\n'+snapshot(DEDUP_WORKER,DEDUP_PINS)
+            if len(body)!=DEDUP_BUNDLE_BYTES or hashlib.sha256(body).hexdigest()!=DEDUP_BUNDLE_SHA:
+                raise ValueError('Duplicate-row review bundle integrity mismatch.')
             mime='text/javascript; charset=utf-8'
         elif h.path==COMBINE_URL:
             body=b'/*\n'+license+b'\n*/\n'+snapshot(VENDOR/'papaparse.min.js')+b'\n;\n'+snapshot(COMBINE_WORKER,COMBINE_PINS)

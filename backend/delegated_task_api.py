@@ -2,9 +2,11 @@
 import sqlite3
 import json
 import re
+from contextlib import closing
+from time import time
 from urllib.parse import parse_qs,urlsplit
 
-from backend import delegated_tasks
+from backend import delegated_tasks,storage
 
 
 def _body(h):
@@ -28,16 +30,77 @@ def _body(h):
     return data
 
 
+def _recovery_session_current(accounts,owner,session,policy):
+    # Same existing account/session-expiry boundary, but use only the captured
+    # durable recovery connector and propagate outage as unavailable instead
+    # of conflating a failed DB read with a signed-out account. Account auth,
+    # verified workspace context and OAuth gates already run before this API.
+    if not policy.ready():raise storage.StorageUnavailable("Durable task recovery unavailable.")
+    with closing(policy.connect(accounts.db)) as db:
+        result=bool(db.execute("SELECT 1 FROM sessions WHERE digest=? AND owner=? AND expires>?",
+                               (session,owner,time())).fetchone())
+    if not policy.ready():raise storage.StorageUnavailable("Durable task recovery unavailable.")
+    return result
+
+
+def _recover(h,accounts,owner,session,policy):
+    """Recovery-only status or exact cancellation. No dispatch notification."""
+    current=lambda:_recovery_session_current(accounts,owner,session,policy)
+    mutating=False
+    try:
+        if h.command=="GET":
+            params=parse_qs(urlsplit(h.path).query,keep_blank_values=True)
+            if set(params)!={"thread"} or len(params["thread"])!=1 or not delegated_tasks._uuid(params["thread"][0]):
+                return h._json(400,{"error":"Choose one ordinary task conversation."})
+            target=params["thread"][0]
+            if not accounts.allow("delegated-status:"+owner,90):
+                return h._json(429,{"error":"Wait before checking another task."})
+            if not current():return h._json(409,{"error":"Your workspace session changed."})
+            manager=h.chat.delegated_tasks
+            generation=manager.state.generation
+            result=manager.recover_status(target,generation,policy=policy,session_current=current)
+        elif h.command=="POST" and h.path=="/api/delegated-tasks":
+            data=_body(h)
+            if (set(data)!={"action","taskId","targetThread","generation"} or data.get("action")!="cancel"
+                    or not delegated_tasks._uuid(data.get("taskId")) or not delegated_tasks._uuid(data.get("targetThread"))
+                    or type(data.get("generation")) is not int):
+                return h._json(400,{"error":"Only cancellation of this exact saved task is available while execution is disabled."})
+            if not accounts.allow("delegated-task:"+owner,24):
+                return h._json(429,{"error":"Wait before another task action."})
+            if not current():return h._json(409,{"error":"Your workspace session changed."})
+            manager=h.chat.delegated_tasks;generation=data["generation"];mutating=True
+            result=manager.recover_cancel(data["taskId"],data["targetThread"],generation,policy=policy,session_current=current)
+        else:
+            return h._json(405,{"error":"Use a saved task status or exact cancellation request."})
+        if manager.state.generation!=generation or not current():
+            return h._json(409,{"error":"Your workspace session changed. Recheck the saved task after signing in."})
+        return h._json(200,{"enabled":False,"recoveryEnabled":True,"executionEnabled":False,"task":result})
+    except delegated_tasks.TaskError as exc:
+        return h._json(400,{"error":str(exc)})
+    except (ValueError,TypeError,RecursionError):
+        return h._json(400,{"error":"Use a valid saved task request."})
+    except sqlite3.Error:
+        # A commit acknowledgement may be lost. Do not wake a dispatcher,
+        # retry a mutation, or fall back to local storage. User rechecks.
+        return h._json(503,{"error":("Task cancellation is uncertain. Recheck this saved task manually; no automatic retry. "
+            if mutating else "Saved task state is temporarily unavailable. Recheck manually.")})
+
+
 def handle(h):
     accounts=getattr(h.server,"accounts",None)
     owner=getattr(h,"owner",None);session=getattr(h,"session_id",None)
     if not (accounts and owner and session and len(h.headers.get_all("X-Oxygen-Workspace-Context",[]))==1):
         return h._json(403,{"error":"Open your signed-in workspace for a separate task."})
+    pump=getattr(h.server,"delegated_task_pump",None)
+    enabled=bool(pump and pump.enabled())
+    recovery=getattr(h.server,"delegated_task_recovery",None)
+    if not enabled and recovery is not None:
+        if getattr(h,"delegated_recovery_auth",None) is not recovery:
+            return h._json(503,{"error":"Saved task access is temporarily unavailable. Recheck manually."})
+        return _recover(h,accounts,owner,session,recovery)
     current=lambda:accounts.session_current(session,owner)
     if not current():
         return h._json(409,{"error":"Your workspace session changed."})
-    pump=getattr(h.server,"delegated_task_pump",None)
-    enabled=bool(pump and pump.enabled())
     if h.command=="GET":
         params=parse_qs(urlsplit(h.path).query,keep_blank_values=True)
         if params and (set(params)!={"thread"} or len(params["thread"])!=1 or not delegated_tasks._uuid(params["thread"][0])):

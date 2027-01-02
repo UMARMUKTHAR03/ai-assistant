@@ -63,3 +63,6 @@ web/document_search_worker.js -text
 
 # Exact private PDF literal-page citation controller bytes.
 web/pdf_literal_search_worker.mjs -text
+
+# Exact private table deduplication worker bytes.
+web/table_dedup_worker.js -text

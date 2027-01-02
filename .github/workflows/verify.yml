@@ -45,12 +45,16 @@ jobs:
         run: python -m tests.browser_image_pdf_device
       - name: Verify reviewed separate algebra task and durable normal chat in Chromium
         run: python -m tests.browser_delegated_tasks
+      - name: Verify disabled durable-task recovery-only UI with synthetic storage policy
+        run: python -m tests.browser_delegated_task_recovery
       - name: Verify keyless automatic device image routing in Chromium and WebKit
         run: python -m tests.browser_image_keyless_routing
       - name: Verify private source-backed CSV/TSV analysis in Chromium and WebKit
         run: python -m tests.browser_table_device
       - name: Verify private ordered CSV/TSV line charts in Chromium and WebKit
         run: python -m tests.browser_table_line_device
+      - name: Verify private exact duplicate-row removal in Chromium and WebKit
+        run: python -m tests.browser_table_dedup_device
       - name: Verify private two-table literal combination in Chromium and WebKit
         run: python -m tests.browser_table_combine_device
       - name: Verify private CSV or TSV to literal-text XLSX in Chromium and WebKit
