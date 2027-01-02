@@ -22,6 +22,10 @@ from tests.test_csv_xlsx_device import verify_workbook
 from tests.browser_text_docx_device import TXT, TXT_LINES, EN as WORD_COMMAND, file as word_file
 from tests.test_text_docx_device import verify_document
 from tests.browser_table_line_device import CSV as CHART_CSV, EN as CHART_COMMAND, file as chart_file, download_chart
+from tests.browser_outline_pptx_device import TXT as OUTLINE_TXT, SLIDES as OUTLINE_SLIDES, EN as OUTLINE_COMMAND, file as outline_file, download_deck
+from tests.browser_document_search_device import TXT as SEARCH_TXT, QUERY as SEARCH_QUERY, EN as SEARCH_COMMAND, file as search_file, install_observer, verify_review
+from tests.test_pdf_literal_search import PAGES as PDF_SEARCH_PAGES, generated_pdf, pdf_result
+from backend.pdf_device import SEARCH_NAME as PDF_SEARCH_WORKER
 
 
 def exercise(browser, server, origin, engine):
@@ -29,7 +33,8 @@ def exercise(browser, server, origin, engine):
                               has_touch=True, is_mobile=True, service_workers="block",
                               accept_downloads=True)
     outside, forbidden, posts, errors, workers = [], [], [], [], []
-    word_workers=[];chart_workers=[]
+    word_workers=[];chart_workers=[];outline_workers=[];search_workers=[];pdf_search_workers=[]
+    pdf_search_source=generated_pdf(PDF_SEARCH_PAGES)
     def guard(route):
         r = route.request
         if r.method == "GET" and re.fullmatch(re.escape("blob:" + origin + "/") + r"[0-9a-fA-F-]{36}", r.url):
@@ -48,6 +53,9 @@ def exercise(browser, server, origin, engine):
             workers.append("bundle")
         if "/text-docx-" in r.url and r.url.endswith(".js") and "/docx-device/" in r.url:word_workers.append("bundle")
         if "/line-" in r.url and r.url.endswith(".js") and "/table-device/" in r.url:chart_workers.append("bundle")
+        if "/outline-pptx-" in r.url and r.url.endswith(".js") and "/pptx-device/" in r.url:outline_workers.append("bundle")
+        if "/literal-search-" in r.url and r.url.endswith(".js") and "/docx-device/" in r.url:search_workers.append("bundle")
+        if r.url.endswith("/"+PDF_SEARCH_WORKER):pdf_search_workers.append("bundle")
         return route.continue_()
     ctx.route("**/*", guard)
     registration = ctx.request.post(origin + "/auth/register", headers={"Origin": origin},
@@ -55,6 +63,7 @@ def exercise(browser, server, origin, engine):
               "password": secrets.token_urlsafe(20)})
     assert registration.status == 200
     page = ctx.new_page()
+    install_observer(page)
     page.on("pageerror", lambda e: errors.append(str(e)))
     page.goto(origin, wait_until="domcontentloaded")
     page.wait_for_function("()=>workspaceStatusResolved&&!input.disabled&&csvXlsxAllowed()")
@@ -138,6 +147,42 @@ def exercise(browser, server, origin, engine):
         expect(page.locator("#turn-status")).to_contain_text("Wait for the separate task or cancel it first")
         expect(page.get_by_role("dialog",name="Create line chart on device")).to_have_count(0)
         assert before_chart==(len(posts),len(chart_workers));expect(field).to_be_disabled()
+        before_outline=(len(posts),len(outline_workers));page.evaluate("()=>{input.disabled=false;}")
+        page.locator("#attachments").set_input_files(outline_file("synthetic.txt",OUTLINE_TXT))
+        assert page.evaluate("()=>selectedFiles.length===0")
+        assert page.evaluate("""command=>{input.value=command;
+            const f=new File(['# Synthetic title'],'outline.txt',{type:'text/plain'}),tr=new DataTransfer();tr.items.add(f);
+            const paste=new Event('paste',{bubbles:true,cancelable:true});Object.defineProperty(paste,'clipboardData',{value:tr});input.dispatchEvent(paste);
+            const drop=new Event('drop',{bubbles:true,cancelable:true});Object.defineProperty(drop,'dataTransfer',{value:tr});chatRootEl.dispatchEvent(drop);
+            const denied=!outlinePptxAllowed()&&selectedFiles.length===0&&routeDeviceOutlinePptx(command,[f])===true;
+            form.dispatchEvent(new Event('submit',{bubbles:true,cancelable:true}));syncLockState();return denied;
+        }""",OUTLINE_COMMAND)
+        expect(page.locator("#turn-status")).to_contain_text("Wait for the separate task or cancel it first")
+        expect(page.get_by_role("dialog",name="Create PowerPoint from outline on device")).to_have_count(0)
+        assert before_outline==(len(posts),len(outline_workers));expect(field).to_be_disabled()
+        before_search=(len(posts),len(search_workers));page.evaluate("()=>{input.disabled=false;}")
+        page.locator("#attachments").set_input_files(search_file("synthetic.txt",SEARCH_TXT))
+        assert page.evaluate("()=>selectedFiles.length===0")
+        assert page.evaluate("""command=>{input.value=command;
+            const f=new File(['cancellation fee'],'source.txt',{type:'text/plain'}),tr=new DataTransfer();tr.items.add(f);
+            const paste=new Event('paste',{bubbles:true,cancelable:true});Object.defineProperty(paste,'clipboardData',{value:tr});input.dispatchEvent(paste);
+            const drop=new Event('drop',{bubbles:true,cancelable:true});Object.defineProperty(drop,'dataTransfer',{value:tr});chatRootEl.dispatchEvent(drop);
+            const denied=!documentSearchAllowed()&&selectedFiles.length===0&&routeDeviceDocumentSearch(command,[f])===true;
+            form.dispatchEvent(new Event('submit',{bubbles:true,cancelable:true}));syncLockState();return denied;
+        }""",SEARCH_COMMAND)
+        expect(page.locator("#turn-status")).to_contain_text("Wait for the separate task or cancel it first")
+        expect(page.get_by_role("dialog",name="Find exact text on device")).to_have_count(0)
+        assert before_search==(len(posts),len(search_workers));expect(field).to_be_disabled()
+        before_pdf=(len(posts),len(pdf_search_workers));page.evaluate("()=>{input.disabled=false;}")
+        page.locator("#attachments").set_input_files(search_file("synthetic.pdf",pdf_search_source));assert page.evaluate("()=>selectedFiles.length===0")
+        assert page.evaluate("""([command,bytes])=>{input.value=command;
+            const f=new File([new Uint8Array(bytes)],'synthetic.pdf',{type:'application/pdf'});
+            const denied=!documentSearchAllowed()&&selectedFiles.length===0&&routeDeviceDocumentSearch(command,[f])===true;
+            form.dispatchEvent(new Event('submit',{bubbles:true,cancelable:true}));syncLockState();return denied;
+        }""",[SEARCH_COMMAND,list(pdf_search_source)])
+        expect(page.locator("#turn-status")).to_contain_text("Wait for the separate task or cancel it first")
+        expect(page.get_by_role("dialog",name="Find exact text on device")).to_have_count(0);expect(field).to_be_disabled()
+        assert before_pdf==(len(posts),len(pdf_search_workers))
     assert_pending("queued", "Queued")
     card.get_by_role("button", name="Pause task").tap()
     assert_pending("paused", "Task paused")
@@ -180,6 +225,25 @@ def exercise(browser, server, origin, engine):
         download_chart(page,chart,lambda x:x.tap(),CHART_CSV)
         chart.get_by_role("button",name="Cancel",exact=True).tap();expect(chart).to_have_count(0);assert len(posts)==before_chart;page.evaluate("()=>clearAttachments()");field.fill("")
 
+        before_outline=len(posts);field.fill(OUTLINE_COMMAND);page.locator("#attachments").set_input_files(outline_file("outline.txt",OUTLINE_TXT))
+        expect(send).to_have_attribute("aria-describedby","outline-pptx-recipient-description");expect(send).to_be_enabled();send.tap()
+        deck=page.get_by_role("dialog",name="Create PowerPoint from outline on device",exact=True)
+        expect(deck.get_by_text("Verified editable outline PPTX",exact=True)).to_be_visible(timeout=30000)
+        download_deck(page,deck,lambda x:x.tap(),OUTLINE_TXT,OUTLINE_SLIDES)
+        deck.get_by_role("button",name="Cancel",exact=True).tap();expect(deck).to_have_count(0);assert len(posts)==before_outline;page.evaluate("()=>clearAttachments()");field.fill("")
+
+        before_search=len(posts);field.fill(SEARCH_COMMAND);page.locator("#attachments").set_input_files(search_file("source.txt",SEARCH_TXT))
+        expect(send).to_have_attribute("aria-describedby","document-search-recipient-description");expect(send).to_be_enabled();send.tap()
+        search=page.get_by_role("dialog",name="Find exact text on device",exact=True)
+        assert verify_review(page,search,SEARCH_TXT,"txt",SEARCH_QUERY,"source.txt")["total"]==3
+        search.get_by_role("button",name="Cancel",exact=True).tap();expect(search).to_have_count(0);assert len(posts)==before_search;page.evaluate("()=>clearAttachments()");field.fill("")
+
+        before_pdf=len(posts);field.fill(SEARCH_COMMAND);page.locator("#attachments").set_input_files(search_file("contract.pdf",pdf_search_source))
+        expect(send).to_have_attribute("aria-describedby","document-search-recipient-description");expect(send).to_be_enabled();send.tap()
+        expect(search.get_by_text("Verified literal search",exact=True)).to_be_visible(timeout=30000)
+        result=page.evaluate("()=>searchTestResult");pdf_result(pdf_search_source,PDF_SEARCH_PAGES,SEARCH_QUERY,result);assert result["total"]==3
+        search.get_by_role("button",name="Cancel",exact=True).tap();expect(search).to_have_count(0);assert len(posts)==before_pdf;page.evaluate("()=>clearAttachments()");field.fill("")
+
     # A distinct ordinary saved chat for the same owner remains usable while
     # the first task is paused. Fixture creates the thread, real UI opens it.
     other = workspace.state.create_conversation("Synthetic unrelated ordinary chat")["id"]
@@ -202,6 +266,7 @@ def exercise(browser, server, origin, engine):
         sleep(0.03)
     assert workspace.delegated_tasks.status(tid)["state"] == "completed"
     page = ctx.new_page()
+    install_observer(page)
     page.on("pageerror", lambda e: errors.append(str(e)))
     field = page.locator("#message")
     send = page.get_by_role("button", name="Send message", exact=True)
@@ -213,10 +278,10 @@ def exercise(browser, server, origin, engine):
     # ordinary chat messages or duplicating the completed task result.
     convert()
     assert page.evaluate("()=>visibleMessages.length===2&&visibleMessages.filter(m=>m.role==='assistant'&&m.content.includes('x = 4')).length===1")
-    assert len(workers) >= 2 and len(word_workers)>=2 and len(chart_workers)>=2 and not outside and not forbidden and not errors, (workers, outside, forbidden, errors)
+    assert len(workers) >= 2 and len(word_workers)>=2 and len(chart_workers)>=2 and len(outline_workers)>=2 and len(search_workers)>=2 and len(pdf_search_workers)>=2 and not outside and not forbidden and not errors, (workers, outside, forbidden, errors)
     assert workspace.delegated_tasks.status(tid)["state"] == "completed"
     ctx.close()
-    print(f"PASS {engine} 390: pending queued/paused all-submit and XLSX deny, task prefix precedence, other saved chat private exact XLSX, terminal task XLSX + unique x=4; private Word and ordered line-chart deny/other/terminal also verified; zero provider/upload/external.", flush=True)
+    print(f"PASS {engine} 390: pending queued/paused all-submit and XLSX deny, task prefix precedence, other saved chat private exact XLSX, terminal task XLSX + unique x=4; private Word, ordered line-chart, outline PPTX and TXT/PDF literal search deny/other/terminal also verified; zero provider/upload/external.", flush=True)
 
 
 def main():

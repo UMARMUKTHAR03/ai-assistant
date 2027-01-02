@@ -54,3 +54,12 @@ web/text_docx_worker.js -text
 
 # Fixed ordered line-chart parser bytes.
 web/table_line_worker.js -text
+
+# Fixed generated-only outline PPTX worker bytes.
+web/outline_pptx_worker.js -text
+
+# Exact private literal document-search worker bytes.
+web/document_search_worker.js -text
+
+# Exact private PDF literal-page citation controller bytes.
+web/pdf_literal_search_worker.mjs -text

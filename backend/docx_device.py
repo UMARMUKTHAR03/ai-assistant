@@ -18,6 +18,13 @@ TEXT_PINS={TEXT_WORKER:(8259,'c16e16472b81644221fdfd28114014e698266e617f356e9f09
 TEXT_URL=PREFIX+'text-docx-3ecc51c98170.js'
 TEXT_BUNDLE_BYTES=68436
 TEXT_BUNDLE_SHA='3ecc51c981708dc42eaa676e3e6a43f0da848138dfc2a6e63abe78013ff7b47b'
+# Separate closed literal search; existing reader and generated DOCX assets
+# remain byte-identical. The pinned reader validates supported Word sources.
+SEARCH_WORKER=ROOT/'web/document_search_worker.js'
+SEARCH_PINS={SEARCH_WORKER:(7716,'7ef2b2b4c13570405130feb40d48ca7da7eec564202e3c64aae7d75a79655141')}
+SEARCH_URL=PREFIX+'literal-search-fdf641004d15.js'
+SEARCH_BUNDLE_BYTES=67893
+SEARCH_BUNDLE_SHA='fdf641004d15c3716aac6ec924305669b84a8431840beb4bd02c79065453190f'
 
 
 def handle(h):
@@ -37,20 +44,24 @@ def handle(h):
             candidate='http://'+host[0]
             if h.headers.get_all('Origin') in (None,[candidate]) and h.headers.get_all('Sec-Fetch-Site') in (None,['same-origin'],['none']):origin=candidate
     if not origin:_respond(h,403,b'Open ChatTPG at its own address.');return True
-    if h.path not in (URL,LICENSE,TEXT_URL):_respond(h,404,b'On-device DOCX reader unavailable.');return True
+    if h.path not in (URL,LICENSE,TEXT_URL,SEARCH_URL):_respond(h,404,b'On-device DOCX reader unavailable.');return True
     try:
         opened,identity=_open_asset(WORKER,WORKER_BYTES)
         with opened as f:
             body=f.read(WORKER_BYTES+1)
             if len(body)!=WORKER_BYTES or hashlib.sha256(body).hexdigest()!=WORKER_SHA or _identity(os.fstat(f.fileno()))!=identity:raise ValueError('DOCX worker integrity mismatch.')
         notice=snapshot(SAX_VENDOR/'LICENSE.md',XLSX_PINS)
-        if h.path in (URL,TEXT_URL):
+        if h.path in (URL,TEXT_URL,SEARCH_URL):
             body=(b'/*\n'+notice+b'\n*/\nconst DeviceSaxParser=(()=>{const exports={};\n'
                   +snapshot(SAX_VENDOR/'index.min.js',XLSX_PINS)+b'\n;return exports.parser;})();\n'+body)
             if h.path==TEXT_URL:
                 body+=b'\n;\n'+snapshot(TEXT_WORKER,TEXT_PINS)
                 if len(body)!=TEXT_BUNDLE_BYTES or hashlib.sha256(body).hexdigest()!=TEXT_BUNDLE_SHA:
                     raise ValueError('Text-to-DOCX bundle integrity mismatch.')
+            if h.path==SEARCH_URL:
+                body+=b'\n;\n'+snapshot(SEARCH_WORKER,SEARCH_PINS)
+                if len(body)!=SEARCH_BUNDLE_BYTES or hashlib.sha256(body).hexdigest()!=SEARCH_BUNDLE_SHA:
+                    raise ValueError('Literal search bundle integrity mismatch.')
             mime='text/javascript; charset=utf-8'
         else:
             body=notice;mime='text/plain; charset=utf-8'

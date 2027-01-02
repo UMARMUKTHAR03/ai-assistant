@@ -38,6 +38,7 @@ jobs:
           python -m playwright install --with-deps webkit
           python -m tests.browser_pdf_device
           python -m tests.browser_pdf_command_routing
+          python -m tests.browser_pdf_literal_search
       - name: Verify private device image edit workflows in Chromium and WebKit
         run: python -m tests.browser_image_device
       - name: Verify private generated-only image to PDF in Chromium and WebKit
@@ -62,10 +63,14 @@ jobs:
         run: python -m tests.browser_text_compare_device
       - name: Verify private literal text to actual Word DOCX in Chromium and WebKit
         run: python -m tests.browser_text_docx_device
+      - name: Verify private exact document search citations in Chromium and WebKit
+        run: python -m tests.browser_document_search_device
       - name: Verify private DOCX main-body review in Chromium and WebKit
         run: python -m tests.browser_docx_device
       - name: Verify private DOCX stored-record comparison in Chromium and WebKit
         run: python -m tests.browser_docx_compare_device
+      - name: Verify private outline to editable PPTX in Chromium and WebKit
+        run: python -m tests.browser_outline_pptx_device
       - name: Verify private PPTX slide text review in Chromium and WebKit
         run: python -m tests.browser_pptx_device
       - name: Verify automatic keyless current time in ordinary chat

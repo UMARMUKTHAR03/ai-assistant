@@ -126,6 +126,8 @@
             window.noteSpeechFileLocalFiles?.(e.clipboardData.files);
             window.noteTextDocxLocalFiles?.(e.clipboardData.files);
             window.noteLineChartLocalFiles?.(e.clipboardData.files);
+            window.noteOutlinePptxLocalFiles?.(e.clipboardData.files);
+            window.noteDocumentSearchLocalFiles?.(e.clipboardData.files);
             addFiles(e.clipboardData.files);
         }
     });
@@ -147,6 +149,8 @@
         window.noteSpeechFileLocalFiles?.(e.dataTransfer.files);
         window.noteTextDocxLocalFiles?.(e.dataTransfer.files);
         window.noteLineChartLocalFiles?.(e.dataTransfer.files);
+        window.noteOutlinePptxLocalFiles?.(e.dataTransfer.files);
+        window.noteDocumentSearchLocalFiles?.(e.dataTransfer.files);
         addFiles(e.dataTransfer.files);
     });
 

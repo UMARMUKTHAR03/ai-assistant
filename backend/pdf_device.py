@@ -16,6 +16,13 @@ WORKER_SHA='5fe8d736c550cc8b427b96464a6c7a1f6aa999f971c132e22c0d7fa8381f5d4e'
 WORKER_BYTES=8006
 REVISION='6.5.438-5fe8d736c550-cae1f57642f8'
 PREFIX='/pdf-device/'+REVISION+'/'
+# Separate whole-document literal page result controller. The existing
+# extraction controller, PDF.js modules, resource pack and policy stay exact.
+SEARCH_WORKER=ROOT/'web/pdf_literal_search_worker.mjs'
+SEARCH_SHA='09509b12864118d9219645d923c13d0c408fd8012cb8d90d9859f1d10b90daf5'
+SEARCH_BYTES=10882
+SEARCH_NAME='literal-search-09509b128641.mjs'
+SEARCH_URL=PREFIX+SEARCH_NAME
 SLOTS=BoundedSemaphore(2)
 
 
@@ -60,17 +67,18 @@ def handle(h):
     if h.path!=path or not path.startswith(PREFIX) or not available():
         _respond(h,404,b'On-device PDF tools unavailable.');return True
     name=path[len(PREFIX):]
-    if name not in ('extract-worker.mjs','pdf.min.mjs','pdf.worker.min.mjs','resources.bin') and not (name in LOCK['files'] and 'LICENSE' in name):
+    if name not in ('extract-worker.mjs',SEARCH_NAME,'pdf.min.mjs','pdf.worker.min.mjs','resources.bin') and not (name in LOCK['files'] and 'LICENSE' in name):
         _respond(h,404,b'On-device PDF asset unavailable.');return True
     if not SLOTS.acquire(False):
         _respond(h,429,b'PDF asset delivery busy. Try again.',extra=(('Retry-After','1'),));return True
     try:
         policy=DENY_POLICY;asset=origin+PREFIX
-        if name=='extract-worker.mjs':
-            opened,identity=_open_asset(WORKER,WORKER_BYTES)
+        if name in ('extract-worker.mjs',SEARCH_NAME):
+            worker,limit,digest=(WORKER,WORKER_BYTES,WORKER_SHA) if name=='extract-worker.mjs' else (SEARCH_WORKER,SEARCH_BYTES,SEARCH_SHA)
+            opened,identity=_open_asset(worker,limit)
             with opened as file:
-                body=file.read(WORKER_BYTES+1)
-                if len(body)!=WORKER_BYTES or hashlib.sha256(body).hexdigest()!=WORKER_SHA or _identity(os.fstat(file.fileno()))!=identity:raise ValueError('PDF controller integrity mismatch.')
+                body=file.read(limit+1)
+                if len(body)!=limit or hashlib.sha256(body).hexdigest()!=digest or _identity(os.fstat(file.fileno()))!=identity:raise ValueError('PDF controller integrity mismatch.')
             # Only fixed, versioned modules may be imported. WebKit also
             # applies worker-src to module dependencies. No wider app CSP.
             modules=asset+'pdf.min.mjs '+asset+'pdf.worker.min.mjs'

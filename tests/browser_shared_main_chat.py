@@ -59,7 +59,8 @@ def run_case(browser,width,height):
                 Thread(target=server.serve_forever,daemon=True).start()
                 ctx=browser.new_context(ignore_https_errors=True,service_workers='block',viewport={'width':width,'height':height});ctx.add_cookies([{'name':'bot_session','value':token,'url':origin,'secure':True,'httpOnly':True}])
                 ctx.route('**/*',lambda r:r.continue_() if r.request.url.startswith(origin+'/') or (r.request.method=='GET' and re.fullmatch(re.escape('blob:'+origin+'/')+r'[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}',r.request.url)) else outside.append(r.request.url) or r.abort())
-                page=ctx.new_page();page.on('pageerror',lambda e:errors.append(str(e)));page.on("request",lambda req:posts.append(req.url) if req.method=="POST" else None);page.goto(origin)
+                from tests.browser_document_search_device import install_observer
+                page=ctx.new_page();install_observer(page);page.on('pageerror',lambda e:errors.append(str(e)));page.on("request",lambda req:posts.append(req.url) if req.method=="POST" else None);page.goto(origin)
                 ready(page,'(document.querySelector("#message")?.disabled===false) && window.sharedDemoSelected?.() && chatReady')
                 expect(page.locator('#composer-model-label')).to_have_text('Qwen');expect(page.locator('.shared-main-notice')).to_have_count(0);expect(page.locator('#general-free-text-dialog')).to_have_count(0)
                 # Current time is a local factual tool, not consent to send
@@ -167,6 +168,24 @@ def run_case(browser,width,height):
                 chart=page.get_by_role('dialog',name='Create line chart on device',exact=True);expect(chart.get_by_text('Verified ordered line chart',exact=True)).to_be_visible(timeout=30000)
                 download_chart(page,chart,lambda x:x.click(),CHART_CSV)
                 chart.get_by_role('button',name='Cancel',exact=True).click();expect(chart).to_have_count(0);page.evaluate('()=>clearAttachments()')
+                assert len(posts)==before and not payloads and not personal and not source_calls and page.evaluate('!profile?.onlineResearch&&window.sharedDemoSelected()')
+                # Exact outline PPTX stays on device even with a selected
+                # shared default text provider. Real editable bytes, no quota.
+                from tests.browser_outline_pptx_device import TXT as OUTLINE_TXT, SLIDES as OUTLINE_SLIDES, EN as OUTLINE_COMMAND, file as outline_file, download_deck
+                before=len(posts);page.locator('#attachments').set_input_files(outline_file('outline.txt',OUTLINE_TXT));page.locator('#message').fill(OUTLINE_COMMAND)
+                expect(page.locator('#send')).to_have_accessible_description('Create editable outline PPTX on this device. No model or upload.');page.locator('#send').click()
+                deck=page.get_by_role('dialog',name='Create PowerPoint from outline on device',exact=True);expect(deck.get_by_text('Verified editable outline PPTX',exact=True)).to_be_visible(timeout=30000)
+                download_deck(page,deck,lambda x:x.click(),OUTLINE_TXT,OUTLINE_SLIDES)
+                deck.get_by_role('button',name='Cancel',exact=True).click();expect(deck).to_have_count(0);page.evaluate('()=>clearAttachments()')
+                assert len(posts)==before and not payloads and not personal and not source_calls and page.evaluate('!profile?.onlineResearch&&window.sharedDemoSelected()')
+                # Exact literal citations use no selected shared model,
+                # consent/quota, raw upload or generated semantic answer.
+                from tests.browser_document_search_device import TXT as SEARCH_TXT, QUERY as SEARCH_QUERY, EN as SEARCH_COMMAND, file as search_file, verify_review
+                before=len(posts);page.locator('#attachments').set_input_files(search_file('source.txt',SEARCH_TXT));page.locator('#message').fill(SEARCH_COMMAND)
+                expect(page.locator('#send')).to_have_accessible_description('Find exact text on this device. No model or upload.');page.locator('#send').click()
+                search=page.get_by_role('dialog',name='Find exact text on device',exact=True)
+                assert verify_review(page,search,SEARCH_TXT,'txt',SEARCH_QUERY,'source.txt')['total']==3
+                search.get_by_role('button',name='Cancel',exact=True).click();expect(search).to_have_count(0);page.evaluate('()=>clearAttachments()')
                 assert len(posts)==before and not payloads and not personal and not source_calls and page.evaluate('!profile?.onlineResearch&&window.sharedDemoSelected()')
                 page.locator('#message').fill('Main first')
                 expect(page.locator('.shared-main-notice')).to_have_count(0)
