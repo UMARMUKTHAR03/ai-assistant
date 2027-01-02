@@ -50,6 +50,13 @@ DEDUP_URL=PREFIX+'dedup-ebeb71f59600.js'
 DEDUP_BUNDLE_BYTES=29184
 DEDUP_BUNDLE_SHA='ebeb71f596005901158ee2ede1e776f7632bb1b9c25c8ec4904fdd98d508cc3c'
 
+# Separate closed typed literal transforms; exact existing Papa/notice and all previous pins unchanged.
+TRANSFORM_WORKER=ROOT/'web/table_transform_worker.js'
+TRANSFORM_PINS={TRANSFORM_WORKER:(12910,'532a2204f108b2a73213e4274f63f85ccc495542759f197173d7632b9b30309a')}
+TRANSFORM_URL=PREFIX+'transform-c7ed050f3511.js'
+TRANSFORM_BUNDLE_BYTES=33024
+TRANSFORM_BUNDLE_SHA='c7ed050f3511abff961fc06de4e5f6562e4d848b0cc4f49c70dd0304e334af61'
+
 
 def snapshot(path,pins=None):
     size,digest=(PINS if pins is None else pins)[path]
@@ -78,7 +85,7 @@ def handle(h):
             candidate='http://'+host[0]
             if h.headers.get_all('Origin') in (None,[candidate]) and h.headers.get_all('Sec-Fetch-Site') in (None,['same-origin'],['none']):origin=candidate
     if not origin:_respond(h,403,b'Open ChatTPG at its own address.');return True
-    if h.path not in (URL,PREFIX+'LICENSE',XLSX_URL,SAX_LICENSE,COMBINE_URL,CONVERT_URL,LINE_URL,DEDUP_URL):
+    if h.path not in (URL,PREFIX+'LICENSE',XLSX_URL,SAX_LICENSE,COMBINE_URL,CONVERT_URL,LINE_URL,DEDUP_URL,TRANSFORM_URL):
         _respond(h,404,b'On-device table tool unavailable.');return True
     try:
         license=snapshot(VENDOR/'LICENSE')
@@ -100,6 +107,11 @@ def handle(h):
             body=b'/*\n'+license+b'\n*/\n'+snapshot(VENDOR/'papaparse.min.js')+b'\n;\n'+snapshot(DEDUP_WORKER,DEDUP_PINS)
             if len(body)!=DEDUP_BUNDLE_BYTES or hashlib.sha256(body).hexdigest()!=DEDUP_BUNDLE_SHA:
                 raise ValueError('Duplicate-row review bundle integrity mismatch.')
+            mime='text/javascript; charset=utf-8'
+        elif h.path==TRANSFORM_URL:
+            body=b'/*\n'+license+b'\n*/\n'+snapshot(VENDOR/'papaparse.min.js')+b'\n;\n'+snapshot(TRANSFORM_WORKER,TRANSFORM_PINS)
+            if len(body)!=TRANSFORM_BUNDLE_BYTES or hashlib.sha256(body).hexdigest()!=TRANSFORM_BUNDLE_SHA:
+                raise ValueError('Table transformation bundle integrity mismatch.')
             mime='text/javascript; charset=utf-8'
         elif h.path==COMBINE_URL:
             body=b'/*\n'+license+b'\n*/\n'+snapshot(VENDOR/'papaparse.min.js')+b'\n;\n'+snapshot(COMBINE_WORKER,COMBINE_PINS)

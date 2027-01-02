@@ -108,7 +108,7 @@ PLUGIN_REFERENCE_ASSETS = {
 # Keep public URLs stable. Only serve these bundled scripts and styles.
 for folder, assets in {
     "js": ("appearance-bootstrap", "drive-picker", "account", "current-clock", "math-solver", "math-derivative", "math-integral", "chat", "delegated-task-tools", "mic", "mic-auto", "mic-capture", "speech-file-tools", "mithi", "publisher-voice", "call", "call-auto", "profile", "memory",
-           "space", "pdf-tools", "image-tools", "image-pdf-tools", "table-tools", "line-chart-tools", "table-dedup-tools", "csv-xlsx-tools", "table-combine-tools", "docx-compare-records", "text-compare-tools", "docx-tools", "document-search-tools", "text-docx-tools", "pptx-tools", "outline-pptx-tools", "browser", "shell", "login", "runner", "mobile", "providers", "platform", "vision", "sky-companion", "skydive", "shared-voice", "owner-shared-text", "general-free-text", "shared-image", "media-diagnostics", "dot", "study", "reply-tools"),
+           "space", "pdf-tools", "image-tools", "image-pdf-tools", "table-tools", "line-chart-tools", "table-dedup-tools", "table-transform-tools", "csv-xlsx-tools", "table-combine-tools", "docx-compare-records", "text-compare-tools", "docx-tools", "document-search-tools", "text-docx-tools", "pptx-tools", "outline-pptx-tools", "browser", "shell", "login", "runner", "mobile", "providers", "platform", "vision", "sky-companion", "skydive", "shared-voice", "owner-shared-text", "general-free-text", "shared-image", "media-diagnostics", "dot", "study", "reply-tools"),
     "css": ("styles", "profile", "voice", "space", "browser", "shell", "login", "mobile", "platform", "skydive"),
 }.items():
     for asset in assets:

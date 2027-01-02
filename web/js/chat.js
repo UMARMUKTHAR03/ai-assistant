@@ -444,6 +444,12 @@ tableDedupRecipientDesc.className="turn-status";
 tableDedupRecipientDesc.hidden=true;
 tableDedupRecipientDesc.setAttribute("aria-live","polite");
 turnStatus.before(tableDedupRecipientDesc);
+const tableTransformRecipientDesc=document.createElement("p");
+tableTransformRecipientDesc.id="table-transform-recipient-description";
+tableTransformRecipientDesc.className="turn-status";
+tableTransformRecipientDesc.hidden=true;
+tableTransformRecipientDesc.setAttribute("aria-live","polite");
+turnStatus.before(tableTransformRecipientDesc);
 const outlinePptxRecipientDesc=document.createElement("p");
 outlinePptxRecipientDesc.id="outline-pptx-recipient-description";
 outlinePptxRecipientDesc.className="turn-status";
@@ -482,6 +488,7 @@ function syncSharedDemoNotice(){
     const textDocx=!activeSendingTurn()&&localTextDocxDraft();
     const lineChart=!activeSendingTurn()&&localLineChartDraft();
     const tableDedup=!activeSendingTurn()&&localTableDedupDraft();
+    const tableTransform=!tableDedup&&!activeSendingTurn()&&localTableTransformDraft();
     const outlinePptx=!activeSendingTurn()&&localOutlinePptxDraft();
     const documentSearch=!activeSendingTurn()&&localDocumentSearchDraft();
     const imageHint=image==="edit"?"On-device image edit. No model or upload.":image==="missing"?"Choose one PNG, JPEG or WebP image. No model needed.":image==="refuse"?"This edit needs a supported on-device image operation. Nothing uploaded.":"";
@@ -511,13 +518,16 @@ function syncSharedDemoNotice(){
     const tableDedupHint=tableDedup==="dedup"?"Review exact duplicate rows on this device. No model or upload.":tableDedup==="missing"?"Choose one local CSV or TSV. No model needed.":tableDedup==="refuse"?"Use the exact duplicate-row command and one supported local table. Nothing uploaded.":"";
     const tableDedupHintChanged=tableDedupRecipientDesc.textContent!==tableDedupHint||tableDedupRecipientDesc.hidden===Boolean(tableDedupHint);
     if(tableDedupHintChanged){tableDedupRecipientDesc.textContent=tableDedupHint;tableDedupRecipientDesc.hidden=!tableDedupHint;}
+    const tableTransformHint=tableTransform==="transform"?"Transform the local table on this device. No model or upload.":tableTransform==="missing"?"Choose one local CSV or TSV. No model needed.":tableTransform==="refuse"?"Use one exact supported table transformation. Nothing uploaded.":"";
+    const tableTransformHintChanged=tableTransformRecipientDesc.textContent!==tableTransformHint||tableTransformRecipientDesc.hidden===Boolean(tableTransformHint);
+    if(tableTransformHintChanged){tableTransformRecipientDesc.textContent=tableTransformHint;tableTransformRecipientDesc.hidden=!tableTransformHint;}
     const outlinePptxHint=outlinePptx==="convert"?"Create editable outline PPTX on this device. No model or upload.":outlinePptx==="missing"?"Choose one local TXT or Markdown outline. No model needed.":outlinePptx==="refuse"?"Use the exact outline-to-PowerPoint command and one supported local text file. Nothing uploaded.":"";
     const outlinePptxHintChanged=outlinePptxRecipientDesc.textContent!==outlinePptxHint||outlinePptxRecipientDesc.hidden===Boolean(outlinePptxHint);
     if(outlinePptxHintChanged){outlinePptxRecipientDesc.textContent=outlinePptxHint;outlinePptxRecipientDesc.hidden=!outlinePptxHint;}
     const documentSearchHint=documentSearch==="search"?"Find exact text on this device. No model or upload.":documentSearch==="missing"?"Choose one local TXT, Markdown, DOCX or PDF. No model needed.":documentSearch==="refuse"?"Use the exact quoted document-search command and one supported local file. Nothing uploaded.":"";
     const documentSearchHintChanged=documentSearchRecipientDesc.textContent!==documentSearchHint||documentSearchRecipientDesc.hidden===Boolean(documentSearchHint);
     if(documentSearchHintChanged){documentSearchRecipientDesc.textContent=documentSearchHint;documentSearchRecipientDesc.hidden=!documentSearchHint;}
-    const active=window.sharedDemoSelected()&&!activeSendingTurn()&&!clock&&!math&&!derivative&&!integral&&!table&&!compare&&!docx&&!pptx&&!image&&!pdf&&!combine&&!imagePdf&&!csvXlsx&&!delegated&&!speechFile&&!textDocx&&!lineChart&&!tableDedup&&!outlinePptx&&!documentSearch;
+    const active=window.sharedDemoSelected()&&!activeSendingTurn()&&!clock&&!math&&!derivative&&!integral&&!table&&!compare&&!docx&&!pptx&&!image&&!pdf&&!combine&&!imagePdf&&!csvXlsx&&!delegated&&!speechFile&&!textDocx&&!lineChart&&!tableDedup&&!tableTransform&&!outlinePptx&&!documentSearch;
     clockRecipientDesc.hidden=!clock;
     mathRecipientDesc.hidden=!math;
     derivativeRecipientDesc.hidden=!derivative;
@@ -538,6 +548,7 @@ function syncSharedDemoNotice(){
     else if(csvXlsx)send.setAttribute("aria-describedby",csvXlsxRecipientDesc.id);
     else if(lineChart)send.setAttribute("aria-describedby",lineChartRecipientDesc.id);
     else if(tableDedup)send.setAttribute("aria-describedby",tableDedupRecipientDesc.id);
+    else if(tableTransform)send.setAttribute("aria-describedby",tableTransformRecipientDesc.id);
     else if(combine)send.setAttribute("aria-describedby",combineRecipientDesc.id);
     else if(derivative)send.setAttribute("aria-describedby",derivativeRecipientDesc.id);
     else if(integral)send.setAttribute("aria-describedby",integralRecipientDesc.id);
@@ -548,8 +559,8 @@ function syncSharedDemoNotice(){
     else if(docx)send.setAttribute("aria-describedby",docxRecipientDesc.id);
     else if(pptx)send.setAttribute("aria-describedby",pptxRecipientDesc.id);
     else if(active)send.setAttribute("aria-describedby",sharedRecipientDesc.id);
-    else if([sharedRecipientDesc.id,clockRecipientDesc.id,mathRecipientDesc.id,derivativeRecipientDesc.id,integralRecipientDesc.id,tableRecipientDesc.id,compareRecipientDesc.id,docxRecipientDesc.id,pptxRecipientDesc.id,imageRecipientDesc.id,pdfRecipientDesc.id,combineRecipientDesc.id,imagePdfRecipientDesc.id,csvXlsxRecipientDesc.id,delegatedTaskRecipientDesc.id,speechFileRecipientDesc.id,textDocxRecipientDesc.id,lineChartRecipientDesc.id,tableDedupRecipientDesc.id,outlinePptxRecipientDesc.id,documentSearchRecipientDesc.id].includes(send.getAttribute("aria-describedby")))send.removeAttribute("aria-describedby");
-    if(imageHintChanged||pdfHintChanged||combineHintChanged||imagePdfHintChanged||csvXlsxHintChanged||speechFileHintChanged||textDocxHintChanged||lineChartHintChanged||tableDedupHintChanged||outlinePptxHintChanged||documentSearchHintChanged)resizeComposer();
+    else if([sharedRecipientDesc.id,clockRecipientDesc.id,mathRecipientDesc.id,derivativeRecipientDesc.id,integralRecipientDesc.id,tableRecipientDesc.id,compareRecipientDesc.id,docxRecipientDesc.id,pptxRecipientDesc.id,imageRecipientDesc.id,pdfRecipientDesc.id,combineRecipientDesc.id,imagePdfRecipientDesc.id,csvXlsxRecipientDesc.id,delegatedTaskRecipientDesc.id,speechFileRecipientDesc.id,textDocxRecipientDesc.id,lineChartRecipientDesc.id,tableDedupRecipientDesc.id,tableTransformRecipientDesc.id,outlinePptxRecipientDesc.id,documentSearchRecipientDesc.id].includes(send.getAttribute("aria-describedby")))send.removeAttribute("aria-describedby");
+    if(imageHintChanged||pdfHintChanged||combineHintChanged||imagePdfHintChanged||csvXlsxHintChanged||speechFileHintChanged||textDocxHintChanged||lineChartHintChanged||tableDedupHintChanged||tableTransformHintChanged||outlinePptxHintChanged||documentSearchHintChanged)resizeComposer();
 }
 window.updateSharedDemoStatus=status=>{ensureSharedMode(status);window.sharedMain=status?.sharedMain||null;syncSharedDemoNotice();syncGeminiContextControl();window.syncSearch?.();};
 function textProviderRevision() {
@@ -676,6 +687,7 @@ function localDocumentSearchDraft(message=input.value){return window.documentSea
 function localOutlinePptxDraft(message=input.value){return window.outlinePptxDraftRoute?.(composerCommand(message),selectedFiles)||null;}
 function localLineChartDraft(message=input.value){return window.lineChartDraftRoute?.(composerCommand(message),selectedFiles)||null;}
 function localTableDedupDraft(message=input.value){return window.tableDedupDraftRoute?.(composerCommand(message),selectedFiles)||null;}
+function localTableTransformDraft(message=input.value){return window.tableTransformDraftRoute?.(composerCommand(message),selectedFiles)||null;}
 function localTextDocxDraft(message=input.value){return window.textDocxDraftRoute?.(composerCommand(message),selectedFiles)||null;}
 function localCsvXlsxDraft(message=input.value){return window.csvXlsxDraftRoute?.(composerCommand(message),selectedFiles)||null;}
 function localCombineDraft(message=input.value){return window.tableCombineDraftRoute?.(composerCommand(message),selectedFiles)||null;}
@@ -719,7 +731,7 @@ function syncSendButton() {
         send.setAttribute("aria-label", "Send message");
         send.title = "Send message";
         sendIcon.setAttribute("href", "#icon-send");
-        send.disabled = (!chatReady&&!currentClockDraft()&&!localMathDraft()&&!localDerivativeDraft()&&!localIntegralDraft()&&!localTableDraft()&&!localCompareDraft()&&!localDocxDraft()&&!localPptxDraft()&&!localImageDraft()&&!localPdfDraft()&&!localCombineDraft()&&!localImagePdfDraft()&&!localCsvXlsxDraft()&&!localSpeechFileDraft()&&!localTextDocxDraft()&&!localLineChartDraft()&&!localTableDedupDraft()&&!localOutlinePptxDraft()&&!localDocumentSearchDraft()&&!(window.delegatedTaskMatches?.(composerCommand())&&window.delegatedTaskAllowed?.())) || Boolean(window.delegatedTaskPending?.()) || workspaceThreadHistoryBlocked() || assistantPaused || readingFiles || inDictation || Boolean(window.providerMutationBusy?.());
+        send.disabled = (!chatReady&&!currentClockDraft()&&!localMathDraft()&&!localDerivativeDraft()&&!localIntegralDraft()&&!localTableDraft()&&!localCompareDraft()&&!localDocxDraft()&&!localPptxDraft()&&!localImageDraft()&&!localPdfDraft()&&!localCombineDraft()&&!localImagePdfDraft()&&!localCsvXlsxDraft()&&!localSpeechFileDraft()&&!localTextDocxDraft()&&!localLineChartDraft()&&!localTableDedupDraft()&&!localTableTransformDraft()&&!localOutlinePptxDraft()&&!localDocumentSearchDraft()&&!(window.delegatedTaskMatches?.(composerCommand())&&window.delegatedTaskAllowed?.())) || Boolean(window.delegatedTaskPending?.()) || workspaceThreadHistoryBlocked() || assistantPaused || readingFiles || inDictation || Boolean(window.providerMutationBusy?.());
     }
 }
 
@@ -753,7 +765,7 @@ function resizeComposer() {
     const headerHeight = document.querySelector(".chat-header")?.getBoundingClientRect().height || 64;
     const attachmentsHeight = attachmentArea.hidden ? 0 : attachmentArea.getBoundingClientRect().height + 8;
     const replyHeight = (!replyPreviewEl || replyPreviewEl.hidden) ? 0 : replyPreviewEl.getBoundingClientRect().height + 8;
-    const statusHeight = (turnStatus.textContent ? 28 : 0) + (imageRecipientDesc.hidden ? 0 : imageRecipientDesc.getBoundingClientRect().height + 8) + (combineRecipientDesc.hidden ? 0 : combineRecipientDesc.getBoundingClientRect().height + 8) + (imagePdfRecipientDesc.hidden ? 0 : imagePdfRecipientDesc.getBoundingClientRect().height + 8) + (csvXlsxRecipientDesc.hidden ? 0 : csvXlsxRecipientDesc.getBoundingClientRect().height + 8) + (speechFileRecipientDesc.hidden ? 0 : speechFileRecipientDesc.getBoundingClientRect().height + 8) + (textDocxRecipientDesc.hidden ? 0 : textDocxRecipientDesc.getBoundingClientRect().height + 8) + (lineChartRecipientDesc.hidden ? 0 : lineChartRecipientDesc.getBoundingClientRect().height + 8) + (tableDedupRecipientDesc.hidden ? 0 : tableDedupRecipientDesc.getBoundingClientRect().height + 8) + (outlinePptxRecipientDesc.hidden ? 0 : outlinePptxRecipientDesc.getBoundingClientRect().height + 8) + (documentSearchRecipientDesc.hidden ? 0 : documentSearchRecipientDesc.getBoundingClientRect().height + 8);
+    const statusHeight = (turnStatus.textContent ? 28 : 0) + (imageRecipientDesc.hidden ? 0 : imageRecipientDesc.getBoundingClientRect().height + 8) + (combineRecipientDesc.hidden ? 0 : combineRecipientDesc.getBoundingClientRect().height + 8) + (imagePdfRecipientDesc.hidden ? 0 : imagePdfRecipientDesc.getBoundingClientRect().height + 8) + (csvXlsxRecipientDesc.hidden ? 0 : csvXlsxRecipientDesc.getBoundingClientRect().height + 8) + (speechFileRecipientDesc.hidden ? 0 : speechFileRecipientDesc.getBoundingClientRect().height + 8) + (textDocxRecipientDesc.hidden ? 0 : textDocxRecipientDesc.getBoundingClientRect().height + 8) + (lineChartRecipientDesc.hidden ? 0 : lineChartRecipientDesc.getBoundingClientRect().height + 8) + (tableDedupRecipientDesc.hidden ? 0 : tableDedupRecipientDesc.getBoundingClientRect().height + 8) + (tableTransformRecipientDesc.hidden ? 0 : tableTransformRecipientDesc.getBoundingClientRect().height + 8) + (outlinePptxRecipientDesc.hidden ? 0 : outlinePptxRecipientDesc.getBoundingClientRect().height + 8) + (documentSearchRecipientDesc.hidden ? 0 : documentSearchRecipientDesc.getBoundingClientRect().height + 8);
     const availableMax = Math.max(Math.ceil(lineHeight * 3 + pad), viewportHeight - headerHeight - attachmentsHeight - replyHeight - statusHeight - 130);
     const maxHeight = Math.min(tenLineHeight, availableMax);
     input.style.maxHeight = `${maxHeight}px`;
@@ -3212,6 +3224,7 @@ attachmentPicker.addEventListener("change", () => {
     window.noteTextDocxLocalFiles?.(chosen);
     window.noteLineChartLocalFiles?.(chosen);
     window.noteTableDedupLocalFiles?.(chosen);
+    window.noteTableTransformLocalFiles?.(chosen);
     window.noteOutlinePptxLocalFiles?.(chosen);
     window.noteDocumentSearchLocalFiles?.(chosen);
     appendDraftFiles(chosen);
@@ -3356,6 +3369,7 @@ form.addEventListener("submit", async (event) => {
     if(window.routeDeviceCsvXlsx?.(rawMessage,files))return;
     if(window.routeDeviceLineChart?.(rawMessage,files))return;
     if(window.routeDeviceTableDedup?.(rawMessage,files))return;
+    if(window.routeDeviceTableTransform?.(rawMessage,files))return;
     if(window.routeDeviceTableCombine?.(rawMessage,files))return;
     if(window.routeDeviceTableAnalysis?.(rawMessage,files))return;
     if(window.routeDeviceTextCompare?.(rawMessage,files))return;

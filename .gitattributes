@@ -66,3 +66,6 @@ web/pdf_literal_search_worker.mjs -text
 
 # Exact private table deduplication worker bytes.
 web/table_dedup_worker.js -text
+
+# Exact private table transformation worker bytes.
+web/table_transform_worker.js -text
