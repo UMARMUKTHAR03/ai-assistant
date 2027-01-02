@@ -12,7 +12,7 @@ import socket
 import sqlite3
 from backend import storage, personal_audio, gemini_context, tinyasr_assets
 import wave
-from contextlib import closing
+from contextlib import closing, nullcontext
 from datetime import datetime, timezone
 from functools import partial
 from http import HTTPStatus
@@ -27,7 +27,7 @@ from uuid import uuid4
 from backend import conversations, content_search, projects, file_privacy, file_trash, providers, screen_guide
 from backend.local_images import visitor_workspace, loopback_origin
 from backend import mithi_assets, voice_install, pdf_device, image_device, table_device, text_compare_device, docx_device, pptx_device
-from backend import tod_lookup_activity, deepseek_byok
+from backend import tod_lookup_activity, deepseek_byok, local_tod_tools
 from backend.assistant_state import AssistantState, AssistantUnavailable, call_uuid, record_activity
 from backend.attachments import (
     IMAGE_EXTENSIONS, AttachmentError, MAX_ATTACHMENTS, MAX_TOTAL_ATTACHMENT_BYTES,
@@ -159,6 +159,7 @@ class Chat:
         self.public_hosted = public_hosted
         self.database = database
         self.turn_lock = Lock()
+        self.local_tool_call_guard = lambda sid: False
         self.recap_ready = Event()
         with closing(storage.connect(database)) as connection, connection:
             connection.execute(
@@ -175,6 +176,8 @@ class Chat:
                 connection.execute("ALTER TABLE messages ADD COLUMN attachments TEXT NOT NULL DEFAULT '[]'")
             if "voice_session" not in columns:
                 connection.execute("ALTER TABLE messages ADD COLUMN voice_session TEXT")
+            if "local_voice_tool" not in columns:
+                connection.execute("ALTER TABLE messages ADD COLUMN local_voice_tool INTEGER NOT NULL DEFAULT 0")
             if "voice_turn" not in columns:
                 connection.execute("ALTER TABLE messages ADD COLUMN voice_turn TEXT")
             if "sources" not in columns:
@@ -205,6 +208,7 @@ class Chat:
                 )
                 """
             )
+            connection.execute("CREATE INDEX IF NOT EXISTS local_voice_tool_session ON messages(voice_session) WHERE local_voice_tool=1")
             connection.execute("CREATE INDEX IF NOT EXISTS tod_assistant_voice_turn ON messages(voice_session,voice_turn) "
                                "WHERE thread_id='dot' AND role='assistant' AND voice_session IS NOT NULL")
             connection.execute(
@@ -311,7 +315,7 @@ class Chat:
 
     @staticmethod
     def _messages(connection, *, context_after=None, context_before=None, voice_session=None, thread_id="dot"):
-        clauses = ["id > ?", "thread_id = ?", "(voice_session IS NULL OR voice_session = ?)"]
+        clauses = ["id > ?", "thread_id = ?", "local_voice_tool=0", "(voice_session IS NULL OR voice_session = ?)"]
         params = [context_after or 0, thread_id or "dot", voice_session]
         if context_before is not None:
             clauses.append("id < ?")
@@ -714,7 +718,7 @@ class Chat:
                 raise AssistantUnavailable("Choose an active ordinary chat for "+local_label+"." if local_exact else "Choose an active ordinary chat for the shared demo.")
 
         def check_voice(connection):
-            if voice_session is not None and (cancelled() or connection.execute(
+            if voice_session is not None and (cancelled() or self.local_tool_call_guard(voice_session) or local_tod_tools.marked(connection,voice_session) or connection.execute(
                 "SELECT 1 FROM call_ends WHERE session = ?", (voice_session,)
             ).fetchone()):
                 raise VoiceTurnCancelled
@@ -1036,6 +1040,7 @@ class Chat:
                         {"role": "assistant", "content": answer, "sources": sources, "files": [], "createdAt": now_ts},
                     ]
                 connection.execute("BEGIN IMMEDIATE")
+                check_voice(connection)
                 shared_thread_check(connection)
                 # The original unique index protects duplicate same-kind
                 # commits. Also deny a concurrent opposite-kind commit while
@@ -1604,6 +1609,7 @@ class Handler(BaseHTTPRequestHandler):
                 **({"cloud":True,"ready":True,"message":"Personal speech-to-text connection"} if personal_audio.get(self,"stt") else
                    {"cloud":False,"ready":False,"message":"Microphone unavailable with the selected provider and key."} if self.personal and self.personal.unified_speech else {}),
                 "personalSpeech":personal_audio.public(self),
+                "privateCalculatorCall": bool(getattr(self,"owner",None) and getattr(self.server,"local_tod_tools",None)),
                 "previewSeconds": PREVIEW_SECONDS, "previewTimeout": PREVIEW_TIMEOUT,
                 "sharedTODCallConfigured": bool(getattr(self, "owner", None) and not self.personal and
                     getattr(self.server, "shared_tod_call", None)),
@@ -1789,7 +1795,7 @@ class Handler(BaseHTTPRequestHandler):
         size = int(lengths[0]) if lengths else 0
         path = self.path.partition("?")[0]
         limit = 2 * 1024 * 1024  # 60s raw mono PCM or >1 MiB base64 file + JSON.
-        if path in ("/api/local-tool-preview", "/api/local-tool-preview-scope"):
+        if path in ("/api/local-tool-preview", "/api/local-tool-preview-scope") or path in local_tod_tools.ROUTES:
             limit = 2048
         elif path == "/api/image/convert":
             from backend.local_image_tools import MAX_INPUT_BYTES
@@ -1819,6 +1825,12 @@ class Handler(BaseHTTPRequestHandler):
             return
         if not self._is_local():
             return
+        if self.path in local_tod_tools.ROUTES:
+            pilot=getattr(self.server,"local_tod_tools",None)
+            if pilot is None:
+                self.close_connection=True
+                return self._json(404,{"error":"Private calculator calls unavailable."})
+            return pilot.handle(self)
         if self.path in ("/api/local-tool-preview", "/api/local-tool-preview-scope"):
             return self._local_tool_preview(verify_only=self.path == "/api/local-tool-preview-scope")
         local_capability=tool_registry.by_route(self.path)
@@ -1866,10 +1878,14 @@ class Handler(BaseHTTPRequestHandler):
             return handle(self)
         if self.path == "/api/provider/usage":
             return self._personal_provider_usage()
-        if self.path == "/api/provider/audio":
-            return personal_audio.handle(self)
-        if self.path == "/api/provider":
-            return self._provider_change()
+        if self.path in ("/api/provider/audio","/api/provider"):
+            pilot=getattr(self.server,"local_tod_tools",None)
+            if pilot and getattr(self,"owner",None):
+                # Fence the complete provider mutation, including disconnect
+                # and late authorization, without holding the pilot lock over I/O.
+                with pilot.provider_change(self.owner):
+                    return personal_audio.handle(self) if self.path.endswith("/audio") else self._provider_change()
+            return personal_audio.handle(self) if self.path.endswith("/audio") else self._provider_change()
         if self.path == "/api/delegated-tasks":
             return delegated_task_api.handle(self)
         if self.path == "/api/workspace":
@@ -2534,6 +2550,8 @@ class Handler(BaseHTTPRequestHandler):
                     getattr(self,"owner",None),hosted_only=True)
             current_generation=self.chat.state.generation
             if current_generation!=before_generation:
+                pilot=getattr(self.server,"local_tod_tools",None)
+                if pilot and getattr(self,"owner",None):pilot.revoke_owner(self.owner)
                 connections=getattr(getattr(getattr(self.server,"accounts",None),"providers",None),"audio",None)
                 owner=getattr(self,"owner",None)
                 if connections is not None and owner is not None:
@@ -2597,11 +2615,27 @@ class Handler(BaseHTTPRequestHandler):
             if verified_shared_turns is None and not personal_audio.end_thread_matches(
                     self,call_uuid(data.get("session")),str(data.get("threadId") or "dot")[:64]):
                 raise ValueError("Call conversation changed.")
-            calls = self.chat.state.record_call_end(data, verified_shared_turns=verified_shared_turns)
+            pilot=getattr(self.server,"local_tod_tools",None)
+            sid=call_uuid(data.get("session"))
+            # Check exact known private scope before the ordinary call-end
+            # fallback; hold manager -> state ordering through the local End
+            # transaction so same-owner sibling sessions cannot fabricate a
+            # pending transcript or invalidate another active pilot.
+            generation=data.get("generation")
+            if type(generation) is not int or generation<0:raise ValueError("Invalid call generation.")
+            scope=pilot.legacy_end_scope(self.owner,self.session_id,self.chat,sid,generation) if pilot and getattr(self,"owner",None) else nullcontext(False)
+            with scope as private_receipt:
+                with self.chat.state.lock, closing(storage.connect(self.chat.database)) as db:
+                    local_only=private_receipt or local_tod_tools.marked(db,sid)
+                if local_only and verified_shared_turns is not None:
+                    raise ValueError("Call conversation changed.")
+                calls=self.chat.state.record_call_end(data,verified_shared_turns=verified_shared_turns,private_local_tool=local_only)
             # Retire ephemeral own-call context for this exact authenticated
             # session only after the validated text/duration record commits.
             if verified_shared_turns is None and getattr(self, "audio_enabled", False):
                 personal_audio.end_call(self, data["session"])
+        except local_tod_tools.Denied:
+            self._json(409,{"error":"Private calculator call belongs to a different session or generation."})
         except PermissionError:
             self._json(HTTPStatus.FORBIDDEN, {"error": "Shared call history is unavailable for this sign-in."})
         except (ValueError, RecursionError):
@@ -2611,7 +2645,7 @@ class Handler(BaseHTTPRequestHandler):
         except sqlite3.Error as exc:
             self._database_error(exc)
         else:
-            self.chat.recap_ready.set()
+            if not local_only:self.chat.recap_ready.set()
             self._json(HTTPStatus.OK, {"calls": calls})
 
     def _toggle_reaction(self):
@@ -2916,7 +2950,18 @@ class Handler(BaseHTTPRequestHandler):
                        for k, v in data.items()):
                     raise ValueError("The host manages AI providers and credentials.")
                 data = {k: v for k, v in data.items() if k not in restricted}
-            self.chat.state.update_config(data)
+            pilot=getattr(self.server,"local_tod_tools",None)
+            if pilot and getattr(self,"owner",None) and ("ui_prefs" in data or "ui_prefs_patch" in data):
+                old=json.loads(self.chat.state.get_config().get("ui_prefs") or "{}")
+                changed_keys=("sttEngine","tinyAsrLanguage","tinyAsrRememberModel")
+                patch=data.get("ui_prefs_patch")
+                updated=({**old,**patch} if isinstance(patch,dict) else json.loads(str(data.get("ui_prefs") or "{}")))
+                if not isinstance(updated,dict):raise ValueError("Invalid user preferences.")
+                if any(old.get(k)!=updated.get(k) for k in changed_keys):
+                    with pilot.provider_change(self.owner):
+                        self.chat.state.update_config(data)
+                else:self.chat.state.update_config(data)
+            else:self.chat.state.update_config(data)
             raw_cfg = self.chat.state.get_config()
             tts = tts_capabilities(raw_cfg)
             self._json(HTTPStatus.OK, {
@@ -3232,6 +3277,7 @@ def main():
     server_type = PublicWorkspaceHTTPServer if hosted and os.getenv("OXYGEN_UNIFIED_ENTRY") == "pilot" else ThreadingHTTPServer
     with server_type((args.host, args.port), handler) as server:
         server.accounts = accounts
+        server.local_tod_tools = local_tod_tools.Pilot() if accounts and voice_install.enabled() and local_tod_tools.permitted(args.host,os.environ) else None
         # Hosted storage and feature activation must both be reviewed. A
         # trusted local signed-in account workspace may run the local pump.
         local_tasks = bool(accounts and not storage.remote_enabled() and
@@ -3262,6 +3308,8 @@ def main():
         from backend.providers import HostedPersonalAPI, HostedVerifiedTextAPI
         server.hosted_personal_api = HostedPersonalAPI.from_env(os.environ)
         server.hosted_verified_text_api = HostedVerifiedTextAPI.from_env(os.environ)
+        if server.hosted_oauth or server.hosted_personal_api or server.hosted_verified_text_api:
+            server.local_tod_tools=None
         if os.getenv("OXYGEN_UNIFIED_ENTRY") == "pilot":
             from backend.unified_runtime import configured_entry
             server.oxygen_unified = configured_entry(ROOT, accounts)

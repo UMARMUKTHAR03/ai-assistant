@@ -163,6 +163,8 @@ class Accounts:
 
     def revoke_session_connections(self, server, session, others_for=None):
         """Invalidate in-flight provider exchanges and installed local keys together."""
+        local_tools=getattr(server,"local_tod_tools",None)
+        if local_tools:local_tools.revoke(session,others_for=others_for)
         general=getattr(server,"general_free_text",None)
         if general:general.revoke(session,others_for=others_for)
         tod=getattr(server,"shared_tod_call",None)
@@ -317,7 +319,8 @@ class Accounts:
                 h.close_connection=True
                 h._json(403,{"error":"Use your original sign-in method to manage this connection or account security."})
                 return False
-        if path in ("/api/local-tool-preview", "/api/local-tool-preview-scope"):
+        from backend.local_tod_tools import ROUTES as private_calculator_routes
+        if path in ("/api/local-tool-preview", "/api/local-tool-preview-scope") or path in private_calculator_routes:
             if h.command != "POST" or h.path != path:
                 h.close_connection = True
                 h._json(404, {"error": "Not found."})
@@ -435,7 +438,12 @@ class Accounts:
                             return h._json(409, {"error": "Account changed. Sign in again."})
                     except (KeyError, ValueError, RecursionError):
                         return h._json(400, {"error": "Use a different password of 10–256 characters."})
-                db.execute("DELETE FROM sessions WHERE owner=? AND digest<>?", (uid,digest(token)))
+                pilot=getattr(h.server,"local_tod_tools",None)
+                if pilot:
+                    with pilot.provider_change(uid):
+                        db.execute("DELETE FROM sessions WHERE owner=? AND digest<>?", (uid,digest(token)))
+                        db.commit()
+                else:db.execute("DELETE FROM sessions WHERE owner=? AND digest<>?", (uid,digest(token)))
             self.revoke_session_connections(h.server,digest(token),others_for=uid)
             h._json(200, {"ok":True})
             return False
@@ -501,8 +509,14 @@ class Accounts:
         secure = "; Secure" if h.headers["Origin"].startswith("https://") else ""
         flags = "; HttpOnly; SameSite=Lax; Path=/" + secure
         if path == "/auth/logout":
-            db.execute("DELETE FROM sessions WHERE digest=?", (digest(token),))
-            db.commit()
+            pilot=getattr(h.server,"local_tod_tools",None)
+            if pilot:
+                with pilot.session_revocation(digest(token)):
+                    db.execute("DELETE FROM sessions WHERE digest=?", (digest(token),))
+                    db.commit()
+            else:
+                db.execute("DELETE FROM sessions WHERE digest=?", (digest(token),))
+                db.commit()
             self.revoke_session_connections(h.server,digest(token))
             h.session_cookie = "bot_session=; Max-Age=0" + flags
             h._json(200, {"ok": True})
@@ -547,8 +561,15 @@ class Accounts:
             uid = row[0]
         self.revoke_session_connections(h.server,digest(token))
         new_token = secrets.token_urlsafe(32)
-        db.execute("DELETE FROM sessions WHERE expires<=? OR digest=?", (now, digest(token)))
-        db.execute("INSERT INTO sessions VALUES(?,?,?)", (digest(new_token), uid, now + TTL))
-        db.commit()
+        pilot=getattr(h.server,"local_tod_tools",None)
+        if pilot:
+            with pilot.session_revocation(digest(token)):
+                db.execute("DELETE FROM sessions WHERE expires<=? OR digest=?", (now, digest(token)))
+                db.execute("INSERT INTO sessions VALUES(?,?,?)", (digest(new_token), uid, now + TTL))
+                db.commit()
+        else:
+            db.execute("DELETE FROM sessions WHERE expires<=? OR digest=?", (now, digest(token)))
+            db.execute("INSERT INTO sessions VALUES(?,?,?)", (digest(new_token), uid, now + TTL))
+            db.commit()
         h.session_cookie = f"bot_session={new_token}; Max-Age={TTL}" + flags
         h._json(200, {"ok": True})

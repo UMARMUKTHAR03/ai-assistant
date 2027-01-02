@@ -694,6 +694,9 @@ class AssistantState:
     def call_transcript(self, session, *, allow_task_handoff=False):
         sid = call_uuid(session)
         with self.lock, closing(storage.connect(self.database)) as connection:
+            if (connection.execute("SELECT 1 FROM messages WHERE voice_session=? AND local_voice_tool=1 LIMIT 1",(sid,)).fetchone()
+                    and not self._handoff_tod(connection)):
+                raise ValueError("Calculator call conversation unavailable.")
             row = connection.execute(
                 "SELECT duration, recap, interrupted, thread_id, task_handoff_turns FROM call_ends WHERE session = ?", (sid,)
             ).fetchone()
@@ -744,7 +747,7 @@ class AssistantState:
                 "messages": turns,
             }
 
-    def record_call_end(self, data, *, verified_shared_turns=None):
+    def record_call_end(self, data, *, verified_shared_turns=None, private_local_tool=False):
         session = call_uuid(data.get("session"))
         thread_id = str(data.get("threadId") or "dot")[:64]
         numbers = [data.get(key) for key in ("generation", "duration", "voice", "typed")]
@@ -767,6 +770,21 @@ class AssistantState:
             if connection.execute("SELECT 1 FROM messages WHERE voice_session=? AND thread_id<>? LIMIT 1",(session,thread_id)).fetchone() or connection.execute(
                     "SELECT 1 FROM call_ends WHERE session=? AND thread_id<>? LIMIT 1",(session,thread_id)).fetchone():
                 raise ValueError("Call conversation changed.")
+            marked = connection.execute("SELECT 1 FROM messages WHERE voice_session=? AND local_voice_tool=1 LIMIT 1",(session,)).fetchone()
+            if marked or private_local_tool:
+                if thread_id!="dot" or verified_shared_turns is not None:
+                    raise ValueError("Call conversation changed.")
+                # Only real completed persisted pairs count. No untrusted
+                # interrupted text, client recap, synthetic completion or model.
+                paired=connection.execute("""SELECT voice_turn FROM messages WHERE voice_session=? AND thread_id='dot'
+                     AND local_voice_tool=1 GROUP BY voice_turn HAVING count(*)=2
+                     AND sum(CASE WHEN role='user' THEN 1 ELSE 0 END)=1
+                     AND sum(CASE WHEN role='assistant' THEN 1 ELSE 0 END)=1 LIMIT 21""",(session,)).fetchall()
+                if len(paired)>20:raise ValueError("Invalid calculator call.")
+                voice=len(paired)
+                typed=0
+                pending=None
+                turns=[]
             if verified_shared_turns is not None:
                 from backend.personal_audio import call_thread_allowed
                 if not call_thread_allowed(connection,thread_id,session):raise ValueError("Shared call conversation unavailable.")
@@ -818,7 +836,7 @@ class AssistantState:
             if self.snapshot(connection)[3]:
                 return None
             row = connection.execute(
-                "SELECT session, recap_turns FROM call_ends WHERE recap_turns IS NOT NULL ORDER BY id LIMIT 1"
+                "SELECT session, recap_turns FROM call_ends WHERE recap_turns IS NOT NULL AND NOT EXISTS (SELECT 1 FROM messages WHERE voice_session=call_ends.session AND local_voice_tool=1) ORDER BY id LIMIT 1"
             ).fetchone()
             if row is None:
                 return None

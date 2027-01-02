@@ -972,6 +972,7 @@ function queueReply(send, shouldSend = () => true, visible = () => true) {
 }
 
 function submitTextTurn(turn) {
+    if(activeCall?.localToolPilot || pendingCallSetup?.localId){showTurnStatus("End the private calculator call before sending typed chat or files. Your draft is unchanged.",true);return false;}
     const exactCandidate=!turn.attachments?.length&&!turn.files?.length&&!turn.reuseAttachmentsFrom&&!turn.editMessageId&&!turn.planOnly&&!window.studyForThisTurn?.()&&!handleCallText&&!activeCall&&!capture;
     const selected=exactCandidate&&selectExactTool(turn.message);
     if(window.localDerivativeIntent?.(turn.message)&&(!exactCandidate||!window.localDerivativeBounded?.(turn.message)||!derivativeScope(turn.threadId??activeThreadId)||selectedFiles.length||activeReplyQuote||window.planForThisTurn?.())){
@@ -3326,6 +3327,9 @@ form.addEventListener("submit", async (event) => {
     // including programmatic submission; task controls remain independent.
     if(window.delegatedTaskPending?.()){
         showTurnStatus("Wait for the separate task or cancel it first.",true);return;
+    }
+    if(activeCall?.localToolPilot || pendingCallSetup?.localId){
+        showTurnStatus("End the private calculator call before sending typed chat or files. Your draft is unchanged.",true);return;
     }
     const epoch = threadEpoch;
     const rawMessage = composerCommand();

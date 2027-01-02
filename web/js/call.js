@@ -31,6 +31,69 @@ caption.id = "call-caption";
 callDetail.after(caption);
 // Each hosted call starts in its owning foreground view with provider consent.
 const SHARED_TOD="/api/shared-tod-call/";
+const LOCAL_TOD="/api/local-tod-tool/";
+const privateCalculatorEligible=(tinyASR,tinyAuto,tinyLang,tinyRemember,selection)=>Boolean(
+    micConfig?.privateCalculatorCall && location.hostname==="127.0.0.1" && activeThreadId==="dot" &&
+    window.account && workspaceSessionContext && tinyASR && !tinyAuto && ["en","ta"].includes(tinyLang) &&
+    tinyRemember && window.publisherVoice?.enabled && !selection.name && !selection.stt && !selection.tts &&
+    !window.sharedDemoSelected?.() && !sharedTODAvailable() && !assistantPaused && !input.readOnly &&
+    !capture && !activeSendingTurn() && !pendingTextTurns.size && !selectedFiles.length && !readingFiles &&
+    !activeReplyQuote && !input.value && !document.hidden && !chatSurface.hidden);
+function privateCalculatorRequest(op,data,signal){
+    return boundedDictationRequest(LOCAL_TOD+op,{method:"POST",cache:"no-store",keepalive:op==="end",
+        headers:{"Content-Type":"application/json"},body:JSON.stringify(data)},10000,signal,"Private calculator call could not be confirmed. No automatic retry.");
+}
+function endPrivateCalculator(session,generation){
+    const ctrl=new AbortController();
+    void privateCalculatorRequest("end",{session,generation},ctrl.signal).catch(()=>{});
+}
+function privateCalculatorChoice(attempt){
+    return new Promise(resolve=>{
+        const dialog=attempt.dialog=prefDialog("Private local calculator call");
+        let done=false;
+        const finish=value=>{if(done)return;done=true;resolve(value);if(dialog.open)dialog.close();};
+        dialog.addEventListener("close",()=>finish(null),{once:true});
+        dialog.append(prefNode("p","Calculator-only pilot: use your already installed TinyASR language pack for a foreground TOD call. Microphone audio stays in this browser; only final recognized text goes to this local computer to answer an exact supported clock or algebra question. Completed pairs are saved in private call history; no model, web search, automatic tasks, recap, audio reply or provider fallback. Up to 5 minutes / 20 completed questions. Ordinary voice calls remain separate."),
+            prefButton("Start private calculator call",event=>{if(event.isTrusted)finish("local");}),
+            prefButton("Ordinary call",event=>{if(event.isTrusted)finish("ordinary");}),
+            prefButton("Cancel",()=>finish(null)));
+    });
+}
+function privateCalculatorText(){showTurnStatus("End the private calculator call before sending typed chat. Your draft is unchanged.",true);return false;}
+function privateCalculatorResult(data,common,message,final=false){
+    const keys=["answer","capability","generation","message","session","sources","turn",...(final?["ok"]:[])].sort().join(",");
+    return Boolean(data&&typeof data==="object"&&Object.keys(data).sort().join(",")===keys&&
+        (!final||data.ok===true)&&data.session===common.session&&data.generation===common.generation&&data.turn===common.turn&&data.message===message&&
+        ["local.current_clock","local.exact_algebra"].includes(data.capability)&&typeof data.answer==="string"&&
+        data.answer.length>0&&data.answer.length<=12000&&Array.isArray(data.sources)&&
+        data.sources.length<=(data.capability==="local.current_clock"?1:0)&&data.sources.every(row=>
+            row&&Object.keys(row).sort().join(",")==="dateType,publisher,retrieved,title,url"&&
+            row.publisher==="IANA"&&row.title==="IANA time zone database 2026f"&&row.url==="https://www.iana.org/time-zones/releases/2026f"&&
+            typeof row.retrieved==="string"&&row.retrieved.length<=64&&row.dateType==="retrieved"));
+}
+function samePrivateCalculatorResult(first,final){
+    return first.capability===final.capability&&first.answer===final.answer&&first.message===final.message&&
+        first.sources.length===final.sources.length&&first.sources.every((row,i)=>
+            ["dateType","publisher","retrieved","title","url"].every(key=>row[key]===final.sources[i][key]));
+}
+async function privateCalculatorTurn(call,work,transcript,current){
+    const turn=crypto.randomUUID(), common={session:call.id,generation:call.generation,nonce:call.localToolPilot.nonce,turn};
+    showCall(call,"Thinking");
+    const result=await privateCalculatorRequest("turn",{...common,message:transcript},work.abort.signal);
+    if(!current())return;
+    if(!privateCalculatorResult(result,common,transcript))throw Error("Invalid calculator result.");
+    const final=await privateCalculatorRequest("scope",common,work.abort.signal);
+    if(!current())return;
+    if(!privateCalculatorResult(final,common,transcript,true)||!samePrivateCalculatorResult(result,final))throw Error("Calculator result changed.");
+    // The final scope response is followed immediately by the synchronous
+    // owner/work fence above and display; never a second calculation.
+    call.tinyInterim="";call.preview="";
+    recordSpeech(call,"user",transcript);
+    recordSpeech(call,"assistant",final.answer,final.sources);
+    call.completedVoiceTurns.push(turn);
+    call.notice="Private calculator answer. Text only; open Transcript for the complete result.";
+    if(call.completedVoiceTurns.length>=20){endCall(false);showTurnStatus("Private calculator call completed its 20-question limit.");}
+}
 const sharedTODAvailable=(thread=activeThreadId)=>Boolean((thread==="dot" || window.sharedDemoSelected?.() && personalVoiceThreadAllowed(thread,true)) && window.account && workspaceSessionContext &&
     micConfig?.sharedTODCallConfigured && !window.personalProvider && !window.personalSpeech?.stt && !window.personalSpeech?.tts && !workspaceSessionBlocked);
 const tinyCallSelection=()=>Boolean(window.tinyAsrSelected?.()||window.tinyAsrAutoSelected?.());
@@ -157,7 +220,7 @@ captionToggle.title = "Live captions";
 captionToggle.setAttribute("aria-label", "Live captions");
 captionToggle.setAttribute("aria-controls", "call-caption");
 captionToggle.onclick = () => {
-    if (!activeCall) return;
+    if (!activeCall || activeCall.localToolPilot) return;
     activeCall.captions = !(activeCall.captions ?? defaultCallCaptions(activeCall));
     renderLiveTranscript(activeCall);
 };
@@ -247,7 +310,7 @@ function syncBackgroundControl(call) {
     const enabled = Boolean(backgroundTOD(call));
     callBackground.setAttribute("aria-pressed", String(enabled));
     callBackgroundState.textContent = enabled ? "On" : "Off";
-    callBackground.disabled = !(call?.mode === "dot" && !call.tinyAuto && call.connected && callMediaAllowed(call));
+    callBackground.disabled = !(call?.mode === "dot" && !call.tinyAuto && !call.localToolPilot && call.connected && callMediaAllowed(call));
 }
 callBackground.addEventListener("click", event => {
     // Background capture permission requires a genuine user gesture.
@@ -256,7 +319,7 @@ callBackground.addEventListener("click", event => {
     const call = activeCall;
     // Foreground-only permission change, scoped to this connected call.
     // Never infer consent from navigation, a preference, or a stale control.
-    if (call?.mode !== "dot" || call.tinyAuto || !call.connected || !callMediaAllowed(call) ||
+    if (call?.mode !== "dot" || call.tinyAuto || call.localToolPilot || !call.connected || !callMediaAllowed(call) ||
         !callViewVisible(call) || document.hidden) return;
     call.background = !call.background;
     syncBackgroundControl(call);
@@ -650,9 +713,11 @@ const callOwnerCurrent = call => !workspaceSessionBlocked && tinyCallSettingsMat
     (call.sttRevision || null)===(window.personalSpeech?.stt?.revision || null) &&
     (call.ttsRevision || null)===(window.personalSpeech?.tts?.revision || null) &&
     (!(call.personalVoice || call.sharedTOD) || personalVoiceThreadAllowed(call.threadId)) &&
+    (!call.localToolPilot || (!window.personalProvider && !window.personalSpeech?.stt && !window.personalSpeech?.tts && !window.sharedDemoSelected?.() && window.publisherVoice?.enabled)) &&
     (!call.sharedTOD || (!window.personalProvider && !window.personalSpeech?.stt && !window.personalSpeech?.tts &&
         (!call.sharedModeSelected || window.sharedDemoSelected?.())));
 const callMediaAllowed = call => Boolean(call && activeCall === call && callOwnerCurrent(call) && !call.suspended &&
+    (!call.localToolPilot || performance.now()<call.localToolPilot.deadline) &&
     (backgroundTOD(call) || (callViewVisible(call) && !document.hidden)));
 function syncCallTitle() {
     // The page title belongs to the visible workspace, not the call lifecycle.
@@ -807,9 +872,9 @@ function syncCallSurface() {
     // A minimized card cannot preview a source. Do not allow a new share from
     // the separate header menu until the user restores the visible call card.
     const videoControl = document.querySelector("#call-video");
-    if (videoControl) {videoControl.disabled = minimized || Boolean(visibleCall?.sharedTOD || visibleCall?.personalVoice);
+    if (videoControl) {videoControl.disabled = minimized || Boolean(visibleCall?.sharedTOD || visibleCall?.personalVoice || visibleCall?.localToolPilot);
         videoControl.hidden=Boolean(voiceMode&&visibleCall?.sharedTOD);}
-    captionToggle.disabled = minimized;
+    captionToggle.disabled = minimized || Boolean(visibleCall?.localToolPilot);
     callMinimize.disabled = minimized;
     callOptions.hidden=!visibleCall;callOptionsToggle.hidden=voiceMode;
     if(!visibleCall||minimized)setCallOptionsExpanded(false);
@@ -1013,6 +1078,7 @@ function showCall(call, phase, detail = "") {
 }
 
 function interruptVoice(call) {
+    if(call.localToolPilot){endCall(false);showTurnStatus("Private calculator call interrupted. No automatic restart.");return;}
     if(call.tinyASR && call.tinyTurn===call.work?.tinyRecording)closeTinyCallTurn(call);
     if(call.sharedTOD){
         if(call.mode==="dot"){endCall(false);showTurnStatus("Shared call stopped.");return;}
@@ -1055,7 +1121,7 @@ function selectedDeviceMithi(){
     return Boolean(!window.personalProvider?.unifiedSpeech && !window.personalProvider?.speech && !window.personalSpeech?.tts && window.mithiTTS?.selected(voicePreference()));
 }
 function syncVoiceMonitor(call) {
-    if (!callMediaAllowed(call) || call.captureFault || call.sharedTOD || call.tinyAuto || call.mithiStart || selectedDeviceMithi() || window.mithiTTS?.busy() || (call.tinyASR && !call.tinyRemember) || !window.prefs?.handsFree || call.muted || call.phase !== "Speaking" || !call.work?.abort) {
+    if (!callMediaAllowed(call) || call.captureFault || call.sharedTOD || call.localToolPilot || call.tinyAuto || call.mithiStart || selectedDeviceMithi() || window.mithiTTS?.busy() || (call.tinyASR && !call.tinyRemember) || !window.prefs?.handsFree || call.muted || call.phase !== "Speaking" || !call.work?.abort) {
         stopVoiceMonitor(call);
         return;
     }
@@ -1217,6 +1283,10 @@ async function confirmTinyCallAccount(call,turn){
     if(!window.account)return !workspaceSessionContext; // local single-user mode, no account
     if(!workspaceSessionContext||window.account.sessionContext!==workspaceSessionContext)return false;
     try{
+        if(call.localToolPilot){
+            const d=await privateCalculatorRequest("scope",{session:call.id,generation:call.generation,nonce:call.localToolPilot.nonce,turn:null},turn.tinyAbort.signal);
+            return d?.ok===true&&d.session===call.id&&d.generation===call.generation&&d.turn===null&&valid();
+        }
         const d=await boundedDictationRequest("/api/session",{method:"GET",cache:"no-store"},5000,turn.tinyAbort.signal,"Call account unavailable.");
         return d?.ok===true && valid();
     }catch{return false;}
@@ -1228,7 +1298,7 @@ async function prepareTinyCallTurn(call,turn){
     const current=()=>call.tinyTurn===turn && callMediaAllowed(call) && !assistantPaused && !call.muted && !turn.tinyAbort.signal.aborted;
     if(!await confirmTinyCallAccount(call,turn))throw Error("Call account unavailable.");
     const savePreview=text=>{
-        if(!current() || call.recording!==turn || !callViewVisible(call) || document.hidden || window.prefs?.liveTranscript===false)return;
+        if(call.localToolPilot || !current() || call.recording!==turn || !callViewVisible(call) || document.hidden || window.prefs?.liveTranscript===false)return;
         if(!(call.captions ?? defaultCallCaptions(call)) && !(transcriptOpen && transcriptSession===call.id))return;
         turn.tinyPreview=String(text).slice(-1500);
         if(turn.tinyCheckTimer||turn.tinyChecking)return;
@@ -1248,6 +1318,7 @@ async function prepareTinyCallTurn(call,turn){
         if(!current()||!await confirmTinyCallAccount(call,turn)||!current())throw Error("Call account changed during language setup.");
         return;
     }
+    if(call.localToolPilot && (!window.publisherVoice?.enabled || !await window.publisherVoice.have("asr",call.tinyLang) || !current()))throw Error("Install the private language pack explicitly, then start again.");
     const session=await window.openTinyAsrSession({lang:call.tinyLang,rememberModel:call.tinyRemember,
         mode:"stream",isCurrent:current,abortSignal:turn.tinyAbort.signal,onPreview:savePreview,
         onError:()=>{if(current())stopTinyCallFailure(call,turn);}});
@@ -1871,12 +1942,22 @@ async function completeCallRecording(call, automatic = false) {
             call.notice = transcript ? "The transcript was too long. Try a shorter turn." : "No words were recognized. Try speaking again.";
             return;
         }
-        if(call.personalVoice && spokenEndCallCommand(transcript)){
+        if((call.personalVoice || call.localToolPilot) && spokenEndCallCommand(transcript)){
             // This explicit control never goes to the chat model or consumes
             // a TTS request. Previously completed transcript text is saved
             // by the same normal End path; no synthetic assistant answer.
             const visible=callViewVisible(call);endCall(visible);
             if(visible)showTurnStatus("Call ended by your spoken instruction.");
+            return;
+        }
+        if(call.localToolPilot){
+            try{await privateCalculatorTurn(call,work,transcript,current);}
+            catch(error){
+                if(current()){
+                    if(error.status===400)call.notice=error.message;
+                    else {endCall(false); showTurnStatus("Private calculator call stopped. A completed answer may be saved in Call history. No fallback or automatic retry.",true);}
+                }
+            }
             return;
         }
         recordSpeech(call, "user", transcript);
@@ -2055,7 +2136,7 @@ async function saveEndedCall(call, duration) {
     // The personal typed-call contract sends only the ongoing call's bounded
     // recent context to the chosen providers. Do not schedule an automatic recap
     // through any other model after the conversation ends.
-    const completedVoiceTurns = !call.personalVoice && call.completedVoiceTurns.length <= 1000 ? call.completedVoiceTurns : [];
+    const completedVoiceTurns = !call.personalVoice && !call.localToolPilot && call.completedVoiceTurns.length <= 1000 ? call.completedVoiceTurns : [];
     try {
         const data = await request("/api/call-end", {
             method: "POST",
@@ -2106,6 +2187,8 @@ function endCall(restoreFocus = true, record = true, notifyShared = true) {
             transcriptOpen=false;transcriptSession=null;transcriptMessagesEl.replaceChildren();
         }
     }
+    if(call.localToolPilot && notifyShared && !workspaceSessionBlocked && call.tinyOwner===window.account && call.tinyContext===workspaceSessionContext)
+        endPrivateCalculator(call.id,call.generation);
     call.phase = "Ending";
     window.stopCallVideo?.();
     stopVoiceMonitor(call);
@@ -2164,6 +2247,9 @@ function clearCallSetup(attempt, notifyShared = true) {
     if (pendingCallSetup !== attempt) return;
     pendingCallSetup = null;
     attempt.controller?.abort();
+    if(attempt.dialog?.open)attempt.dialog.close();
+    if(notifyShared && attempt.startRequested && attempt.localId && !workspaceSessionBlocked && workspaceSessionContext===attempt.context && attempt.account===window.account)
+        endPrivateCalculator(attempt.localId,attempt.generation);
     if(attempt.sharedId){
         if(notifyShared && !workspaceSessionBlocked && workspaceSessionContext===attempt.context &&
             attempt.account===window.account && window.account?.sessionContext===attempt.context)
@@ -2226,7 +2312,8 @@ callOpen.addEventListener("click", async () => {
         if (!chatSurface.hidden) showTurnStatus("Finish the other voice session before starting another.");
         return;
     }
-    if(!activeCall&&!sharedTODAvailable()&&!window.sharedDemoSelected?.()&&window.publisherVoice?.setupReplyVoice?.())return;
+    const offerCalculator=!activeCall&&privateCalculatorEligible(tinyASR,tinyAuto,tinyLang,tinyRemember,selectedProvider);
+    if(!offerCalculator&&!activeCall&&!sharedTODAvailable()&&!window.sharedDemoSelected?.()&&window.publisherVoice?.setupReplyVoice?.())return;
     window.closeSkydive?.();
     if (!activeCall) {
         if (assistantPaused) {
@@ -2246,7 +2333,35 @@ callOpen.addEventListener("click", async () => {
             startEpoch === threadEpoch && startThread === activeThreadId && !chatSurface.hidden &&
             startAccount===window.account && startContext===workspaceSessionContext && startGeneration===assistantGeneration &&
             sameCallProvider(selectedProvider,selectedCallProvider()) && sharedModeSelected===Boolean(window.sharedDemoSelected?.());
-        if (!micConfig?.ready) {
+        let localToolPilot=null;
+        if(offerCalculator){
+            const choose=pendingCallSetup={tinyAuto,account:startAccount,context:startContext,generation:startGeneration};
+            let choice;
+            try{choice=await privateCalculatorChoice(choose);}
+            finally{if(pendingCallSetup===choose)clearCallSetup(choose);}
+            if(!choice || !sameStart() || activeCall || assistantPaused)return;
+            if(choice==="local"){
+                if(!privateCalculatorEligible(tinyASR,tinyAuto,tinyLang,tinyRemember,selectedProvider))return;
+                const attempt=pendingCallSetup={tinyAuto,controller:new AbortController(),account:startAccount,context:startContext,generation:startGeneration,localId:crypto.randomUUID()};
+                const requestedAt=performance.now();
+                try{
+                    if(!await window.publisherVoice.have("asr",tinyLang)){
+                        if(pendingCallSetup===attempt&&sameStart())showTurnStatus("Install the selected TinyASR language pack explicitly in Voice settings, then start again. No microphone opened.",true);
+                        return;
+                    }
+                    if(pendingCallSetup!==attempt||!sameStart()||!privateCalculatorEligible(tinyASR,tinyAuto,tinyLang,tinyRemember,selectedProvider))return;
+                    attempt.startRequested=true;
+                    const data=await privateCalculatorRequest("start",{session:attempt.localId,generation:startGeneration,consent:true,language:tinyLang},attempt.controller.signal);
+                    if(pendingCallSetup!==attempt||!sameStart()||!privateCalculatorEligible(tinyASR,tinyAuto,tinyLang,tinyRemember,selectedProvider))return;
+                    if(data?.session!==attempt.localId||data.generation!==startGeneration||typeof data.nonce!=="string"||
+                            !/^[A-Za-z0-9_-]{43}$/.test(data.nonce)||data.seconds!==300||data.turns!==20)throw Error("Invalid private calculator call setup.");
+                    localToolPilot={session:attempt.localId,nonce:data.nonce,deadline:requestedAt+300000};
+                    attempt.localId="";
+                }catch(error){if(pendingCallSetup===attempt&&sameStart())showTurnStatus(error.message,true);return;}
+                finally{if(pendingCallSetup===attempt)clearCallSetup(attempt);}
+            }else if(window.publisherVoice?.setupReplyVoice?.())return;
+        }
+        if (!localToolPilot && !micConfig?.ready) {
             const attempt = pendingCallSetup = {tinyAuto};
             callOpen.setAttribute("aria-busy", "true");
             callOpen.setAttribute("aria-label", "Cancel call setup");
@@ -2260,7 +2375,7 @@ callOpen.addEventListener("click", async () => {
         if (!sameStart() || assistantPaused) return;
         // Ask at the visible Start gesture, not as a permanent UI row or a
         // silently retained preference. Cancel chooses a foreground-only call.
-        const continueAfterConnect=!tinyAuto && startThread==="dot" && todViewVisible() && !document.hidden &&
+        const continueAfterConnect=!localToolPilot && !tinyAuto && startThread==="dot" && todViewVisible() && !document.hidden &&
             window.confirm("Continue TOD audio across chats and tabs? OK keeps the microphone active when you switch away. Cancel limits audio to the TOD view. You can mute or end at any time.");
         if(!sameStart() || assistantPaused)return;
         let sharedSession=null, sharedDeadline=0, sharedPublic=false, sharedReplyVoice="device", sharedGroqTTS=false, deviceVoiceFallback=false;
@@ -2268,7 +2383,7 @@ callOpen.addEventListener("click", async () => {
         // conversation. The normal handset selects the actual eligible shared
         // voice path before local capture, unless a personal provider is active.
         let eligibleShared=false;
-        if(sharedTODAvailable()){
+        if(!localToolPilot && sharedTODAvailable()){
             const check=pendingCallSetup={controller:new AbortController()};
             callOpen.setAttribute("aria-busy","true");callOpen.setAttribute("aria-label","Cancel call setup");
             try {
@@ -2369,7 +2484,8 @@ callOpen.addEventListener("click", async () => {
                 "Shared call is not available for this sign-in. Configure compatible speech to make a local call." : micDiagnostic.textContent, true);
             return;
         }
-        if (activeCall || (!sharedSession&&(input.disabled||!chatReady)) || input.readOnly || capture) {
+        if (activeCall || (!sharedSession&&!localToolPilot&&(input.disabled||!chatReady)) || input.readOnly || capture) {
+            if(localToolPilot)endPrivateCalculator(localToolPilot.session,startGeneration);
             if(sharedSession)sharedTODControl("end",sharedSession);
             showTurnStatus("Call requires a ready microphone and chat. Finish any active recording or message first.", true);
             return;
@@ -2387,7 +2503,7 @@ callOpen.addEventListener("click", async () => {
                 showTurnStatus("Install the private language detector, then start the call again. No microphone was opened.");return;
             }
         }
-        if(tinyASR){
+        if(tinyASR && !localToolPilot){
             // This authorizes this call only. No reuse of the separate provider/audio consent.
             const keyNote=personalVoice?" Your existing selected chat and spoken-reply providers may charge under their own terms.":"";
             const modelNote=tinyAuto?"Automatic language detection is local; already installed language family only. This foreground-only call ends if you leave this view, another family must be installed, language is unclear, or the device cannot keep up. No model downloads during capture. " : window.publisherVoice?.enabled?"The selected installed model loads locally. If removed or evicted, reinstall explicitly in Voice settings; this call never downloads a new publisher pack.":tinyRemember
@@ -2401,20 +2517,22 @@ callOpen.addEventListener("click", async () => {
                 if(!sameStart())return;
                 personalVoiceConsent={account:window.account,context:workspaceSessionContext,selection:selectedProvider};
             }
-        } else if (!sharedSession && !allowTranscription()) return;
+        } else if (!localToolPilot && !sharedSession && !allowTranscription()) return;
         if (activeThreadId === "__temp__") {
             showTurnStatus("Calls save a transcript. Leave temporary chat to start a call.", true);
             return;
         }
         // No background access before the first foreground device grant.
         const background = false;
-        if (!sameStart()){if(sharedSession)sharedTODControl("end",sharedSession);return;}
+        if (!sameStart()){if(sharedSession)sharedTODControl("end",sharedSession);if(localToolPilot)endPrivateCalculator(localToolPilot.session,startGeneration);return;}
         // Unlock one reusable output element during the tap, before any network wait.
         const player = new Audio();
-        const silence = encodeWav({frames: 800, chunks: [new Float32Array(800)]});
-        const silentURL = URL.createObjectURL(new Blob([silence], {type:"audio/wav"}));
-        player.src = silentURL;
-        player.play().catch(() => {}).finally(() => URL.revokeObjectURL(silentURL));
+        if(!localToolPilot){
+            const silence = encodeWav({frames: 800, chunks: [new Float32Array(800)]});
+            const silentURL = URL.createObjectURL(new Blob([silence], {type:"audio/wav"}));
+            player.src = silentURL;
+            player.play().catch(() => {}).finally(() => URL.revokeObjectURL(silentURL));
+        }
         if (activeThreadId === "__draft__") {
             if (callOpen.dataset.connecting) return;
             if(personalVoice && input.value){
@@ -2454,16 +2572,16 @@ callOpen.addEventListener("click", async () => {
         stopReading();
         showTurnStatus("");
         const call = {
-            player, background, continueAfterConnect, tinyASR, tinyAuto, tinyLang, tinyRemember, tinyOwner:startAccount, tinyContext:startContext, sharedModeSelected, sharedTOD:sharedSession, sharedDeadline, sharedPublic, sharedReplyVoice, deviceVoiceFallback, owner:window.account?.storageKey, context:window.account?.sessionContext,
+            player, background, continueAfterConnect, localToolPilot, tinyASR, tinyAuto, tinyLang, tinyRemember, tinyOwner:startAccount, tinyContext:startContext, sharedModeSelected, sharedTOD:sharedSession, sharedDeadline, sharedPublic, sharedReplyVoice, deviceVoiceFallback, owner:window.account?.storageKey, context:window.account?.sessionContext,
             generation:assistantGeneration, personalVoice, chatProvider:selectedProvider.name, chatRevision:selectedProvider.chat,
             sttRevision:selectedProvider.stt, ttsRevision:selectedProvider.tts, muted: false, minimized: false, queuedText: null, notice: "", startedAt: performance.now(),
-            id: sharedSession ? sharedSession.replace(/^(.{8})(.{4})(.{4})(.{4})(.{12})$/,"$1-$2-$3-$4-$5") : crypto.randomUUID(),
+            id: localToolPilot ? localToolPilot.session : sharedSession ? sharedSession.replace(/^(.{8})(.{4})(.{4})(.{4})(.{12})$/,"$1-$2-$3-$4-$5") : crypto.randomUUID(),
             threadId: activeThreadId, mode: activeThreadId === "dot" ? "dot" : "voice",
-            lines: [], typedTurns: 0, completedVoiceTurns: [], sharedTurns:[], captions:tinyAuto?true:undefined,
+            lines: [], typedTurns: 0, completedVoiceTurns: [], sharedTurns:[], captions:tinyAuto||localToolPilot?true:undefined,
         };
         activeCall = call;
-        if(selectedDeviceMithi()&&(!call.sharedTOD||call.sharedReplyVoice==="device"))call.mithiStart={voice:voicePreference(),language:window.prefs?.speechLanguage||""};
-        handleCallText = call.sharedTOD?()=>{showTurnStatus("End the shared voice call before sending typed chat.",true);return false;}:(turn)=>submitCallText(call,turn);
+        if(!call.localToolPilot&&selectedDeviceMithi()&&(!call.sharedTOD||call.sharedReplyVoice==="device"))call.mithiStart={voice:voicePreference(),language:window.prefs?.speechLanguage||""};
+        handleCallText = call.localToolPilot?privateCalculatorText:call.sharedTOD?()=>{showTurnStatus("End the shared voice call before sending typed chat.",true);return false;}:(turn)=>submitCallText(call,turn);
         syncDictationUI();
         if (call.mode !== "dot") profileOpen = false;
         syncCallSurface();
@@ -2475,6 +2593,7 @@ callOpen.addEventListener("click", async () => {
             // Release microphone and in-flight work on revision change before
             // any subsequent utterance may be sent using a different key.
             if(!callOwnerCurrent(call)){endCall(false,false);return;}
+            if(call.localToolPilot&&performance.now()>=call.localToolPilot.deadline){endCall(false);showTurnStatus("Private calculator call reached its time limit.");return;}
             if(call.sharedTOD&&performance.now()>=call.sharedDeadline){endSharedCallWithNotice(call,"Shared call reached its time limit.","time");return;}
             updateCallTime(call);
         }, 250);
@@ -2808,7 +2927,7 @@ function syncCallContext() {
     if (call && (!callViewVisible(call) || document.hidden)) {
         if(call.tinyASR)call.tinyInterim="";
         closeCallViewPanels();
-        if(call.tinyAuto){
+        if(call.tinyAuto || call.localToolPilot){
             endCall(false);
             if(!document.hidden)showTurnStatus("Private automatic call ended when leaving its foreground view. Tap Start to call again.");
         } else if (call.mode !== "dot" && (call.sharedTOD || call.personalVoice)) {
@@ -2830,7 +2949,7 @@ function syncCallContext() {
             call.suspended = false;
             if (capture) cancelMic("", false);
         }
-        handleCallText = call.sharedTOD?()=>{showTurnStatus("End the shared voice call before sending typed chat.",true);return false;}:turn=>submitCallText(call,turn);
+        handleCallText = call.localToolPilot?privateCalculatorText:call.sharedTOD?()=>{showTurnStatus("End the shared voice call before sending typed chat.",true);return false;}:turn=>submitCallText(call,turn);
         syncDictationUI();
         if (call.phase && call.phase !== "Suspended") showCall(call,call.phase,call.phaseDetail);
         // A failed connected microphone remains actionable in the owning
@@ -2891,12 +3010,12 @@ window.addEventListener("storage",event=>{
     sharedTODConsent=null;
     personalVoiceConsent=null;
     if(pendingCallSetup)clearCallSetup(pendingCallSetup,false);
-    if(activeCall?.sharedTOD || activeCall?.personalVoice)endCall(false,false,false);
+    if(activeCall?.sharedTOD || activeCall?.personalVoice || activeCall?.localToolPilot)endCall(false,false,false);
 });
 window.addEventListener("pagehide", () => {
     closeTaskHandoffReview();retireTranscriptHandoffCheck();
     if(taskHandoffTransfer){taskHandoffTransfer.controller.abort();taskHandoffTransfer=null;}
-    if(pendingCallSetup?.sharedId)clearCallSetup(pendingCallSetup);
+    if(pendingCallSetup?.sharedId || pendingCallSetup?.localId)clearCallSetup(pendingCallSetup);
     endCall(false); displacedCallDrafts.clear();
 });
 
