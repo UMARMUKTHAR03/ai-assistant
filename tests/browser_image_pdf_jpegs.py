@@ -30,6 +30,17 @@ class PageQuiet(Quiet):
     def send_response(self,code,message=None):
         if self.command=="GET" and self.path==JPEGS_URL:self.server.page_http.append(int(code))
         return super().send_response(code,message)
+def native_observation(v):
+    if (not isinstance(v,dict) or set(v)!={"id","kind","action","sourceMode","sourcePages","outputPages","read","cap"}
+        or not all(type(v[k]) is int for k in ("id","sourcePages","outputPages","read","cap"))
+        or v["id"]<1 or not 1<=v["sourcePages"]<=4 or not 1<=v["read"]<=v["cap"]):return False
+    n,k,cap=v["sourcePages"],v["outputPages"],v["cap"]
+    if v["kind"]=="compose":return v["action"]=="compose" and v["sourceMode"]=="compose" and k==0 and cap==4*n
+    if v["sourceMode"]=="trailing-byte":
+        return v["kind"]=="jpegs" and v["action"] in {"proof","extract"} and k==0 and cap==n
+    if v["sourceMode"]!="canonical":return False
+    return v["kind"]=="jpegs" and v["action"] in {"proof","extract"} and k==0 and cap==2*n
+
 def observe(p):
     p.add_init_script("window.pageNativeExpected="+json.dumps({"compose":PDF_URL,"jpegs":JPEGS_URL})+";"+r"""(()=>{
       const Real=window.Worker;window.pageWorkers={created:0,terminated:0,new:0};window.pageResult=null;window.composeResult=null;
@@ -37,7 +48,7 @@ def observe(p):
       // The production worker still performs its own native decode and all
       // verification; no production route or permission changes.
       let nativeSerial=0,expectedCompose=[];
-      const nativeActive=new Map(),nativeTrace=[],explicitURLs=new Set(),nativeReads=new Map(),knownPDFs=[];
+      const nativeActive=new Map(),nativeTrace=[],explicitURLs=new Set(),nativeReads=new Map(),knownPDFs=[];let trailingPDF=null;
       function trace(v){if(nativeTrace.length<160)nativeTrace.push(v);}
       const sameBytes=(buffer,expected)=>buffer instanceof ArrayBuffer&&buffer.byteLength===expected.length&&new Uint8Array(buffer).every((v,i)=>v===expected[i]);
       window.pageNativeComposeInputs=rows=>{
@@ -48,25 +59,47 @@ def observe(p):
         if(!Array.isArray(bytes)||bytes.length<22||bytes.length>262144||!Number.isInteger(pages)||pages<1||pages>4||knownPDFs.length>=2)throw Error("Fixture PDF shape");
         knownPDFs.push({bytes:Uint8Array.from(bytes),pages});
       };
-      function nativeCap(kind,m){
-        if(m?.id!==1)return 0;
+      window.pageNativeRememberTrailing=bytes=>{
+        if(trailingPDF||!Array.isArray(bytes)||bytes.length<23||bytes.length>262145||bytes.at(-1)!==10)throw Error("Fixture trailing byte shape");
+        const source=knownPDFs.find(v=>bytes.length===v.bytes.length+1&&v.bytes.every((b,i)=>bytes[i]===b));
+        if(!source)throw Error("Fixture trailing byte source");
+        trailingPDF={bytes:Uint8Array.from(bytes),pages:source.pages};
+      };
+      function nativePlan(kind,m){
+        const empty={sourceMode:"none",sourcePages:0,outputPages:0,nativeCap:0};
+        if(m?.id!==1)return empty;
         if(kind==="compose"){
           if(m.action!=="compose"||Object.keys(m).sort().join(",")!=="action,buffers,id,types"||
              !Array.isArray(m.buffers)||!Array.isArray(m.types)||!expectedCompose.length||
              m.buffers.length!==expectedCompose.length||m.types.length!==expectedCompose.length||
-             !m.types.every(t=>t==="png")||!m.buffers.every((buffer,i)=>sameBytes(buffer,expectedCompose[i])))return 0;
-          return expectedCompose.length;
+             !m.types.every(t=>t==="png")||!m.buffers.every((buffer,i)=>sameBytes(buffer,expectedCompose[i])))return empty;
+          // generatedImage: source createImageBitmap, encode() reads the
+          // native JPEG Blob, generatedImage reads the sanitized Blob, then
+          // re-parses it and reads verified.blob. Four native access sites
+          // per exact synthetic source, not one presumed inspector GET.
+          const n=expectedCompose.length;return {sourceMode:"compose",sourcePages:n,outputPages:0,nativeCap:4*n};
         }
         if(kind==="jpegs"){
-          if(!["proof","extract"].includes(m.action)||Object.keys(m).sort().join(",")!=="action,buffer,id,operation")return 0;
-          const source=knownPDFs.find(v=>sameBytes(m.buffer,v.bytes));
-          return source?.pages||0;
+          if(!["proof", "extract"].includes(m.action)||Object.keys(m).sort().join(",")!=="action,buffer,id,operation")return empty;
+          const canonical=knownPDFs.find(v=>sameBytes(m.buffer,v.bytes)),trailing=!canonical&&trailingPDF&&sameBytes(m.buffer,trailingPDF.bytes);
+          const source=canonical||(trailing?trailingPDF:null);if(!source)return empty;
+          const op=m.operation;
+          if(!op||Object.keys(op).sort().join(",")!=="pages"||
+             !Array.isArray(op.pages)||op.pages.length<1||op.pages.length>4||new Set(op.pages).size!==op.pages.length||
+             !op.pages.every(n=>Number.isSafeInteger(n)&&n>=1&&n<=4))return empty;
+          // Exactly one predeclared trailing-LF fixture reaches only
+          // sanitized Blob.arrayBuffer before exact end-of-file refusal.
+          if(trailing)return {sourceMode:"trailing-byte",sourcePages:source.pages,outputPages:0,nativeCap:source.pages};
+          // Both proof/extract run recognize(source,true): one sanitized
+          // Blob.arrayBuffer and one createImageBitmap per original JPEG.
+          // Extraction slices verified bytes; no output Blob read site.
+          const n=source.pages;return {sourceMode:"canonical",sourcePages:n,outputPages:0,nativeCap:2*n};
         }
-        return 0;
+        return empty;
       }
       window.pageNativeDiagnostic=url=>({explicitPageURL:explicitURLs.has(url),
         active:[...nativeActive.values()],trace:nativeTrace.slice(-24)});
-      window.pageNativeSummary=()=>nativeTrace.filter(v=>v.event==="post").map(({id,kind,action,nativeCap})=>({id,kind,action,nativeCap}));
+      window.pageNativeSummary=()=>nativeTrace.filter(v=>v.event==="post").map(({id,kind,action,sourceMode,sourcePages,outputPages,nativeCap})=>({id,kind,action,sourceMode,sourcePages,outputPages,nativeCap}));
       window.pageNativeAllow=url=>{
         // URL shape and same exact requesting frame/type/engine are also
         // required by the Python guard before this test-only reservation.
@@ -74,9 +107,9 @@ def observe(p):
            !/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(url.slice(("blob:"+location.origin+"/").length))||
            explicitURLs.has(url)||nativeActive.size!==1)return null;
         const v=[...nativeActive.values()][0],seen=nativeReads.get(v.id);
-        if(!seen||!v.nativeCap||v.nativeCap>4||seen.size>=v.nativeCap||seen.has(url))return null;
+        if(!seen||!v.nativeCap||v.nativeCap>16||seen.size>=v.nativeCap||seen.has(url))return null;
         seen.add(url);v.nativeReads=seen.size;
-        return {id:v.id,kind:v.kind,action:v.action,read:v.nativeReads,cap:v.nativeCap};
+        return {id:v.id,kind:v.kind,action:v.action,sourceMode:v.sourceMode,sourcePages:v.sourcePages,outputPages:v.outputPages,read:v.nativeReads,cap:v.nativeCap};
       };
 
       window.Worker=class extends Real{constructor(...a){super(...a);const u=String(a[0]);this.page=u.includes('/image-device/')&&(u.includes('/jpegs-')||u.includes('/compose-'));
@@ -99,7 +132,7 @@ def observe(p):
        postMessage(...args){if(this.page){
          const m=args[0],v={id:this.nativeId,kind:this.nativeKind,action:["compose","proof","edit","extract"].includes(m?.action)?m.action:"other",
            images:Array.isArray(m?.buffers)?m.buffers.length:null,sourceBytes:Array.isArray(m?.buffers)?m.buffers.map(x=>x?.byteLength):m?.buffer?.byteLength??null,
-           nativeCap:this.nativePosted?0:nativeCap(this.nativeKind,m),nativeReads:0};
+           ...(this.nativePosted?{sourceMode:"none",sourcePages:0,outputPages:0,nativeCap:0}:nativePlan(this.nativeKind,m)),nativeReads:0};
          this.nativePosted=true;
          nativeActive.set(this.nativeId,v);nativeReads.set(this.nativeId,new Set());trace({event:"post",...v});
        }return super.postMessage(...args);}
@@ -139,10 +172,7 @@ def exercise(browser,server,origin,w,ready):
                 try:
                     native=req.frame.evaluate("url=>window.pageNativeAllow?.(url)",url) if req.frame==p.main_frame else None
                 except Exception:native=None
-                if (isinstance(native,dict) and set(native)=={"id","kind","action","read","cap"} and
-                    native["kind"] in {"compose","jpegs"} and type(native["id"]) is int and native["id"]>0 and type(native["read"]) is int and type(native["cap"]) is int and
-                    1<=native["read"]<=native["cap"]<=4 and
-                    (native["action"]=="compose" if native["kind"]=="compose" else native["action"] in {"proof","extract"})):
+                if native_observation(native):
                     nativeAllowed.append(native);return route.continue_()
             # Unknown local blobs still abort. Record classification only,
             # never raw URL, source content, cookie or account identity.
@@ -243,6 +273,7 @@ def exercise(browser,server,origin,w,ready):
     expected_downloads=12 if w==390 else 8 # includes two original actual native creations
     assert len(downloads)==expected_downloads and all(code==200 for code in server.page_http[asset_start:]) and server.page_http[asset_start:]
     ordinary_pdf=io.BytesIO();writer=PdfWriter();writer.add_blank_page(width=612,height=792);writer.write(ordinary_pdf)
+    p.evaluate("bytes=>pageNativeRememberTrailing(bytes)",list(RAW+b"\n"))
     for raw in (ordinary_pdf.getvalue(),RAW+b"\n",RAW.replace(b"/Count 3",b"/Count 2",1)):
         begin(EN);chooser.set_input_files(file("different.pdf",raw));tap(start);expect(status).to_contain_text("does not match the exact supported",timeout=25000);expect(verified).to_be_hidden();expect(download).to_have_count(0);close();clear()
     for q in ("Export JPEGs from pages 4, 1 of this image PDF","Export JPEG from page 4 of this image PDF"):
@@ -304,23 +335,26 @@ def exercise(browser,server,origin,w,ready):
     assert all(code==200 for code in server.page_http[asset_start:])
     # Chromium observed no native blob requests; modern WebKit's exact
     # Compose diagnostic did. Each admitted event is already constrained by
-    # the per-job source count; the actual output/refusal assertions above
+    # the per-job exact worker Blob-access-site count; the actual output/refusal assertions above
     # remain authoritative for both engines.
     if browser.browser_type.name=="webkit":
         assert any(v["kind"]=="compose" for v in nativeAllowed),nativeAllowed
     else:assert not nativeAllowed,nativeAllowed
     posts=p.evaluate("()=>window.pageNativeSummary()")
-    assert any(v["kind"]=="compose" and v["action"]=="compose" and 1<=v["nativeCap"]<=4 for v in posts),posts
-    assert all(any(v["kind"]=="jpegs" and v["action"]==a and 1<=v["nativeCap"]<=4 for v in posts) for a in ("proof","extract")),posts
+    assert any(v["kind"]=="compose" and v["action"]=="compose" and v["nativeCap"]==4*v["sourcePages"] and 1<=v["sourcePages"]<=4 for v in posts),posts
+    assert all(any(v["kind"]=="jpegs" and v["action"]==a and v["nativeCap"]>0 and native_observation({**{k:v[k] for k in ("id","kind","action","sourceMode","sourcePages","outputPages")},"read":1,"cap":v["nativeCap"]}) for v in posts) for a in ("proof","extract")),posts
     assert any(v["kind"]=="jpegs" and v["nativeCap"]==0 for v in posts),posts
+    assert any(v["kind"]=="jpegs" and v["sourceMode"]=="trailing-byte" and v["sourcePages"]==3 and v["outputPages"]==0 and v["nativeCap"]==3 for v in posts),posts
     by_job={}
     for v in nativeAllowed:
-        assert type(v["id"]) is int and 1<=v["read"]<=v["cap"]<=4
-        assert [post for post in posts if post["id"]==v["id"]]==[{"id":v["id"],"kind":v["kind"],"action":v["action"],"nativeCap":v["cap"]}],(posts,v)
+        assert native_observation(v)
+        assert [post for post in posts if post["id"]==v["id"]]==[{"id":v["id"],"kind":v["kind"],"action":v["action"],"sourceMode":v["sourceMode"],"sourcePages":v["sourcePages"],"outputPages":v["outputPages"],"nativeCap":v["cap"]}],(posts,v)
         seen=by_job.setdefault(v["id"],[])
         assert v["read"]==len(seen)+1 and (not seen or v["cap"]==seen[0]["cap"])
         seen.append(v)
-    print(f"Native local observer {browser.browser_type.name}: {len(nativeAllowed)} browser-local xhr GETs across {len(by_job)} exact synthetic jobs",flush=True)
+    accounting=[{"kind":events[0]["kind"],"action":events[0]["action"],"sourceMode":events[0]["sourceMode"],"sourcePages":events[0]["sourcePages"],
+                 "outputPages":events[0]["outputPages"],"observed":len(events),"callSiteCap":events[0]["cap"]} for events in by_job.values()]
+    print(f"Native local observer {browser.browser_type.name}: {len(nativeAllowed)} browser-local xhr GETs across {len(by_job)} exact synthetic jobs: {json.dumps(accounting)}",flush=True)
     c.close();print(f"PASS {browser.browser_type.name} {w} ready={ready}: real existing native image-PDF creation → native canonical recognition → exact selected embedded original JPEGs, review/source/account/Cancel/pending/refusal, no provider/upload",flush=True)
 def main():
     widths={int(x) for x in os.getenv("IMAGE_PDF_JPEGS_WIDTHS","1363,390,320").split(",")}
