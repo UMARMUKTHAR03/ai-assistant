@@ -31,6 +31,9 @@ from tests.browser_table_transform_device import CSV as TRANSFORM_CSV, EN as TRA
 from tests.test_table_transform_device import filt as transform_filter
 from tests.test_table_calculated_device import CSV as CALCULATED_CSV, EN_SUB as CALCULATED_COMMAND, calculate
 from backend.table_device import CALCULATED_URL
+from tests.browser_zip_device import ATTACHED as ZIP_ITEMS, file as zip_file, install_zip_observer, verify_review as verify_zip_review
+from tests.test_zip_device import EN as ZIP_COMMAND
+from backend.zip_device import URL as ZIP_WORKER
 
 
 
@@ -39,7 +42,7 @@ def exercise(browser, server, origin, engine):
                               has_touch=True, is_mobile=True, service_workers="block",
                               accept_downloads=True)
     outside, forbidden, posts, errors, workers = [], [], [], [], []
-    word_workers=[];chart_workers=[];outline_workers=[];search_workers=[];pdf_search_workers=[];dedup_workers=[];transform_workers=[];calculated_workers=[]
+    word_workers=[];chart_workers=[];outline_workers=[];search_workers=[];pdf_search_workers=[];dedup_workers=[];transform_workers=[];calculated_workers=[];zip_workers=[]
     pdf_search_source=generated_pdf(PDF_SEARCH_PAGES)
     def guard(route):
         r = route.request
@@ -65,6 +68,7 @@ def exercise(browser, server, origin, engine):
         if "/dedup-" in r.url and r.url.endswith(".js") and "/table-device/" in r.url:dedup_workers.append("bundle")
         if "/transform-" in r.url and r.url.endswith(".js") and "/table-device/" in r.url:transform_workers.append("bundle")
         if r.url==origin+CALCULATED_URL:calculated_workers.append("bundle")
+        if r.url==origin+ZIP_WORKER:zip_workers.append("bundle")
         return route.continue_()
     ctx.route("**/*", guard)
     registration = ctx.request.post(origin + "/auth/register", headers={"Origin": origin},
@@ -72,7 +76,7 @@ def exercise(browser, server, origin, engine):
               "password": secrets.token_urlsafe(20)})
     assert registration.status == 200
     page = ctx.new_page()
-    install_observer(page);install_dedup_observer(page);install_transform_observer(page)
+    install_observer(page);install_dedup_observer(page);install_transform_observer(page);install_zip_observer(page)
     page.on("pageerror", lambda e: errors.append(str(e)))
     page.goto(origin, wait_until="domcontentloaded")
     page.wait_for_function("()=>workspaceStatusResolved&&!input.disabled&&csvXlsxAllowed()")
@@ -236,6 +240,19 @@ def exercise(browser, server, origin, engine):
         expect(page.locator("#turn-status")).to_contain_text("Wait for the separate task or cancel it first")
         expect(page.get_by_role("dialog",name="Transform table on device")).to_have_count(0);expect(field).to_be_disabled()
         assert before_calc==(len(posts),len(calculated_workers))
+        before_zip=(len(posts),len(zip_workers));page.evaluate("()=>{input.disabled=false;}")
+        page.locator("#attachments").set_input_files([zip_file(n,b) for n,b in ZIP_ITEMS]);assert page.evaluate("()=>selectedFiles.length===0")
+        assert page.evaluate("""command=>{input.value=command;
+            const f=new File(['synthetic'],'source.txt',{type:'text/plain'}),g=new File(['a,b'],'source.csv',{type:'text/csv'}),tr=new DataTransfer();
+            tr.items.add(f);tr.items.add(g);
+            const paste=new Event('paste',{bubbles:true,cancelable:true});Object.defineProperty(paste,'clipboardData',{value:tr});input.dispatchEvent(paste);
+            const drop=new Event('drop',{bubbles:true,cancelable:true});Object.defineProperty(drop,'dataTransfer',{value:tr});chatRootEl.dispatchEvent(drop);
+            const denied=!zipDeviceAllowed()&&selectedFiles.length===0&&routeDeviceZip(command,[f,g])===true;
+            form.dispatchEvent(new Event('submit',{bubbles:true,cancelable:true}));syncLockState();return denied;
+        }""",ZIP_COMMAND)
+        expect(page.locator("#turn-status")).to_contain_text("Wait for the separate task or cancel it first")
+        expect(page.get_by_role("dialog",name="Create ZIP on device")).to_have_count(0);expect(field).to_be_disabled()
+        assert before_zip==(len(posts),len(zip_workers))
     assert_pending("queued", "Queued")
     card.get_by_role("button", name="Pause task").tap()
     assert_pending("paused", "Task paused")
@@ -319,6 +336,14 @@ def exercise(browser, server, origin, engine):
         page.wait_for_function("()=>transformWorkers.created===transformWorkers.terminated")
         assert len(posts)==before_calc;page.evaluate("()=>clearAttachments()");field.fill("")
 
+        before_zip=len(posts);field.fill(ZIP_COMMAND);page.locator("#attachments").set_input_files([zip_file(n,b) for n,b in ZIP_ITEMS])
+        expect(send).to_have_attribute("aria-describedby","zip-recipient-description");expect(send).to_be_enabled();send.tap()
+        zip_modal=page.get_by_role("dialog",name="Create ZIP on device",exact=True)
+        result,_=verify_zip_review(page,zip_modal,ZIP_ITEMS,lambda x:x.tap());assert len(result["members"])==2
+        zip_modal.get_by_role("button",name="Cancel",exact=True).tap();expect(zip_modal).to_have_count(0)
+        page.wait_for_function("()=>zipWorkers.created===zipWorkers.terminated")
+        assert len(posts)==before_zip;page.evaluate("()=>clearAttachments()");field.fill("")
+
     # A distinct ordinary saved chat for the same owner remains usable while
     # the first task is paused. Fixture creates the thread, real UI opens it.
     other = workspace.state.create_conversation("Synthetic unrelated ordinary chat")["id"]
@@ -341,7 +366,7 @@ def exercise(browser, server, origin, engine):
         sleep(0.03)
     assert workspace.delegated_tasks.status(tid)["state"] == "completed"
     page = ctx.new_page()
-    install_observer(page);install_dedup_observer(page);install_transform_observer(page)
+    install_observer(page);install_dedup_observer(page);install_transform_observer(page);install_zip_observer(page)
     page.on("pageerror", lambda e: errors.append(str(e)))
     field = page.locator("#message")
     send = page.get_by_role("button", name="Send message", exact=True)
@@ -353,10 +378,10 @@ def exercise(browser, server, origin, engine):
     # ordinary chat messages or duplicating the completed task result.
     convert()
     assert page.evaluate("()=>visibleMessages.length===2&&visibleMessages.filter(m=>m.role==='assistant'&&m.content.includes('x = 4')).length===1")
-    assert len(workers) >= 2 and len(word_workers)>=2 and len(chart_workers)>=2 and len(outline_workers)>=2 and len(search_workers)>=2 and len(pdf_search_workers)>=2 and len(dedup_workers)>=2 and len(transform_workers)>=4 and len(calculated_workers)>=2 and not outside and not forbidden and not errors, (workers, outside, forbidden, errors)
+    assert len(workers) >= 2 and len(word_workers)>=2 and len(chart_workers)>=2 and len(outline_workers)>=2 and len(search_workers)>=2 and len(pdf_search_workers)>=2 and len(dedup_workers)>=2 and len(transform_workers)>=4 and len(calculated_workers)>=2 and len(zip_workers)>=2 and not outside and not forbidden and not errors, (workers, outside, forbidden, errors)
     assert workspace.delegated_tasks.status(tid)["state"] == "completed"
     ctx.close()
-    print(f"PASS {engine} 390: pending queued/paused all-submit and XLSX deny, task prefix precedence, other saved chat private exact XLSX, terminal task XLSX + unique x=4; private Word, ordered line-chart, outline PPTX TXT/PDF literal search, dedup, table transform and calculated column deny/other/terminal also verified; zero provider/upload/external.", flush=True)
+    print(f"PASS {engine} 390: pending queued/paused all-submit and XLSX deny, task prefix precedence, other saved chat private exact XLSX, terminal task XLSX + unique x=4; private Word, ordered line-chart, outline PPTX TXT/PDF literal search, dedup, table transform, calculated column and private ZIP deny/other/terminal also verified; zero provider/upload/external.", flush=True)
 
 
 def main():

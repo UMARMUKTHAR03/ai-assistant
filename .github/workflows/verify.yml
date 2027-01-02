@@ -71,6 +71,8 @@ jobs:
         run: python -m tests.browser_table_transform_device
       - name: Verify private exact calculated-column addition in Chromium and WebKit
         run: python -m tests.browser_table_calculated_device
+      - name: Verify private generated-only ZIP packaging in Chromium and WebKit
+        run: python -m tests.browser_zip_device
       - name: Verify private two-table literal combination in Chromium and WebKit
         run: python -m tests.browser_table_combine_device
       - name: Verify private CSV or TSV to literal-text XLSX in Chromium and WebKit

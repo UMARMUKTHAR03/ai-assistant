@@ -26,7 +26,7 @@ from uuid import uuid4
 
 from backend import conversations, content_search, projects, file_privacy, file_trash, providers, screen_guide
 from backend.local_images import visitor_workspace, loopback_origin
-from backend import mithi_assets, voice_install, pdf_device, image_device, table_device, text_compare_device, docx_device, pptx_device
+from backend import mithi_assets, voice_install, pdf_device, image_device, table_device, text_compare_device, docx_device, pptx_device, zip_device
 from backend import tod_lookup_activity, deepseek_byok, local_tod_tools
 from backend.assistant_state import AssistantState, AssistantUnavailable, call_uuid, record_activity
 from backend.attachments import (
@@ -108,7 +108,7 @@ PLUGIN_REFERENCE_ASSETS = {
 # Keep public URLs stable. Only serve these bundled scripts and styles.
 for folder, assets in {
     "js": ("appearance-bootstrap", "drive-picker", "account", "current-clock", "math-solver", "math-derivative", "math-integral", "chat", "delegated-task-tools", "mic", "mic-auto", "mic-capture", "speech-file-tools", "mithi", "publisher-voice", "call", "call-auto", "profile", "memory",
-           "space", "pdf-tools", "image-tools", "image-pdf-tools", "table-tools", "line-chart-tools", "table-dedup-tools", "table-transform-tools", "csv-xlsx-tools", "table-combine-tools", "docx-compare-records", "text-compare-tools", "docx-tools", "document-search-tools", "text-docx-tools", "pptx-tools", "outline-pptx-tools", "browser", "shell", "login", "runner", "mobile", "providers", "platform", "vision", "sky-companion", "skydive", "shared-voice", "owner-shared-text", "general-free-text", "shared-image", "media-diagnostics", "dot", "study", "reply-tools"),
+           "space", "pdf-tools", "image-tools", "image-pdf-tools", "table-tools", "line-chart-tools", "table-dedup-tools", "table-transform-tools", "zip-tools", "csv-xlsx-tools", "table-combine-tools", "docx-compare-records", "text-compare-tools", "docx-tools", "document-search-tools", "text-docx-tools", "pptx-tools", "outline-pptx-tools", "browser", "shell", "login", "runner", "mobile", "providers", "platform", "vision", "sky-companion", "skydive", "shared-voice", "owner-shared-text", "general-free-text", "shared-image", "media-diagnostics", "dot", "study", "reply-tools"),
     "css": ("styles", "profile", "voice", "space", "browser", "shell", "login", "mobile", "platform", "skydive"),
 }.items():
     for asset in assets:
@@ -1528,7 +1528,7 @@ class Handler(BaseHTTPRequestHandler):
         return True
 
     def do_HEAD(self):
-        if voice_install.handle(self) or tinyasr_assets.handle(self) or mithi_assets.handle(self) or pdf_device.handle(self) or image_device.handle(self) or table_device.handle(self) or text_compare_device.handle(self) or docx_device.handle(self) or pptx_device.handle(self):
+        if voice_install.handle(self) or tinyasr_assets.handle(self) or mithi_assets.handle(self) or pdf_device.handle(self) or image_device.handle(self) or table_device.handle(self) or text_compare_device.handle(self) or docx_device.handle(self) or pptx_device.handle(self) or zip_device.handle(self):
             return
         unified = getattr(self.server, "oxygen_unified", None)
         if unified and unified.handle(self):
@@ -1540,7 +1540,7 @@ class Handler(BaseHTTPRequestHandler):
         self.do_GET()
 
     def do_GET(self):
-        if voice_install.handle(self) or tinyasr_assets.handle(self) or mithi_assets.handle(self) or pdf_device.handle(self) or image_device.handle(self) or table_device.handle(self) or text_compare_device.handle(self) or docx_device.handle(self) or pptx_device.handle(self):
+        if voice_install.handle(self) or tinyasr_assets.handle(self) or mithi_assets.handle(self) or pdf_device.handle(self) or image_device.handle(self) or table_device.handle(self) or text_compare_device.handle(self) or docx_device.handle(self) or pptx_device.handle(self) or zip_device.handle(self):
             return
         unified = getattr(self.server, "oxygen_unified", None)
         if unified and unified.handle(self):
@@ -1781,7 +1781,7 @@ class Handler(BaseHTTPRequestHandler):
             self._json(HTTPStatus.NOT_FOUND, {"error": "Page not found."})
 
     def do_POST(self):
-        if voice_install.handle(self) or tinyasr_assets.handle(self) or mithi_assets.handle(self) or pdf_device.handle(self) or image_device.handle(self) or table_device.handle(self) or text_compare_device.handle(self) or docx_device.handle(self) or pptx_device.handle(self):
+        if voice_install.handle(self) or tinyasr_assets.handle(self) or mithi_assets.handle(self) or pdf_device.handle(self) or image_device.handle(self) or table_device.handle(self) or text_compare_device.handle(self) or docx_device.handle(self) or pptx_device.handle(self) or zip_device.handle(self):
             return
         if not getattr(self.server, "public_host_guarded", False):
             return self._post()

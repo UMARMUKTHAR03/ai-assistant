@@ -140,6 +140,7 @@
             window.noteTableTransformLocalFiles?.(e.clipboardData.files);
             window.noteOutlinePptxLocalFiles?.(e.clipboardData.files);
             window.noteDocumentSearchLocalFiles?.(e.clipboardData.files);
+            window.noteZipLocalFiles?.(e.clipboardData.files);
             addFiles(e.clipboardData.files);
         }
     });
@@ -165,6 +166,7 @@
         window.noteTableTransformLocalFiles?.(e.dataTransfer.files);
         window.noteOutlinePptxLocalFiles?.(e.dataTransfer.files);
         window.noteDocumentSearchLocalFiles?.(e.dataTransfer.files);
+        window.noteZipLocalFiles?.(e.dataTransfer.files);
         addFiles(e.dataTransfer.files);
     });
 

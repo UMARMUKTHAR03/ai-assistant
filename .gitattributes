@@ -72,3 +72,6 @@ web/table_transform_worker.js -text
 
 # Exact private calculated-column worker bytes.
 web/table_calculated_worker.js -text
+
+# Exact generated-only private ZIP worker bytes.
+web/zip_pack_worker.js -text
