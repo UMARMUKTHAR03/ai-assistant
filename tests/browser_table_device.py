@@ -13,7 +13,7 @@ from threading import Thread
 
 from PIL import Image
 from playwright.sync_api import sync_playwright,expect
-from tests.browser_local_command_preflight import not_local, prepare_local
+from tests.browser_local_command_preflight import not_local, prepare_local, assert_reviewed_space_return
 from app import Chat,ThreadingHTTPServer
 from backend.accounts import Accounts
 from backend.model import MockAdapter
@@ -166,7 +166,7 @@ def exercise(browser,origin,w,h,touch,local,srv,engine,model_ready):
         cancel()
     # Actual composer routing before provider/upload, with unavailable-model
     # account in three viewport rows. Ordinary question is never intercepted.
-    not_local(p,field,send,'\nAnalyze this CSV\n','table-recipient-description')
+    not_local(p,field,send,'\nAnalyze this CSV\n','table-recipient-description',private_hold=True)
     p.locator('#attachments').set_input_files({'name':'auto.csv','mimeType':'text/csv','buffer':SALES})
     assert p.evaluate('()=>selectedFiles.length===1')
     field.fill('What is in this file?')
@@ -175,16 +175,43 @@ def exercise(browser,origin,w,h,touch,local,srv,engine,model_ready):
     assert p.evaluate("()=>tableDeviceMatches('Analyze this table','sample.xlsx')===true")
     assert p.evaluate("()=>routeDeviceTableAnalysis('Analyze this CSV',[new File(['fixture'],'sample.xlsx')])===false")
     assert p.evaluate("()=>routeDeviceTableAnalysis('Analyze this CSV and forecast next month',selectedFiles)===false")
-    wrapped=prepare_local(p,field,send,'Analyze this CSV','table-recipient-description');tap(send);expect(d).to_be_visible()
+    wrapped=prepare_local(p,field,send,'Analyze this CSV','table-recipient-description',overlong_refusal=True);tap(send);expect(d).to_be_visible()
     assert field.input_value()==wrapped and p.evaluate('()=>selectedFiles[0].name')=='auto.csv'
     start();analyze();verify_report();cancel()
     assert field.input_value()==wrapped and p.evaluate('()=>selectedFiles.length')==1
     # Tamil exact command (not general translated model intent).
-    wrapped=prepare_local(p,field,send,'இந்த csv கோப்பை பகுப்பாய்வு செய்','table-recipient-description');tap(send);expect(d).to_be_visible();start();analyze()
+    wrapped=prepare_local(p,field,send,'இந்த csv கோப்பை பகுப்பாய்வு செய்','table-recipient-description',overlong_refusal=True);tap(send);expect(d).to_be_visible();start();analyze()
     close_table(lambda:tap(d.get_by_role('button',name='Add summary and remove original attachment',exact=True)),transition_timeout=10000)
     assert field.input_value().startswith(wrapped) and 'Sum: 3.5' in field.input_value()
     assert p.evaluate('()=>selectedFiles.length')==0 and not sent and files()==[]
     if not model_ready:expect(send).to_be_disabled()
+    else:expect(send).to_be_enabled()
+    private_hint=p.locator("#private-file-refusal-description")
+    expect(private_hint).to_be_hidden()
+    exact_review=field.input_value()
+    assert p.evaluate("()=>privateReviewedDraft?.text===input.value&&selectedFiles.length===0")
+    # A real user edit revokes the ephemeral marker even if the exact prior
+    # text is manually restored. No typed report header grants an exception.
+    field.fill(exact_review+" changed");expect(private_hint).to_be_visible()
+    field.fill(exact_review);expect(private_hint).to_be_visible();expect(send).to_be_enabled()
+    assert p.evaluate("()=>privateReviewedDraft===null")
+    tap(send);expect(p.locator("#turn-status")).to_contain_text("No file or chat sent")
+    assert field.input_value()==exact_review and not sent
+    # A second genuine Add establishes a new marker. Selecting a different
+    # source revokes it immediately and cannot be used to upload that source.
+    field.fill('Analyze this CSV')
+    p.locator("#attachments").set_input_files({"name":"second.csv","mimeType":"text/csv","buffer":SALES})
+    tap(send);expect(d).to_be_visible();start();analyze()
+    close_table(lambda:tap(d.get_by_role("button",name="Add summary and remove original attachment",exact=True)),transition_timeout=10000)
+    second_review=field.input_value();expect(private_hint).to_be_hidden()
+    assert p.evaluate("()=>privateReviewedDraft?.text===input.value&&selectedFiles.length===0")
+    p.locator("#attachments").set_input_files({"name":"new-source.csv","mimeType":"text/csv","buffer":SALES})
+    expect(private_hint).to_be_visible();expect(send).to_be_enabled()
+    assert p.evaluate("()=>privateReviewedDraft===null&&selectedFiles.length===1")
+    tap(send);expect(p.locator("#turn-status")).to_contain_text("No file or chat sent")
+    assert field.input_value()==second_review and p.evaluate("()=>selectedFiles[0].name")=="new-source.csv" and not sent
+    p.evaluate("()=>clearAttachments()");expect(private_hint).to_be_visible()
+    assert p.evaluate("()=>privateReviewedDraft===null")
     field.fill('')
     # Retire while source worker starts and after review; no temp carry-over.
     open_tool();pick('cancel.csv',SALES)
@@ -232,9 +259,25 @@ def exercise(browser,origin,w,h,touch,local,srv,engine,model_ready):
         saved('saved.csv');start();analyze()
     api('rename',name='renamed.csv',source='generated',id=fid)
     tap(d.get_by_role('button',name='Download JSON report',exact=True));expect(d.get_by_role('status')).to_contain_text('changed');assert d.get_by_role('button',name='Download JSON report').is_disabled();cancel()
+    # The saved Space Add returns to the exact existing typed draft. This
+    # was previously falsely intercepted by the new refusal-only fallback.
+    tap(p.locator("#space-view").get_by_role("button",name="Back to chat",exact=True))
+    space_command="Analyze this CSV"
+    field.fill(space_command);assert p.evaluate("()=>selectedFiles.length===0")
     p.evaluate("async()=>await window.openSpaceView('All')");saved('renamed.csv');start();analyze()
+    view_at_add=p.evaluate("()=>workspaceViewEpoch")
     close_table(lambda:tap(d.get_by_role('button',name='Add reviewed summary to chat draft',exact=True)),transition_timeout=10000)
     assert 'Sum: 3.5' in field.input_value() and p.evaluate('()=>selectedFiles.length')==0
+    assert_reviewed_space_return(p,field,send,space_command,view_at_add)
+    # An unrelated real Space round trip (no Add) must NOT refresh the
+    # marker. Exact unchanged text is again treated as an unreviewed draft.
+    old_review=field.input_value()
+    p.evaluate("async()=>await window.openSpaceView('All')")
+    tap(p.locator("#space-view").get_by_role("button",name="Back to chat",exact=True))
+    assert field.input_value()==old_review and p.evaluate("()=>!privateReviewedTextOnly(composerCommand(),selectedFiles)&&privateReviewedDraft===null")
+    p.evaluate("()=>syncSendButton()");expect(private_hint).to_be_visible();expect(send).to_be_enabled()
+    tap(send);expect(p.locator("#turn-status")).to_contain_text("No file or chat sent")
+    assert field.input_value()==old_review and p.evaluate("()=>selectedFiles.length===0") and not sent
     assert not outside and not sent and not dialogs and not errors,(outside,sent,dialogs,errors)
     assert p.evaluate('()=>tableWorkers.created===tableWorkers.terminated'),p.evaluate('()=>({...tableWorkers})')
     if engine=='chromium':assert native_closes>0,'No native table Worker target close observed.'

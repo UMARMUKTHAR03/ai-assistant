@@ -115,7 +115,7 @@ def exercise(browser,origin,w,h,touch,local,engine,srv):
             expect(p.get_by_text("Private Excel analysis supports .xlsx only, not .xls or .xlsm. Save a simple .xlsx values copy. No file sent.",exact=True)).to_be_visible()
             assert not sent and p.evaluate("()=>selectedFiles.length") == 1
             p.evaluate("()=>{clearAttachments();syncSendButton();}");field.fill("")
-    not_local(p,field,send,"\nAnalyze this Excel file\n","table-recipient-description")
+    not_local(p,field,send,"\nAnalyze this Excel file\n","table-recipient-description",private_hold=True)
     p.locator("#attachments").set_input_files({"name":"selected.xlsx","mimeType":MIME,"buffer":RAW})
     assert p.evaluate("()=>selectedFiles.length===1")
     field.fill("What is in this file?")
@@ -123,7 +123,7 @@ def exercise(browser,origin,w,h,touch,local,engine,srv):
     assert p.evaluate("()=>routeDeviceTableAnalysis('What is in this file?',selectedFiles)===false")
     assert p.evaluate("()=>routeDeviceTableAnalysis('Analyze this CSV',selectedFiles)===false")
     command="Create a bar chart from this table" if local else "Analyze this table" if w==320 else "இந்த Excel கோப்பை ஆய்வு செய்" if touch else "Analyze this Excel file"
-    wrapped=prepare_local(p,field,send,command,"table-recipient-description");tap(send);expect(d).to_be_visible()
+    wrapped=prepare_local(p,field,send,command,"table-recipient-description",overlong_refusal=True);tap(send);expect(d).to_be_visible()
     open_book();choose_sheet();analyze();verify()
     close(lambda:tap(d.get_by_role("button",name="Add summary and remove original attachment",exact=True)))
     assert field.input_value().startswith(wrapped) and "XLSX sheet: Sales (A1:B5)" in field.input_value() and "Sum: 3.5" in field.input_value()

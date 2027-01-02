@@ -78,10 +78,22 @@ def exercise(browser,origin,w,h,touch,engine,ready,srv):
     raw=generated_pdf(PAGES)
     v=run(raw,PAGES,QUERY,'contract.pdf',attached=True);assert v['total']==3 and [h['record'] for h in v['hits']]==[1,1,4]
     near=('Find "cancellation fee" in this PDF','Find "cancellation fee" in the attached PDF','Find "cancellation fee" in this attached PDF','Find "cancellation fee" in attached PDF')
+    # The shared refusal-only safety net recognizes these exact unsupported
+    # local PDF near-matches even without a chosen file. No parser/resource
+    # request, upload or provider route is authorized by a refusal.
+    shared_hint=p.locator('#private-file-refusal-description')
     for command in near:
+        before=p.evaluate('()=>[searchAllWorkers,searchFileReads]')
+        asset_counts=(len(assets),len(srv.pdf_asset_requests),len(srv.pdf_asset_responses))
         field.fill(command);expect(hint).to_be_hidden()
-        if ready:expect(send).to_be_enabled()
-        else:expect(send).to_be_disabled()
+        expect(shared_hint).to_have_text('This local file action is not supported. Nothing uploaded or sent to a model.')
+        expect(send).to_have_attribute('aria-describedby','private-file-refusal-description')
+        expect(send).to_be_enabled();tap(send)
+        expect(p.locator('#turn-status')).to_have_text('This local file action is not supported by the private tools. No file or chat sent; your draft and files are retained.')
+        assert field.input_value()==command and p.evaluate('()=>selectedFiles.length===0')
+        assert p.evaluate('()=>[searchAllWorkers,searchFileReads]')==before
+        assert (len(assets),len(srv.pdf_asset_requests),len(srv.pdf_asset_responses))==asset_counts
+        assert not p.locator('dialog[open]').count() and not sent and not outside
     pick.set_input_files(file('contract.pdf',raw));before=len(assets);server_before=len(srv.pdf_asset_requests);responses_before=len(srv.pdf_asset_responses)
     for command in near:
         field.fill(command);expect(hint).to_have_text(REFUSE);expect(send).to_be_enabled();tap(send);expect(p.locator('#turn-status')).to_contain_text('No file or chat sent');expect(d).to_have_count(0);assert field.input_value()==command

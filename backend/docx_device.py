@@ -25,6 +25,12 @@ SEARCH_PINS={SEARCH_WORKER:(7716,'7ef2b2b4c13570405130feb40d48ca7da7eec564202e3c
 SEARCH_URL=PREFIX+'literal-search-fdf641004d15.js'
 SEARCH_BUNDLE_BYTES=67893
 SEARCH_BUNDLE_SHA='fdf641004d15c3716aac6ec924305669b84a8431840beb4bd02c79065453190f'
+# Separate edit-copy suffix; no change to the existing reader or generators.
+EDIT_WORKER=ROOT/'web/docx_paragraph_edit_worker.js'
+EDIT_PINS={EDIT_WORKER:(17630,'1f6dda5a165461c24058a32a14a91f7e0d8ac9053a96a7ec1abd2c6e1ed0f140')}
+EDIT_URL=PREFIX+'paragraph-edit-427a210ac440.js'
+EDIT_BUNDLE_BYTES=77807
+EDIT_BUNDLE_SHA='427a210ac4406f677ce5cd204ba0948976aad2ec3ec0419562e492f6d93e5724'
 
 
 def handle(h):
@@ -44,14 +50,14 @@ def handle(h):
             candidate='http://'+host[0]
             if h.headers.get_all('Origin') in (None,[candidate]) and h.headers.get_all('Sec-Fetch-Site') in (None,['same-origin'],['none']):origin=candidate
     if not origin:_respond(h,403,b'Open ChatTPG at its own address.');return True
-    if h.path not in (URL,LICENSE,TEXT_URL,SEARCH_URL):_respond(h,404,b'On-device DOCX reader unavailable.');return True
+    if h.path not in (URL,LICENSE,TEXT_URL,SEARCH_URL,EDIT_URL):_respond(h,404,b'On-device DOCX reader unavailable.');return True
     try:
         opened,identity=_open_asset(WORKER,WORKER_BYTES)
         with opened as f:
             body=f.read(WORKER_BYTES+1)
             if len(body)!=WORKER_BYTES or hashlib.sha256(body).hexdigest()!=WORKER_SHA or _identity(os.fstat(f.fileno()))!=identity:raise ValueError('DOCX worker integrity mismatch.')
         notice=snapshot(SAX_VENDOR/'LICENSE.md',XLSX_PINS)
-        if h.path in (URL,TEXT_URL,SEARCH_URL):
+        if h.path in (URL,TEXT_URL,SEARCH_URL,EDIT_URL):
             body=(b'/*\n'+notice+b'\n*/\nconst DeviceSaxParser=(()=>{const exports={};\n'
                   +snapshot(SAX_VENDOR/'index.min.js',XLSX_PINS)+b'\n;return exports.parser;})();\n'+body)
             if h.path==TEXT_URL:
@@ -62,6 +68,10 @@ def handle(h):
                 body+=b'\n;\n'+snapshot(SEARCH_WORKER,SEARCH_PINS)
                 if len(body)!=SEARCH_BUNDLE_BYTES or hashlib.sha256(body).hexdigest()!=SEARCH_BUNDLE_SHA:
                     raise ValueError('Literal search bundle integrity mismatch.')
+            if h.path==EDIT_URL:
+                body+=b'\n;\n'+snapshot(EDIT_WORKER,EDIT_PINS)
+                if len(body)!=EDIT_BUNDLE_BYTES or hashlib.sha256(body).hexdigest()!=EDIT_BUNDLE_SHA:
+                    raise ValueError('Word paragraph edit bundle integrity mismatch.')
             mime='text/javascript; charset=utf-8'
         else:
             body=notice;mime='text/plain; charset=utf-8'

@@ -198,7 +198,7 @@ function open(fixed,manual){
                 // only that exact local WAV, not the device file or other
                 // draft content. A later Send will not include raw audio.
                 if(fixed){if(selectedFiles.length!==1||selectedFiles[0]!==fixed)throw Error("Selected recording changed. Draft unchanged.");selectedFiles=selectedFiles.filter(f=>f!==fixed);renderAttachments();}
-                input.value=value;input.dispatchEvent(new Event("input",{bubbles:true}));d.close();input.focus();
+                input.value=value;window.notePrivateReviewedDraft?.(value);input.dispatchEvent(new Event("input",{bubbles:true}));d.close();input.focus();
             }
         }catch(error){if(visible()){if(!error.keepReview||reviewed!==r)clear();status.textContent=error.message+" No text downloaded or added."}}
         finally{if(current())state(false);else retire();}

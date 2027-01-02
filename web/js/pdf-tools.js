@@ -241,7 +241,10 @@ function open(f=null,chosen=null){
             // Explicit user action only. Same captured thread and owner, no send.
             // Only the single selected draft attachment is removed, never the source file.
             if(chosen){selectedFiles=selectedFiles.filter(v=>v!==chosen);renderAttachments();}
-            input.value=next;input.dispatchEvent(new Event('input',{bubbles:true}));d.close();if(fromSpace)closeSpaceView();input.focus();
+            input.value=next;
+            if(fromSpace){d.close();closeSpaceView();}
+            window.notePrivateReviewedDraft?.(next,fromSpace?{owner,context,thread,epoch,generation,view}:null);
+            input.dispatchEvent(new Event('input',{bubbles:true}));if(!fromSpace)d.close();input.focus();
         }catch(error){if(visible()){if(error.code!=='pdf-timeout')reset();status.textContent=error.message;}}finally{if(current())setBusy(false);}
     });
     button('Cancel',controls,()=>d.close());

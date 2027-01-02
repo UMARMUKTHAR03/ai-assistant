@@ -40,10 +40,16 @@ const TEXT_REPLY_TIMEOUT = 600_000;
 let selectedFiles = [];
 let readingFiles = false;
 let activeDraftRead = null;
+// Memory-only acknowledgement of an existing explicit reviewed Add action.
+// It is NOT source authority, consent or an executable route.
+let privateReviewedDraft=null;
+function clearPrivateReviewedDraft(){privateReviewedDraft=null;}
+
 
 // Invalidate ownership before aborting: even a delivered response or late
 // body completion must not unlock, refocus or report into a successor draft.
 function retireDraftRead() {
+    clearPrivateReviewedDraft();
     if (!activeDraftRead) return;
     const previous = activeDraftRead;
     activeDraftRead = null;
@@ -368,6 +374,11 @@ const integralRecipientDesc=document.createElement("span");
 integralRecipientDesc.id="integral-recipient-description";
 integralRecipientDesc.className="sr-only";
 form.append(integralRecipientDesc);
+const unitRecipientDesc=document.createElement("span");
+unitRecipientDesc.id="unit-recipient-description";
+unitRecipientDesc.className="sr-only";
+form.append(unitRecipientDesc);
+const unitCompoundNotice="Use one supported calculation at a time in an ordinary typed chat. Compound requests are not supported. Nothing uploaded or sent to a model; your draft is retained.";
 const tableRecipientDesc=document.createElement("span");
 tableRecipientDesc.id="table-recipient-description";
 tableRecipientDesc.className="sr-only";
@@ -468,6 +479,19 @@ zipRecipientDesc.className="turn-status";
 zipRecipientDesc.hidden=true;
 zipRecipientDesc.setAttribute("aria-live","polite");
 turnStatus.before(zipRecipientDesc);
+const docxParagraphRecipientDesc=document.createElement("p");
+docxParagraphRecipientDesc.id="docx-paragraph-edit-recipient-description";
+docxParagraphRecipientDesc.className="turn-status";
+docxParagraphRecipientDesc.hidden=true;
+docxParagraphRecipientDesc.setAttribute("aria-live","polite");
+turnStatus.before(docxParagraphRecipientDesc);
+const privateFileRecipientDesc=document.createElement("p");
+privateFileRecipientDesc.id="private-file-refusal-description";
+privateFileRecipientDesc.className="turn-status";
+privateFileRecipientDesc.hidden=true;
+privateFileRecipientDesc.setAttribute("aria-live","polite");
+privateFileRecipientDesc.textContent="This local file action is not supported. Nothing uploaded or sent to a model.";
+turnStatus.before(privateFileRecipientDesc);
 const delegatedTaskRecipientDesc=document.createElement("span");
 delegatedTaskRecipientDesc.id="delegated-task-recipient-description";
 delegatedTaskRecipientDesc.className="sr-only";
@@ -479,6 +503,9 @@ function syncSharedDemoNotice(){
     const math=Boolean(localMathDraft()&&!activeSendingTurn());
     const derivative=!activeSendingTurn()&&localDerivativeDraft();
     const integral=!activeSendingTurn()&&localIntegralDraft();
+    const unit=!activeSendingTurn()&&localUnitDraft();
+    const unitMixed=unit==="refuse"&&!selectedFiles.length&&!activeReplyQuote&&unitCompound(composerCommand());
+    unitRecipientDesc.textContent=unitMixed?unitCompoundNotice:unit==="refuse"?"Use one supported unit conversion without files or quotes. Nothing uploaded.":"Built-in exact unit converter. No model or external Internet lookup.";
     integralRecipientDesc.textContent=integral==="refuse"?"Use one bounded typed polynomial in the ordinary chat. Nothing uploaded.":"Built-in polynomial integral calculator. No model or external Internet lookup.";
     derivativeRecipientDesc.textContent=derivative==="refuse"?"Use one bounded typed polynomial in the ordinary chat. Nothing uploaded.":"Built-in polynomial derivative calculator. No model or external Internet lookup.";
     const table=Boolean(localTableDraft()&&!activeSendingTurn());
@@ -499,6 +526,27 @@ function syncSharedDemoNotice(){
     const documentSearch=!activeSendingTurn()&&localDocumentSearchDraft();
     const zip=!activeSendingTurn()&&!delegated&&!derivative&&!integral&&!speechFile&&!textDocx&&!outlinePptx&&!documentSearch&&
         !imagePdf&&!image&&!pdf&&!csvXlsx&&!lineChart&&!tableDedup&&!tableTransform&&!combine&&!table&&!compare&&!docx&&!pptx&&localZipDraft();
+    const docxParagraphEdit=!activeSendingTurn()&&!delegated&&!clock&&!math&&!derivative&&!integral&&!speechFile&&!textDocx&&!outlinePptx&&!documentSearch&&
+        !imagePdf&&!image&&!pdf&&!csvXlsx&&!lineChart&&!tableDedup&&!tableTransform&&!combine&&!table&&!compare&&!docx&&!pptx&&!zip&&localDocxParagraphEditDraft();
+    const docxParagraphHint=docxParagraphEdit==="edit"?"Review a private Word paragraph copy on this device. No model or upload.":docxParagraphEdit==="missing"?"Choose one local plain DOCX. No model needed.":docxParagraphEdit==="refuse"?"Use one supported exact DOCX paragraph command and one local DOCX. Nothing uploaded.":"";
+    const docxParagraphHintChanged=docxParagraphRecipientDesc.textContent!==docxParagraphHint||docxParagraphRecipientDesc.hidden===Boolean(docxParagraphHint);
+    if(docxParagraphHintChanged){docxParagraphRecipientDesc.textContent=docxParagraphHint;docxParagraphRecipientDesc.hidden=!docxParagraphHint;}
+
+    // Phase A: only the last, refusal-only fallback, never override any
+    // existing private or exact recipient (including an existing refusal).
+    const privateFileDecision=window.fileEditCopyAllowed?.()&&!workspaceSessionBlocked&&workspaceStatusResolved&&
+        !input.disabled&&!input.readOnly&&!assistantPaused&&!readingFiles&&!composing&&!capture&&!handleCallText&&!activeCall&&
+        (chatReady||activeThreadId!=="__temp__"&&currentClockScope()&&currentWorkspaceRoute()[0]==="chat")&&
+        !window.docxDeviceIntent?.(composerCommand())&&!window.pptxDeviceIntent?.(composerCommand())&&!window.textCompareIntent?.(composerCommand())&&
+        !window.delegatedTaskPending?.()&&!activeSendingTurn()&&
+        !delegated&&!clock&&!math&&!derivative&&!integral&&!unit&&!table&&!compare&&!docx&&!pptx&&!image&&!pdf&&!combine&&!imagePdf&&
+        !csvXlsx&&!speechFile&&!textDocx&&!lineChart&&!tableDedup&&!tableTransform&&!outlinePptx&&!documentSearch&&!zip&&!docxParagraphEdit&&
+        privateFileFallback(composerCommand(),selectedFiles);
+    const privateFileHold=Boolean(privateFileDecision);
+    const privateFileHint=privateFileDecision==="unavailable"?"File safety check unavailable. Reload before sending selected files. Nothing uploaded or sent to a model.":"This local file action is not supported. Nothing uploaded or sent to a model.";
+    const privateFileHintChanged=privateFileRecipientDesc.hidden===privateFileHold||privateFileRecipientDesc.textContent!==privateFileHint;
+    if(privateFileHintChanged){privateFileRecipientDesc.hidden=!privateFileHold;privateFileRecipientDesc.textContent=privateFileHint;}
+
 
     const imageHint=image==="edit"?"On-device image edit. No model or upload.":image==="missing"?"Choose one PNG, JPEG or WebP image. No model needed.":image==="refuse"?"This edit needs a supported on-device image operation. Nothing uploaded.":"";
     const imageHintChanged=imageRecipientDesc.textContent!==imageHint||imageRecipientDesc.hidden===Boolean(imageHint);
@@ -539,11 +587,12 @@ function syncSharedDemoNotice(){
     const zipHint=zip==="pack"?"Create a verified ZIP on this device. No model or upload.":zip==="missing"?"Choose 2–8 local files. No model needed.":zip==="refuse"?"Use one supported private ZIP request and safe local files. Nothing uploaded.":"";
     const zipHintChanged=zipRecipientDesc.textContent!==zipHint||zipRecipientDesc.hidden===Boolean(zipHint);
     if(zipHintChanged){zipRecipientDesc.textContent=zipHint;zipRecipientDesc.hidden=!zipHint;}
-    const active=window.sharedDemoSelected()&&!activeSendingTurn()&&!clock&&!math&&!derivative&&!integral&&!table&&!compare&&!docx&&!pptx&&!image&&!pdf&&!combine&&!imagePdf&&!csvXlsx&&!delegated&&!speechFile&&!textDocx&&!lineChart&&!tableDedup&&!tableTransform&&!outlinePptx&&!documentSearch&&!zip;
-    clockRecipientDesc.hidden=!clock;
-    mathRecipientDesc.hidden=!math;
-    derivativeRecipientDesc.hidden=!derivative;
-    integralRecipientDesc.hidden=!integral;
+    const active=window.sharedDemoSelected()&&!activeSendingTurn()&&!clock&&!math&&!derivative&&!integral&&!unit&&!table&&!compare&&!docx&&!pptx&&!image&&!pdf&&!combine&&!imagePdf&&!csvXlsx&&!delegated&&!speechFile&&!textDocx&&!lineChart&&!tableDedup&&!tableTransform&&!outlinePptx&&!documentSearch&&!zip&&!docxParagraphEdit&&!privateFileHold;
+    clockRecipientDesc.hidden=!clock||unitMixed;
+    mathRecipientDesc.hidden=!math||unitMixed;
+    derivativeRecipientDesc.hidden=!derivative||unitMixed;
+    integralRecipientDesc.hidden=!integral||unitMixed;
+    unitRecipientDesc.hidden=!unit;
     tableRecipientDesc.hidden=!table;
     compareRecipientDesc.hidden=!compare;
     docxRecipientDesc.hidden=!docx;
@@ -562,6 +611,7 @@ function syncSharedDemoNotice(){
     else if(tableDedup)send.setAttribute("aria-describedby",tableDedupRecipientDesc.id);
     else if(tableTransform)send.setAttribute("aria-describedby",tableTransformRecipientDesc.id);
     else if(combine)send.setAttribute("aria-describedby",combineRecipientDesc.id);
+    else if(unitMixed)send.setAttribute("aria-describedby",unitRecipientDesc.id);
     else if(derivative)send.setAttribute("aria-describedby",derivativeRecipientDesc.id);
     else if(integral)send.setAttribute("aria-describedby",integralRecipientDesc.id);
     else if(clock)send.setAttribute("aria-describedby",clockRecipientDesc.id);
@@ -571,9 +621,13 @@ function syncSharedDemoNotice(){
     else if(docx)send.setAttribute("aria-describedby",docxRecipientDesc.id);
     else if(pptx)send.setAttribute("aria-describedby",pptxRecipientDesc.id);
     else if(zip)send.setAttribute("aria-describedby",zipRecipientDesc.id);
+    else if(docxParagraphEdit)send.setAttribute("aria-describedby",docxParagraphRecipientDesc.id);
+    else if(unit)send.setAttribute("aria-describedby",unitRecipientDesc.id);
+    else if(privateFileHold)send.setAttribute("aria-describedby",privateFileRecipientDesc.id);
     else if(active)send.setAttribute("aria-describedby",sharedRecipientDesc.id);
-    else if([sharedRecipientDesc.id,clockRecipientDesc.id,mathRecipientDesc.id,derivativeRecipientDesc.id,integralRecipientDesc.id,tableRecipientDesc.id,compareRecipientDesc.id,docxRecipientDesc.id,pptxRecipientDesc.id,imageRecipientDesc.id,pdfRecipientDesc.id,combineRecipientDesc.id,imagePdfRecipientDesc.id,csvXlsxRecipientDesc.id,delegatedTaskRecipientDesc.id,speechFileRecipientDesc.id,textDocxRecipientDesc.id,lineChartRecipientDesc.id,tableDedupRecipientDesc.id,tableTransformRecipientDesc.id,outlinePptxRecipientDesc.id,documentSearchRecipientDesc.id,zipRecipientDesc.id].includes(send.getAttribute("aria-describedby")))send.removeAttribute("aria-describedby");
-    if(imageHintChanged||pdfHintChanged||combineHintChanged||imagePdfHintChanged||csvXlsxHintChanged||speechFileHintChanged||textDocxHintChanged||lineChartHintChanged||tableDedupHintChanged||tableTransformHintChanged||outlinePptxHintChanged||documentSearchHintChanged||zipHintChanged)resizeComposer();
+    else if([sharedRecipientDesc.id,clockRecipientDesc.id,mathRecipientDesc.id,derivativeRecipientDesc.id,integralRecipientDesc.id,unitRecipientDesc.id,tableRecipientDesc.id,compareRecipientDesc.id,docxRecipientDesc.id,pptxRecipientDesc.id,imageRecipientDesc.id,pdfRecipientDesc.id,combineRecipientDesc.id,imagePdfRecipientDesc.id,csvXlsxRecipientDesc.id,delegatedTaskRecipientDesc.id,speechFileRecipientDesc.id,textDocxRecipientDesc.id,lineChartRecipientDesc.id,tableDedupRecipientDesc.id,tableTransformRecipientDesc.id,outlinePptxRecipientDesc.id,documentSearchRecipientDesc.id,zipRecipientDesc.id,docxParagraphRecipientDesc.id,privateFileRecipientDesc.id].includes(send.getAttribute("aria-describedby")))send.removeAttribute("aria-describedby");
+    if(imageHintChanged||pdfHintChanged||combineHintChanged||imagePdfHintChanged||csvXlsxHintChanged||speechFileHintChanged||textDocxHintChanged||lineChartHintChanged||tableDedupHintChanged||tableTransformHintChanged||outlinePptxHintChanged||documentSearchHintChanged||zipHintChanged||docxParagraphHintChanged||privateFileHintChanged)resizeComposer();
+    return privateFileHold;
 }
 window.updateSharedDemoStatus=status=>{ensureSharedMode(status);window.sharedMain=status?.sharedMain||null;syncSharedDemoNotice();syncGeminiContextControl();window.syncSearch?.();};
 function textProviderRevision() {
@@ -633,6 +687,7 @@ function pendingTextRetryLabel(turn) {
     if(turn.localMath)return "Retry algebra";
     if(turn.localDerivative)return "Retry polynomial derivative";
     if(turn.localIntegral)return "Retry polynomial integral";
+    if(turn.localUnit)return "Retry unit conversion";
     return (turn.providerRevision || "") === textProviderRevision()
         ? "Retry" : "Retry with " + (window.sharedDemoSelected()?"Qwen":window.personalProvider?.model || "host model");
 }
@@ -654,6 +709,7 @@ const exactToolRegistry=Object.freeze([
     Object.freeze({id:"local.exact_algebra",endpoint:"/api/math-solve",label:"Algebra",kind:"localMath",revision:"local-math",intent:message=>window.localMathIntent?.(message)===true}),
     Object.freeze({id:"local.polynomial_derivative",endpoint:"/api/math-derivative",label:"Polynomial derivative",kind:"localDerivative",revision:"local-derivative",intent:message=>window.localDerivativeIntent?.(message)===true}),
     Object.freeze({id:"local.polynomial_integral",endpoint:"/api/math-integral",label:"Polynomial integral",kind:"localIntegral",revision:"local-integral",intent:message=>window.localIntegralIntent?.(message)===true}),
+    Object.freeze({id:"local.unit_conversion",endpoint:"/api/unit-convert",label:"Unit conversion",kind:"localUnit",revision:"local-unit",intent:message=>unitDecision(message)?.intent===true}),
 ]);
 function selectExactTool(message){
     return exactToolRegistry.find(tool=>tool.intent(message));
@@ -694,6 +750,28 @@ function localIntegralDraft(message=input.value){
     if(!window.localIntegralIntent?.(command))return null;
     return window.localIntegralBounded?.(command)&&derivativeScope()&&!selectedFiles.length&&!activeReplyQuote&&!readingFiles&&!composing&&!handleCallText&&!capture&&!activeCall?"integrate":"refuse";
 }
+// A missing/malformed unit preflight cannot throw through composer sync or
+// silently permit a selected file to reach the ordinary upload path. False
+// is a valid ordinary decision; null is a distinct unavailable decision.
+function unitDecision(message){
+    try{
+        const intent=window.localUnitIntent,bounded=window.localUnitBounded;
+        if(typeof intent!=="function"||typeof bounded!=="function")return null;
+        const candidate=intent(message),valid=bounded(message);
+        if(typeof candidate!=="boolean"||typeof valid!=="boolean"||valid&&!candidate)return null;
+        return {intent:candidate,bounded:valid};
+    }catch{return null;}
+}
+function unitCompound(message,decision=unitDecision(message)){
+    if(!decision?.intent||decision.bounded)return false;
+    const prior=selectExactTool(message);
+    return Boolean(prior&&prior.kind!=="localUnit");
+}
+function localUnitDraft(message=input.value){
+    const decision=unitDecision(composerCommand(message));
+    if(!decision?.intent)return null;
+    return decision.bounded&&derivativeScope()&&!selectedFiles.length&&!activeReplyQuote&&!readingFiles&&!composing&&!handleCallText&&!capture&&!activeCall?"convert":"refuse";
+}
 function localImagePdfDraft(message=input.value){return window.imagePdfDraftRoute?.(composerCommand(message),selectedFiles)||null;}
 function localSpeechFileDraft(message=input.value){return window.speechFileDraftRoute?.(composerCommand(message),selectedFiles)||null;}
 function localDocumentSearchDraft(message=input.value){return window.documentSearchDraftRoute?.(composerCommand(message),selectedFiles)||null;}
@@ -702,6 +780,7 @@ function localLineChartDraft(message=input.value){return window.lineChartDraftRo
 function localTableDedupDraft(message=input.value){return window.tableDedupDraftRoute?.(composerCommand(message),selectedFiles)||null;}
 function localTableTransformDraft(message=input.value){return window.tableTransformDraftRoute?.(composerCommand(message),selectedFiles)||null;}
 function localZipDraft(message=input.value){return window.zipDeviceDraftRoute?.(composerCommand(message),selectedFiles)||null;}
+function localDocxParagraphEditDraft(message=input.value){return window.docxParagraphEditDraftRoute?.(composerCommand(message),selectedFiles)||null;}
 function localTextDocxDraft(message=input.value){return window.textDocxDraftRoute?.(composerCommand(message),selectedFiles)||null;}
 function localCsvXlsxDraft(message=input.value){return window.csvXlsxDraftRoute?.(composerCommand(message),selectedFiles)||null;}
 function localCombineDraft(message=input.value){return window.tableCombineDraftRoute?.(composerCommand(message),selectedFiles)||null;}
@@ -725,8 +804,61 @@ function localImageDraft(message=input.value){
     // The image grammar still rejects internal line breaks/extra text.
     return window.imageDeviceDraftRoute?.(composerCommand(message),selectedFiles)||null;
 }
+// The reusable classifier sees only a bounded command and filename strings,
+// never a File object, its contents, a permission or a callable tool.
+function notePrivateReviewedDraft(value,expectedSpace=null){
+    clearPrivateReviewedDraft();
+    // A saved-file Add already authoritatively checked the source and
+    // captured Space scope. Only its single synchronous, expected return
+    // to chat may establish the marker after that view change. No later
+    // navigation is permitted to transplant it to another scope.
+    if(expectedSpace&&(
+        window.account!==expectedSpace.owner||workspaceSessionContext!==expectedSpace.context||
+        activeThreadId!==expectedSpace.thread||threadEpoch!==expectedSpace.epoch||
+        assistantGeneration!==expectedSpace.generation||workspaceViewEpoch!==expectedSpace.view+1||
+        currentWorkspaceRoute()[0]!=="chat"||document.querySelector(".chat")?.hidden!==false||
+        document.querySelector("#space-view")?.hidden!==true))return;
+    // Only called immediately after the existing, verified explicit Add
+    // buttons set this exact edited draft. No selected attachment survives.
+    // A matching text header or a later copy/paste is never a marker.
+    if(typeof value!=="string"||input.value!==value||selectedFiles.length||workspaceSessionBlocked||
+       !window.fileEditCopyAllowed?.()||activeReplyQuote||activeCall||handleCallText||capture||window.delegatedTaskPending?.())return;
+    privateReviewedDraft={text:value,owner:window.account,context:workspaceSessionContext,thread:activeThreadId,
+        epoch:threadEpoch,generation:assistantGeneration,view:workspaceViewEpoch,route:currentWorkspaceRoute()[0],initial:true};
+}
+function privateReviewedTextOnly(raw,files){
+    const m=privateReviewedDraft;
+    if(!m)return false;
+    const same=Array.isArray(files)&&files.length===0&&selectedFiles.length===0&&!activeReplyQuote&&
+        !workspaceSessionBlocked&&!window.delegatedTaskPending?.()&&input.value===m.text&&composerCommand(m.text)===raw&&
+        window.account===m.owner&&workspaceSessionContext===m.context&&activeThreadId===m.thread&&
+        threadEpoch===m.epoch&&assistantGeneration===m.generation&&workspaceViewEpoch===m.view&&currentWorkspaceRoute()[0]===m.route;
+    if(!same)clearPrivateReviewedDraft();
+    return same;
+}
+function privateFileFallback(raw,files){
+    // Preserve the previous typed-only reviewed Add path (model readiness
+    // and ordinary recipient/consent still decide Send). Never exempt a file.
+    if(privateReviewedTextOnly(raw,files))return null;
+    const selected=Array.isArray(files)&&files.length>0;
+    // Failure of this required safety module cannot silently send selected
+    // file bytes. Keep unrelated no-source chat available; earlier exact
+    // private operations still retain their own independent checks.
+    const unavailable=()=>selected?"unavailable":null;
+    try{
+        // The unit lane also has a refusal-only selected-file boundary.
+        // If its classifier is unavailable, decline only the later ordinary
+        // selected-file route; earlier independently verified tools remain.
+        if(selected&&unitDecision(raw)===null)return unavailable();
+        const classify=window.privateFileMustHold;
+        if(typeof classify!=="function")return unavailable();
+        const hold=classify(raw,selected?files.slice(0,8).map(f=>f?.name):[]);
+        if(typeof hold!=="boolean")return unavailable();
+        return hold?"hold":null;
+    }catch{return unavailable();}
+}
 function syncSendButton() {
-    syncSharedDemoNotice();
+    const privateFileHold=syncSharedDemoNotice();
     window.syncVoiceButton?.();
     window.syncStudyMode?.();
     window.syncPlanMode?.();
@@ -745,7 +877,7 @@ function syncSendButton() {
         send.setAttribute("aria-label", "Send message");
         send.title = "Send message";
         sendIcon.setAttribute("href", "#icon-send");
-        send.disabled = (!chatReady&&!currentClockDraft()&&!localMathDraft()&&!localDerivativeDraft()&&!localIntegralDraft()&&!localTableDraft()&&!localCompareDraft()&&!localDocxDraft()&&!localPptxDraft()&&!localImageDraft()&&!localPdfDraft()&&!localCombineDraft()&&!localImagePdfDraft()&&!localCsvXlsxDraft()&&!localSpeechFileDraft()&&!localTextDocxDraft()&&!localLineChartDraft()&&!localTableDedupDraft()&&!localTableTransformDraft()&&!localOutlinePptxDraft()&&!localDocumentSearchDraft()&&!localZipDraft()&&!(window.delegatedTaskMatches?.(composerCommand())&&window.delegatedTaskAllowed?.())) || Boolean(window.delegatedTaskPending?.()) || workspaceThreadHistoryBlocked() || assistantPaused || readingFiles || inDictation || Boolean(window.providerMutationBusy?.());
+        send.disabled = (!chatReady&&!currentClockDraft()&&!localMathDraft()&&!localDerivativeDraft()&&!localIntegralDraft()&&!localUnitDraft()&&!localTableDraft()&&!localCompareDraft()&&!localDocxDraft()&&!localPptxDraft()&&!localImageDraft()&&!localPdfDraft()&&!localCombineDraft()&&!localImagePdfDraft()&&!localCsvXlsxDraft()&&!localSpeechFileDraft()&&!localTextDocxDraft()&&!localLineChartDraft()&&!localTableDedupDraft()&&!localTableTransformDraft()&&!localOutlinePptxDraft()&&!localDocumentSearchDraft()&&!localZipDraft()&&!localDocxParagraphEditDraft()&&!privateFileHold&&!(window.delegatedTaskMatches?.(composerCommand())&&window.delegatedTaskAllowed?.())) || Boolean(window.delegatedTaskPending?.()) || workspaceThreadHistoryBlocked() || assistantPaused || readingFiles || inDictation || Boolean(window.providerMutationBusy?.());
     }
 }
 
@@ -779,7 +911,7 @@ function resizeComposer() {
     const headerHeight = document.querySelector(".chat-header")?.getBoundingClientRect().height || 64;
     const attachmentsHeight = attachmentArea.hidden ? 0 : attachmentArea.getBoundingClientRect().height + 8;
     const replyHeight = (!replyPreviewEl || replyPreviewEl.hidden) ? 0 : replyPreviewEl.getBoundingClientRect().height + 8;
-    const statusHeight = (turnStatus.textContent ? 28 : 0) + (imageRecipientDesc.hidden ? 0 : imageRecipientDesc.getBoundingClientRect().height + 8) + (combineRecipientDesc.hidden ? 0 : combineRecipientDesc.getBoundingClientRect().height + 8) + (imagePdfRecipientDesc.hidden ? 0 : imagePdfRecipientDesc.getBoundingClientRect().height + 8) + (csvXlsxRecipientDesc.hidden ? 0 : csvXlsxRecipientDesc.getBoundingClientRect().height + 8) + (speechFileRecipientDesc.hidden ? 0 : speechFileRecipientDesc.getBoundingClientRect().height + 8) + (textDocxRecipientDesc.hidden ? 0 : textDocxRecipientDesc.getBoundingClientRect().height + 8) + (lineChartRecipientDesc.hidden ? 0 : lineChartRecipientDesc.getBoundingClientRect().height + 8) + (tableDedupRecipientDesc.hidden ? 0 : tableDedupRecipientDesc.getBoundingClientRect().height + 8) + (tableTransformRecipientDesc.hidden ? 0 : tableTransformRecipientDesc.getBoundingClientRect().height + 8) + (outlinePptxRecipientDesc.hidden ? 0 : outlinePptxRecipientDesc.getBoundingClientRect().height + 8) + (documentSearchRecipientDesc.hidden ? 0 : documentSearchRecipientDesc.getBoundingClientRect().height + 8) + (zipRecipientDesc.hidden ? 0 : zipRecipientDesc.getBoundingClientRect().height + 8);
+    const statusHeight = (turnStatus.textContent ? 28 : 0) + (imageRecipientDesc.hidden ? 0 : imageRecipientDesc.getBoundingClientRect().height + 8) + (combineRecipientDesc.hidden ? 0 : combineRecipientDesc.getBoundingClientRect().height + 8) + (imagePdfRecipientDesc.hidden ? 0 : imagePdfRecipientDesc.getBoundingClientRect().height + 8) + (csvXlsxRecipientDesc.hidden ? 0 : csvXlsxRecipientDesc.getBoundingClientRect().height + 8) + (speechFileRecipientDesc.hidden ? 0 : speechFileRecipientDesc.getBoundingClientRect().height + 8) + (textDocxRecipientDesc.hidden ? 0 : textDocxRecipientDesc.getBoundingClientRect().height + 8) + (lineChartRecipientDesc.hidden ? 0 : lineChartRecipientDesc.getBoundingClientRect().height + 8) + (tableDedupRecipientDesc.hidden ? 0 : tableDedupRecipientDesc.getBoundingClientRect().height + 8) + (tableTransformRecipientDesc.hidden ? 0 : tableTransformRecipientDesc.getBoundingClientRect().height + 8) + (outlinePptxRecipientDesc.hidden ? 0 : outlinePptxRecipientDesc.getBoundingClientRect().height + 8) + (documentSearchRecipientDesc.hidden ? 0 : documentSearchRecipientDesc.getBoundingClientRect().height + 8) + (zipRecipientDesc.hidden ? 0 : zipRecipientDesc.getBoundingClientRect().height + 8) + (docxParagraphRecipientDesc.hidden ? 0 : docxParagraphRecipientDesc.getBoundingClientRect().height + 8) + (privateFileRecipientDesc.hidden ? 0 : privateFileRecipientDesc.getBoundingClientRect().height + 8);
     const availableMax = Math.max(Math.ceil(lineHeight * 3 + pad), viewportHeight - headerHeight - attachmentsHeight - replyHeight - statusHeight - 130);
     const maxHeight = Math.min(tenLineHeight, availableMax);
     input.style.maxHeight = `${maxHeight}px`;
@@ -1007,15 +1139,22 @@ function submitTextTurn(turn) {
     if(window.localIntegralIntent?.(turn.message)&&(!exactCandidate||!window.localIntegralBounded?.(turn.message)||!derivativeScope(turn.threadId??activeThreadId)||selectedFiles.length||activeReplyQuote||window.planForThisTurn?.())){
         showTurnStatus("Use one bounded typed polynomial in an ordinary chat, without files or quotes. Nothing sent to a model.",true);return false;
     }
+    const unit=unitDecision(turn.message);
+    if(unitCompound(turn.message,unit)&&!turn.files?.length&&!turn.attachments?.length&&!selectedFiles.length&&!activeReplyQuote){
+        showTurnStatus(unitCompoundNotice,true);return false;
+    }
+    if(unit?.intent&&(!exactCandidate||!unit.bounded||!derivativeScope(turn.threadId??activeThreadId)||selectedFiles.length||activeReplyQuote||window.planForThisTurn?.())){
+        showTurnStatus("Use one supported unit conversion in an ordinary typed chat, without files or quotes. Nothing sent to a model.",true);return false;
+    }
     const bound=turnExactTool(turn);
     if(bound||selected){
         const tool=bound||selected;
-        if(!selected||tool!==selected||[turn.localClock,turn.localMath,turn.localDerivative,turn.localIntegral].filter(Boolean).length>1||!currentClockScope(turn.threadId??activeThreadId)){
+        if(!selected||tool!==selected||[turn.localClock,turn.localMath,turn.localDerivative,turn.localIntegral,turn.localUnit].filter(Boolean).length>1||!currentClockScope(turn.threadId??activeThreadId)){
             showTurnStatus(tool.label+" is available in an ordinary typed chat. No provider was used.",true);return false;
         }
-        turn.localClock=tool.kind==="localClock";turn.localMath=tool.kind==="localMath";turn.localDerivative=tool.kind==="localDerivative";turn.localIntegral=tool.kind==="localIntegral";
+        turn.localClock=tool.kind==="localClock";turn.localMath=tool.kind==="localMath";turn.localDerivative=tool.kind==="localDerivative";turn.localIntegral=tool.kind==="localIntegral";turn.localUnit=tool.kind==="localUnit";
     }
-    const localExact=turn.localClock||turn.localMath||turn.localDerivative||turn.localIntegral;
+    const localExact=turn.localClock||turn.localMath||turn.localDerivative||turn.localIntegral||turn.localUnit;
     // Retry/edit controls also enter here; a disabled composer alone does not
     // protect a direct retry after an uncertain or unfinished model change.
     if(workspaceSessionBlocked||!workspaceStatusResolved||workspaceModelPendingEpoch!==null||(!chatReady&&!handleCallText&&!localExact)){
@@ -1126,7 +1265,7 @@ async function sendChatMessage(turn) {
             const exactTool=turnExactTool(turn);
             if(exactTool){
                 const label=exactTool.label;
-                if(!currentClockScope(turn.threadId)||(exactTool.kind==="localDerivative"||exactTool.kind==="localIntegral")&&!derivativeScope(turn.threadId)||selectExactTool(turn.message)!==exactTool||turn.providerRevision!==exactTool.revision)throw Error(label+" request stopped. No provider was used.");
+                if(!currentClockScope(turn.threadId)||(exactTool.kind==="localDerivative"||exactTool.kind==="localIntegral"||exactTool.kind==="localUnit")&&!derivativeScope(turn.threadId)||selectExactTool(turn.message)!==exactTool||turn.providerRevision!==exactTool.revision)throw Error(label+" request stopped. No provider was used.");
                 // Authenticated deterministic route. No provider revision,
                 // sharing envelope or temporary history is transmitted.
                 const response=await workspaceFetch(exactTool.endpoint,{
@@ -2928,6 +3067,7 @@ function addPasteRestore(item, file) {
 }
 
 function renderAttachments() {
+    if(selectedFiles.length)clearPrivateReviewedDraft();
     attach.disabled = readingFiles;
     attachmentArea.hidden = selectedFiles.length === 0;
     if (readingFiles) {
@@ -3243,6 +3383,7 @@ attachmentPicker.addEventListener("change", () => {
     window.noteOutlinePptxLocalFiles?.(chosen);
     window.noteDocumentSearchLocalFiles?.(chosen);
     window.noteZipLocalFiles?.(chosen);
+    window.noteDocxParagraphEditLocalFiles?.(chosen);
     appendDraftFiles(chosen);
 });
 
@@ -3313,6 +3454,16 @@ window.addEventListener("resize", fitComposerToViewport);
 form.addEventListener("focusin", fitComposerToViewport);
 form.addEventListener("focusout", () => requestAnimationFrame(fitComposerToViewport));
 
+// The one synthetic input event immediately emitted by explicit Add retains
+// its exact marker. Every later edit, even one restoring identical bytes,
+// revokes it. Capture runs before any recipient/Send preflight.
+input.addEventListener("input",event=>{
+    const m=privateReviewedDraft;if(!m)return;
+    if(m.initial&&!event.isTrusted&&input.value===m.text&&!selectedFiles.length){m.initial=false;return;}
+    clearPrivateReviewedDraft();
+},true);
+window.addEventListener("threadchange",clearPrivateReviewedDraft);
+window.addEventListener("workspacecontextchange",clearPrivateReviewedDraft);
 input.addEventListener("input", resizeComposer);
 input.addEventListener("input",syncSendButton);
 input.addEventListener("input",syncSendRecovery);
@@ -3392,6 +3543,16 @@ form.addEventListener("submit", async (event) => {
     if(window.routeDeviceDocx?.(rawMessage,files))return;
     if(window.routeDevicePptx?.(rawMessage,files))return;
     if(window.routeDeviceZip?.(rawMessage,files))return;
+    if(window.routeDeviceDocxParagraphEdit?.(rawMessage,files))return;
+    // Unsupported explicit measurement requests must not fall through to
+    // ordinary file reading, provider consent or a hidden model retry.
+    const unit=unitDecision(rawMessage);
+    if(unitCompound(rawMessage,unit)&&!files.length&&!activeReplyQuote){
+        showTurnStatus(unitCompoundNotice,true);return;
+    }
+    if(unit?.intent&&(localUnitDraft(rawMessage)!=="convert"||input.disabled||input.readOnly)){
+        showTurnStatus("Use one supported unit conversion in an ordinary typed chat, without files or quotes. Nothing uploaded or sent to a model; your draft is retained.",true);return;
+    }
     // Recognize plain current-time/date before any model readiness, recipient
     // disclosure, provider context or upload path. No retry/fallback to model.
     const exactTool=selectExactTool(rawMessage);
@@ -3400,12 +3561,22 @@ form.addEventListener("submit", async (event) => {
         if(!currentClockScope()||input.disabled||input.readOnly||readingFiles||composing){
             showTurnStatus(exactTool.label+" is available in an ordinary typed chat. No provider was used.",true);return;
         }
-        const turn={id:crypto.randomUUID(),message:rawMessage,attachments:[],files:[],localClock:exactTool.kind==="localClock",localMath:exactTool.kind==="localMath",localDerivative:exactTool.kind==="localDerivative",localIntegral:exactTool.kind==="localIntegral"};
+        const turn={id:crypto.randomUUID(),message:rawMessage,attachments:[],files:[],localClock:exactTool.kind==="localClock",localMath:exactTool.kind==="localMath",localDerivative:exactTool.kind==="localDerivative",localIntegral:exactTool.kind==="localIntegral",localUnit:exactTool.kind==="localUnit"};
         if(submitTextTurn(turn)){
             rememberSendRecovery(turn,rawMessage);
             window.clearPlanSelection?.();window.clearSentDraft?.();
             input.value="";clearReplyQuote();clearAttachments();resizeComposer();syncSendButton();
         }
+        return;
+    }
+    // Only after every existing exact/private handler declines. A refusal
+    // never authorizes reading attachments, offering provider consent,
+    // creating a task, or executing another tool. Keep the original draft.
+    const privateFileDecision=privateFileFallback(rawMessage,files);
+    if(privateFileDecision){
+        showTurnStatus(privateFileDecision==="unavailable"?
+            "File safety check unavailable. Reload before sending selected files. No file or chat sent; your draft and files are retained.":
+            "This local file action is not supported by the private tools. No file or chat sent; your draft and files are retained.",true);
         return;
     }
     // Reject before quote concatenation, task offers or attachment extraction/upload.

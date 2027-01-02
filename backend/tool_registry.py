@@ -12,7 +12,7 @@ from types import MappingProxyType
 from typing import Callable
 import re
 
-from backend import current_clock, math_solver, polynomial_derivative, polynomial_integral
+from backend import current_clock, math_solver, polynomial_derivative, polynomial_integral, unit_conversion
 
 _UUID = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}")
 SCHEMA_VERSION = 1
@@ -54,7 +54,7 @@ class Capability:
                 or type(self.endpoint) is not str or not re.fullmatch(r"/api/[a-z-]{1,32}", self.endpoint)
                 or type(self.receipt_prefix) is not str or not re.fullmatch(r"[a-z]{1,16}:", self.receipt_prefix)
                 or type(self.label) is not str or not 1 <= len(self.label) <= 40
-                or self.input_kind not in ("clock_query", "real_algebra_query", "polynomial_derivative_query", "polynomial_integral_query")
+                or self.input_kind not in ("clock_query", "real_algebra_query", "polynomial_derivative_query", "polynomial_integral_query", "unit_conversion_query")
                 or self.output_kind not in ("answer_iana_or_no_source", "answer_no_source")
                 or type(self.language_codes) is not tuple or self.language_codes != ("en", "ta")
                 or self.surface != "ordinary_typed_general_chat" or self.recipient != "app_local_deterministic"
@@ -75,7 +75,9 @@ DERIVATIVE = Capability("local.polynomial_derivative", "/api/math-derivative", p
                         "Polynomial derivative", "polynomial_derivative_query", "answer_no_source")
 INTEGRAL = Capability("local.polynomial_integral", "/api/math-integral", polynomial_integral.RECEIPT_PREFIX,
                       "Polynomial integral", "polynomial_integral_query", "answer_no_source")
-_CAPABILITIES = (CLOCK, ALGEBRA, DERIVATIVE, INTEGRAL)
+UNIT = Capability("local.unit_conversion", "/api/unit-convert", unit_conversion.RECEIPT_PREFIX,
+                  "Unit conversion", "unit_conversion_query", "answer_no_source")
+_CAPABILITIES = (CLOCK, ALGEBRA, DERIVATIVE, INTEGRAL, UNIT)
 _BY_ID = MappingProxyType({spec.id: spec for spec in _CAPABILITIES})
 _BY_ROUTE = MappingProxyType({spec.endpoint: spec for spec in _CAPABILITIES})
 if (len(_BY_ID) != len(_CAPABILITIES) or len(_BY_ROUTE) != len(_CAPABILITIES)
@@ -114,7 +116,7 @@ class ClockArguments:
 class PreparedTool:
     capability: Capability
     message: str
-    arguments: ClockArguments | math_solver.Query | polynomial_derivative.Query | polynomial_integral.Query
+    arguments: ClockArguments | math_solver.Query | polynomial_derivative.Query | polynomial_integral.Query | unit_conversion.Query
 
     def legacy_query(self):
         if self.capability is CLOCK:
@@ -149,18 +151,22 @@ def prepare(spec, message):
         if (type(arguments) is not polynomial_integral.Query or type(arguments.tamil) is not bool
                 or type(arguments.expression) is not str or len(arguments.expression) > 360):
             raise ToolRejected("Unsupported polynomial integral request.")
+    elif spec is UNIT:
+        arguments = unit_conversion.parse(message)
+        if not unit_conversion.valid_query(arguments):
+            raise ToolRejected("Unsupported unit conversion request.")
     else:
         raise ToolRejected("Unknown deterministic capability.")
     return PreparedTool(spec, message, arguments)
 
 
-def bind_legacy(message, *, clock_query=None, math_query=None, derivative_query=None, integral_query=None):
+def bind_legacy(message, *, clock_query=None, math_query=None, derivative_query=None, integral_query=None, unit_query=None):
     """Internal compatibility with existing Chat.turn argument and replay tests.
 
     A caller cannot manufacture arguments different from the independently
     parsed original text. No route is inferred for ordinary model calls.
     """
-    selected = [(spec, query) for spec, query in ((CLOCK,clock_query),(ALGEBRA,math_query),(DERIVATIVE,derivative_query),(INTEGRAL,integral_query)) if query is not None]
+    selected = [(spec, query) for spec, query in ((CLOCK,clock_query),(ALGEBRA,math_query),(DERIVATIVE,derivative_query),(INTEGRAL,integral_query),(UNIT,unit_query)) if query is not None]
     if len(selected)>1:
         raise ToolRejected("Choose one deterministic reply kind.")
     if not selected:
@@ -178,6 +184,8 @@ def bind_legacy(message, *, clock_query=None, math_query=None, derivative_query=
         raise ToolRejected("Invalid deterministic arguments.")
     elif spec is INTEGRAL and (type(supplied) is not polynomial_integral.Query or type(supplied.tamil) is not bool
                                or type(supplied.expression) is not str):
+        raise ToolRejected("Invalid deterministic arguments.")
+    elif spec is UNIT and not unit_conversion.valid_query(supplied):
         raise ToolRejected("Invalid deterministic arguments.")
     if supplied != request.legacy_query():
         raise ToolRejected("Invalid deterministic arguments.")
@@ -247,6 +255,8 @@ def authorize(request, scope):
     if spec is INTEGRAL and (type(args) is not polynomial_integral.Query or type(args.tamil) is not bool
                              or type(args.expression) is not str):
         raise ToolRejected("Invalid deterministic arguments.")
+    if spec is UNIT and not unit_conversion.valid_query(args):
+        raise ToolRejected("Invalid deterministic arguments.")
     if prepare(spec, request.message) != request:
         raise ToolRejected("Invalid deterministic arguments.")
 
@@ -274,9 +284,9 @@ def _validate_output(spec, answer, sources):
         raise ToolRejected("Invalid deterministic tool result.")
     if (spec is not CLOCK and sources) or len(sources) > 1:
         raise ToolRejected("Invalid deterministic tool sources.")
-    if spec in (DERIVATIVE, INTEGRAL):
+    if spec in (DERIVATIVE, INTEGRAL, UNIT):
         try:
-            limit=polynomial_derivative.MAX_ANSWER_BYTES if spec is DERIVATIVE else polynomial_integral.MAX_ANSWER_BYTES
+            limit=polynomial_derivative.MAX_ANSWER_BYTES if spec is DERIVATIVE else polynomial_integral.MAX_ANSWER_BYTES if spec is INTEGRAL else unit_conversion.MAX_ANSWER_BYTES
             if len(answer.encode("utf-8")) > limit:
                 raise ToolRejected("Invalid deterministic tool result.")
         except UnicodeError as exc:
@@ -311,6 +321,8 @@ def _compute(request):
         answer, sources = polynomial_derivative.solve(request.arguments), []
     elif request.capability is INTEGRAL:
         answer, sources = polynomial_integral.solve(request.arguments), []
+    elif request.capability is UNIT:
+        answer, sources = unit_conversion.solve(request.arguments), []
     else:
         raise ToolRejected("Unknown deterministic capability.")
     return answer, sources

@@ -12,7 +12,7 @@ from tempfile import TemporaryDirectory
 from threading import Thread
 
 from playwright.sync_api import sync_playwright,expect
-from tests.browser_local_command_preflight import not_local, prepare_local
+from tests.browser_local_command_preflight import not_local, prepare_local, assert_reviewed_space_return
 from app import Chat,ThreadingHTTPServer
 from backend.accounts import Accounts
 from backend.model import MockAdapter
@@ -113,7 +113,7 @@ def exercise(browser,origin,w,h,touch,local,engine):
     command=COMMAND_TA if w==390 else COMMAND_EN
     not_local(p,field,send,"\n"+command+"\n","docx-recipient-description")
     p.locator("#attachments").set_input_files(file())
-    wrapped=prepare_local(p,field,send,command,"docx-recipient-description")
+    wrapped=prepare_local(p,field,send,command,"docx-recipient-description",overlong_refusal=True)
     assert "docx-recipient-description"==send.get_attribute("aria-describedby")
     tap(send);expect(d).to_be_visible();run()
     assert_report(download("json"))
@@ -145,6 +145,7 @@ def exercise(browser,origin,w,h,touch,local,engine):
         # Explicit owner-saved Word read; metadata checks before review and
         # every output. Actual saved original remains unchanged.
         fid=api("upload",name="notes.docx",data=base64.b64encode(RAW).decode())["id"]
+        if w==390:field.fill(COMMAND_EN);assert p.evaluate("()=>selectedFiles.length===0")
         if not p.locator("#sidebar-space-btn").is_visible():tap(p.locator("#sidebar-toggle"))
         expect(p.locator("#sidebar-space-btn")).to_be_visible()
         tap(p.locator("#sidebar-space-btn"));expect(p.locator("#space-view")).to_be_visible()
@@ -156,6 +157,14 @@ def exercise(browser,origin,w,h,touch,local,engine):
         saved_tool();run();verify()
         assert [r["includeBytes"] for r in requests[-4:]]==[True,False,False,False]
         assert all(r["id"]==fid and r["name"]=="notes.docx" for r in requests[-4:])
+        if w==390:
+            space_view_at_add=p.evaluate("()=>workspaceViewEpoch")
+            close(lambda:tap(d.get_by_role("button",name="Add reviewed text to chat draft",exact=True)))
+            assert_reviewed_space_return(p,field,send,COMMAND_EN,space_view_at_add)
+            assert TEXT in field.input_value() and len(api("list")["files"])==1 and not sent
+            field.fill("")
+            p.evaluate("async()=>await window.openSpaceView('All')")
+            saved_tool();run()
         if w==1363:
             downloads=[];p.on("download",lambda dl:downloads.append(dl.suggested_filename))
             delay[0]="saved"

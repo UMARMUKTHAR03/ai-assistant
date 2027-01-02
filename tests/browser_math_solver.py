@@ -62,7 +62,7 @@ def exercise(browser,origin,width,height,touch,*,local=False,model_ready=False):
     field=page.locator("#message");send=page.get_by_role("button",name="Send message",exact=True)
     # Same closed registry supplies preflight and dispatch. Representative
     # unsupported language wrappers remain ordinary text, not invented tool calls.
-    assert page.evaluate("()=>exactToolRegistry.map(t=>[t.id,t.endpoint])")==[["local.current_clock","/api/current-clock"],["local.exact_algebra","/api/math-solve"],["local.polynomial_derivative","/api/math-derivative"],["local.polynomial_integral","/api/math-integral"]]
+    assert page.evaluate("()=>exactToolRegistry.map(t=>[t.id,t.endpoint])")==[["local.current_clock","/api/current-clock"],["local.exact_algebra","/api/math-solve"],["local.polynomial_derivative","/api/math-derivative"],["local.polynomial_integral","/api/math-integral"],["local.unit_conversion","/api/unit-convert"]]
     for message in ('हल करें: 2x+4=12', 'حل المعادلة 2x+4=12', 'Résoudre 2x+4=12', '方程式を解く 2x+4=12'):
         field.fill(message)
         assert page.evaluate("()=>selectExactTool(input.value)===undefined")

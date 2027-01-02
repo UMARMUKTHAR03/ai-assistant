@@ -123,7 +123,7 @@ def exercise(browser,origin,w,h,touch,local,engine,srv):
     not_local(p,field,send,"\n"+EN+"\n","compare-recipient-description")
     p.locator("#attachments").set_input_files([file("a.docx",OLD),file("b.docx",NEW)])
     command=TA if w==390 else "Compare these two files" if w==320 else EN
-    wrapped=prepare_local(p,field,send,command,"compare-recipient-description");assert send.get_attribute("aria-describedby")=="compare-recipient-description"
+    wrapped=prepare_local(p,field,send,command,"compare-recipient-description",overlong_refusal=True);assert send.get_attribute("aria-describedby")=="compare-recipient-description"
     tap(send);expect(d).to_be_visible();run();verify();close()
     assert field.input_value()==wrapped and p.evaluate("()=>selectedFiles.map(f=>f.name)")==["a.docx","b.docx"]
     p.evaluate("()=>{clearAttachments();input.value='';input.dispatchEvent(new Event('input',{bubbles:true}));}")

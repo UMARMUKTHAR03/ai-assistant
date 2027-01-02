@@ -184,8 +184,11 @@ function open(f=null,chosen=null){
                 if(next.length>input.maxLength){status.textContent="Make room in the draft, or download TXT/JSON instead. Nothing added.";return;}
                 // Exact selected local original removed from draft only on this click.
                 if(chosen){selectedFiles=selectedFiles.filter(v=>v!==chosen);renderAttachments();}
-                input.value=next;input.dispatchEvent(new Event("input",{bubbles:true}));resizeComposer();syncSendButton();
-                d.close();if(fromSpace)closeSpaceView();input.focus();return;
+                input.value=next;
+                if(fromSpace){d.close();closeSpaceView();}
+                window.notePrivateReviewedDraft?.(next,fromSpace?{owner,context,thread,epoch,generation,view}:null);
+                input.dispatchEvent(new Event("input",{bubbles:true}));resizeComposer();syncSendButton();
+                if(!fromSpace)d.close();input.focus();return;
             }
             const url=URL.createObjectURL(r[kind]),a=el("a",null,d);a.href=url;a.download=safeName(r.snap.name,kind);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),1000);
             status.textContent="Reviewed "+kind.toUpperCase()+" downloaded. Original unchanged.";

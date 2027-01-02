@@ -43,6 +43,9 @@ CASES=(
     ("దుబాయ్‌లో ఇప్పుడు సమయం ఎంత?",None),
     ("Quelle heure est-il à Dubaï ?",None),
     ("東京は今何時ですか？",None),
+    ("Convert 5 km to mi",t.UNIT),
+    ("5 km ஐ mi ஆக மாற்று",t.UNIT),
+    ("Convert 5 USD to AED",None),
     ("Solve 3+4=",None),
     ("What is time?",None),
     ("Time in Dubai and search online",None),
@@ -58,7 +61,7 @@ class ToolRegistryTests(TestCase):
         manifest=t.manifest()
         self.assertEqual(manifest["schemaVersion"],1)
         self.assertEqual([(x["id"],x["endpoint"],x["receipt_prefix"]) for x in manifest["capabilities"]],
-            [("local.current_clock","/api/current-clock","clock:"),("local.exact_algebra","/api/math-solve","math:"),("local.polynomial_derivative","/api/math-derivative","derivative:"),("local.polynomial_integral","/api/math-integral","integral:")])
+            [("local.current_clock","/api/current-clock","clock:"),("local.exact_algebra","/api/math-solve","math:"),("local.polynomial_derivative","/api/math-derivative","derivative:"),("local.polynomial_integral","/api/math-integral","integral:"),("local.unit_conversion","/api/unit-convert","unit:")])
         for x in manifest["capabilities"]:
             self.assertEqual(x["surface"],"ordinary_typed_general_chat")
             self.assertEqual(x["recipient"],"app_local_deterministic")
@@ -72,10 +75,11 @@ class ToolRegistryTests(TestCase):
         self.assertIs(t.by_route("/api/math-solve"),t.ALGEBRA)
         self.assertIs(t.by_route("/api/math-derivative"),t.DERIVATIVE)
         self.assertIs(t.by_route("/api/math-integral"),t.INTEGRAL)
+        self.assertIs(t.by_route("/api/unit-convert"),t.UNIT)
         for unknown in ("/api/tools/run","/api/chat","/api/current-clock?tool=math",["/api/current-clock"]):
             self.assertIsNone(t.by_route(unknown))
-        rid=uid();self.assertEqual(t.receipt_keys(rid),(rid,"clock:"+rid,"math:"+rid,"derivative:"+rid,"integral:"+rid))
-        self.assertEqual(t.receipt_keys(None),(None,None,None,None,None))
+        rid=uid();self.assertEqual(t.receipt_keys(rid),(rid,"clock:"+rid,"math:"+rid,"derivative:"+rid,"integral:"+rid,"unit:"+rid))
+        self.assertEqual(t.receipt_keys(None),(None,None,None,None,None,None))
         with self.assertRaises(FrozenInstanceError):t.CLOCK.endpoint="/api/chat"
         for fields in ({"external_network":True},{"model":True},{"file_inputs":True},{"action":"write"},
                        {"surface":"dot"},{"max_message_chars":181},{"account_calls_per_minute":31},
@@ -87,16 +91,17 @@ class ToolRegistryTests(TestCase):
     def test_client_and_backend_fixed_registry_language_scope_parity(self):
         for text,wanted in CASES:
             actual=[]
-            for spec in (t.CLOCK,t.ALGEBRA,t.DERIVATIVE,t.INTEGRAL):
+            for spec in (t.CLOCK,t.ALGEBRA,t.DERIVATIVE,t.INTEGRAL,t.UNIT):
                 try:actual.append(t.prepare(spec,text).capability)
                 except t.ToolRejected:pass
             self.assertEqual(actual,[wanted] if wanted else [],text)
         chat=Path("web/js/chat.js").read_text()
         block=chat[chat.index("const exactToolRegistry="):chat.index("function currentClockScope(")]
-        sources=[Path(name).read_text() for name in ("web/js/current-clock.js","web/js/math-solver.js","web/js/math-derivative.js","web/js/math-integral.js")]
-        script="global.window=global;"+"\n".join(sources)+"\n"+block+"\nconsole.log(JSON.stringify({manifest:exactToolRegistry.map(x=>[x.id,x.endpoint]),routes:"+json.dumps([row[0] for row in CASES])+".map(s=>selectExactTool(s)?.id||null)}))"
+        sources=[Path(name).read_text() for name in ("web/js/current-clock.js","web/js/math-solver.js","web/js/math-derivative.js","web/js/math-integral.js","web/js/unit-conversion.js")]
+        guard=chat[chat.index("function unitDecision("):chat.index("function unitCompound(")]
+        script="global.window=global;"+"\n".join(sources)+"\n"+guard+"\n"+block+"\nconsole.log(JSON.stringify({manifest:exactToolRegistry.map(x=>[x.id,x.endpoint]),routes:"+json.dumps([row[0] for row in CASES])+".map(s=>selectExactTool(s)?.id||null)}))"
         result=json.loads(subprocess.check_output(["node","-e",script],text=True))
-        self.assertEqual(result["manifest"],[[s.id,s.endpoint] for s in (t.CLOCK,t.ALGEBRA,t.DERIVATIVE,t.INTEGRAL)])
+        self.assertEqual(result["manifest"],[[s.id,s.endpoint] for s in (t.CLOCK,t.ALGEBRA,t.DERIVATIVE,t.INTEGRAL,t.UNIT)])
         self.assertEqual(result["routes"],[s.id if s else None for _,s in CASES])
         note=t.execute(t.prepare(t.CLOCK,"Time in دبي"),scope(),current=lambda:True)
         self.assertIn("Please specify",note.answer);self.assertEqual(note.sources,())

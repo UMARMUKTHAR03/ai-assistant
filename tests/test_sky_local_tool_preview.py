@@ -140,7 +140,7 @@ class PurePreviewTests(unittest.TestCase):
         self.assertIsNone(tools.by_route(PATH))
         self.assertIsNone(tools.by_route(SCOPE_PATH))
         self.assertEqual([c["id"] for c in tools.manifest()["capabilities"]],
-            ["local.current_clock","local.exact_algebra","local.polynomial_derivative","local.polynomial_integral"])
+            ["local.current_clock","local.exact_algebra","local.polynomial_derivative","local.polynomial_integral","local.unit_conversion"])
 
 
 class HTTPPreviewTests(unittest.TestCase):

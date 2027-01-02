@@ -50,8 +50,8 @@ on:
 permissions:
   contents: read
 jobs:
-  enabled-browser:
-    name: Verify real enabled browser voice
+  enabled-browser-runtime:
+    name: Verify actual enabled browser voice runtime
     runs-on: ubuntu-latest
     timeout-minutes: 45
     steps:
@@ -102,6 +102,40 @@ jobs:
           python -m tests.browser_mithi_integrity
           python -m tests.browser_combined_voice
           python -m unittest tests.test_publisher_voice -v
+
+  enabled-publisher-installer:
+    name: Verify publisher model installer and automatic language routing
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup-verification
+        with:
+          provenance-name: enabled-voice-dependencies-publisher
+      - name: Stage pinned public speech assets, no provider credentials
+        shell: bash
+        run: |
+          set -euo pipefail
+          python scripts/prepare_mithi.py
+          python scripts/prepare_tinyasr_assets.py --download --dest "$RUNNER_TEMP/tinyasr-assets"
+          python scripts/prepare_tinyasr_assets.py --verify-only --dest "$RUNNER_TEMP/tinyasr-assets"
+          python scripts/prepare_tinylid.py --assets "$RUNNER_TEMP/tinyasr-assets"
+          python scripts/prepare_mithi_text_lid.py --assets "$RUNNER_TEMP/mithi-text-lid"
+          echo "BOT_TINYASR_ASSET_DIR=$RUNNER_TEMP/tinyasr-assets" >> "$GITHUB_ENV"
+          echo "TINYASR_TEST_ASSET_DIR=$RUNNER_TEMP/tinyasr-assets" >> "$GITHUB_ENV"
+          echo "TINYASR_TEST_EN_PCM=$GITHUB_WORKSPACE/tests/fixtures/speech/en.f32" >> "$GITHUB_ENV"
+          echo "TINYASR_TEST_UPSTREAM=$GITHUB_WORKSPACE" >> "$GITHUB_ENV"
+          echo "OXYGEN_TEST_CHROMIUM=$(python -c 'from playwright.sync_api import sync_playwright; p=sync_playwright().start(); print(p.chromium.executable_path); p.stop()')" >> "$GITHUB_ENV"
+          echo "TINY_PROOF=$RUNNER_TEMP/tiny-proof" >> "$GITHUB_ENV"
+          echo "TINY_UPSTREAM=$RUNNER_TEMP/tiny-upstream" >> "$GITHUB_ENV"
+          mkdir -p "$RUNNER_TEMP/tiny-proof/fixtures" "$RUNNER_TEMP/tiny-upstream/web" "$RUNNER_TEMP/tiny-upstream/models"
+          cp tests/fixtures/speech/en.f32 "$RUNNER_TEMP/tiny-proof/fixtures/"
+          cp web/tinyasr/{catalog.json,worker.js} "$RUNNER_TEMP/tiny-proof/"
+          for asset in "$RUNNER_TEMP/tinyasr-assets"/*; do
+            case "$asset" in *.wasm) ln "$asset" "$RUNNER_TEMP/tiny-upstream/web/" ;; *) ln "$asset" "$RUNNER_TEMP/tiny-upstream/models/" ;; esac
+          done
       - name: Browser publisher model installer (isolated fixture, no live publisher requests)
         shell: bash
         run: |
@@ -128,6 +162,30 @@ jobs:
           MITHI_AUTO_WIDTH=390 MITHI_AUTO_CALLS=1 python -m tests.browser_mithi_auto_reply
           MITHI_AUTO_WIDTH=1363 MITHI_AUTO_LOCAL=1 python -m tests.browser_mithi_auto_reply
           AUTO_LID_ASSETS="$PUBLISHER_TEST_ASR" AUTO_MITHI_WIDTH=390 python -m tests.browser_auto_call_mithi
+
+  # Stable existing check; both fresh enabled-browser shards are required.
+  enabled-browser:
+    name: Verify real enabled browser voice
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    needs: [enabled-browser-runtime, enabled-publisher-installer]
+    if: ${{ always() }}
+    steps:
+      - name: Require both enabled voice verification shards to succeed
+        shell: bash
+        env:
+          RUNTIME: ${{ needs['enabled-browser-runtime'].result }}
+          PUBLISHER: ${{ needs['enabled-publisher-installer'].result }}
+        run: |
+          set -euo pipefail
+          failed=0
+          for shard in RUNTIME PUBLISHER; do
+            result="${!shard}"
+            printf '%s: %s\n' "$shard" "$result"
+            if [ "$result" != success ]; then failed=1; fi
+          done
+          test "$failed" -eq 0
+
   enabled-render-image:
     name: Verify enabled Render image assets
     runs-on: ubuntu-latest

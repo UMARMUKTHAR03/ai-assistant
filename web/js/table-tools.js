@@ -348,7 +348,10 @@ function open(f=null,chosen=null){
                 const next=before+(before&&!before.endsWith("\n")?"\n\n":"")+snap.summary;
                 if(next.length>input.maxLength){status.textContent="Make room in your draft before adding this full summary. Your existing message is unchanged.";return;}
                 if(chosen){selectedFiles=selectedFiles.filter(v=>v!==chosen);renderAttachments();syncSendButton();}
-                input.value=next;input.dispatchEvent(new Event("input",{bubbles:true}));d.close();if(fromSpace)closeSpaceView();input.focus();
+                input.value=next;
+                if(fromSpace){d.close();closeSpaceView();}
+                window.notePrivateReviewedDraft?.(next,fromSpace?{owner,context,thread,epoch,generation,view}:null);
+                input.dispatchEvent(new Event("input",{bubbles:true}));if(!fromSpace)d.close();input.focus();
                 showTurnStatus("Reviewed summary added to your draft only. Nothing uploaded or sent.");
             }else{
                 const url=URL.createObjectURL(kind==="png"?snap.png:kind==="csv"?snap.csv:snap.json),a=el("a",null,d);a.href=url;a.download=safeName(snap.report.worksheet?sourceName.replace(/\.xlsx$/i,"")+" - "+snap.report.worksheet.label:sourceName,kind);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),1000);

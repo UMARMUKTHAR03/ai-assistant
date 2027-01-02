@@ -54,7 +54,10 @@ def verify_review(page,modal,raw,fmt,query,name):
 
 def install_observer(page):
     page.add_init_script(r"""(()=>{const Real=window.Worker;window.searchWorkers={created:0,terminated:0};window.searchTestResult=null;
-        window.Worker=class extends Real{constructor(...a){super(...a);this.search=String(a[0]).includes('/literal-search-');
+        window.searchAllWorkers=0;window.searchFileReads=0;
+        for(const k of ['arrayBuffer','text','stream']){const old=Blob.prototype[k];if(old)Blob.prototype[k]=function(...a){if(this instanceof File)searchFileReads++;return old.apply(this,a);};}
+        for(const k of ['readAsArrayBuffer','readAsDataURL','readAsText','readAsBinaryString']){const old=FileReader.prototype[k];if(old)FileReader.prototype[k]=function(...a){if(a[0] instanceof File)searchFileReads++;return old.apply(this,a);};}
+        window.Worker=class extends Real{constructor(...a){super(...a);searchAllWorkers++;this.search=String(a[0]).includes('/literal-search-');
             if(this.search){searchWorkers.created++;this.addEventListener('message',e=>{if(e.data?.ok===true)searchTestResult=e.data.data;});}}
             terminate(){if(this.search){this.search=false;searchWorkers.terminated++;}return super.terminate();}};})();""")
 
@@ -120,12 +123,25 @@ def exercise(browser,origin,w,h,touch,engine,ready):
         else:expect(send).to_be_enabled()
     clear()
     near_matches=('Find "cancellation fee" in the attached document','Find "cancellation fee" in this attached document','Find "cancellation fee" in attached document','Find "cancellation fee" in the document')
-    # No selected document: do not intercept a generic near-match. With a
-    # genuine file selected, prevent the ready provider from receiving it.
-    for command in near_matches:
+    # The shared refusal-only safety net now recognizes an explicit
+    # attached/local source request even when no file was chosen. It never
+    # executes a search or asks for upload. The generic "the document" form
+    # still keeps the prior no-source provider/disabled route.
+    shared_hint=p.locator("#private-file-refusal-description")
+    for command in near_matches[:3]:
+        before=p.evaluate("()=>[searchAllWorkers,searchFileReads]")
         field.fill(command);expect(hint).to_be_hidden()
-        if ready:expect(send).to_be_enabled()
-        else:expect(send).to_be_disabled()
+        expect(shared_hint).to_have_text("This local file action is not supported. Nothing uploaded or sent to a model.")
+        expect(send).to_have_attribute("aria-describedby","private-file-refusal-description")
+        expect(send).to_be_enabled();tap(send)
+        expect(p.locator("#turn-status")).to_have_text("This local file action is not supported by the private tools. No file or chat sent; your draft and files are retained.")
+        assert field.input_value()==command and p.evaluate("()=>selectedFiles.length===0")
+        assert p.evaluate("()=>[searchAllWorkers,searchFileReads]")==before
+        assert not p.locator("dialog[open]").count() and not sent and not outside
+    field.fill(near_matches[3]);expect(hint).to_be_hidden();expect(shared_hint).to_be_hidden()
+    if ready:expect(send).to_be_enabled()
+    else:expect(send).to_be_disabled()
+    # All original selected-source gates below remain unchanged.
     picker.set_input_files(file("source.txt",TXT))
     for command in ('Find "cancellation fee"',*near_matches):
         field.fill(command);expect(hint).to_have_text(REFUSE);expect(send).to_be_enabled();tap(send)

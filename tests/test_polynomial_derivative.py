@@ -182,7 +182,7 @@ class PolynomialTests(TestCase):
                     finally:release.set()
                     with self.assertRaisesRegex(AssistantUnavailable,'reply kind'):blocked.result(10)
                 self.assertEqual(winner[0]['requestId'],rid);keys=t.receipt_keys(rid)
-                with storage.connect(db) as conn:rows=conn.execute('SELECT client_turn,role FROM messages WHERE client_turn IN (?,?,?,?,?)',keys).fetchall()
+                with storage.connect(db) as conn:rows=conn.execute('SELECT client_turn,role FROM messages WHERE client_turn IN ('+','.join('?' for _ in keys)+')',keys).fetchall()
                 key=keys[{'provider':0,'clock':1,'algebra':2,'derivative':3}[second]];self.assertEqual(set(rows),{(key,'user'),(key,'assistant')})
 
 

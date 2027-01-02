@@ -54,7 +54,7 @@ def exercise(browser,origin,width,height,touch,*,local=False,model_ready=False):
     send=page.get_by_role("button",name="Send message",exact=True)
     # Same closed registry supplies preflight and dispatch. Representative
     # unsupported language wrappers remain ordinary text, not invented tool calls.
-    assert page.evaluate("()=>exactToolRegistry.map(t=>[t.id,t.endpoint])")==[["local.current_clock","/api/current-clock"],["local.exact_algebra","/api/math-solve"],["local.polynomial_derivative","/api/math-derivative"],["local.polynomial_integral","/api/math-integral"]]
+    assert page.evaluate("()=>exactToolRegistry.map(t=>[t.id,t.endpoint])")==[["local.current_clock","/api/current-clock"],["local.exact_algebra","/api/math-solve"],["local.polynomial_derivative","/api/math-derivative"],["local.polynomial_integral","/api/math-integral"],["local.unit_conversion","/api/unit-convert"]]
     for message in ('दुबई में अभी कितना समय है?', 'كم الساعة الآن في دبي؟', 'దుబాయ్\u200cలో ఇప్పుడు సమయం ఎంత?', 'Quelle heure est-il à Dubaï ?', '東京は今何時ですか？'):
         field.fill(message)
         assert page.evaluate("()=>selectExactTool(input.value)===undefined")

@@ -21,6 +21,7 @@ from backend.model import MockAdapter
 from backend.pdf_device import PREFIX,available
 from backend.transcribe import TestTranscriptionAdapter,TranscriptionJobs
 from tests.browser_workspace_entry import Quiet
+from tests.browser_local_command_preflight import assert_reviewed_space_return
 from tests.test_pdf_device import pdf_blank
 
 
@@ -182,10 +183,16 @@ def exercise(browser,origin,width,height,touch,local,fixtures,engine,srv):
         p.evaluate("async()=>await switchThread('__draft__')");p.wait_for_function("()=>activeThreadId==='__draft__'&&!input.disabled");p.evaluate("async()=>await window.openSpaceView('All')");d=open_saved('saved.pdf');extract(d)
     space('rename',name='renamed.pdf',source='generated',id=fid);tap(d.get_by_role('button',name='Download TXT',exact=True));expect(d.get_by_role('status')).to_contain_text('changed');assert d.get_by_role('button',name='Download TXT').is_disabled();close(d)
     # Reopen Space to refresh a rename performed from the separate API client.
+    tap(p.locator('#space-view').get_by_role('button',name='Back to chat',exact=True))
+    space_command='Extract text from this PDF'
+    p.locator('#message').fill(space_command);assert p.evaluate("()=>selectedFiles.length===0")
     p.evaluate("async()=>await window.openSpaceView('All')")
     # Space source can explicitly return reviewed text to the captured normal draft.
-    d=open_saved('renamed.pdf');extract(d);tap(d.get_by_role('button',name='Add reviewed text to chat draft',exact=True));expect(d).to_have_count(0,timeout=10000)
-    assert 'Invoice 1234' in p.locator('#message').input_value() and p.locator('.chat').is_visible();p.locator('#message').fill('')
+    d=open_saved('renamed.pdf');extract(d);space_view_at_add=p.evaluate("()=>workspaceViewEpoch")
+    tap(d.get_by_role('button',name='Add reviewed text to chat draft',exact=True));expect(d).to_have_count(0,timeout=10000)
+    assert 'Invoice 1234' in p.locator('#message').input_value() and p.locator('.chat').is_visible()
+    assert_reviewed_space_return(p,p.locator('#message'),p.get_by_role('button',name='Send message',exact=True),space_command,space_view_at_add)
+    p.locator('#message').fill('')
     # A real account logout invalidates a previously reviewed saved source.
     if not local and width==1363 and engine=='chromium':
         if touch:tap(p.locator('#sidebar-toggle'))
