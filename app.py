@@ -46,7 +46,7 @@ from backend.model import (
     ReplyCancelled, VoiceTurnCancelled, detect_auto_memory,
 )
 from backend.research import find_sources, research_unavailable, topic_for, search_browser_web, browser_search_provider, current_topic, automatic_source_allowed
-from backend import source_budget, source_diagnostics, shared_demo_capabilities, current_clock, math_solver, polynomial_derivative, polynomial_integral, unit_conversion, tool_registry, delegated_tasks, delegated_task_api
+from backend import source_budget, source_diagnostics, shared_demo_capabilities, shared_text_capacity, current_clock, math_solver, polynomial_derivative, polynomial_integral, unit_conversion, tool_registry, delegated_tasks, delegated_task_api
 from backend.scheduler import DotScheduler
 from backend.tts_engine import synthesize_speech, tts_capabilities
 from backend.transcribe import (
@@ -1349,7 +1349,7 @@ class Handler(BaseHTTPRequestHandler):
             if shared:
                 status={**status,"sharedMain":shared}
                 if not self.personal:
-                    status={"sharedMain":shared,"sharedMainConfigured":True,"provider":"groq-shared","model":shared["model"],"ready":True,"message":"Qwen · Free demo","reasoning":"fast","capabilities":[],"installedOllamaModels":[]}
+                    status={"sharedMain":shared,"sharedMainConfigured":True,"provider":"groq-shared","model":shared["model"],"ready":True,"message":shared_text_capacity.status_label(shared),"reasoning":"fast","capabilities":[],"installedOllamaModels":[]}
             if not self.personal:
                 if any(getattr(self.server,name,None) for name in ("general_free_text","shared_free_text","shared_free_image")):
                     status={**status,"sharedDemoConfigured":True}
@@ -1604,7 +1604,8 @@ class Handler(BaseHTTPRequestHandler):
             }
             self._send(HTTPStatus.OK, json.dumps(manifest).encode("utf-8"), "application/manifest+json; charset=utf-8")
         elif path_only == "/api/status":
-            self._json(HTTPStatus.OK, self._model_status())
+            if not shared_text_capacity.recheck(self):
+                self._json(HTTPStatus.OK, self._model_status())
         elif path_only == "/api/mic":
             self._json(HTTPStatus.OK, {
                 **self.transcription.adapter.status(), "maxSeconds": MAX_SECONDS,

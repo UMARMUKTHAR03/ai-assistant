@@ -390,9 +390,26 @@ def run_case(browser,width,height):
                 ctx.add_cookies([{'name':'bot_session','value':next_token,'url':origin,'secure':True,'httpOnly':True}])
                 page.goto(origin+'?thread='+thread)
                 ready(page,'(document.querySelector("#message")?.disabled===false)&&window.sharedDemoReady?.()&&chatReady')
-                count=len(payloads);page.locator('#message').fill('New-session fixture');page.locator('#send').click()
-                expect(review).to_be_visible();review.get_by_role('button',name='Cancel',exact=True).click()
-                assert len(payloads)==count;expect(page.locator('#message')).to_have_value('New-session fixture')
+                count=len(payloads);before_posts=list(posts)
+                page.locator('#message').fill('New-session fixture');page.locator('#send').click()
+                # Previous real synthetic shared reservations apply to this
+                # same owner in the new login. The new advisory guard must
+                # retain the draft without offering stale recipient consent.
+                expect(page.locator('#turn-status')).to_contain_text('App quota temporarily limited')
+                expect(review).to_have_count(0);expect(page.locator('#message')).to_have_value('New-session fixture')
+                assert len(payloads)==count and posts==before_posts
+                # Advance only the isolated fixture reservations beyond the
+                # verified burst/hourly windows. Keep the original new-session
+                # consent check, now after a real explicit read-only recheck.
+                with sqlite3.connect(server.accounts.db) as db:
+                    for table in ('oxygen_shared_text_reservations_v1','oxygen_public_text_demo_reservations_v1'):
+                        db.execute(f'UPDATE {table} SET at=at-3700')
+                page.locator('#turn-status').get_by_role('button',name='Recheck availability',exact=True).click()
+                expect(page.locator('#turn-status')).to_contain_text('Send your draft explicitly when ready',timeout=12000)
+                assert len(payloads)==count and posts==before_posts
+                expect(page.locator('#message')).to_have_value('New-session fixture')
+                page.locator('#send').click();expect(review).to_be_visible();review.get_by_role('button',name='Cancel',exact=True).click()
+                assert len(payloads)==count and posts==before_posts;expect(page.locator('#message')).to_have_value('New-session fixture')
                 assert not outside and not errors,(outside,errors);ctx.close()
                 print(f'PASS {width}x{height}: hosted Qwen main chat, one clear disclosure, same conversation, retained key switch/revision and explicit own route; no external requests',flush=True)
         finally:server.shutdown();server.server_close()

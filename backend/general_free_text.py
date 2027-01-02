@@ -100,6 +100,7 @@ class GeneralFreeText:
     def main_status(self,h):
         """Read-only, exact verified session; no upstream request/charge."""
         from backend.demo_status import text_snapshot
+        from backend.shared_text_capacity import ledger_projection
         from groq_adapter import MODEL
         from server import bucket
         email=self._authorize(h,main=True,read_only=True)
@@ -107,11 +108,11 @@ class GeneralFreeText:
         try:
             public=email not in self.owner_pilot.owner_budgets
             snapshot=text_snapshot(self.budget,h.owner,bucket(h.client_address[0]),public_demo=public,include_personal=True)
-            # One effective limit for display, not an upstream guarantee.
-            remaining=min(snapshot['sharedDailyRemaining'],snapshot.get('personalDailyRemaining',snapshot['sharedDailyRemaining']))
-            return {'model':MODEL,'available':snapshot['available'],'dailyRemaining':remaining,'resetAt':snapshot['resetAt'],'maxChars':500}
+            # Separate app-capacity and unknown provider quota; no upstream
+            # probe or permission is inferred from the ledger.
+            return ledger_projection(MODEL,snapshot)
         except Exception:
-            return {'model':MODEL,'available':False,'dailyRemaining':None,'resetAt':None,'maxChars':500}
+            return ledger_projection(MODEL)
 
     def safe_main_text(self,h,text):
         # Fail closed for the retained chat key and separate speech overrides,

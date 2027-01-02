@@ -51,6 +51,51 @@ quota checks. Normal chat calls and enhanced live dictation are separate
 follow-up work, not claimed by this change. Select an own-key model explicitly
 to use its compatible speech setup; no automatic alternate provider.
 
+### Ordinary chat: check app quota without a model request
+
+Current app-owned reservation snapshots distinguish available, temporary rolling-window
+cooldown, daily app limit, unknown ledger, and unavailable sign-in. A displayed
+next app window is a ledger timestamp, not a live countdown, provider status,
+or guarantee that Groq will reply. A new eligible short ordinary shared-text
+send checks this advisory state before recipient consent; the draft is retained
+and **Recheck availability** is explicit. A selected supported on-device action
+or exact calculator follows its existing separate route.
+
+Recheck makes a bounded authenticated read-only status request and a final
+same-session/connection/native eligibility confirmation, with a final durable
+native identity check for positive evidence. The action belongs only to the
+same held ordinary draft; editing, changing source, or switching conversation
+retires it rather than bothering a separate local calculator/file workflow.
+It neither reserves
+quota nor discovers, selects, switches or requests a model. No polling, automatic
+retry/send, billing change or fallback. It refreshes only the separate advisory
+capacity, not the existing shared connection readiness or audio settings. If
+the workspace originally had no verified shared connection, even a subsequently
+available app window requires the existing explicit model/workspace refresh
+before sending. An old failed ordinary card remains held without attaching a
+quota action to a different draft. If an inline edit is refused by capacity,
+the old card and edit remain until a replacement is actually admitted; the
+unsent edited text can be explicitly recovered through the existing bounded
+same-session/thread browser recovery without reusing or changing the old
+send receipt. For first-draft original-ID retry, the held edit is secured
+before dispatch and moved only after confirming the exact saved conversation.
+If its destination cannot be confirmed, the committed original is not
+retried; the held edit stays hidden from unrelated new drafts and is eligible
+for manual recovery only in its exact authenticated saved conversation.
+A different request cannot promote that generic New Chat while its earlier
+held edit is unresolved, including a typed local calculator. The user may
+explicitly recover or discard the edit, or resubmit its exact live failed
+card as a new receipt. Existing private file review/download and other
+conversations do not inherit this promotion hold. In a live page, a known
+same-session generic held receipt stays protected during a temporary
+browser-storage read denial, using only its bounded ID/expiry metadata,
+not another copy of the edit. Unknown storage alone is not a new
+ordinary-chat restriction.
+Any actual send has its original authorization, recipient
+consent and durable quota check; availability can change in between. Unsupported
+scopes, retained personal keys, files, quotes, Temporary, Study, TOD and
+Sky Dive keep their existing separate permissions and behavior.
+
 ## Separate visitor speech and TOD call gates
 
 After the reviewed text demo is eligible, visitor direct dictation, reviewed

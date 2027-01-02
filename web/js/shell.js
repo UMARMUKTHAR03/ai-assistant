@@ -1495,6 +1495,12 @@
         if (wasOpen && restore) pill.focus();
     };
     label.textContent = "Instant";
+    window.syncSharedTextCapacityPill=()=>{
+        if(!window.sharedDemoSelected?.())return;
+        const capacity=window.sharedTextCapacityLabel?.()||"App quota not verified.";
+        pill.title="Qwen · Free demo. "+capacity;
+        pill.setAttribute("aria-label","Choose AI model: Qwen free demo. "+capacity);
+    };
     const showModel = window.refreshModel = ({config = {}, modelStatus = {}}) => {
         if(workspaceSessionBlocked||workspaceModelPendingEpoch!==null)return;
         if(typeof modelStatus.ready==="boolean"){
@@ -1509,7 +1515,7 @@
         if(typeof syncDictationUI==="function")syncDictationUI();
         if(window.sharedDemoSelected?.()){
             label.dataset.effort="Qwen";label.dataset.id=modelStatus.sharedMain?.model||"Qwen";label.textContent="Qwen";
-            pill.title="Qwen · Free demo";pill.setAttribute("aria-label","Choose AI model: Qwen free demo");return;
+            window.syncSharedTextCapacityPill();return;
         }
         const automaticUnavailable=modelStatus.localOllamaSelection?.automatic && modelStatus.localOllamaSelection?.manualRequired;
         const id = automaticUnavailable ? "" : modelStatus.model || config[config.provider + "_model"];
@@ -1563,7 +1569,8 @@
             models.classList.toggle("compact-model-menu",Boolean(personal||status.sharedMain||window.sharedDemoSelected?.()));
             if(status.sharedMain||window.sharedDemoSelected?.()){
                 const rows=make("div",null,"compact-model-options");
-                const statusLine=make("small","");statusLine.setAttribute("role","status");statusLine.hidden=true;
+                const statusLine=make("small",window.sharedTextCapacityLabel?.()||"App quota not verified.");
+                statusLine.setAttribute("role","status");
                 const pick=(name,selected,action,tier="")=>{
                     const item=button("",async(event)=>{
                         if(!stillOpen()||!currentWorkspaceModelEpoch(readModelEpoch)){closeModelMenu(false);return;}

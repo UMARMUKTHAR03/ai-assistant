@@ -202,6 +202,9 @@ jobs:
           python -m tests.browser_owner_shared_text
           python -m tests.browser_general_free_text
           python -m tests.browser_shared_main_chat
+          python -m tests.browser_shared_text_capacity
+          OXYGEN_TEST_ENGINE=webkit python -m tests.browser_shared_text_capacity
+          python -m tests.browser_chat_context_continuity
           python -m tests.browser_shared_free_image
           python -m tests.browser_sidebar_interactions
           python -m tests.browser_sidebar_sticky_history

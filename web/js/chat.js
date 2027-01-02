@@ -65,6 +65,7 @@ let workspaceStatusResolved=false, workspaceModelEpoch=0, workspaceModelPendingE
 // Boot and menu snapshots are read-only observations from a specific model
 // generation. A newer explicit choice or uncertain mutation retires them.
 function beginWorkspaceModelMutation(){
+    retireSharedTextRecheck();
     ++workspaceModelEpoch;
     workspaceModelPendingEpoch=workspaceModelEpoch;
     workspaceStatusResolved=false;
@@ -97,37 +98,176 @@ if(workspaceSessionContext&&["email-code","phone"].includes(window.account?.sign
 // file bytes, quotes, call context, or Temporary Chat in it.
 const SEND_RECOVERY_KEY="chattpg.send-recovery.v1", SEND_RECOVERY_TTL=30*60*1000;
 function recoveryOwner(){return window.account?.storageKey||window.account?.email||null;}
+// Only known, validated generic held-edit receipt metadata survives a
+// temporary browser-storage read denial in this live page. No edit text,
+// unrelated recovery record or other owner/session is cached here.
+let observedHeldDraftRecovery=null;
+function observeHeldDraftRecoveries(records){
+    const owner=recoveryOwner(),context=workspaceSessionContext;
+    observedHeldDraftRecovery=owner&&context?{owner,context,records:records.slice(-5).filter(r=>
+        r.owner===owner&&r.context===context&&r.thread==="__draft__"&&r.project===null&&r.heldEdit&&
+        !r.heldEditPendingPromotion&&savedRouteId(r.id)&&Number.isFinite(r.at)).map(r=>({id:r.id,at:r.at}))}:null;
+}
 function writeSendRecoveries(records){
     try{
         if(records.length)sessionStorage.setItem(SEND_RECOVERY_KEY,JSON.stringify(records.slice(-5)));
         else sessionStorage.removeItem(SEND_RECOVERY_KEY);
+        observeHeldDraftRecoveries(records);
         return true;
     }catch{return false;}
 }
-function readSendRecoveries(){
+function readSendRecoveries(requireAccessible=false){
+    // Unreadable storage is not malformed storage. In particular do not
+    // erase a previously secured, quarantined held edit on access denial.
+    let raw;
+    try{raw=sessionStorage.getItem(SEND_RECOVERY_KEY);}
+    catch{return requireAccessible?null:[];}
     try{
-        const raw=sessionStorage.getItem(SEND_RECOVERY_KEY);
-        if(!raw)return [];
+        if(!raw){observeHeldDraftRecoveries([]);return [];}
         const list=JSON.parse(raw),now=Date.now(),owner=recoveryOwner();
         // Validate every field and supported saved-thread/project combination.
         const records=Array.isArray(list)&&owner&&workspaceSessionContext?list.filter(r=>r&&r.owner===owner&&r.context===workspaceSessionContext&&
             savedRouteId(r.id)&&(r.thread==="__draft__"||r.thread==="dot"||savedRouteId(r.thread))&&
             (r.project===null||r.thread==="__draft__"&&savedRouteId(r.project))&&
             typeof r.text==="string"&&r.text.trim()&&r.text.length<=20000&&
+            (!Object.hasOwn(r,"heldEdit")||typeof r.heldEdit==="string"&&r.heldEdit.trim()&&r.heldEdit.length<=20000)&&
+            (!Object.hasOwn(r,"heldEditPendingPromotion")||r.heldEditPendingPromotion===true&&Boolean(r.heldEdit)&&r.thread==="__draft__"&&r.project===null)&&
             Number.isFinite(r.at)&&now-r.at>=0&&now-r.at<=SEND_RECOVERY_TTL).slice(-5):[];
+        observeHeldDraftRecoveries(records);
         if(!Array.isArray(list)||records.length!==list.length)writeSendRecoveries(records);
         return records;
     }catch{writeSendRecoveries([]);return [];}
 }
-function rememberSendRecovery(turn,text){
+function rememberSendRecovery(turn,text,replaceId=null){
     if(!recoveryOwner()||!workspaceSessionContext||workspaceSessionBlocked||turn.threadId==="__temp__"||
-        typeof text!=="string"||!text.trim()||text.length>20000||!savedRouteId(turn.id))return;
-    const records=readSendRecoveries().filter(r=>r.id!==turn.id);
-    writeSendRecoveries([...records,{owner:recoveryOwner(),context:workspaceSessionContext,id:turn.id,
+        typeof text!=="string"||!text.trim()||text.length>20000||!savedRouteId(turn.id))return false;
+    const existing=readSendRecoveries(true);if(!existing)return false;
+    const records=existing.filter(r=>r.id!==turn.id&&r.id!==replaceId);
+    return writeSendRecoveries([...records,{owner:recoveryOwner(),context:workspaceSessionContext,id:turn.id,
         thread:turn.threadId,project:turn.threadId==="__draft__"?turn.projectId||null:null,text,at:Date.now()}]);
 }
-function clearSendRecovery(id){writeSendRecoveries(readSendRecoveries().filter(r=>r.id!==id));}
-function clearProjectSendRecoveries(projectId){writeSendRecoveries(readSendRecoveries().filter(r=>r.project!==projectId));}
+function clearSendRecovery(id,preserveHeldEdit=false){
+    const records=readSendRecoveries(true);
+    if(records)writeSendRecoveries(records.filter(r=>r.id!==id||preserveHeldEdit&&Boolean(r.heldEdit)));
+}
+function rememberHeldSharedEdit(turn,text){
+    // This is unsent text attached to the real failed card's existing local
+    // recovery record, never a changed request under its original receipt.
+    if(!recoveryOwner()||!workspaceSessionContext||workspaceSessionBlocked||turn.threadId!==activeThreadId||
+        turn.threadId==="__temp__"||!savedRouteId(turn.id)||!["failed","stopped"].includes(turn.state)||
+        typeof text!=="string"||!text.trim()||text.length>20000||typeof turn.message!=="string"||
+        !turn.message.trim()||turn.message.length>20000)return false;
+    // If browser storage cannot even be read, keep the exact edit on
+    // its live failed card. Never mistake an unreadable held record for
+    // no held edit and allow an unsecured draft retry.
+    turn.heldCapacityEdit=text;
+    const records=readSendRecoveries(true);if(!records)return false;
+    const previous=records.find(r=>r.id===turn.id);
+    const project=turn.threadId==="__draft__"?turn.projectId||null:null;
+    if(previous&&(previous.thread!==turn.threadId||previous.project!==project))return false;
+    const record=previous||{owner:recoveryOwner(),context:workspaceSessionContext,id:turn.id,
+        thread:turn.threadId,project,text:turn.message};
+    return writeSendRecoveries([...records.filter(r=>r.id!==turn.id),{...record,heldEdit:text,at:Date.now()}]);
+}
+function forgetHeldSharedEdit(id){
+    const records=readSendRecoveries(true);if(!records)return false;
+    const record=records.find(r=>r.id===id&&r.heldEdit);
+    if(record){
+        const {heldEdit,heldEditPendingPromotion,...original}=record;
+        if(!writeSendRecoveries(records.map(r=>r===record?original:r)))return false;
+    }
+    const turn=pendingTextTurns.get(id);if(turn)delete turn.heldCapacityEdit;
+    return true;
+}
+function heldEditForOriginalTurn(turn){
+    if(workspaceSessionBlocked||turn.threadId!==activeThreadId)return null;
+    const project=turn.threadId==="__draft__"?turn.projectId||null:null;
+    const record=readSendRecoveries().find(r=>r.id===turn.id&&r.heldEdit);
+    return record&&record.thread===turn.threadId&&record.project===project&&record.text.trim()===turn.message?record:null;
+}
+// The generic New Chat route is not a persistent conversation identity.
+// Do not let a different new request promote it while an earlier failed
+// card's explicitly retained edit still belongs to that same draft.
+function genericHeldDraftScope(thread=activeThreadId){
+    return thread==="__draft__"&&activeThreadId==="__draft__"&&Boolean(recoveryOwner())&&
+        Boolean(workspaceSessionContext)&&!workspaceSessionBlocked&&!window.draftProjectId&&!projectDraftBlocked()&&
+        (!window.draftProject||window.draftProject==="General");
+}
+function actualFailedDraftCard(turn){
+    return turn&&genericHeldDraftScope(turn.threadId)&&turn.threadId==="__draft__"&&!turn.projectId&&
+        (!turn.project||turn.project==="General")&&["failed","stopped"].includes(turn.state)&&
+        pendingTextTurns.get(turn.id)===turn;
+}
+function unresolvedHeldDraftPromotion(candidate=null,replacing=null){
+    if(!genericHeldDraftScope(candidate?.threadId??activeThreadId))return false;
+    const exempt=new Set([candidate,replacing].filter(actualFailedDraftCard).map(turn=>turn.id));
+    if([...pendingTextTurns.values()].some(turn=>actualFailedDraftCard(turn)&&!exempt.has(turn.id)&&Boolean(turn.heldCapacityEdit)))return true;
+    const records=readSendRecoveries(true);
+    if(records)return records.some(r=>r.thread==="__draft__"&&r.project===null&&r.heldEdit&&
+        !r.heldEditPendingPromotion&&!exempt.has(r.id));
+    // Navigation may have retired the old live card. If a previously
+    // observed same-scope held edit is now unreadable, do not mistake that
+    // denial for an explicit discard. Unknown storage alone is not a hold.
+    const known=observedHeldDraftRecovery,now=Date.now();
+    return Boolean(known&&known.owner===recoveryOwner()&&known.context===workspaceSessionContext&&
+        known.records.some(r=>now-r.at>=0&&now-r.at<=SEND_RECOVERY_TTL&&!exempt.has(r.id)));
+}
+function showUnresolvedHeldDraft(){
+    showTurnStatus("An unsent edit belongs to an earlier failed message in this new chat. Review or discard that edit first: use Edit / Resubmit or Cancel, or Recover edited text / Discard. No request was sent.",true);
+}
+function secureExplicitHeldDraftReplacement(turn,replacing,raw){
+    if(!actualFailedDraftCard(replacing))return true;
+    const records=readSendRecoveries(true),record=records?.find(r=>r.id===replacing.id&&r.heldEdit);
+    if(!record&&!replacing.heldCapacityEdit)return true;
+    if(!records||!record||!heldEditForOriginalTurn(replacing)||
+        (replacing.heldCapacityEdit&&replacing.heldCapacityEdit!==record.heldEdit)||
+        typeof raw!=="string"||raw.trim()!==turn.message||turn.threadId!=="__draft__"||turn.projectId||
+        turn.attachments?.length||turn.files?.length)return false;
+    // This explicitly admitted new ID replaces only the exact old card.
+    // Secure the replacement before promotion; never leave its old held
+    // record under generic New Chat if storage rejects the change.
+    return rememberSendRecovery(turn,raw,replacing.id);
+}
+function quarantineHeldEditForDraftRetry(turn){
+    if(turn.threadId!=="__draft__"||!["failed","stopped"].includes(turn.state))return true;
+    const records=readSendRecoveries(true);
+    if(!records)return !turn.heldCapacityEdit;
+    const record=records.find(r=>r.id===turn.id&&r.heldEdit);
+    if(!record)return !turn.heldCapacityEdit;
+    if(turn.heldCapacityEdit&&turn.heldCapacityEdit!==record.heldEdit)return false;
+    if(!heldEditForOriginalTurn(turn)||record.project!==null||window.draftProjectId||
+        (window.draftProject&&window.draftProject!=="General"))return false;
+    // Secure the unsent edit before the real old-ID retry can create
+    // a saved conversation. If storage fails, do not dispatch the retry.
+    return record.heldEditPendingPromotion===true||writeSendRecoveries(records.map(r=>r===record?{...r,heldEditPendingPromotion:true}:r));
+}
+function verifiedHeldEditDestination(record,thread,messages,meta){
+    if(!record?.heldEdit||!savedRouteId(thread)||!Array.isArray(messages)||
+        meta?.id!==thread||meta.mode!=="chat"||meta.space!=="General"||meta.locked!==false||meta.archived!==false||meta.studyMode!==false)return false;
+    const matching=messages.map((m,i)=>m?.requestId===record.id?i:-1).filter(i=>i>=0);
+    if(matching.length!==1)return false;
+    const user=messages[matching[0]],assistant=messages[matching[0]+1];
+    return user.role==="user"&&user.content===record.text.trim()&&Number.isSafeInteger(user.id)&&user.id>0&&
+        assistant?.role==="assistant"&&Number.isSafeInteger(assistant.id)&&assistant.id>user.id;
+}
+function rebindHeldEditAfterPromotion(turn,data,origin){
+    if(turn.threadId!=="__draft__")return true;
+    const records=readSendRecoveries(true);
+    if(!records)return !turn.heldCapacityEdit;
+    const record=records.find(r=>r.id===turn.id&&r.heldEdit);
+    if(!record)return !turn.heldCapacityEdit;
+    // The existing send path has verified its real committed request ID.
+    // Bind only this unsent edit to the exact proven promoted conversation.
+    const matches=Array.isArray(data.conversations)?data.conversations.filter(c=>c?.id===data.threadId):[];
+    if(!origin||workspaceSessionBlocked||window.account!==origin.account||workspaceSessionContext!==origin.context||
+        threadEpoch!==origin.epoch||activeThreadId!=="__draft__"||origin.thread!=="__draft__"||
+        origin.project!==null||window.draftProjectId||turn.projectId||record.thread!=="__draft__"||
+        record.project!==null||record.heldEditPendingPromotion!==true||record.text.trim()!==turn.message||
+        matches.length!==1||!verifiedHeldEditDestination(record,data.threadId,data.messages,matches[0]))return false;
+    const {heldEditPendingPromotion,...safe}=record;
+    return writeSendRecoveries(records.map(r=>r===record?{...safe,thread:data.threadId}:r));
+}
+function clearProjectSendRecoveries(projectId){const records=readSendRecoveries(true);if(records)writeSendRecoveries(records.filter(r=>r.project!==projectId));}
 function clearSendRecoveries(){writeSendRecoveries([]);}
 function currentSendRecovery(){
     if(workspaceSessionBlocked||activeThreadId==="__temp__"||savedRouteBlocked()||
@@ -135,16 +275,28 @@ function currentSendRecovery(){
     const project=activeThreadId==="__draft__"?window.draftProjectId||null:null;
     const records=readSendRecoveries();
     const committed=new Set(visibleMessages.filter(m=>m.role==="user"&&m.requestId).map(m=>m.requestId));
-    if(committed.size&&records.some(r=>r.thread===activeThreadId&&committed.has(r.id)))
-        writeSendRecoveries(records.filter(r=>r.thread!==activeThreadId||!committed.has(r.id)));
-    return records.filter(r=>r.thread===activeThreadId&&r.project===project&&!pendingTextTurns.has(r.id)&&!committed.has(r.id)).at(-1)||null;
+    // A delivered original request does not prove that a later held edit
+    // was sent. Keep that explicit unsent text independently recoverable.
+    const completed=r=>r.thread===activeThreadId&&committed.has(r.id)&&!r.heldEdit;
+    if(committed.size&&records.some(completed))writeSendRecoveries(records.filter(r=>!completed(r)));
+    const meta=routeConversationMeta?.id===activeThreadId?routeConversationMeta:threadListData.find(c=>c.id===activeThreadId);
+    const eligible=records.filter(r=>!pendingTextTurns.has(r.id)&&!completed(r)&&
+        (r.heldEditPendingPromotion
+            ? savedHistoryState==="confirmed"&&verifiedHeldEditDestination(r,activeThreadId,visibleMessages,meta)
+            : r.thread===activeThreadId&&r.project===project));
+    return (genericHeldDraftScope()?eligible.filter(r=>r.heldEdit).at(-1):null)||eligible.at(-1)||null;
 }
 function syncSendRecovery(){
     const panel=document.querySelector("#send-recovery");
     if(!panel)return;
     const record=currentSendRecovery();
     panel.hidden=!record;
-    if(record)panel.querySelector("[data-recover-send]").disabled=Boolean(input.value.trim())||input.disabled;
+    if(record){
+        panel.querySelector("span").textContent=record.heldEdit?"Recover your unsent edited text? Nothing was sent for that edit.":"Recover recent message text? The earlier send may have completed. Check your chat history first.";
+        const recover=panel.querySelector("[data-recover-send]");
+        recover.textContent=record.heldEdit?"Recover edited text":"Recover text";
+        recover.disabled=Boolean(input.value.trim())||input.disabled;
+    }
 }
 const sendRecoveryPanel=document.querySelector("#send-recovery");
 sendRecoveryPanel?.querySelector("[data-recover-send]").addEventListener("click",()=>{
@@ -152,7 +304,7 @@ sendRecoveryPanel?.querySelector("[data-recover-send]").addEventListener("click"
     if(!record||input.value.trim()||input.disabled)return;
     // Reviewing recovered text is not a Send or a retry; all model and
     // recipient checks run again only on an explicit later Send.
-    input.value=record.text;
+    input.value=record.heldEdit||record.text;
     input.dispatchEvent(new Event("input",{bubbles:true}));
     clearSendRecovery(record.id);syncSendRecovery();input.focus();
 });
@@ -299,6 +451,7 @@ function acceptSharedDisclosure(){
 }
 function requestSharedRecipientReview(){
     if(sharedReview?.open)return;
+    if(sharedTextAttemptScope(composerCommand())&&!sharedTextCanSend()){showSharedTextHold(composerCommand(),activeThreadId);return;}
     const snapshot={scope:sharedConsentIdentity(),thread:threadEpoch,view:workspaceViewEpoch,
         generation:assistantGeneration,text:input.value};
     if(!snapshot.scope)return;
@@ -312,6 +465,7 @@ function requestSharedRecipientReview(){
                 selectedFiles.length||activeReplyQuote||send.disabled){
                 dlg.close();showTurnStatus("The selected chat or model changed. Review and send again.",true);return;
             }
+            if(sharedTextAttemptScope(composerCommand())&&!sharedTextCanSend()){dlg.close();showSharedTextHold(composerCommand(),activeThreadId);return;}
             if(!acceptSharedDisclosure()){dlg.close();return;}
             dlg.close();form.requestSubmit();
         },"primary"));
@@ -320,6 +474,14 @@ function requestSharedRecipientReview(){
 }
 window.addEventListener("threadchange",()=>{if(sharedReview?.open)sharedReview.close();});
 let sharedModeScope=null,selectionLoaded=false;
+// Ordinary text capacity is advisory app-ledger evidence, not the legacy
+// shared identity/audio policy or a guarantee of upstream/provider quota.
+let sharedTextCapacity={kind:"unavailable",resetAt:null},sharedTextStatusVersion=0;
+let sharedTextRecheck=null,sharedTextHoldAction=null,sharedTextDraftEpoch=0;
+const SHARED_TEXT_STATUS_VERSION="shared-text-status-v1";
+const SHARED_TEXT_CHECK_TIMEOUT=8000;
+const SHARED_TEXT_CHECKING="Checking shared text app availability… Your draft is retained.";
+
 const modeAccount=()=>window.account?.sessionContext||"";
 const modeRevision=()=>window.personalProvider?.revision||"";
 function storeSharedMode(scope){
@@ -336,6 +498,161 @@ function ensureSharedMode(status){
 window.sharedDemoSelected=()=>Boolean(sharedModeScope);
 window.sharedDemoReady=()=>Boolean(sharedModeScope&&window.sharedMain&&Number.isInteger(window.sharedMain.dailyRemaining)&&sharedModeScope.account===modeAccount()&&sharedModeScope.revision===modeRevision()&&!workspaceSessionBlocked);
 window.sharedDemoRetained=()=>window.sharedDemoSelected()&&Boolean(window.personalProvider);
+function sharedTextProject(snapshot){
+    const unknown={kind:"unknown",resetAt:null};
+    if(snapshot===null||snapshot===undefined)return {kind:"unavailable",resetAt:null};
+    if(typeof snapshot!=="object"||Array.isArray(snapshot)||snapshot.providerQuotaKnown!==false||
+        typeof snapshot.available!=="boolean"||snapshot.maxChars!==500||
+        !Number.isSafeInteger(snapshot.dailyRemaining)||snapshot.dailyRemaining<0||snapshot.dailyRemaining>24)return unknown;
+    const remaining=snapshot.dailyRemaining,reset=snapshot.resetAt;
+    let kind;
+    if(snapshot.available&&remaining>0&&reset===null)kind="available";
+    else if(!snapshot.available&&Number.isSafeInteger(reset)&&reset>0&&reset<=253402300799)kind=remaining===0?"daily_limit":"cooldown";
+    else return unknown;
+    return snapshot.appQuotaStatus===kind?{kind,resetAt:reset}:unknown;
+}
+function sharedTextIdentityCurrent(){
+    return Boolean(window.sharedDemoSelected()&&sharedModeScope?.account===modeAccount()&&modeAccount()&&
+        sharedModeScope?.revision===modeRevision()&&!workspaceSessionBlocked);
+}
+function sharedTextDisplay(){
+    if(window.sharedDemoSelected()&&!sharedTextIdentityCurrent())return {kind:"connection",resetAt:null};
+    if(window.sharedDemoSelected()&&sharedTextCapacity.kind==="available"&&!window.sharedDemoReady())return {kind:"connection",resetAt:null};
+    return sharedTextCapacity;
+}
+function sharedTextWindow(state){
+    if(!state.resetAt)return "";
+    // A server-ledger timestamp is advisory, not a live countdown or
+    // promise of a provider reply after the window.
+    try{return " Next app window: "+new Date(state.resetAt*1000).toLocaleString()+".";}catch{return "";}
+}
+window.sharedTextCapacityLabel=()=>{
+    const s=sharedTextDisplay();
+    return {available:"App quota available at last check; provider capacity not verified.",
+        cooldown:"App quota temporarily limited.",daily_limit:"App daily limit reached.",
+        unknown:"App quota could not be verified.",unavailable:"Shared text unavailable for this sign-in.",
+        connection:sharedTextCapacity.kind==="available"?"App quota available; refresh the model connection.":"Shared text connection needs refresh."}[s.kind]+sharedTextWindow(s);
+};
+function sharedTextCanSend(){return sharedTextIdentityCurrent()&&window.sharedDemoReady()&&sharedTextCapacity.kind==="available";}
+function sharedTextOrdinaryScope(thread=activeThreadId){
+    return thread!=="__temp__"&&thread!=="dot"&&currentClockScope(thread)&&currentWorkspaceRoute()[0]==="chat"&&
+        !document.querySelector(".chat")?.hidden&&!handleCallText&&!activeCall&&!capture;
+}
+function sharedTextAttemptScope(message,thread=activeThreadId,files=selectedFiles,quote=activeReplyQuote){
+    return window.sharedDemoSelected()&&sharedTextOrdinaryScope(thread)&&typeof message==="string"&&
+        !!message.trim()&&message.trim().length<=500&&!files?.length&&!quote;
+}
+function sharedTextHoldDraft(){
+    return sharedTextAttemptScope(composerCommand())&&!sharedTextCanSend();
+}
+function canRecheckSharedText(){
+    return sharedTextIdentityCurrent()&&sharedTextAttemptScope(composerCommand())&&!document.hidden&&
+        workspaceStatusResolved&&workspaceModelPendingEpoch===null&&!providerWorkBusy()&&!window.providerMutationBusy?.()&&
+        !composing&&!readingFiles&&!input.disabled&&!input.readOnly;
+}
+function captureSharedTextScope(){
+    return {account:window.account,context:workspaceSessionContext,revision:modeRevision(),scope:sharedModeScope,
+        modelEpoch:workspaceModelEpoch,statusVersion:sharedTextStatusVersion,draftEpoch:sharedTextDraftEpoch,
+        thread:activeThreadId,epoch:threadEpoch,view:workspaceViewEpoch,generation:assistantGeneration,
+        text:input.value,files:[...selectedFiles],quote:activeReplyQuote};
+}
+function sharedTextScopeCurrent(snapshot){
+    return canRecheckSharedText()&&window.account===snapshot.account&&
+        workspaceSessionContext===snapshot.context&&modeRevision()===snapshot.revision&&sharedModeScope===snapshot.scope&&
+        workspaceModelEpoch===snapshot.modelEpoch&&sharedTextStatusVersion===snapshot.statusVersion&&sharedTextDraftEpoch===snapshot.draftEpoch&&
+        activeThreadId===snapshot.thread&&threadEpoch===snapshot.epoch&&workspaceViewEpoch===snapshot.view&&assistantGeneration===snapshot.generation&&
+        input.value===snapshot.text&&activeReplyQuote===snapshot.quote&&selectedFiles.length===snapshot.files.length&&snapshot.files.every((f,i)=>f===selectedFiles[i]);
+}
+function sharedTextHoldCurrent(action){
+    return Boolean(action&&sharedTextHoldAction===action&&action.button.parentNode===turnStatus&&sharedTextScopeCurrent(action.snapshot));
+}
+function retireSharedTextHold(){
+    const action=sharedTextHoldAction;sharedTextHoldAction=null;
+    if(action?.button.parentNode===turnStatus){
+        // Own only the exact status/action created for this held ordinary
+        // draft, not a later unrelated calculator, file or model notice.
+        if(turnStatus.textContent===action.renderedText)showTurnStatus("");
+        else action.button.remove();
+    }
+}
+function retireSharedTextRecheck(){
+    retireSharedTextHold();
+    const attempt=sharedTextRecheck;if(!attempt)return;
+    sharedTextRecheck=null;attempt.controller.abort();clearTimeout(attempt.timer);
+    if(turnStatus.textContent===SHARED_TEXT_CHECKING)showTurnStatus("");
+}
+function showSharedTextHold(heldMessage,heldThread,editNotice=""){
+    retireSharedTextHold();
+    const label=window.sharedTextCapacityLabel();
+    // A prior failed card can be retried while a completely different
+    // calculator/file draft is visible. Hold that card, but only offer
+    // a composer recheck when the held turn is the actual current draft.
+    const sameComposer=heldMessage===composerCommand()&&heldThread===activeThreadId&&canRecheckSharedText();
+    if(sharedTextRecheck&&sharedTextScopeCurrent(sharedTextRecheck)&&sameComposer)return;
+    showTurnStatus(label+" No model request was sent; your draft is retained."+
+        (sameComposer?"":" Recheck from a current ordinary typed draft.")+editNotice,true);
+    if(sameComposer){
+        const button=document.createElement("button"),action={button,snapshot:captureSharedTextScope(),renderedText:""};
+        button.type="button";button.className="turn-model-action";button.textContent="Recheck availability";
+        button.addEventListener("click",event=>{if(event.isTrusted)void recheckSharedText(action);});
+        turnStatus.append(" ",button);action.renderedText=turnStatus.textContent;sharedTextHoldAction=action;
+    }
+}
+async function recheckSharedText(action){
+    if(sharedTextRecheck||!sharedTextHoldCurrent(action)){
+        if(sharedTextHoldAction===action)retireSharedTextHold();
+        return;
+    }
+    // The button can only check the exact ordinary draft which previously
+    // received the hold, never a newly typed local calculator/file command.
+    const controller=new AbortController(),attempt={controller,timer:0,...action.snapshot};
+    const same=()=>sharedTextRecheck===attempt&&sharedTextScopeCurrent(attempt);
+    retireSharedTextHold();
+    sharedTextRecheck=attempt;showTurnStatus(SHARED_TEXT_CHECKING);
+    attempt.timer=setTimeout(()=>controller.abort(),SHARED_TEXT_CHECK_TIMEOUT);
+    const check=async mode=>{
+        const response=await workspaceFetch("/api/status",{method:"GET",cache:"no-store",mode:"same-origin",credentials:"same-origin",redirect:"error",
+            headers:{"X-Oxygen-Shared-Text-Status":mode,"X-Oxygen-Provider":attempt.revision},signal:controller.signal});
+        if(!response.ok){const error=Error("Shared text availability could not be confirmed.");error.connectionChanged=response.status===409;throw error;}
+        if(!same()||controller.signal.aborted)throw Error("Shared text check stopped.");
+        const data=await response.json();
+        if(!same()||controller.signal.aborted)throw Error("Shared text check stopped.");
+        return data;
+    };
+    try{
+        const snapshot=await check("recheck-v1");
+        if(snapshot?.version!==SHARED_TEXT_STATUS_VERSION||snapshot.personalRevision!==attempt.revision||
+            typeof snapshot.configured!=="boolean"||!Object.hasOwn(snapshot,"sharedMain"))throw Error("Invalid shared text availability response.");
+        const projected=sharedTextProject(snapshot.sharedMain);
+        const confirmation=await check("confirm-v1");
+        if(!same()||controller.signal.aborted)return;
+        if(confirmation?.version!==SHARED_TEXT_STATUS_VERSION||confirmation.current!==true||typeof confirmation.eligible!=="boolean")
+            throw Error("Invalid shared text confirmation.");
+        if(snapshot.sharedMain!==null&&!confirmation.eligible){
+            const error=Error("Shared text eligibility changed.");error.connectionChanged=true;throw error;
+        }
+        // Do not mutate window.sharedMain, selected model/provider, chatReady,
+        // consent, pending turns or audio. Only publish this advisory status.
+        sharedTextCapacity=projected;++sharedTextStatusVersion;
+        sharedTextRecheck=null;clearTimeout(attempt.timer);
+        window.syncSharedTextCapacityPill?.();
+        modelStatus.textContent="Qwen · "+window.sharedTextCapacityLabel();
+        syncSendButton();
+        if(sharedTextCanSend())showTurnStatus(window.sharedTextCapacityLabel()+" Send your draft explicitly when ready.");
+        else showSharedTextHold(attempt.text.trim(),attempt.thread);
+    }catch(error){
+        if(same()){
+            sharedTextCapacity={kind:error?.connectionChanged?"connection":"unknown",resetAt:null};++sharedTextStatusVersion;
+            sharedTextRecheck=null;clearTimeout(attempt.timer);window.syncSharedTextCapacityPill?.();
+            modelStatus.textContent="Qwen · "+window.sharedTextCapacityLabel();
+            syncSendButton();showSharedTextHold(attempt.text.trim(),attempt.thread);
+        }
+    }finally{
+        if(sharedTextRecheck===attempt)retireSharedTextRecheck();
+        clearTimeout(attempt.timer);
+    }
+}
+
 window.sharedDemoAudioLocked=()=>window.sharedDemoSelected()&&(!window.sharedDemoReady()||Boolean(window.personalProvider||window.personalSpeech?.stt||window.personalSpeech?.tts));
 // Only confirmed intentional Connect or model-choice actions clear the latch.
 window.confirmPersonalProviderSelection=revision=>{if(revision&&revision===modeRevision())storeSharedMode(null);};
@@ -345,6 +662,7 @@ window.selectSharedDemoMode=enabled=>{
     if((typeof providerWorkBusy==="function"&&providerWorkBusy()) || readingFiles || activeCall || capture || activeSendingTurn())throw Error("Finish the current reply, recording, attachment or call before switching models.");
     if(enabled && !window.sharedMain)throw Error("Shared demo is not available for this login.");
     if(!enabled&&!window.personalProvider)throw Error("Connect a personal provider first.");
+    retireSharedTextRecheck();
     ++workspaceModelEpoch;
     storeSharedMode(enabled?{account:modeAccount(),revision:modeRevision()}:null);
     refreshPendingTextRetryLabels();syncSharedDemoNotice();window.syncSearch?.();
@@ -498,6 +816,10 @@ delegatedTaskRecipientDesc.className="sr-only";
 delegatedTaskRecipientDesc.textContent="Review a separate private algebra task. No model or file upload.";
 form.append(delegatedTaskRecipientDesc);
 function syncSharedDemoNotice(){
+    // Also retire changed file/quote/scope snapshots whose selection can
+    // change without a textarea input event.
+    if(sharedTextHoldAction&&!sharedTextHoldCurrent(sharedTextHoldAction))retireSharedTextHold();
+    if(sharedTextRecheck&&!sharedTextScopeCurrent(sharedTextRecheck))retireSharedTextRecheck();
     const delegated=Boolean(window.delegatedTaskMatches?.(composerCommand())&&!activeSendingTurn());
     const clock=Boolean(currentClockDraft()&&!activeSendingTurn());
     const math=Boolean(localMathDraft()&&!activeSendingTurn());
@@ -629,7 +951,12 @@ function syncSharedDemoNotice(){
     if(imageHintChanged||pdfHintChanged||combineHintChanged||imagePdfHintChanged||csvXlsxHintChanged||speechFileHintChanged||textDocxHintChanged||lineChartHintChanged||tableDedupHintChanged||tableTransformHintChanged||outlinePptxHintChanged||documentSearchHintChanged||zipHintChanged||docxParagraphHintChanged||privateFileHintChanged)resizeComposer();
     return privateFileHold;
 }
-window.updateSharedDemoStatus=status=>{ensureSharedMode(status);window.sharedMain=status?.sharedMain||null;syncSharedDemoNotice();syncGeminiContextControl();window.syncSearch?.();};
+window.updateSharedDemoStatus=status=>{
+    retireSharedTextRecheck();
+    ensureSharedMode(status);window.sharedMain=status?.sharedMain||null;
+    sharedTextCapacity=sharedTextProject(window.sharedMain);++sharedTextStatusVersion;
+    syncSharedDemoNotice();syncGeminiContextControl();window.syncSearch?.();
+};
 function textProviderRevision() {
     return window.sharedDemoSelected()?"shared:"+(sharedModeScope?.revision||""):(window.personalProvider?.revision || "");
 }
@@ -877,7 +1204,7 @@ function syncSendButton() {
         send.setAttribute("aria-label", "Send message");
         send.title = "Send message";
         sendIcon.setAttribute("href", "#icon-send");
-        send.disabled = (!chatReady&&!currentClockDraft()&&!localMathDraft()&&!localDerivativeDraft()&&!localIntegralDraft()&&!localUnitDraft()&&!localTableDraft()&&!localCompareDraft()&&!localDocxDraft()&&!localPptxDraft()&&!localImageDraft()&&!localPdfDraft()&&!localCombineDraft()&&!localImagePdfDraft()&&!localCsvXlsxDraft()&&!localSpeechFileDraft()&&!localTextDocxDraft()&&!localLineChartDraft()&&!localTableDedupDraft()&&!localTableTransformDraft()&&!localOutlinePptxDraft()&&!localDocumentSearchDraft()&&!localZipDraft()&&!localDocxParagraphEditDraft()&&!privateFileHold&&!(window.delegatedTaskMatches?.(composerCommand())&&window.delegatedTaskAllowed?.())) || Boolean(window.delegatedTaskPending?.()) || workspaceThreadHistoryBlocked() || assistantPaused || readingFiles || inDictation || Boolean(window.providerMutationBusy?.());
+        send.disabled = (!chatReady&&!currentClockDraft()&&!localMathDraft()&&!localDerivativeDraft()&&!localIntegralDraft()&&!localUnitDraft()&&!localTableDraft()&&!localCompareDraft()&&!localDocxDraft()&&!localPptxDraft()&&!localImageDraft()&&!localPdfDraft()&&!localCombineDraft()&&!localImagePdfDraft()&&!localCsvXlsxDraft()&&!localSpeechFileDraft()&&!localTextDocxDraft()&&!localLineChartDraft()&&!localTableDedupDraft()&&!localTableTransformDraft()&&!localOutlinePptxDraft()&&!localDocumentSearchDraft()&&!localZipDraft()&&!localDocxParagraphEditDraft()&&!privateFileHold&&!sharedTextHoldDraft()&&!(window.delegatedTaskMatches?.(composerCommand())&&window.delegatedTaskAllowed?.())) || Boolean(window.delegatedTaskPending?.()) || workspaceThreadHistoryBlocked() || assistantPaused || readingFiles || inDictation || Boolean(window.providerMutationBusy?.());
     }
 }
 
@@ -1129,7 +1456,7 @@ function queueReply(send, shouldSend = () => true, visible = () => true) {
     return turn;
 }
 
-function submitTextTurn(turn) {
+function submitTextTurn(turn,onSharedHold=null,replacing=null,replacementRaw=null) {
     if(activeCall?.localToolPilot || pendingCallSetup?.localId){showTurnStatus("End the private calculator call before sending typed chat or files. Your draft is unchanged.",true);return false;}
     const exactCandidate=!turn.attachments?.length&&!turn.files?.length&&!turn.reuseAttachmentsFrom&&!turn.editMessageId&&!turn.planOnly&&!window.studyForThisTurn?.()&&!handleCallText&&!activeCall&&!capture;
     const selected=exactCandidate&&selectExactTool(turn.message);
@@ -1155,6 +1482,16 @@ function submitTextTurn(turn) {
         turn.localClock=tool.kind==="localClock";turn.localMath=tool.kind==="localMath";turn.localDerivative=tool.kind==="localDerivative";turn.localIntegral=tool.kind==="localIntegral";turn.localUnit=tool.kind==="localUnit";
     }
     const localExact=turn.localClock||turn.localMath||turn.localDerivative||turn.localIntegral||turn.localUnit;
+    if(unresolvedHeldDraftPromotion(turn,replacing)){showUnresolvedHeldDraft();return false;}
+    if(!localExact&&!turn.reuseAttachmentsFrom&&!turn.editMessageId&&!turn.planOnly&&!turn.studyMode&&
+        sharedTextAttemptScope(turn.message,turn.threadId??activeThreadId,
+            [...(turn.files||[]),...(turn.attachments||[])],null)&&!sharedTextCanSend()){
+        // The failed card's own source/scope decides the quota hold, not
+        // unrelated unsent composer files or quote. No action is attached
+        // to that unrelated draft and no old turn is silently dispatched.
+        const editNotice=typeof onSharedHold==="function"?onSharedHold():"";
+        showSharedTextHold(turn.message,turn.threadId??activeThreadId,editNotice);return false;
+    }
     // Retry/edit controls also enter here; a disabled composer alone does not
     // protect a direct retry after an uncertain or unfinished model change.
     if(workspaceSessionBlocked||!workspaceStatusResolved||workspaceModelPendingEpoch!==null||(!chatReady&&!handleCallText&&!localExact)){
@@ -1193,12 +1530,22 @@ function submitTextTurn(turn) {
     turn.work ??= !turn.studyMode && !turn.planOnly && !["dot", "__temp__"].includes(turn.threadId) &&
         (workMode === "work" || Boolean(turn.project || turn.attachments?.length) ||
          /^(deep research|search online|create |generate |build |make |write a )/i.test(turn.message));
+    if(!quarantineHeldEditForDraftRetry(turn)){
+        showTurnStatus("Could not secure the unsent edit before retrying. The original card and edit are retained; review them before retrying.",true);
+        return false;
+    }
+    if(!secureExplicitHeldDraftReplacement(turn,replacing,replacementRaw)){
+        showTurnStatus("Could not secure the edited replacement. The original card and edit are retained; review them before resubmitting.",true);
+        return false;
+    }
     if (turn.work) window.recordWork(turn, "Queued");
     const previous = turn.state;
     // Bind each explicitly submitted attempt to the provider selected now,
     // including a retry after a model switch. Never silently reroute a queued
     // attempt if the selected connection changes before dispatch.
     turn.providerRevision = turnExactTool(turn)?.revision || textProviderRevision();
+    retireSharedTextRecheck();
+    if(turn.sharedDemo)++sharedTextStatusVersion;
     turn.state = "queued";
     turn.error = "";
     turn.streamingText = "";
@@ -1250,6 +1597,8 @@ function formatTextError(error) {
 async function sendChatMessage(turn) {
     const controller = new AbortController();
     const generation = assistantGeneration;
+    const draftOrigin=turn.threadId==="__draft__"?{account:window.account,context:workspaceSessionContext,
+        epoch:threadEpoch,thread:activeThreadId,project:window.draftProjectId||null}:null;
     const current = () => pendingTextTurns.get(turn.id) === turn && turn.controller === controller &&
         turn.state === "sending" && generation === assistantGeneration;
     turn.controller = controller;
@@ -1396,6 +1745,7 @@ async function sendChatMessage(turn) {
         if (!Array.isArray(data?.messages) || (!turn.editMessageId && !data.messages.some(({requestId}) => requestId === turn.id))) {
             throw new Error("Could not confirm send. Retry.");
         }
+        const heldEditRebound=rebindHeldEditAfterPromotion(turn,data,draftOrigin);
         if (data.threadId && activeThreadId === "__draft__") {
             activeThreadId = data.threadId;
             window.migrateDraft?.(turn.threadId,turn.projectId);
@@ -1418,8 +1768,9 @@ async function sendChatMessage(turn) {
         }
         if (turn.work) window.recordWork(turn, "Completed", data.threadId);
         pendingTextTurns.delete(turn.id);
-        clearSendRecovery(turn.id);
+        if(heldEditRebound)clearSendRecovery(turn.id,true);
         showHistory(activeThreadId === "__temp__" ? [...visibleMessages, ...data.messages] : data.messages);
+        if(!heldEditRebound)showTurnStatus("The original reply completed. Your unsent edit is held privately; open its confirmed saved conversation to recover it. Nothing was resent.",true);
         void loadConversations();
         void refreshProfile();
         return true;
@@ -2351,7 +2702,7 @@ async function toggleReaction(message, emoji, bar, picker) {
     }
 }
 
-function openInlineEdit(item, { key, initialText, attachments, onSubmit }) {
+function openInlineEdit(item, { key, initialText, attachments, onSubmit, retainOnRefusal=false, onCancel=null }) {
     editingKey = key;
     const existing = item.querySelector(".message-edit-form");
     if (existing) {
@@ -2385,6 +2736,7 @@ function openInlineEdit(item, { key, initialText, attachments, onSubmit }) {
     controls.append(cancelBtn, submitBtn);
     editForm.append(field, controls);
     cancelBtn.addEventListener("click", () => {
+        onCancel?.();
         editingKey = null;
         showHistory(visibleMessages);
     });
@@ -2396,8 +2748,15 @@ function openInlineEdit(item, { key, initialText, attachments, onSubmit }) {
             field.focus();
             return;
         }
-        editingKey = null;
-        onSubmit(nextText);
+        if(retainOnRefusal){
+            // The old failed card and its live editor are retired only if
+            // the replacement passed the normal synchronous admission.
+            if(onSubmit(nextText,field.value)===false){field.focus();return;}
+            editingKey=null;
+        }else{
+            editingKey=null;
+            onSubmit(nextText);
+        }
     });
     item.append(editForm);
     field.focus();
@@ -2826,18 +3185,28 @@ function pendingMessage(turn) {
         edit.addEventListener("click", () => {
             openInlineEdit(item, {
                 key: `pending-${turn.id}`,
-                initialText: turn.message,
+                initialText: turn.heldCapacityEdit||heldEditForOriginalTurn(turn)?.heldEdit||turn.message,
                 attachments: shownAttachments,
-                onSubmit: (nextText) => {
+                retainOnRefusal:true,
+                onCancel:()=>forgetHeldSharedEdit(turn.id),
+                onSubmit: (nextText,rawText) => {
+                    const replacement={...turn,id:crypto.randomUUID(),message:nextText,
+                        state:undefined,error:"",controller:null,heldCapacityEdit:undefined};
+                    const admitted=submitTextTurn(replacement,()=>rememberHeldSharedEdit(turn,rawText)
+                        ?" Your unsent edited text can also be recovered when you return to this chat."
+                        :" Your edited text is still here; browser recovery could not be saved.",turn,rawText);
+                    if(!admitted)return false;
+                    // Admission has succeeded: only now retire the original
+                    // card and its local draft. A genuine new shared attempt
+                    // gets its own existing recovery ID, not the old receipt.
                     pendingTextTurns.delete(turn.id);
-                    submitTextTurn({
-                        ...turn,
-                        id: crypto.randomUUID(),
-                        message: nextText,
-                        state: undefined,
-                        error: "",
-                        controller: null,
-                    });
+                    if(replacement.sharedDemo){
+                        // Replace the old recovery atomically in the same
+                        // bounded browser record write after admission.
+                        if(!rememberSendRecovery(replacement,rawText,turn.id))forgetHeldSharedEdit(turn.id);
+                    }else forgetHeldSharedEdit(turn.id);
+                    showHistory(visibleMessages);
+                    return true;
                 },
             });
         });
@@ -3464,6 +3833,11 @@ input.addEventListener("input",event=>{
 },true);
 window.addEventListener("threadchange",clearPrivateReviewedDraft);
 window.addEventListener("workspacecontextchange",clearPrivateReviewedDraft);
+input.addEventListener("input",()=>{++sharedTextDraftEpoch;retireSharedTextRecheck();},true);
+window.addEventListener("threadchange",retireSharedTextRecheck);
+window.addEventListener("workspacecontextchange",retireSharedTextRecheck);
+window.addEventListener("pagehide",retireSharedTextRecheck);
+document.addEventListener("visibilitychange",()=>{if(document.hidden)retireSharedTextRecheck();});
 input.addEventListener("input", resizeComposer);
 input.addEventListener("input",syncSendButton);
 input.addEventListener("input",syncSendRecovery);
@@ -3579,7 +3953,11 @@ form.addEventListener("submit", async (event) => {
             "This local file action is not supported by the private tools. No file or chat sent; your draft and files are retained.",true);
         return;
     }
+    if(unresolvedHeldDraftPromotion()){showUnresolvedHeldDraft();return;}
     // Reject before quote concatenation, task offers or attachment extraction/upload.
+    if(sharedTextAttemptScope(rawMessage,activeThreadId,files,activeReplyQuote)&&!sharedTextCanSend()){
+        showSharedTextHold(rawMessage,activeThreadId);return;
+    }
     if(window.sharedDemoSelected()){
         if(!window.sharedDemoReady()){showTurnStatus("Qwen shared demo unavailable. Choose a model explicitly; your draft is retained.",true);return;}
         if(activeThreadId==="dot"){showSharedTodChoice();return;}
