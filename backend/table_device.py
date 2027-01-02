@@ -64,6 +64,12 @@ CALCULATED_PINS={CALCULATED_WORKER:(11628,'0cf2270aa80e3856231914dc4626c2f450123
 CALCULATED_URL=PREFIX+'transform-calculated-b9378fad1855.js'
 CALCULATED_BUNDLE_BYTES=31742
 CALCULATED_BUNDLE_SHA='b9378fad18556edc3f7d97c722f04690fcc75736199a66f2e3cc93d821dd8d61'
+# Closed private exact unique-key left/inner table join; earlier assets unchanged.
+JOIN_WORKER=ROOT/'web/table_join_worker.js'
+JOIN_PINS={JOIN_WORKER:(10483,'a8da08478877938f3d683fb38cf17097ae655d5f80734bf22a2cda6acf4a3b18')}
+JOIN_URL=PREFIX+'join-48873280d85a.js'
+JOIN_BUNDLE_BYTES=30597
+JOIN_BUNDLE_SHA='48873280d85aa15ce9a840b234b83f2b225e759b03d4b506e2a75668294bfd23'
 
 
 
@@ -94,7 +100,7 @@ def handle(h):
             candidate='http://'+host[0]
             if h.headers.get_all('Origin') in (None,[candidate]) and h.headers.get_all('Sec-Fetch-Site') in (None,['same-origin'],['none']):origin=candidate
     if not origin:_respond(h,403,b'Open ChatTPG at its own address.');return True
-    if h.path not in (URL,PREFIX+'LICENSE',XLSX_URL,SAX_LICENSE,COMBINE_URL,CONVERT_URL,LINE_URL,DEDUP_URL,TRANSFORM_URL,CALCULATED_URL):
+    if h.path not in (URL,PREFIX+'LICENSE',XLSX_URL,SAX_LICENSE,COMBINE_URL,CONVERT_URL,LINE_URL,DEDUP_URL,TRANSFORM_URL,CALCULATED_URL,JOIN_URL):
         _respond(h,404,b'On-device table tool unavailable.');return True
     try:
         license=snapshot(VENDOR/'LICENSE')
@@ -126,6 +132,11 @@ def handle(h):
             body=b'/*\n'+license+b'\n*/\n'+snapshot(VENDOR/'papaparse.min.js')+b'\n;\n'+snapshot(CALCULATED_WORKER,CALCULATED_PINS)
             if len(body)!=CALCULATED_BUNDLE_BYTES or hashlib.sha256(body).hexdigest()!=CALCULATED_BUNDLE_SHA:
                 raise ValueError('Calculated-column bundle integrity mismatch.')
+            mime='text/javascript; charset=utf-8'
+        elif h.path==JOIN_URL:
+            body=b'/*\n'+license+b'\n*/\n'+snapshot(VENDOR/'papaparse.min.js')+b'\n;\n'+snapshot(JOIN_WORKER,JOIN_PINS)
+            if len(body)!=JOIN_BUNDLE_BYTES or hashlib.sha256(body).hexdigest()!=JOIN_BUNDLE_SHA:
+                raise ValueError('Table join bundle integrity mismatch.')
             mime='text/javascript; charset=utf-8'
         elif h.path==COMBINE_URL:
             body=b'/*\n'+license+b'\n*/\n'+snapshot(VENDOR/'papaparse.min.js')+b'\n;\n'+snapshot(COMBINE_WORKER,COMBINE_PINS)

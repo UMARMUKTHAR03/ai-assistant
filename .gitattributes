@@ -49,6 +49,7 @@ web/docx_device_worker.js -text
 web/docx_paragraph_edit_worker.js -text
 web/docx_literal_edit_worker.js -text
 web/docx_direct_format_worker.js -text
+web/docx_cell_value_worker.js -text
 
 web/pptx_device_worker.js -text
 
@@ -75,6 +76,7 @@ web/table_transform_worker.js -text
 
 # Exact private calculated-column worker bytes.
 web/table_calculated_worker.js -text
+web/table_join_worker.js -text
 
 # Exact generated-only private ZIP worker bytes.
 web/zip_pack_worker.js -text

@@ -3,6 +3,7 @@
 (()=>{
 "use strict";
 const LITERAL_URL="/docx-device/2.0.1-1ee8648a570a-0e27a928cb68/literal-edit-79c20dd1ff7b.js";
+const CELL_URL="/docx-device/2.0.1-1ee8648a570a-0e27a928cb68/cell-value-9088ef165347.js";
 const DIRECT_URL="/docx-device/2.0.1-1ee8648a570a-0e27a928cb68/direct-format-b1ae85e7b972.js";
 const URL_PATH="/docx-device/2.0.1-1ee8648a570a-0e27a928cb68/paragraph-edit-427a210ac440.js",CAP=2097152,OUTPUT=2097152,MAX_PARAS=200,MAX_LINE=4096,MAX_TEXT=100000,MAX_LITERAL=1024,REVIEW=1048576,SOURCE_MS=10000,JOB_MS=20000;
 const space=document.querySelector("#space-view"),chat=document.querySelector(".chat"),localSelections=new WeakSet(),enc=new TextEncoder();
@@ -28,7 +29,9 @@ function literalOperationOK(o){
     return o.where==="cell"&&keys(o,"column,find,kind,replacement,row,table,where")&&num(o.table,1,20)&&num(o.row,1,100)&&num(o.column,1,20);
 }
 function directOperationOK(o){return keys(o,"enabled,index,kind,property")&&o.kind==="direct-format"&&num(o.index,1,MAX_PARAS)&&["bold","italic"].includes(o.property)&&typeof o.enabled==="boolean";}
+function cellValueOperationOK(o){return keys(o,"column,kind,row,table,value")&&o.kind==="cell-value"&&num(o.table,1,20)&&num(o.row,1,100)&&num(o.column,1,20)&&textOK(o.value,MAX_LITERAL,true)&&!/[\t\r\n]/.test(o.value);}
 function operationOK(o){
+    if(o?.kind==="cell-value")return cellValueOperationOK(o);
     if(o?.kind==="direct-format")return directOperationOK(o);
     if(o?.kind==="literal-replace")return literalOperationOK(o);
     if(!num(o?.index,1,MAX_PARAS))return false;
@@ -38,11 +41,15 @@ function operationOK(o){
     if(o.kind==="move")return keys(o,"index,kind,position,target")&&["before","after"].includes(o.position)&&num(o.target,1,MAX_PARAS)&&o.index!==o.target;
     return false;
 }
-const sameOp=(a,b)=>operationOK(a)&&operationOK(b)&&a.kind===b.kind&&(a.kind==="direct-format"?a.index===b.index&&a.property===b.property&&a.enabled===b.enabled:a.kind==="literal-replace"?
+const sameOp=(a,b)=>operationOK(a)&&operationOK(b)&&a.kind===b.kind&&(a.kind==="cell-value"?a.table===b.table&&a.row===b.row&&a.column===b.column&&a.value===b.value:a.kind==="direct-format"?a.index===b.index&&a.property===b.property&&a.enabled===b.enabled:a.kind==="literal-replace"?
     a.where===b.where&&a.index===b.index&&a.table===b.table&&a.row===b.row&&a.column===b.column&&a.find===b.find&&a.replacement===b.replacement:
     a.index===b.index&&a.text===b.text&&a.position===b.position&&a.target===b.target);
 const Q=/"(?:[^"\\\x00-\x1f]|\\["\\/bfnrt]|\\u[0-9a-fA-F]{4})*"/.source,I="([0-9]{1,3})",DOC="(?:DOCX(?: file)?|Word document)";
 const forms=[
+    [new RegExp("^Set cell in table "+I+" row "+I+" column "+I+" of this "+DOC+" to ("+Q+")[.!]?$","i"),m=>({kind:"cell-value",table:Number(m[1]),row:Number(m[2]),column:Number(m[3]),value:JSON.parse(m[4])}),"cell-value"],
+    [new RegExp("^Clear cell in table "+I+" row "+I+" column "+I+" of this "+DOC+"[.!]?$","i"),m=>({kind:"cell-value",table:Number(m[1]),row:Number(m[2]),column:Number(m[3]),value:""}),"cell-value"],
+    [new RegExp("^இந்த DOCX கோப்பில் அட்டவணை "+I+" வரிசை "+I+" நெடுவரிசை "+I+" இல் உள்ள கலத்தை ("+Q+") என மாற்று[.!]?$","iu"),m=>({kind:"cell-value",table:Number(m[1]),row:Number(m[2]),column:Number(m[3]),value:JSON.parse(m[4])}),"cell-value"],
+    [new RegExp("^இந்த DOCX கோப்பில் அட்டவணை "+I+" வரிசை "+I+" நெடுவரிசை "+I+" இல் உள்ள கலத்தை காலியாக்கு[.!]?$","iu"),m=>({kind:"cell-value",table:Number(m[1]),row:Number(m[2]),column:Number(m[3]),value:""}),"cell-value"],
     [new RegExp("^Set (bold|italic) (on|off) for paragraph "+I+" in this "+DOC+"[.!]?$","i"),m=>({kind:"direct-format",property:m[1].toLowerCase(),enabled:m[2].toLowerCase()==="on",index:Number(m[3])}),"direct-format"],
     [new RegExp("^இந்த DOCX கோப்பில் பத்தி "+I+" க்கு (தடித்த எழுத்தை|சாய்வு எழுத்தை) (இயக்கு|முடக்கு)[.!]?$","iu"),m=>({kind:"direct-format",index:Number(m[1]),property:m[2]==="தடித்த எழுத்தை"?"bold":"italic",enabled:m[3]==="இயக்கு"}),"direct-format"],
     [new RegExp("^Replace text ("+Q+") with ("+Q+") in paragraph "+I+" of this "+DOC+"[.!]?$","i"),m=>({kind:"literal-replace",where:"paragraph",index:Number(m[3]),find:JSON.parse(m[1]),replacement:JSON.parse(m[2])}),true],
@@ -64,7 +71,7 @@ function intent(raw){
     t=t.replace(/^please +/i,"");
     for(const [re,read,mode] of forms){
         const m=re.exec(t);if(!m)continue;
-        const invalid=mode?{kind:mode==="direct-format"?"direct-format":"literal-replace",invalid:true}:{invalid:true};
+        const invalid=mode?{kind:mode==="cell-value"?"cell-value":mode==="direct-format"?"direct-format":"literal-replace",invalid:true}:{invalid:true};
         try{const op=read(m);return operationOK(op)?op:invalid;}catch{return invalid;}
     }
     // No independent broad synonym matcher: the existing final shared
@@ -105,8 +112,24 @@ function directFormatRefusal(raw,files){
     const tail=rest.trim();
     return (selected||explicit)&&(text.length===bounded.length&&(!tail||/^[.!?]$/.test(tail))||laterWordAction.test(rest)||laterTamilAction.test(rest));
 }
+const cellNearEN=new RegExp("^(?:set|fill|clear) (?:the )?cell (?:in )?table "+I+ADDRESS_SEP+"row "+I+ADDRESS_SEP+"column "+I+"(?=$|[\\s.,!?;&])","i");
+const cellNearTA=new RegExp("^(?:இந்த DOCX கோப்பில் )?அட்டவணை "+I+ADDRESS_SEP+"வரிசை "+I+ADDRESS_SEP+"நெடுவரிசை "+I+" இல் உள்ள கலத்தை(?=$|[\\s.,!?;&])","iu");
+function cellValueRefusal(raw,files){
+    if(typeof raw!=="string"||!Array.isArray(files))return false;
+    const text=raw.trim().replace(/^please +/i,""),bounded=text.slice(0,4096),m=cellNearEN.exec(bounded),ta=cellNearTA.exec(bounded);
+    if(!m&&!ta)return false;
+    let rest=bounded.slice((m||ta)[0].length),explicit=Boolean(ta&&ta[0].startsWith("இந்த DOCX கோப்பில் "));
+    if(m){const local=directNearSource.exec(rest);if(local){explicit=true;rest=rest.slice(local[0].length);}}
+    if(!explicit&&!files.some(f=>safeName(f?.name)))return false;
+    const operand=new RegExp("^ +(?:to|with) ("+Q+")(?=$|[\\s.,!?;&])","i").exec(rest)||
+        new RegExp("^ +("+Q+") என மாற்று(?=$|[\\s.,!?;&])","u").exec(rest);
+    if(operand)rest=rest.slice(operand[0].length);
+    const tail=rest.trim();
+    return explicit||text.length===bounded.length&&(!tail||/^[.!?]$/.test(tail)||tail==="காலியாக்கு")||laterWordAction.test(rest)||laterTamilAction.test(rest);
+}
 function intentForFiles(raw,files){
     const exact=intent(raw);if(exact)return exact;
+    if(cellValueRefusal(raw,files))return {kind:"cell-value",invalid:true};
     if(directFormatRefusal(raw,files))return {kind:"direct-format",invalid:true};
     // Filename context here never authorizes a read or operation; actual
     // execution still requires the original genuine File WeakSet and scope.
@@ -124,13 +147,13 @@ window.docxParagraphEditAllowed=scope;
 window.docxParagraphEditDraftRoute=(raw,files)=>{
     const op=intentForFiles(raw,files);if(!op||!scope()||!Array.isArray(files))return null;
     const action=op.invalid?"refuse":attached(files)?"edit":files.length?"refuse":"missing";
-    return op.kind==="direct-format"?"direct-"+action:op.kind==="literal-replace"?"literal-"+action:action;
+    return op.kind==="cell-value"?"cell-"+action:op.kind==="direct-format"?"direct-"+action:op.kind==="literal-replace"?"literal-"+action:action;
 };
 window.routeDeviceDocxParagraphEdit=(raw,files)=>{
     const op=intentForFiles(raw,files);if(!op)return false;
     if(window.delegatedTaskPending?.()){showTurnStatus("Wait for the separate task or cancel it first.",true);return true;}
     if(op.invalid||!scope()||!Array.isArray(files)||files.length&&!attached(files)){
-        showTurnStatus(op.kind==="direct-format"?'Use one exact Set bold/italic on/off for paragraph command, one genuine local DOCX up to 2 MiB and an ordinary signed-in General chat. No file or chat sent; your draft is retained.':op.kind==="literal-replace"?'Use one exact DOCX literal text replacement, one genuine local DOCX up to 2 MiB and an ordinary signed-in General chat. No file or chat sent; your draft is retained.':'Use one exact DOCX paragraph command, one genuine local DOCX up to 2 MiB and an ordinary signed-in General chat. No file or chat sent; your draft is retained.',true);return true;
+        showTurnStatus(op.kind==="cell-value"?'Use one exact Word Set cell or Clear cell command, one genuine local DOCX up to 2 MiB and an ordinary signed-in General chat. No file or chat sent; your draft is retained.':op.kind==="direct-format"?'Use one exact Set bold/italic on/off for paragraph command, one genuine local DOCX up to 2 MiB and an ordinary signed-in General chat. No file or chat sent; your draft is retained.':op.kind==="literal-replace"?'Use one exact DOCX literal text replacement, one genuine local DOCX up to 2 MiB and an ordinary signed-in General chat. No file or chat sent; your draft is retained.':'Use one exact DOCX paragraph command, one genuine local DOCX up to 2 MiB and an ordinary signed-in General chat. No file or chat sent; your draft is retained.',true);return true;
     }
     if(!open(files[0]||null,op))showTurnStatus("The private Word paragraph editor is unavailable. No file or chat sent.",true);
     return true;
@@ -145,7 +168,7 @@ const newXml=text=>{
     const esc=v=>v.replace(/&/g,"&amp;").replace(/</g,"&lt;").replace(/>/g,"&gt;");
     return "<w:p><w:r>"+text.split("\t").map((v,i)=>(i?"<w:tab/>":"")+(v?'<w:t xml:space="preserve">'+esc(v)+'</w:t>':"")).join("")+"</w:r></w:p>";
 };
-const desc=op=>op.kind==="direct-format"?"Set direct "+op.property+" "+(op.enabled?"on":"off")+" for original body paragraph "+op.index+" (normal and complex-script text runs)":op.kind==="literal-replace"?"Replace "+literal(op.find)+" with "+literal(op.replacement)+" at original "+(op.where==="paragraph"?"body paragraph "+op.index:"table "+op.table+", row "+op.row+", column "+op.column):op.kind==="delete"?"Delete original paragraph "+op.index:op.kind==="replace"?"Replace original paragraph "+op.index+" with "+literal(op.text):op.kind==="insert"?"Insert "+literal(op.text)+" "+op.position+" original paragraph "+op.index:"Move original paragraph "+op.index+" "+op.position+" original paragraph "+op.target;
+const desc=op=>op.kind==="cell-value"?(op.value===""?"Clear":"Set to "+literal(op.value))+" · original table "+op.table+" row "+op.row+" column "+op.column:op.kind==="direct-format"?"Set direct "+op.property+" "+(op.enabled?"on":"off")+" for original body paragraph "+op.index+" (normal and complex-script text runs)":op.kind==="literal-replace"?"Replace "+literal(op.find)+" with "+literal(op.replacement)+" at original "+(op.where==="paragraph"?"body paragraph "+op.index:"table "+op.table+", row "+op.row+", column "+op.column):op.kind==="delete"?"Delete original paragraph "+op.index:op.kind==="replace"?"Replace original paragraph "+op.index+" with "+literal(op.text):op.kind==="insert"?"Insert "+literal(op.text)+" "+op.position+" original paragraph "+op.index:"Move original paragraph "+op.index+" "+op.position+" original paragraph "+op.target;
 const PARTS=new Set(["[Content_Types].xml","_rels/.rels","word/document.xml","word/_rels/document.xml.rels","word/styles.xml","word/stylesWithEffects.xml","word/settings.xml","word/webSettings.xml","word/fontTable.xml","word/numbering.xml","word/theme/theme1.xml","docProps/core.xml","docProps/app.xml","docProps/thumbnail.jpeg","customXml/_rels/item1.xml.rels","customXml/item1.xml","customXml/itemProps1.xml"]);
 function expectedRows(before,op){
     if(!num(op.index,1,before.length))return null;
@@ -187,11 +210,22 @@ function literalRows(before,op){
     if(!out.every(r=>r.text.length<=MAX_LINE)||out.reduce((n,r)=>n+r.text.length,0)>MAX_TEXT||!out.some(r=>r.text.trim()))return null;
     return out;
 }
+function cellValueRows(before,op){
+    if(!cellValueOperationOK(op)||!Array.isArray(before)||!num(before.length,1,MAX_PARAS)||
+        !before.every((r,i)=>keys(r,"address,record,text,xmlSha256")&&r.record===i+1&&rowAddress(r.address)&&textOK(r.text,MAX_LINE)&&shaOK(r.xmlSha256))||
+        new Set(before.map(r=>r.address)).size!==before.length||before.reduce((n,r)=>n+r.text.length,0)>MAX_TEXT)return null;
+    const prefix="t"+op.table+".r"+op.row+".c"+op.column+".p",chosen=before.filter(r=>r.address.startsWith(prefix));
+    if(chosen.length!==1||chosen[0].address!==prefix+"1"||!textOK(chosen[0].text,MAX_LITERAL,true)||/[\t\r\n]/.test(chosen[0].text)||chosen[0].text===op.value)return null;
+    const out=before.map(r=>({record:r.record,sourceRecord:r.record,address:r.address,text:r===chosen[0]?op.value:r.text,xmlSha256:r===chosen[0]?null:r.xmlSha256}));
+    if(!out.every(r=>r.text.length<=MAX_LINE)||out.reduce((n,r)=>n+r.text.length,0)>MAX_TEXT||!out.some(r=>r.text.trim()))return null;
+    return out;
+}
+const addressedTextRows=(before,op)=>op.kind==="cell-value"?cellValueRows(before,op):literalRows(before,op);
 function literalResultOK(v,snap,sha,op){
     if(!keys(v,"after,before,centralOffset,centralSize,id,kind,members,ok,operation,output,outputSha256,outputSize,sourceSha256,sourceSize,verified")||
-        v.kind!=="literal-word-edit"||v.id!==1||v.ok!==true||v.verified!==true||v.sourceSize!==snap.size||v.sourceSha256!==sha||!shaOK(sha)||
+        v.kind!==(op.kind==="cell-value"?"cell-value-word-edit":"literal-word-edit")||v.id!==1||v.ok!==true||v.verified!==true||v.sourceSize!==snap.size||v.sourceSha256!==sha||!shaOK(sha)||
         !sameOp(v.operation,op)||!(v.output instanceof ArrayBuffer)||!num(v.outputSize,22,OUTPUT)||v.output.byteLength!==v.outputSize||!shaOK(v.outputSha256))return false;
-    const rows=literalRows(v.before,op);
+    const rows=addressedTextRows(v.before,op);
     if(!rows||!Array.isArray(v.after)||v.after.length!==rows.length||!v.after.every((r,i)=>keys(r,"address,record,sourceRecord,text,xmlSha256")&&
         r.record===i+1&&r.sourceRecord===i+1&&r.address===rows[i].address&&r.text===rows[i].text&&shaOK(r.xmlSha256)&&
         (rows[i].xmlSha256===null?r.xmlSha256!==v.before[i].xmlSha256:r.xmlSha256===rows[i].xmlSha256)))return false;
@@ -208,8 +242,8 @@ function literalResultOK(v,snap,sha,op){
 }
 function literalProofOK(p,snap,sha,op){
     if(!keys(p,"before,editedDocumentSha256,editedDocumentSize,id,kind,members,ok,operation,sourceSha256,sourceSize,verified")||
-        p.kind!=="literal-word-source-proof"||p.id!==1||p.ok!==true||p.verified!==true||p.sourceSize!==snap.size||p.sourceSha256!==sha||!shaOK(sha)||
-        !sameOp(p.operation,op)||!shaOK(p.editedDocumentSha256)||!num(p.editedDocumentSize,1,CAP)||!literalRows(p.before,op)||
+        p.kind!==(op.kind==="cell-value"?"cell-value-word-source-proof":"literal-word-source-proof")||p.id!==1||p.ok!==true||p.verified!==true||p.sourceSize!==snap.size||p.sourceSha256!==sha||!shaOK(sha)||
+        !sameOp(p.operation,op)||!shaOK(p.editedDocumentSha256)||!num(p.editedDocumentSize,1,CAP)||!addressedTextRows(p.before,op)||
         !Array.isArray(p.members)||!num(p.members.length,3,100))return false;
     const names=new Set();
     for(const m of p.members){
@@ -270,7 +304,7 @@ function directProofOK(p,snap,sha,op){
 }
 function resultOK(v,snap,sha,op){
     if(op?.kind==="direct-format")return directResultOK(v,snap,sha,op);
-    if(op?.kind==="literal-replace")return literalResultOK(v,snap,sha,op);
+    if(op?.kind==="literal-replace"||op?.kind==="cell-value")return literalResultOK(v,snap,sha,op);
     if(!keys(v,"after,before,centralOffset,centralSize,id,kind,members,ok,operation,output,outputSha256,outputSize,sourceSha256,sourceSize,verified")||
         v.kind!=="paragraph-edit"||v.id!==1||v.ok!==true||v.verified!==true||v.sourceSize!==snap.size||v.sourceSha256!==sha||!shaOK(sha)||
         !sameOp(v.operation,op)||!(v.output instanceof ArrayBuffer)||!num(v.outputSize,22,OUTPUT)||v.output.byteLength!==v.outputSize||!shaOK(v.outputSha256)||
@@ -296,7 +330,7 @@ function resultOK(v,snap,sha,op){
 // document XML digest before independently verifying the generated ZIP.
 function proofOK(p,snap,sha,op){
     if(op?.kind==="direct-format")return directProofOK(p,snap,sha,op);
-    if(op?.kind==="literal-replace")return literalProofOK(p,snap,sha,op);
+    if(op?.kind==="literal-replace"||op?.kind==="cell-value")return literalProofOK(p,snap,sha,op);
     if(!keys(p,"before,editedDocumentSha256,editedDocumentSize,id,kind,members,ok,operation,sourceSha256,sourceSize,verified")||
         p.kind!=="paragraph-source-proof"||p.id!==1||p.ok!==true||p.verified!==true||p.sourceSize!==snap.size||p.sourceSha256!==sha||!shaOK(sha)||
         !sameOp(p.operation,op)||!shaOK(p.editedDocumentSha256)||!num(p.editedDocumentSize,1,CAP)||
@@ -314,7 +348,7 @@ function proofOK(p,snap,sha,op){
 }
 function proofMatches(data,p,snap,sha,op){
     if(!proofOK(p,snap,sha,op)||!resultOK(data,snap,sha,op)||data.before.length!==p.before.length||data.members.length!==p.members.length)return false;
-    if(!p.before.every((b,i)=>b.record===data.before[i].record&&b.text===data.before[i].text&&b.xmlSha256===data.before[i].xmlSha256&&(!["literal-replace","direct-format"].includes(op.kind)||b.address===data.before[i].address)))return false;
+    if(!p.before.every((b,i)=>b.record===data.before[i].record&&b.text===data.before[i].text&&b.xmlSha256===data.before[i].xmlSha256&&(!["literal-replace","direct-format","cell-value"].includes(op.kind)||b.address===data.before[i].address)))return false;
     if(op.kind==="direct-format"&&!sameRuns(p.beforeRuns,data.beforeRuns))return false;
     if(!p.members.every((m,i)=>m.name===data.members[i].name&&m.size===data.members[i].sourceSize&&m.sha256===data.members[i].sourceSha256))return false;
     const doc=data.members.find(m=>m.name==="word/document.xml");
@@ -396,20 +430,20 @@ function outputSpans(body,addressed=false){
 }
 function open(fixed,op){
     if(active?.open||!scope()||!operationOK(op)||fixed&&!attached([fixed]))return false;
-    const isLiteral=op.kind==="literal-replace",isDirect=op.kind==="direct-format",addressed=isLiteral||isDirect;
-    const title=isDirect?"Set direct Word formatting on device":isLiteral?"Edit Word literal text on device":"Edit Word paragraph on device";
+    const isLiteral=op.kind==="literal-replace",isDirect=op.kind==="direct-format",isCell=op.kind==="cell-value",addressed=isLiteral||isDirect||isCell;
+    const title=isCell?"Edit Word table cell on device":isDirect?"Set direct Word formatting on device":isLiteral?"Edit Word literal text on device":"Edit Word paragraph on device";
     const owner=window.account,context=workspaceSessionContext,generation=assistantGeneration,thread=activeThreadId,epoch=threadEpoch,view=workspaceViewEpoch,draft=input.value,originalFiles=[...selectedFiles];
     const d=el("dialog",null,document.body);d.className="ws-dialog text-docx-dialog docx-paragraph-edit-dialog";d.setAttribute("aria-label",title);active=d;
     const header=el("header",null,d);el("strong",title,header);button("×",header,()=>d.close()).setAttribute("aria-label","Close");
-    el("p",isDirect?"Review an editable DOCX copy that sets explicit direct bold or italic on/off for normal and complex-script text runs in one original paragraph. All stored text and other formatting stay unchanged. No upload, model, rendered page or automatic Send.":isLiteral?"Review an editable DOCX copy with one exact literal text replacement inside an existing body paragraph or simple table cell. Existing formatting XML and original stay untouched. No upload, model, page rendering or automatic Send.":"Review an editable DOCX copy with exactly one change to stored main-body paragraph order or literal text. Original stays untouched. No upload, model, page rendering, rich formatting or automatic Send.",d);
+    el("p",isCell?"Review an editable DOCX copy changing only one stored simple table cell value. Original and existing cell, table, paragraph and run formatting stay untouched. No upload, model, rendered page or automatic Send.":isDirect?"Review an editable DOCX copy that sets explicit direct bold or italic on/off for normal and complex-script text runs in one original paragraph. All stored text and other formatting stay unchanged. No upload, model, rendered page or automatic Send.":isLiteral?"Review an editable DOCX copy with one exact literal text replacement inside an existing body paragraph or simple table cell. Existing formatting XML and original stay untouched. No upload, model, page rendering or automatic Send.":"Review an editable DOCX copy with exactly one change to stored main-body paragraph order or literal text. Original stays untouched. No upload, model, page rendering, rich formatting or automatic Send.",d);
     el("p",desc(op),d);
-    el("small",isDirect?"Only one nonempty stored main-body paragraph, up to 100 direct runs in an otherwise supported DOCX. Applies the explicit requested property to its nonempty text-bearing runs, not the paragraph mark, numbering, table, unrelated formatting or printed page. Absence means inherited; off means a stored explicit false. Existing duplicate, unknown, late or incorrectly ordered run properties and unsupported content are refused. Source and copy up to 2 MiB; other XML/member payload bytes and text stay unchanged; ZIP is rewritten uncompressed. No visual Word rendering guarantee.":isLiteral?"Find one case-sensitive literal occurrence wholly inside one existing Word text leaf. Main-body paragraphs, tables, rows and columns are independent 1-based stored indexes, not pages. Duplicate or cross-run matches, merged/nested tables and unsupported content are refused. Source and copy up to 2 MiB, 200 stored paragraphs, 20 simple tables and 200 cells. Only the exact matched text bytes change; other XML and package member payload bytes, including formatting and possibly stale thumbnail, remain unchanged. ZIP is rewritten uncompressed. No visual Word fidelity or new style claim.":"Only supported plain paragraphs (including blanks, multiple plain runs, literal tabs) and vetted final section properties. Direct paragraph or run formatting, tables, active content, unsupported parts and older DOC are refused. Both original index references are 1-based stored paragraphs, not printed pages. Source and generated ZIP up to 2 MiB, 200 paragraphs, 4,096 characters each. New text is plain and single-paragraph. Unchanged XML spans and other package member payload bytes are preserved, including original metadata and possibly stale thumbnail; ZIP container is rewritten uncompressed.",d);
+    el("small",isCell?"One physically addressed simple rectangular cell with exactly one paragraph and at most one direct text run and leaf. No tabs, line breaks, merged cells or unsupported structures. Original and replacement values up to 1,024 UTF-16 code units; source and copy up to 2 MiB, 200 stored paragraphs, 20 tables and 200 cells. Clearing retains the paragraph and existing run properties. Filling an empty cell adds only the necessary text leaf or plain run. Other XML and member payload bytes stay unchanged; ZIP is rewritten uncompressed. No visual layout guarantee.":isDirect?"Only one nonempty stored main-body paragraph, up to 100 direct runs in an otherwise supported DOCX. Applies the explicit requested property to its nonempty text-bearing runs, not the paragraph mark, numbering, table, unrelated formatting or printed page. Absence means inherited; off means a stored explicit false. Existing duplicate, unknown, late or incorrectly ordered run properties and unsupported content are refused. Source and copy up to 2 MiB; other XML/member payload bytes and text stay unchanged; ZIP is rewritten uncompressed. No visual Word rendering guarantee.":isLiteral?"Find one case-sensitive literal occurrence wholly inside one existing Word text leaf. Main-body paragraphs, tables, rows and columns are independent 1-based stored indexes, not pages. Duplicate or cross-run matches, merged/nested tables and unsupported content are refused. Source and copy up to 2 MiB, 200 stored paragraphs, 20 simple tables and 200 cells. Only the exact matched text bytes change; other XML and package member payload bytes, including formatting and possibly stale thumbnail, remain unchanged. ZIP is rewritten uncompressed. No visual Word fidelity or new style claim.":"Only supported plain paragraphs (including blanks, multiple plain runs, literal tabs) and vetted final section properties. Direct paragraph or run formatting, tables, active content, unsupported parts and older DOC are refused. Both original index references are 1-based stored paragraphs, not printed pages. Source and generated ZIP up to 2 MiB, 200 paragraphs, 4,096 characters each. New text is plain and single-paragraph. Unchanged XML spans and other package member payload bytes are preserved, including original metadata and possibly stale thumbnail; ZIP container is rewritten uncompressed.",d);
     const source=el("div",fixed?"Selected local source: "+literal(fixed.name)+" · "+fixed.size+" bytes":null,d);
     let picker=null;
     if(!fixed){const l=el("label","Choose local DOCX",source);picker=el("input",null,l);picker.type="file";picker.accept=".docx,application/vnd.openxmlformats-officedocument.wordprocessingml.document";picker.setAttribute("aria-label","Choose local DOCX");}
     const status=el("p","Choose the source and Prepare edited copy to review the change.",d);status.setAttribute("role","status");status.setAttribute("aria-live","polite");
     const actions=el("nav",null,d),start=button("Prepare edited copy",actions,()=>void run());start.className="ws-primary";button("Cancel",actions,()=>d.close());
-    const result=el("section",null,d);result.hidden=true;el("strong",isDirect?"Verified Word direct format copy":isLiteral?"Verified Word literal edit copy":"Verified Word paragraph edit copy",result);
+    const result=el("section",null,d);result.hidden=true;el("strong",isCell?"Verified Word cell value copy":isDirect?"Verified Word direct format copy":isLiteral?"Verified Word literal edit copy":"Verified Word paragraph edit copy",result);
     const summary=el("p","",result),detail=el("div",null,result),preview=el("div",null,result);
     const exports=el("nav",null,result),download=button("Download DOCX copy",exports,()=>void finish());download.className="ws-primary";
     const controller=new AbortController();
@@ -489,11 +523,11 @@ function open(fixed,op){
         return new Promise((resolve,reject)=>{
             const ms=deadline-performance.now();
             if(ms<=0||worker||!visible()){reject(Error("Word edit exceeded its time limit or scope changed."));return;}
-            worker=new Worker(isDirect?DIRECT_URL:isLiteral?LITERAL_URL:URL_PATH);let done=false;
+            worker=new Worker(isCell?CELL_URL:isDirect?DIRECT_URL:isLiteral?LITERAL_URL:URL_PATH);let done=false;
             const timer=setTimeout(()=>finish(Error("Word edit exceeded its time limit.")),ms);
             function finish(error,data){if(done){if(data)wipe(data.output);return;}done=true;clearTimeout(timer);pending=null;if(worker){worker.terminate();worker=null;}error?reject(error):resolve(data);}
             pending=error=>finish(error);worker.onerror=()=>finish(Error("Verified local Word paragraph worker unavailable."));worker.onmessageerror=()=>finish(Error("Invalid worker response."));
-            const kind=isDirect?(action==="source-proof"?"direct-word-format-proof":"direct-word-format"):isLiteral?(action==="source-proof"?"literal-word-source-proof":"literal-word-edit"):(action==="source-proof"?"paragraph-source-proof":"paragraph-edit");
+            const kind=isCell?(action==="source-proof"?"cell-value-word-source-proof":"cell-value-word-edit"):isDirect?(action==="source-proof"?"direct-word-format-proof":"direct-word-format"):isLiteral?(action==="source-proof"?"literal-word-source-proof":"literal-word-edit"):(action==="source-proof"?"paragraph-source-proof":"paragraph-edit");
             worker.onmessage=e=>{const v=e.data;if(v?.id===1&&v.ok===true&&v.kind===kind)finish(null,v);else{wipe(v?.output);finish(Error(typeof v?.message==="string"?v.message.slice(0,200):"Word edit failed."));}};
             try{worker.postMessage({id:1,action,operation:op,buffer},[buffer]);}catch(error){finish(error);}
         });
@@ -528,7 +562,7 @@ function open(fixed,op){
                 el("strong",heading,group);for(const row of rows.slice(page*size,(page+1)*size)){
                     const r=el("div",null,group);
                     const addressLabel=a=>{const m=/^t(\d+)\.r(\d+)\.c(\d+)\.p(\d+)$/.exec(a);return m?"Table "+m[1]+" · row "+m[2]+" · column "+m[3]+" · paragraph "+m[4]:"Body paragraph "+a.slice(1);};
-                    el("small",addressed?addressLabel(row.address)+(after&&(isDirect?row.xmlSha256!==data.before[row.record-1].xmlSha256:row.text!==data.before[row.record-1].text)?isDirect?" · edited direct format":" · edited literal":""):"Paragraph "+row.record+(after?row.sourceRecord===null?" · new literal":" · original paragraph "+row.sourceRecord:""),r);
+                    el("small",addressed?addressLabel(row.address)+(after&&(isDirect?row.xmlSha256!==data.before[row.record-1].xmlSha256:row.text!==data.before[row.record-1].text)?isDirect?" · edited direct format":isCell?" · edited cell value":" · edited literal":""):"Paragraph "+row.record+(after?row.sourceRecord===null?" · new literal":" · original paragraph "+row.sourceRecord:""),r);
                     el("pre",literal(row.text),r);
                 }
             }
@@ -541,7 +575,7 @@ function open(fixed,op){
         let buffer=null,proofBuffer=null,data=null;
         try{const s=snapshot();await confirmSession(s);requireSame(s);
             const v=await readHash(s.file,true);buffer=v.bytes;requireSame(s);
-            status.textContent=isDirect?"Checking exact direct Word run properties and independently verifying the copy…":isLiteral?"Checking exact addressed Word text, preparing and independently verifying the copy…":"Checking plain Word paragraphs, preparing and independently verifying the copy…";
+            status.textContent=isCell?"Checking exact simple Word cell and independently verifying the copy…":isDirect?"Checking exact direct Word run properties and independently verifying the copy…":isLiteral?"Checking exact addressed Word text, preparing and independently verifying the copy…":"Checking plain Word paragraphs, preparing and independently verifying the copy…";
             const deadline=performance.now()+JOB_MS;
             proofBuffer=buffer.slice(0);
             const original=await job(proofBuffer,"source-proof",deadline);requireSame(s);

@@ -43,6 +43,12 @@ DIRECT_FORMAT_PINS={DIRECT_FORMAT_WORKER:(18713,'931710d7dd98b1c5cec5585ddaeebc3
 DIRECT_FORMAT_URL=PREFIX+'direct-format-b1ae85e7b972.js'
 DIRECT_FORMAT_BUNDLE_BYTES=78890
 DIRECT_FORMAT_BUNDLE_SHA='b1ae85e7b972e11c114e39a20e0a9372b284376dd6cfb232b3b81c17a01b4fca'
+# Separate closed physical Word table cell value editor; earlier routes unchanged.
+CELL_VALUE_WORKER=ROOT/'web/docx_cell_value_worker.js'
+CELL_VALUE_PINS={CELL_VALUE_WORKER:(16136,'2bae58001c91d69f0a2d2da6c579f9e8b0e7debcb115b3398cd65b5462ddbe40')}
+CELL_VALUE_URL=PREFIX+'cell-value-9088ef165347.js'
+CELL_VALUE_BUNDLE_BYTES=76313
+CELL_VALUE_BUNDLE_SHA='9088ef165347213e9948054e502027920b5461ea2e3d745f0751a9fdd1a85f84'
 
 
 
@@ -64,14 +70,14 @@ def handle(h):
             candidate='http://'+host[0]
             if h.headers.get_all('Origin') in (None,[candidate]) and h.headers.get_all('Sec-Fetch-Site') in (None,['same-origin'],['none']):origin=candidate
     if not origin:_respond(h,403,b'Open ChatTPG at its own address.');return True
-    if h.path not in (URL,LICENSE,TEXT_URL,SEARCH_URL,EDIT_URL,LITERAL_EDIT_URL,DIRECT_FORMAT_URL):_respond(h,404,b'On-device DOCX reader unavailable.');return True
+    if h.path not in (URL,LICENSE,TEXT_URL,SEARCH_URL,EDIT_URL,LITERAL_EDIT_URL,DIRECT_FORMAT_URL,CELL_VALUE_URL):_respond(h,404,b'On-device DOCX reader unavailable.');return True
     try:
         opened,identity=_open_asset(WORKER,WORKER_BYTES)
         with opened as f:
             body=f.read(WORKER_BYTES+1)
             if len(body)!=WORKER_BYTES or hashlib.sha256(body).hexdigest()!=WORKER_SHA or _identity(os.fstat(f.fileno()))!=identity:raise ValueError('DOCX worker integrity mismatch.')
         notice=snapshot(SAX_VENDOR/'LICENSE.md',XLSX_PINS)
-        if h.path in (URL,TEXT_URL,SEARCH_URL,EDIT_URL,LITERAL_EDIT_URL,DIRECT_FORMAT_URL):
+        if h.path in (URL,TEXT_URL,SEARCH_URL,EDIT_URL,LITERAL_EDIT_URL,DIRECT_FORMAT_URL,CELL_VALUE_URL):
             body=(b'/*\n'+notice+b'\n*/\nconst DeviceSaxParser=(()=>{const exports={};\n'
                   +snapshot(SAX_VENDOR/'index.min.js',XLSX_PINS)+b'\n;return exports.parser;})();\n'+body)
             if h.path==TEXT_URL:
@@ -94,6 +100,10 @@ def handle(h):
                 body+=b'\n;\n'+snapshot(DIRECT_FORMAT_WORKER,DIRECT_FORMAT_PINS)
                 if len(body)!=DIRECT_FORMAT_BUNDLE_BYTES or hashlib.sha256(body).hexdigest()!=DIRECT_FORMAT_BUNDLE_SHA:
                     raise ValueError('Word direct format bundle integrity mismatch.')
+            if h.path==CELL_VALUE_URL:
+                body+=b'\n;\n'+snapshot(CELL_VALUE_WORKER,CELL_VALUE_PINS)
+                if len(body)!=CELL_VALUE_BUNDLE_BYTES or hashlib.sha256(body).hexdigest()!=CELL_VALUE_BUNDLE_SHA:
+                    raise ValueError('Word cell value bundle integrity mismatch.')
             mime='text/javascript; charset=utf-8'
         else:
             body=notice;mime='text/plain; charset=utf-8'

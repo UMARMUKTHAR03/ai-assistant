@@ -850,7 +850,7 @@ function syncSharedDemoNotice(){
         !imagePdf&&!image&&!pdf&&!csvXlsx&&!lineChart&&!tableDedup&&!tableTransform&&!combine&&!table&&!compare&&!docx&&!pptx&&localZipDraft();
     const docxParagraphEdit=!activeSendingTurn()&&!delegated&&!clock&&!math&&!derivative&&!integral&&!speechFile&&!textDocx&&!outlinePptx&&!documentSearch&&
         !imagePdf&&!image&&!pdf&&!csvXlsx&&!lineChart&&!tableDedup&&!tableTransform&&!combine&&!table&&!compare&&!docx&&!pptx&&!zip&&localDocxParagraphEditDraft();
-    const docxParagraphHint=docxParagraphEdit==="direct-edit"?"Review private direct Word formatting on this device. No model or upload.":docxParagraphEdit==="direct-missing"?"Choose one local DOCX for direct paragraph formatting. No model needed.":docxParagraphEdit==="direct-refuse"?"Use one exact Word bold/italic on/off command and one local DOCX. Nothing uploaded.":docxParagraphEdit==="literal-edit"?"Review a private Word literal text copy on this device. No model or upload.":docxParagraphEdit==="literal-missing"?"Choose one local DOCX for literal text replacement. No model needed.":docxParagraphEdit==="literal-refuse"?"Use one exact Word literal text replacement and one local DOCX. Nothing uploaded.":docxParagraphEdit==="edit"?"Review a private Word paragraph copy on this device. No model or upload.":docxParagraphEdit==="missing"?"Choose one local plain DOCX. No model needed.":docxParagraphEdit==="refuse"?"Use one supported exact DOCX paragraph command and one local DOCX. Nothing uploaded.":"";
+    const docxParagraphHint=docxParagraphEdit==="cell-edit"?"Review a private Word cell value copy on this device. No model or upload.":docxParagraphEdit==="cell-missing"?"Choose one local DOCX to fill or clear a table cell. No model needed.":docxParagraphEdit==="cell-refuse"?"Use one exact Word Set cell or Clear cell command and one local DOCX. Nothing uploaded.":docxParagraphEdit==="direct-edit"?"Review private direct Word formatting on this device. No model or upload.":docxParagraphEdit==="direct-missing"?"Choose one local DOCX for direct paragraph formatting. No model needed.":docxParagraphEdit==="direct-refuse"?"Use one exact Word bold/italic on/off command and one local DOCX. Nothing uploaded.":docxParagraphEdit==="literal-edit"?"Review a private Word literal text copy on this device. No model or upload.":docxParagraphEdit==="literal-missing"?"Choose one local DOCX for literal text replacement. No model needed.":docxParagraphEdit==="literal-refuse"?"Use one exact Word literal text replacement and one local DOCX. Nothing uploaded.":docxParagraphEdit==="edit"?"Review a private Word paragraph copy on this device. No model or upload.":docxParagraphEdit==="missing"?"Choose one local plain DOCX. No model needed.":docxParagraphEdit==="refuse"?"Use one supported exact DOCX paragraph command and one local DOCX. Nothing uploaded.":"";
     const docxParagraphHintChanged=docxParagraphRecipientDesc.textContent!==docxParagraphHint||docxParagraphRecipientDesc.hidden===Boolean(docxParagraphHint);
     if(docxParagraphHintChanged){docxParagraphRecipientDesc.textContent=docxParagraphHint;docxParagraphRecipientDesc.hidden=!docxParagraphHint;}
 
@@ -876,7 +876,7 @@ function syncSharedDemoNotice(){
     const pdfHint=pdf==="read"?"On-device PDF text extraction. No model or upload.":pdf==="missing"?"Choose one PDF. No model needed.":pdf==="refuse"?"Choose one supported PDF for private extraction. Nothing uploaded.":"";
     const pdfHintChanged=pdfRecipientDesc.textContent!==pdfHint||pdfRecipientDesc.hidden===Boolean(pdfHint);
     if(pdfHintChanged){pdfRecipientDesc.textContent=pdfHint;pdfRecipientDesc.hidden=!pdfHint;}
-    const combineHint=combine==="combine"?"On-device table combination. No model or upload.":combine==="missing"?"Choose two CSV or two TSV files. No model needed.":combine==="refuse"?"Choose two distinct same-format tables. Nothing uploaded.":"";
+    const combineHint=combine==="join"?"On-device unique-key table join. No model or upload.":combine==="join-missing"?"Choose two local CSV or two TSV files for a unique-key join. No model needed.":combine==="join-refuse"?"Use one exact left or inner join with a quoted key and two same-format tables. Nothing uploaded.":combine==="combine"?"On-device table combination. No model or upload.":combine==="missing"?"Choose two CSV or two TSV files. No model needed.":combine==="refuse"?"Choose two distinct same-format tables. Nothing uploaded.":"";
     const combineHintChanged=combineRecipientDesc.textContent!==combineHint||combineRecipientDesc.hidden===Boolean(combineHint);
     if(combineHintChanged){combineRecipientDesc.textContent=combineHint;combineRecipientDesc.hidden=!combineHint;}
     const imagePdfHint=imagePdf==="create"?"Create PDF on this device. No model or upload.":imagePdf==="missing"?"Choose local PNG, JPEG or WebP images. No model needed.":imagePdf==="refuse"?"Choose supported local images for private PDF creation. Nothing uploaded.":"";
@@ -1110,7 +1110,7 @@ function localZipDraft(message=input.value){return window.zipDeviceDraftRoute?.(
 function localDocxParagraphEditDraft(message=input.value){return window.docxParagraphEditDraftRoute?.(composerCommand(message),selectedFiles)||null;}
 function localTextDocxDraft(message=input.value){return window.textDocxDraftRoute?.(composerCommand(message),selectedFiles)||null;}
 function localCsvXlsxDraft(message=input.value){return window.csvXlsxDraftRoute?.(composerCommand(message),selectedFiles)||null;}
-function localCombineDraft(message=input.value){return window.tableCombineDraftRoute?.(composerCommand(message),selectedFiles)||null;}
+function localCombineDraft(message=input.value){return window.tableJoinDraftRoute?.(composerCommand(message),selectedFiles)||window.tableCombineDraftRoute?.(composerCommand(message),selectedFiles)||null;}
 function localTableDraft(message=input.value){
     return currentClockScope()&&activeThreadId!=="__temp__"&&window.tableDeviceAllowed?.()&&selectedFiles.length===1&&window.tableDeviceMatches?.(composerCommand(message),selectedFiles[0].name)&&!activeReplyQuote&&!readingFiles&&!composing&&!handleCallText&&!capture&&!activeCall;
 }
@@ -3742,6 +3742,7 @@ attachmentPicker.addEventListener("change", () => {
     attachmentPickerOrigin = null;
     if (origin && !matchesDraftPicker(origin)) return;
     window.noteTableCombineLocalFiles?.(chosen);
+    window.noteTableJoinLocalFiles?.(chosen);
     window.noteImagePdfLocalFiles?.(chosen);
     window.noteCsvXlsxLocalFiles?.(chosen);
     window.noteSpeechFileLocalFiles?.(chosen);
@@ -3911,6 +3912,7 @@ form.addEventListener("submit", async (event) => {
     if(window.routeDeviceLineChart?.(rawMessage,files))return;
     if(window.routeDeviceTableDedup?.(rawMessage,files))return;
     if(window.routeDeviceTableTransform?.(rawMessage,files))return;
+    if(window.routeDeviceTableJoin?.(rawMessage,files))return;
     if(window.routeDeviceTableCombine?.(rawMessage,files))return;
     if(window.routeDeviceTableAnalysis?.(rawMessage,files))return;
     if(window.routeDeviceTextCompare?.(rawMessage,files))return;

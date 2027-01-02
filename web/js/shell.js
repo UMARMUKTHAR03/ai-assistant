@@ -131,6 +131,7 @@
         if (e.clipboardData.files.length) {
             e.preventDefault();
             window.noteTableCombineLocalFiles?.(e.clipboardData.files);
+            window.noteTableJoinLocalFiles?.(e.clipboardData.files);
             window.noteImagePdfLocalFiles?.(e.clipboardData.files);
             window.noteCsvXlsxLocalFiles?.(e.clipboardData.files);
             window.noteSpeechFileLocalFiles?.(e.clipboardData.files);
@@ -158,6 +159,7 @@
         e.preventDefault();
         form.classList.remove("dragging");
         window.noteTableCombineLocalFiles?.(e.dataTransfer.files);
+        window.noteTableJoinLocalFiles?.(e.dataTransfer.files);
         window.noteImagePdfLocalFiles?.(e.dataTransfer.files);
         window.noteCsvXlsxLocalFiles?.(e.dataTransfer.files);
         window.noteSpeechFileLocalFiles?.(e.dataTransfer.files);
