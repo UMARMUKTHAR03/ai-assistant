@@ -212,6 +212,32 @@ jobs:
           python -m tests.browser_sky_local_tool_preview
           SKY_PREVIEW_ENGINE=webkit SKY_PREVIEW_WIDTHS=390 python -m tests.browser_sky_local_tool_preview
 
+  backend-workspace-ordinary-maths:
+    name: Verify signed-in exact ordinary maths and sampled plots
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup-verification
+        with:
+          provenance-name: backend-dependency-provenance-workspace-ordinary-maths
+      - name: Prepare pinned PDF assets and WebKit for isolated workspace fixtures
+        run: |
+          python scripts/prepare_pdf_device.py
+          python -m playwright install --with-deps webkit
+      - name: Verify exact simultaneous linear equations in ordinary chat in Chromium and WebKit
+        run: python -m tests.browser_linear_system
+      - name: Verify exact determinant and inverse in ordinary chat in Chromium and WebKit
+        run: python -m tests.browser_matrix_math
+      - name: Verify exact typed descriptive statistics in ordinary chat in Chromium and WebKit
+        run: python -m tests.browser_descriptive_stats
+      - name: Verify exact combinations and single binomial probability in ordinary chat in Chromium and WebKit
+        run: python -m tests.browser_combinatorial_probability
+      - name: Verify private exact sampled polynomial visualization in Chromium and WebKit
+        run: python -m tests.browser_polynomial_plot
+
   backend-workspace-continuity:
     name: Verify signed-in workspace continuity and navigation
     runs-on: ubuntu-latest
@@ -437,7 +463,7 @@ jobs:
     name: backend
     runs-on: ubuntu-latest
     timeout-minutes: 5
-    needs: [backend-unit, backend-workspace-media, backend-workspace-tables, backend-workspace-spreadsheets, backend-workspace-documents, backend-workspace-document-edits, backend-workspace-local-tools, backend-workspace-continuity, backend-workspace-navigation, backend-voice-sky, backend-auth, backend-guest-provider]
+    needs: [backend-unit, backend-workspace-media, backend-workspace-tables, backend-workspace-spreadsheets, backend-workspace-documents, backend-workspace-document-edits, backend-workspace-local-tools, backend-workspace-ordinary-maths, backend-workspace-continuity, backend-workspace-navigation, backend-voice-sky, backend-auth, backend-guest-provider]
     if: ${{ always() }}
     steps:
       - name: Require every verification shard to succeed
@@ -450,6 +476,7 @@ jobs:
           WORKSPACE_DOCUMENTS: ${{ needs['backend-workspace-documents'].result }}
           WORKSPACE_DOCUMENT_EDITS: ${{ needs['backend-workspace-document-edits'].result }}
           WORKSPACE_LOCAL_TOOLS: ${{ needs['backend-workspace-local-tools'].result }}
+          WORKSPACE_ORDINARY_MATHS: ${{ needs['backend-workspace-ordinary-maths'].result }}
           WORKSPACE_CONTINUITY: ${{ needs['backend-workspace-continuity'].result }}
           WORKSPACE_NAVIGATION: ${{ needs['backend-workspace-navigation'].result }}
           VOICE_SKY: ${{ needs['backend-voice-sky'].result }}
@@ -458,7 +485,7 @@ jobs:
         run: |
           set -euo pipefail
           failed=0
-          for shard in UNIT WORKSPACE_MEDIA WORKSPACE_TABLES WORKSPACE_SPREADSHEETS WORKSPACE_DOCUMENTS WORKSPACE_DOCUMENT_EDITS WORKSPACE_LOCAL_TOOLS WORKSPACE_CONTINUITY WORKSPACE_NAVIGATION VOICE_SKY AUTH GUEST_PROVIDER; do
+          for shard in UNIT WORKSPACE_MEDIA WORKSPACE_TABLES WORKSPACE_SPREADSHEETS WORKSPACE_DOCUMENTS WORKSPACE_DOCUMENT_EDITS WORKSPACE_LOCAL_TOOLS WORKSPACE_ORDINARY_MATHS WORKSPACE_CONTINUITY WORKSPACE_NAVIGATION VOICE_SKY AUTH GUEST_PROVIDER; do
             result="${!shard}"
             printf '%s: %s\n' "$shard" "$result"
             if [ "$result" != success ]; then failed=1; fi

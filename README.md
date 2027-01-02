@@ -700,6 +700,59 @@ The unchanged strict original DOCX/SAX reader validates the complete source and 
 
 In an ordinary signed-in General chat, select one genuine local DOCX (or choose it in the private review) and ask **Set cell in table 1 row 2 column 3 of this DOCX to "Tamil & English"** or **Clear cell in table 1 row 2 column 3 of this DOCX**. Tamil: **இந்த DOCX கோப்பில் அட்டவணை 1 வரிசை 2 நெடுவரிசை 3 இல் உள்ள கலத்தை "தமிழ்" என மாற்று** or **இந்த DOCX கோப்பில் அட்டவணை 1 வரிசை 2 நெடுவரிசை 3 இல் உள்ள கலத்தை காலியாக்கு**. These are exact physical 1-based stored table/row/column addresses, not rendered page coordinates. This operation changes the entire value of one simple cell with exactly one paragraph, zero or one direct run and zero or one existing text leaf. Clear retains the required paragraph and existing run formatting. Fill can add only the necessary literal leaf or plain run to a formerly blank paragraph; edge spaces, quotes, XML-special characters and Unicode are preserved. Existing table/cell/paragraph/run properties and unrelated XML/member payload bytes stay unchanged. No-op, multiple paragraphs/runs/leaves, tabs/line breaks, unsupported merged/nested tables, hidden/active/unsupported content and out-of-range coordinates refuse rather than guess. Original and new value ≤1,024 UTF-16 code units; source and generated stored ZIP ≤2 MiB, ≤200 stored paragraphs, ≤20 tables/200 cells, line ≤4,096 and total text ≤100k UTF-16 units, review ≤1 MiB. The separate pinned SAX-backed source-proof and edit jobs share 20 seconds; exact independent original labels, addressed spans, member hashes, predicted edited XML and generated CRC/offset/digests bind the result. Review original and edited literal text before an explicit downloaded editable copy; current source, owner/session/thread/draft/pending/cancel and exact generated output are rechecked before reveal and export. No model, raw file upload, original overwrite, Add/Send or external service. ZIP container is rewritten uncompressed; original inert document metadata/thumbnail may remain stale. This is stored text editing, not a Word layout renderer or new styling/table structure guarantee. Existing paragraph, unique literal and direct bold/italic operations remain separate.
 
+### Exact two-variable simultaneous linear equations (ordinary typed chat)
+
+Ask **Solve the system: 2x + y = 5; x - y = 1** or **சமன்பாட்டுத் தொகுப்பைத் தீர்க்கவும்: 2x + y = 5; x - y = 1**. The built-in separate deterministic calculator works with no selected model, provider key or Internet lookup and returns exact rational solutions via bounded determinant/equation equivalence, including unique, no-solution, infinitely-many parameterized and all-real-pairs cases. The unique and parameterized results are verified against both original equations. Two lowercase x/y linear equations separated by one semicolon, exact supported signed integer/decimal/rational constants/coefficients only; no arbitrary expression/code evaluation, nonlinear math, other variables, attached source interpretation, model fallback or task/voice/preview allowlist expansion. New independent receipt namespace preserves the five previous typed tools. See [full grammar, bounds and verification](docs/LINEAR_SYSTEM.md).
+
 ### Exact unit conversion (ordinary typed chat)
 
 In an ordinary General chat, ask **Convert 5 km to miles** or **5 கிலோமீட்டர் ஐ மைல் ஆக மாற்று**. The bounded built-in converter uses exact rational numbers and does not need a model, provider key, external lookup, source upload or tool selection. Supported families are length (mm, cm, m, km, in, ft, yd, mi), mass (mg, g, kg, lb, explicit avoirdupois oz), volume (mL, L, explicit US liquid gal and US fluid oz), elapsed duration (ms, s, min, h, day), and absolute temperature (°C, °F, K). Finite named aliases, English and Tamil wrappers, and signed decimal values are supported; use a space between number and unit. No currency, exchange rates, compound/derived units, arbitrary formulas, attached data, ambiguous oz/gal/ton, or below-absolute-zero absolute temperatures. Negative signed non-temperature quantities convert mathematically; no implicit physical interpretation. The reply shows an exact terminating decimal, or an exact reduced fraction and half-even approximation rounded to eight decimal places. Same dimension only. Constants use exact international yard/pound definitions and US liquid gallon of 231 cubic inches; absolute temperatures use exact affine definitions. Reference definitions: [NIST SP 811 Appendix B](https://www.nist.gov/pml/special-publication-811/nist-guide-si-appendix-b-conversion-factors), [NIST temperature conversion](https://www.nist.gov/pml/owm/si-units-temperature), and [BIPM SI brochure](https://www.bipm.org/en/publications/si-brochure). These are documentation references only; the converter makes no network requests. This is a finite deterministic calculator, not a general multilingual planner or current Internet source. Explicit unsupported requests refuse locally instead of uploading/using a model. If the required unit preflight is missing or fails, later ordinary selected-file submission also fails closed; earlier independently supported private file routes and ordinary no-file chat remain available. The existing clock/algebra Sky Dive and private TOD calculator allowlist, planner and separate-task scope remain unchanged. Normal typed-chat account/session/generation, replay, Temporary isolation and pending-task/Stop rules apply.
+
+
+### Exact small matrix determinant and inverse (ordinary typed chat)
+
+Ask **Find the determinant of [[1,2],[3,4]]** or **Find the inverse of [[2,1],[1,1]]**.
+Tamil: **அணிக்கோவையைக் கணக்கிடு: [[1,2],[3,4]]** or **தலைகீழ் அணியைக் கணக்கிடு: [[2,1],[1,1]]**.
+The built-in exact calculator accepts one literal 2×2 or 3×3 square matrix
+with bounded integers, finite decimals and fractions. Shows cofactor/minor
+operations, exact rational answer, and for a nonsingular inverse the
+elementary row operations with both identity products checked. Singular
+matrices give an honest no-inverse result. No key/model, arbitrary evaluator,
+file extraction, provider or Internet lookup. [Scope and test details](docs/MATRIX_MATH.md).
+
+
+### Exact typed descriptive statistics (ordinary typed chat)
+
+Ask **Calculate descriptive statistics for [1,2,2,4]** or **விளக்கப் புள்ளியியலைக் கணக்கிடு: [1,2,2,4]**.
+The built-in calculator uses one bounded literal number list with exact rational
+arithmetic: count, sorted values, sum, minimum, maximum, range, mean, median,
+all tied repeated modes, explicit population/sample variance and exact
+rational or radical standard deviations. One-value sample variance is undefined;
+all unique values have no mode under the stated repeated-value convention.
+No key/model, file inference, arbitrary evaluator or external research.
+[Scope and tests](docs/DESCRIPTIVE_STATS.md).
+
+
+### Exact combinations, permutations and one binomial probability (ordinary typed chat)
+
+Ask **Calculate combinations: n=10, r=3**, **Calculate permutations: n=10, r=3**,
+or **Calculate binomial probability: n=10, k=3, p=1/2**.
+Tamil: **சேர்வுகளைக் கணக்கிடு: n=10, r=3**, **வரிசைமாற்றங்களைக் கணக்கிடு: n=10, r=3**,
+**இருறுப்புப் பரவல் நிகழ்தகவைக் கணக்கிடு: n=10, k=3, p=1/2**.
+Exact counts and single-outcome rational probability with worked formulas,
+explicit bounds and independent checks. No key/model, arbitrary expressions,
+general probability inference, file extraction or external research.
+[Scope and verification](docs/COMBINATORIAL_PROBABILITY.md).
+
+
+### Private sampled polynomial visualization (ordinary typed chat)
+
+Ask **Plot y = 2x^2 - 3x + 1 from x = -5 to 5**, or
+**வரைபடம் வரையவும்: y = x^2; x = -2 முதல் 2 வரை**.
+Review the full 101 exact rational samples and the locally rendered
+1024 × 640 PNG, then explicitly download the PNG or exact JSON. The
+connecting segments and pixel positions approximate the continuous
+function between the samples. No model, provider key, uploaded source,
+general function evaluator, automatic chat history or external lookup.
+Only an eligible signed-in ordinary General chat; the original typed
+draft is retained. [Exact grammar, limits and verification](docs/POLYNOMIAL_PLOT.md).

@@ -66,7 +66,7 @@ def exercise(browser,server,origin,w,h,touch,*,local=False,ready=False):
     assert p.evaluate("()=>exactToolRegistry.map(t=>[t.id,t.endpoint])")==[
         ["local.current_clock","/api/current-clock"],["local.exact_algebra","/api/math-solve"],
         ["local.polynomial_derivative","/api/math-derivative"],["local.polynomial_integral","/api/math-integral"],
-        ["local.unit_conversion","/api/unit-convert"]]
+        ["local.unit_conversion","/api/unit-convert"],["local.linear_system","/api/math-system"],["local.matrix_operations","/api/math-matrix"],["local.descriptive_statistics","/api/math-statistics"],["local.combinatorial_probability","/api/math-probability"]]
     for message in ORDINARY:
         field.fill(message);assert p.evaluate("()=>localUnitIntent(input.value)===false")
         expect(send).not_to_have_attribute("aria-describedby",RECIPIENT)

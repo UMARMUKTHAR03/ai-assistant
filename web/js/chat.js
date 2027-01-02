@@ -696,6 +696,26 @@ const unitRecipientDesc=document.createElement("span");
 unitRecipientDesc.id="unit-recipient-description";
 unitRecipientDesc.className="sr-only";
 form.append(unitRecipientDesc);
+const systemRecipientDesc=document.createElement("span");
+systemRecipientDesc.id="system-recipient-description";
+systemRecipientDesc.className="sr-only";
+form.append(systemRecipientDesc);
+const matrixRecipientDesc=document.createElement("span");
+matrixRecipientDesc.id="matrix-recipient-description";
+matrixRecipientDesc.className="sr-only";
+form.append(matrixRecipientDesc);
+const statsRecipientDesc=document.createElement("span");
+statsRecipientDesc.id="stats-recipient-description";
+statsRecipientDesc.className="sr-only";
+form.append(statsRecipientDesc);
+const probabilityRecipientDesc=document.createElement("span");
+probabilityRecipientDesc.id="probability-recipient-description";
+probabilityRecipientDesc.className="sr-only";
+form.append(probabilityRecipientDesc);
+const polynomialPlotRecipientDesc=document.createElement("span");
+polynomialPlotRecipientDesc.id="polynomial-plot-recipient-description";
+polynomialPlotRecipientDesc.className="sr-only";
+form.append(polynomialPlotRecipientDesc);
 const unitCompoundNotice="Use one supported calculation at a time in an ordinary typed chat. Compound requests are not supported. Nothing uploaded or sent to a model; your draft is retained.";
 const tableRecipientDesc=document.createElement("span");
 tableRecipientDesc.id="table-recipient-description";
@@ -826,8 +846,18 @@ function syncSharedDemoNotice(){
     const derivative=!activeSendingTurn()&&localDerivativeDraft();
     const integral=!activeSendingTurn()&&localIntegralDraft();
     const unit=!activeSendingTurn()&&localUnitDraft();
+    const system=!activeSendingTurn()&&localSystemDraft();
+    const matrix=!activeSendingTurn()&&localMatrixDraft();
+    const stats=!activeSendingTurn()&&localStatsDraft();
+    const probability=!activeSendingTurn()&&localProbabilityDraft();
+    const polynomialPlot=!activeSendingTurn()&&localPolynomialPlotDraft();
     const unitMixed=unit==="refuse"&&!selectedFiles.length&&!activeReplyQuote&&unitCompound(composerCommand());
     unitRecipientDesc.textContent=unitMixed?unitCompoundNotice:unit==="refuse"?"Use one supported unit conversion without files or quotes. Nothing uploaded.":"Built-in exact unit converter. No model or external Internet lookup.";
+    systemRecipientDesc.textContent=system==="unavailable"?"Simultaneous equations calculator unavailable. Reload before using it. Nothing uploaded.":system==="refuse"?"Use two bounded linear equations in an ordinary typed chat without files or quotes. Nothing uploaded.":"Built-in simultaneous equations calculator. No model or external Internet lookup.";
+    matrixRecipientDesc.textContent=matrix==="unavailable"?"Matrix calculator unavailable. Reload before using it. Nothing uploaded.":matrix==="refuse"?"Use one bounded literal square matrix in an ordinary typed chat without files or quotes. Nothing uploaded.":"Built-in exact matrix calculator. No model or external Internet lookup.";
+    statsRecipientDesc.textContent=stats==="unavailable"?"Descriptive statistics calculator unavailable. Reload before using it. Nothing uploaded.":stats==="refuse"?"Use one bounded literal number list in an ordinary typed chat without files or quotes. Nothing uploaded.":"Built-in exact descriptive statistics. No model or external Internet lookup.";
+    probabilityRecipientDesc.textContent=probability==="unavailable"?"Combinatorial probability calculator unavailable. Reload before using it. Nothing uploaded.":probability==="refuse"?"Use one bounded typed count or binomial probability in an ordinary typed chat without files or quotes. Nothing uploaded.":"Built-in exact combinatorics and binomial probability. No model or external Internet lookup.";
+    polynomialPlotRecipientDesc.textContent=polynomialPlot==="unavailable"?"Private polynomial plot unavailable. Reload before using it. Nothing uploaded.":polynomialPlot==="refuse"?"Use one bounded literal polynomial and explicit interval in ordinary typed chat without files or quotes. Nothing uploaded.":"Review a sampled polynomial plot with exact points on this device. No model or upload.";
     integralRecipientDesc.textContent=integral==="refuse"?"Use one bounded typed polynomial in the ordinary chat. Nothing uploaded.":"Built-in polynomial integral calculator. No model or external Internet lookup.";
     derivativeRecipientDesc.textContent=derivative==="refuse"?"Use one bounded typed polynomial in the ordinary chat. Nothing uploaded.":"Built-in polynomial derivative calculator. No model or external Internet lookup.";
     const table=Boolean(localTableDraft()&&!activeSendingTurn());
@@ -846,9 +876,9 @@ function syncSharedDemoNotice(){
     const tableTransform=!tableDedup&&!activeSendingTurn()&&localTableTransformDraft();
     const outlinePptx=!activeSendingTurn()&&localOutlinePptxDraft();
     const documentSearch=!activeSendingTurn()&&localDocumentSearchDraft();
-    const zip=!activeSendingTurn()&&!delegated&&!derivative&&!integral&&!speechFile&&!textDocx&&!outlinePptx&&!documentSearch&&
+    const zip=!activeSendingTurn()&&!delegated&&!derivative&&!integral&&!system&&!matrix&&!stats&&!probability&&!polynomialPlot&&!speechFile&&!textDocx&&!outlinePptx&&!documentSearch&&
         !imagePdf&&!image&&!pdf&&!csvXlsx&&!lineChart&&!tableDedup&&!tableTransform&&!combine&&!table&&!compare&&!docx&&!pptx&&localZipDraft();
-    const docxParagraphEdit=!activeSendingTurn()&&!delegated&&!clock&&!math&&!derivative&&!integral&&!speechFile&&!textDocx&&!outlinePptx&&!documentSearch&&
+    const docxParagraphEdit=!activeSendingTurn()&&!delegated&&!clock&&!math&&!derivative&&!integral&&!system&&!matrix&&!stats&&!probability&&!polynomialPlot&&!speechFile&&!textDocx&&!outlinePptx&&!documentSearch&&
         !imagePdf&&!image&&!pdf&&!csvXlsx&&!lineChart&&!tableDedup&&!tableTransform&&!combine&&!table&&!compare&&!docx&&!pptx&&!zip&&localDocxParagraphEditDraft();
     const docxParagraphHint=docxParagraphEdit==="cell-edit"?"Review a private Word cell value copy on this device. No model or upload.":docxParagraphEdit==="cell-missing"?"Choose one local DOCX to fill or clear a table cell. No model needed.":docxParagraphEdit==="cell-refuse"?"Use one exact Word Set cell or Clear cell command and one local DOCX. Nothing uploaded.":docxParagraphEdit==="direct-edit"?"Review private direct Word formatting on this device. No model or upload.":docxParagraphEdit==="direct-missing"?"Choose one local DOCX for direct paragraph formatting. No model needed.":docxParagraphEdit==="direct-refuse"?"Use one exact Word bold/italic on/off command and one local DOCX. Nothing uploaded.":docxParagraphEdit==="literal-edit"?"Review a private Word literal text copy on this device. No model or upload.":docxParagraphEdit==="literal-missing"?"Choose one local DOCX for literal text replacement. No model needed.":docxParagraphEdit==="literal-refuse"?"Use one exact Word literal text replacement and one local DOCX. Nothing uploaded.":docxParagraphEdit==="edit"?"Review a private Word paragraph copy on this device. No model or upload.":docxParagraphEdit==="missing"?"Choose one local plain DOCX. No model needed.":docxParagraphEdit==="refuse"?"Use one supported exact DOCX paragraph command and one local DOCX. Nothing uploaded.":"";
     const docxParagraphHintChanged=docxParagraphRecipientDesc.textContent!==docxParagraphHint||docxParagraphRecipientDesc.hidden===Boolean(docxParagraphHint);
@@ -861,7 +891,7 @@ function syncSharedDemoNotice(){
         (chatReady||activeThreadId!=="__temp__"&&currentClockScope()&&currentWorkspaceRoute()[0]==="chat")&&
         !window.docxDeviceIntent?.(composerCommand())&&!window.pptxDeviceIntent?.(composerCommand())&&!window.textCompareIntent?.(composerCommand())&&
         !window.delegatedTaskPending?.()&&!activeSendingTurn()&&
-        !delegated&&!clock&&!math&&!derivative&&!integral&&!unit&&!table&&!compare&&!docx&&!pptx&&!image&&!pdf&&!combine&&!imagePdf&&
+        !delegated&&!clock&&!math&&!derivative&&!integral&&!unit&&!system&&!matrix&&!stats&&!probability&&!polynomialPlot&&!table&&!compare&&!docx&&!pptx&&!image&&!pdf&&!combine&&!imagePdf&&
         !csvXlsx&&!speechFile&&!textDocx&&!lineChart&&!tableDedup&&!tableTransform&&!outlinePptx&&!documentSearch&&!zip&&!docxParagraphEdit&&
         privateFileFallback(composerCommand(),selectedFiles);
     const privateFileHold=Boolean(privateFileDecision);
@@ -909,18 +939,28 @@ function syncSharedDemoNotice(){
     const zipHint=zip==="pack"?"Create a verified ZIP on this device. No model or upload.":zip==="missing"?"Choose 2–8 local files. No model needed.":zip==="refuse"?"Use one supported private ZIP request and safe local files. Nothing uploaded.":"";
     const zipHintChanged=zipRecipientDesc.textContent!==zipHint||zipRecipientDesc.hidden===Boolean(zipHint);
     if(zipHintChanged){zipRecipientDesc.textContent=zipHint;zipRecipientDesc.hidden=!zipHint;}
-    const active=window.sharedDemoSelected()&&!activeSendingTurn()&&!clock&&!math&&!derivative&&!integral&&!unit&&!table&&!compare&&!docx&&!pptx&&!image&&!pdf&&!combine&&!imagePdf&&!csvXlsx&&!delegated&&!speechFile&&!textDocx&&!lineChart&&!tableDedup&&!tableTransform&&!outlinePptx&&!documentSearch&&!zip&&!docxParagraphEdit&&!privateFileHold;
+    const active=window.sharedDemoSelected()&&!activeSendingTurn()&&!clock&&!math&&!derivative&&!integral&&!unit&&!system&&!matrix&&!stats&&!probability&&!polynomialPlot&&!table&&!compare&&!docx&&!pptx&&!image&&!pdf&&!combine&&!imagePdf&&!csvXlsx&&!delegated&&!speechFile&&!textDocx&&!lineChart&&!tableDedup&&!tableTransform&&!outlinePptx&&!documentSearch&&!zip&&!docxParagraphEdit&&!privateFileHold;
     clockRecipientDesc.hidden=!clock||unitMixed;
     mathRecipientDesc.hidden=!math||unitMixed;
     derivativeRecipientDesc.hidden=!derivative||unitMixed;
     integralRecipientDesc.hidden=!integral||unitMixed;
     unitRecipientDesc.hidden=!unit;
+    systemRecipientDesc.hidden=!system||unitMixed;
+    matrixRecipientDesc.hidden=!matrix||unitMixed;
+    statsRecipientDesc.hidden=!stats||unitMixed;
+    probabilityRecipientDesc.hidden=!probability||unitMixed;
+    polynomialPlotRecipientDesc.hidden=!polynomialPlot;
     tableRecipientDesc.hidden=!table;
     compareRecipientDesc.hidden=!compare;
     docxRecipientDesc.hidden=!docx;
     pptxRecipientDesc.hidden=!pptx;
     sharedRecipientDesc.hidden=!active;
     if(delegated)send.setAttribute("aria-describedby",delegatedTaskRecipientDesc.id);
+    else if(system&&!unitMixed)send.setAttribute("aria-describedby",systemRecipientDesc.id);
+    else if(matrix&&!unitMixed)send.setAttribute("aria-describedby",matrixRecipientDesc.id);
+    else if(stats&&!unitMixed)send.setAttribute("aria-describedby",statsRecipientDesc.id);
+    else if(probability&&!unitMixed)send.setAttribute("aria-describedby",probabilityRecipientDesc.id);
+    else if(polynomialPlot)send.setAttribute("aria-describedby",polynomialPlotRecipientDesc.id);
     else if(speechFile)send.setAttribute("aria-describedby",speechFileRecipientDesc.id);
     else if(textDocx)send.setAttribute("aria-describedby",textDocxRecipientDesc.id);
     else if(outlinePptx)send.setAttribute("aria-describedby",outlinePptxRecipientDesc.id);
@@ -947,7 +987,7 @@ function syncSharedDemoNotice(){
     else if(unit)send.setAttribute("aria-describedby",unitRecipientDesc.id);
     else if(privateFileHold)send.setAttribute("aria-describedby",privateFileRecipientDesc.id);
     else if(active)send.setAttribute("aria-describedby",sharedRecipientDesc.id);
-    else if([sharedRecipientDesc.id,clockRecipientDesc.id,mathRecipientDesc.id,derivativeRecipientDesc.id,integralRecipientDesc.id,unitRecipientDesc.id,tableRecipientDesc.id,compareRecipientDesc.id,docxRecipientDesc.id,pptxRecipientDesc.id,imageRecipientDesc.id,pdfRecipientDesc.id,combineRecipientDesc.id,imagePdfRecipientDesc.id,csvXlsxRecipientDesc.id,delegatedTaskRecipientDesc.id,speechFileRecipientDesc.id,textDocxRecipientDesc.id,lineChartRecipientDesc.id,tableDedupRecipientDesc.id,tableTransformRecipientDesc.id,outlinePptxRecipientDesc.id,documentSearchRecipientDesc.id,zipRecipientDesc.id,docxParagraphRecipientDesc.id,privateFileRecipientDesc.id].includes(send.getAttribute("aria-describedby")))send.removeAttribute("aria-describedby");
+    else if([sharedRecipientDesc.id,clockRecipientDesc.id,mathRecipientDesc.id,derivativeRecipientDesc.id,integralRecipientDesc.id,unitRecipientDesc.id,systemRecipientDesc.id,matrixRecipientDesc.id,statsRecipientDesc.id,probabilityRecipientDesc.id,polynomialPlotRecipientDesc.id,tableRecipientDesc.id,compareRecipientDesc.id,docxRecipientDesc.id,pptxRecipientDesc.id,imageRecipientDesc.id,pdfRecipientDesc.id,combineRecipientDesc.id,imagePdfRecipientDesc.id,csvXlsxRecipientDesc.id,delegatedTaskRecipientDesc.id,speechFileRecipientDesc.id,textDocxRecipientDesc.id,lineChartRecipientDesc.id,tableDedupRecipientDesc.id,tableTransformRecipientDesc.id,outlinePptxRecipientDesc.id,documentSearchRecipientDesc.id,zipRecipientDesc.id,docxParagraphRecipientDesc.id,privateFileRecipientDesc.id].includes(send.getAttribute("aria-describedby")))send.removeAttribute("aria-describedby");
     if(imageHintChanged||pdfHintChanged||combineHintChanged||imagePdfHintChanged||csvXlsxHintChanged||speechFileHintChanged||textDocxHintChanged||lineChartHintChanged||tableDedupHintChanged||tableTransformHintChanged||outlinePptxHintChanged||documentSearchHintChanged||zipHintChanged||docxParagraphHintChanged||privateFileHintChanged)resizeComposer();
     return privateFileHold;
 }
@@ -1015,6 +1055,10 @@ function pendingTextRetryLabel(turn) {
     if(turn.localDerivative)return "Retry polynomial derivative";
     if(turn.localIntegral)return "Retry polynomial integral";
     if(turn.localUnit)return "Retry unit conversion";
+    if(turn.localSystem)return "Retry simultaneous equations";
+    if(turn.localMatrix)return "Retry matrix calculation";
+    if(turn.localStats)return "Retry descriptive statistics";
+    if(turn.localProbability)return "Retry combinatorial probability";
     return (turn.providerRevision || "") === textProviderRevision()
         ? "Retry" : "Retry with " + (window.sharedDemoSelected()?"Qwen":window.personalProvider?.model || "host model");
 }
@@ -1037,6 +1081,10 @@ const exactToolRegistry=Object.freeze([
     Object.freeze({id:"local.polynomial_derivative",endpoint:"/api/math-derivative",label:"Polynomial derivative",kind:"localDerivative",revision:"local-derivative",intent:message=>window.localDerivativeIntent?.(message)===true}),
     Object.freeze({id:"local.polynomial_integral",endpoint:"/api/math-integral",label:"Polynomial integral",kind:"localIntegral",revision:"local-integral",intent:message=>window.localIntegralIntent?.(message)===true}),
     Object.freeze({id:"local.unit_conversion",endpoint:"/api/unit-convert",label:"Unit conversion",kind:"localUnit",revision:"local-unit",intent:message=>unitDecision(message)?.intent===true}),
+    Object.freeze({id:"local.linear_system",endpoint:"/api/math-system",label:"Simultaneous equations",kind:"localSystem",revision:"local-system",intent:message=>systemDecision(message)?.intent===true}),
+    Object.freeze({id:"local.matrix_operations",endpoint:"/api/math-matrix",label:"Matrix determinant and inverse",kind:"localMatrix",revision:"local-matrix",intent:message=>matrixDecision(message)?.intent===true}),
+    Object.freeze({id:"local.descriptive_statistics",endpoint:"/api/math-statistics",label:"Descriptive statistics",kind:"localStats",revision:"local-stats",intent:message=>statsDecision(message)?.intent===true}),
+    Object.freeze({id:"local.combinatorial_probability",endpoint:"/api/math-probability",label:"Combinations and binomial probability",kind:"localProbability",revision:"local-probability",intent:message=>probabilityDecision(message)?.intent===true}),
 ]);
 function selectExactTool(message){
     return exactToolRegistry.find(tool=>tool.intent(message));
@@ -1089,6 +1137,98 @@ function unitDecision(message){
         return {intent:candidate,bounded:valid};
     }catch{return null;}
 }
+function systemDecision(message){
+    const unavailable=()=>({intent:typeof message==="string"&&/^(?:solve (?:the|this) system(?: of (?:linear )?equations)? *:|solve (?:(?:these )?simultaneous(?: linear)? equations|(?:two-variable|two variable) linear equations) *:|சமன்பாட்டுத் தொகுப்பைத் தீர்க்கவும்:)/i.test(message.trim()),bounded:false,unavailable:true});
+    try{
+        const intent=window.localSystemIntent,bounded=window.localSystemBounded;
+        if(typeof intent!=="function"||typeof bounded!=="function")return unavailable();
+        const candidate=intent(message),valid=bounded(message);
+        if(typeof candidate!=="boolean"||typeof valid!=="boolean"||valid&&!candidate)return unavailable();
+        return {intent:candidate,bounded:valid,unavailable:false};
+    }catch{return unavailable();}
+}
+function localSystemDraft(message=input.value){
+    const decision=systemDecision(composerCommand(message));
+    if(!decision.intent)return null;
+    if(decision.unavailable)return "unavailable";
+    return decision.bounded&&derivativeScope()&&!selectedFiles.length&&!activeReplyQuote&&!readingFiles&&!composing&&!handleCallText&&!capture&&!activeCall?"solve":"refuse";
+}
+function showSystemRefusal(decision){
+    showTurnStatus(decision.unavailable?"Simultaneous equations calculator unavailable. Reload before using it. No file or chat sent; your draft is retained.":"Use two bounded typed linear equations in ordinary chat, without files or quotes. Nothing uploaded or sent to a model; your draft is retained.",true);
+}
+function matrixDecision(message){
+    const unavailable=()=>({intent:typeof message==="string"&&/^(?:find (?:the )?(?:determinant|inverse) of (?:\[|(?:(?:the|this|that) )?(?:(?:attached|selected) )?matrix(?: *[:\[]|$))|அணிக்கோவையைக் கணக்கிடு:|தலைகீழ் அணியைக் கணக்கிடு:)/i.test(message.trim()),bounded:false,unavailable:true});
+    try{
+        const intent=window.localMatrixIntent,bounded=window.localMatrixBounded;
+        if(typeof intent!=="function"||typeof bounded!=="function")return unavailable();
+        const candidate=intent(message),valid=bounded(message);
+        if(typeof candidate!=="boolean"||typeof valid!=="boolean"||valid&&!candidate)return unavailable();
+        return {intent:candidate,bounded:valid,unavailable:false};
+    }catch{return unavailable();}
+}
+function localMatrixDraft(message=input.value){
+    const decision=matrixDecision(composerCommand(message));
+    if(!decision.intent)return null;
+    if(decision.unavailable)return "unavailable";
+    return decision.bounded&&derivativeScope()&&!selectedFiles.length&&!activeReplyQuote&&!readingFiles&&!composing&&!handleCallText&&!capture&&!activeCall?"solve":"refuse";
+}
+function showMatrixRefusal(decision){
+    showTurnStatus(decision.unavailable?"Matrix calculator unavailable. Reload before using it. No file or chat sent; your draft is retained.":"Use one bounded literal 2×2 or 3×3 square matrix in ordinary chat, without files or quotes. Nothing uploaded or sent to a model; your draft is retained.",true);
+}
+function statsDecision(message){
+    const unavailable=()=>{
+        const prefix=typeof message==="string"?[...message.trimStart()].slice(0,181).join("").trim().replace(/\s+/gu," "):"";
+        // Refusal-only mirror for the finite documented list/explicit local
+        // reference when the optional controller is unavailable. Ordinary
+        // software-method or unrelated data questions still do not match.
+        const intent=/^(?:calculate (?:the )?descriptive statistics for(?:$| +(?!$)(?:\[|(?:(?:this|the|these|my) )?(?:(?:attached|selected) )?(?:data(?:set)?|numbers|values|list|file|table|csv|tsv|xlsx)(?:$|[.!?]$| *[:\[]| +(?:from|in) +(?:this|the|my) +(?:file|document|sheet|attachment|csv|tsv|xlsx)\b)))|விளக்கப் புள்ளியியலைக் கணக்கிடு:)/i.test(prefix);
+        return {intent,bounded:false,unavailable:true};
+    };
+    try{
+        const intent=window.localStatsIntent,bounded=window.localStatsBounded;
+        if(typeof intent!=="function"||typeof bounded!=="function")return unavailable();
+        const candidate=intent(message),valid=bounded(message);
+        if(typeof candidate!=="boolean"||typeof valid!=="boolean"||valid&&!candidate)return unavailable();
+        return {intent:candidate,bounded:valid,unavailable:false};
+    }catch{return unavailable();}
+}
+function localStatsDraft(message=input.value){
+    const decision=statsDecision(composerCommand(message));
+    if(!decision.intent)return null;
+    if(decision.unavailable)return "unavailable";
+    return decision.bounded&&derivativeScope()&&!selectedFiles.length&&!activeReplyQuote&&!readingFiles&&!composing&&!handleCallText&&!capture&&!activeCall?"solve":"refuse";
+}
+function showStatsRefusal(decision){
+    showTurnStatus(decision.unavailable?"Descriptive statistics calculator unavailable. Reload before using it. No file or chat sent; your draft is retained.":"Use one bounded literal list of numbers in ordinary chat, without files or quotes. Nothing uploaded or sent to a model; your draft is retained.",true);
+}
+function probabilityDecision(message){
+    const unavailable=()=>{
+        const prefix=typeof message==="string"?[...message.trimStart()].slice(0,181).join("").trim().replace(/\s+/gu," "):"";
+        const m=/^calculate (?:the )?(?:combinations|permutations|binomial probability)(?=$|[ :])/i.exec(prefix);
+        const rest=m?prefix.slice(m[0].length).trim():null;
+        const ref=rest===null?null:/^(?:for|from|with) +(?:(?:this|the|my) +(?:(?:attached|selected|local) +)?|(?:attached|selected|local) +)(?:file|data|table|spreadsheet|csv|tsv|xlsx|numbers)(?=$|[ ,.!?])/i.exec(rest);
+        const typed=rest!==null&&(!rest||rest.startsWith(":")||/^(?:(?:for|with) +)?(?=n *[=])/i.test(rest)||
+          Boolean(ref&&!/^(?:using|in|with) +(?:python|numpy|sympy|excel|r|matlab|code)\b/i.test(rest.slice(ref[0].length).trim())));
+        const intent=typed||/^(?:சேர்வுகளைக் கணக்கிடு:|வரிசைமாற்றங்களைக் கணக்கிடு:|இருறுப்புப் பரவல் நிகழ்தகவைக் கணக்கிடு:)/u.test(prefix);
+        return {intent,bounded:false,unavailable:true};
+    };
+    try{
+        const intent=window.localProbabilityIntent,bounded=window.localProbabilityBounded;
+        if(typeof intent!=="function"||typeof bounded!=="function")return unavailable();
+        const candidate=intent(message),valid=bounded(message);
+        if(typeof candidate!=="boolean"||typeof valid!=="boolean"||valid&&!candidate)return unavailable();
+        return {intent:candidate,bounded:valid,unavailable:false};
+    }catch{return unavailable();}
+}
+function localProbabilityDraft(message=input.value){
+    const decision=probabilityDecision(composerCommand(message));
+    if(!decision.intent)return null;
+    if(decision.unavailable)return "unavailable";
+    return decision.bounded&&derivativeScope()&&!selectedFiles.length&&!activeReplyQuote&&!readingFiles&&!composing&&!handleCallText&&!capture&&!activeCall?"solve":"refuse";
+}
+function showProbabilityRefusal(decision){
+    showTurnStatus(decision.unavailable?"Combinatorial probability calculator unavailable. Reload before using it. No file or chat sent; your draft is retained.":"Use one bounded typed count or binomial probability in ordinary chat, without files or quotes. Nothing uploaded or sent to a model; your draft is retained.",true);
+}
 function unitCompound(message,decision=unitDecision(message)){
     if(!decision?.intent||decision.bounded)return false;
     const prior=selectExactTool(message);
@@ -1098,6 +1238,18 @@ function localUnitDraft(message=input.value){
     const decision=unitDecision(composerCommand(message));
     if(!decision?.intent)return null;
     return decision.bounded&&derivativeScope()&&!selectedFiles.length&&!activeReplyQuote&&!readingFiles&&!composing&&!handleCallText&&!capture&&!activeCall?"convert":"refuse";
+}
+function localPolynomialPlotDraft(message=input.value){
+    const raw=composerCommand(message);
+    const unavailable=()=>{
+        const prefix=typeof raw==="string"?[...raw.trimStart()].slice(0,181).join("").trim().replace(/\s+/gu," "):"";
+        return [""," "].some(r=>{const t=prefix.replace(/\p{C}/gu,r).trim();return /^plot +y(?: *=|$)/i.test(t)||t.startsWith("வரைபடம் வரையவும்:");})?"unavailable":null;
+    };
+    try{
+        if(typeof window.polynomialPlotDraftRoute!=="function"||typeof window.routePolynomialPlot!=="function")return unavailable();
+        const decision=window.polynomialPlotDraftRoute(raw,selectedFiles);
+        return ["plot","refuse","unavailable"].includes(decision)?decision:unavailable();
+    }catch{return unavailable();}
 }
 function localImagePdfDraft(message=input.value){return window.imagePdfDraftRoute?.(composerCommand(message),selectedFiles)||null;}
 function localSpeechFileDraft(message=input.value){return window.speechFileDraftRoute?.(composerCommand(message),selectedFiles)||null;}
@@ -1208,7 +1360,7 @@ function syncSendButton() {
         send.setAttribute("aria-label", "Send message");
         send.title = "Send message";
         sendIcon.setAttribute("href", "#icon-send");
-        send.disabled = (!chatReady&&!currentClockDraft()&&!localMathDraft()&&!localDerivativeDraft()&&!localIntegralDraft()&&!localUnitDraft()&&!localTableDraft()&&!localCompareDraft()&&!localDocxDraft()&&!localPptxDraft()&&!localImageDraft()&&!localPdfDraft()&&!localCombineDraft()&&!localImagePdfDraft()&&!localCsvXlsxDraft()&&!localSpeechFileDraft()&&!localTextDocxDraft()&&!localLineChartDraft()&&!localTableDedupDraft()&&!localTableTransformDraft()&&!localOutlinePptxDraft()&&!localDocumentSearchDraft()&&!localZipDraft()&&!localDocxParagraphEditDraft()&&!privateFileHold&&!sharedTextHoldDraft()&&!(window.delegatedTaskMatches?.(composerCommand())&&window.delegatedTaskAllowed?.())) || Boolean(window.delegatedTaskPending?.()) || workspaceThreadHistoryBlocked() || assistantPaused || readingFiles || inDictation || Boolean(window.providerMutationBusy?.());
+        send.disabled = (!chatReady&&!currentClockDraft()&&!localMathDraft()&&!localDerivativeDraft()&&!localIntegralDraft()&&!localUnitDraft()&&!localSystemDraft()&&!localMatrixDraft()&&!localStatsDraft()&&!localProbabilityDraft()&&!localPolynomialPlotDraft()&&!localTableDraft()&&!localCompareDraft()&&!localDocxDraft()&&!localPptxDraft()&&!localImageDraft()&&!localPdfDraft()&&!localCombineDraft()&&!localImagePdfDraft()&&!localCsvXlsxDraft()&&!localSpeechFileDraft()&&!localTextDocxDraft()&&!localLineChartDraft()&&!localTableDedupDraft()&&!localTableTransformDraft()&&!localOutlinePptxDraft()&&!localDocumentSearchDraft()&&!localZipDraft()&&!localDocxParagraphEditDraft()&&!privateFileHold&&!sharedTextHoldDraft()&&!(window.delegatedTaskMatches?.(composerCommand())&&window.delegatedTaskAllowed?.())) || Boolean(window.delegatedTaskPending?.()) || workspaceThreadHistoryBlocked() || assistantPaused || readingFiles || inDictation || Boolean(window.providerMutationBusy?.());
     }
 }
 
@@ -1470,6 +1622,25 @@ function submitTextTurn(turn,onSharedHold=null,replacing=null,replacementRaw=nul
     if(window.localIntegralIntent?.(turn.message)&&(!exactCandidate||!window.localIntegralBounded?.(turn.message)||!derivativeScope(turn.threadId??activeThreadId)||selectedFiles.length||activeReplyQuote||window.planForThisTurn?.())){
         showTurnStatus("Use one bounded typed polynomial in an ordinary chat, without files or quotes. Nothing sent to a model.",true);return false;
     }
+    const system=systemDecision(turn.message);
+    if(system.intent&&(!exactCandidate||!system.bounded||!derivativeScope(turn.threadId??activeThreadId)||selectedFiles.length||activeReplyQuote||window.planForThisTurn?.())){
+        showSystemRefusal(system);return false;
+    }
+    const matrix=matrixDecision(turn.message);
+    if(matrix.intent&&(!exactCandidate||!matrix.bounded||!derivativeScope(turn.threadId??activeThreadId)||selectedFiles.length||activeReplyQuote||window.planForThisTurn?.())){
+        showMatrixRefusal(matrix);return false;
+    }
+    const stats=statsDecision(turn.message);
+    if(stats.intent&&(!exactCandidate||!stats.bounded||!derivativeScope(turn.threadId??activeThreadId)||selectedFiles.length||activeReplyQuote||window.planForThisTurn?.())){
+        showStatsRefusal(stats);return false;
+    }
+    const probability=probabilityDecision(turn.message);
+    if(probability.intent&&(!exactCandidate||!probability.bounded||!derivativeScope(turn.threadId??activeThreadId)||selectedFiles.length||activeReplyQuote||window.planForThisTurn?.())){
+        showProbabilityRefusal(probability);return false;
+    }
+    if(localPolynomialPlotDraft(turn.message)){
+        showTurnStatus("Prepare the private polynomial plot from the current ordinary composer. No file or chat sent; your draft is retained.",true);return false;
+    }
     const unit=unitDecision(turn.message);
     if(unitCompound(turn.message,unit)&&!turn.files?.length&&!turn.attachments?.length&&!selectedFiles.length&&!activeReplyQuote){
         showTurnStatus(unitCompoundNotice,true);return false;
@@ -1480,12 +1651,12 @@ function submitTextTurn(turn,onSharedHold=null,replacing=null,replacementRaw=nul
     const bound=turnExactTool(turn);
     if(bound||selected){
         const tool=bound||selected;
-        if(!selected||tool!==selected||[turn.localClock,turn.localMath,turn.localDerivative,turn.localIntegral,turn.localUnit].filter(Boolean).length>1||!currentClockScope(turn.threadId??activeThreadId)){
+        if(!selected||tool!==selected||[turn.localClock,turn.localMath,turn.localDerivative,turn.localIntegral,turn.localUnit,turn.localSystem,turn.localMatrix,turn.localStats,turn.localProbability].filter(Boolean).length>1||!currentClockScope(turn.threadId??activeThreadId)){
             showTurnStatus(tool.label+" is available in an ordinary typed chat. No provider was used.",true);return false;
         }
-        turn.localClock=tool.kind==="localClock";turn.localMath=tool.kind==="localMath";turn.localDerivative=tool.kind==="localDerivative";turn.localIntegral=tool.kind==="localIntegral";turn.localUnit=tool.kind==="localUnit";
+        turn.localClock=tool.kind==="localClock";turn.localMath=tool.kind==="localMath";turn.localDerivative=tool.kind==="localDerivative";turn.localIntegral=tool.kind==="localIntegral";turn.localUnit=tool.kind==="localUnit";turn.localSystem=tool.kind==="localSystem";turn.localMatrix=tool.kind==="localMatrix";turn.localStats=tool.kind==="localStats";turn.localProbability=tool.kind==="localProbability";
     }
-    const localExact=turn.localClock||turn.localMath||turn.localDerivative||turn.localIntegral||turn.localUnit;
+    const localExact=turn.localClock||turn.localMath||turn.localDerivative||turn.localIntegral||turn.localUnit||turn.localSystem||turn.localMatrix||turn.localStats||turn.localProbability;
     if(unresolvedHeldDraftPromotion(turn,replacing)){showUnresolvedHeldDraft();return false;}
     if(!localExact&&!turn.reuseAttachmentsFrom&&!turn.editMessageId&&!turn.planOnly&&!turn.studyMode&&
         sharedTextAttemptScope(turn.message,turn.threadId??activeThreadId,
@@ -1618,7 +1789,7 @@ async function sendChatMessage(turn) {
             const exactTool=turnExactTool(turn);
             if(exactTool){
                 const label=exactTool.label;
-                if(!currentClockScope(turn.threadId)||(exactTool.kind==="localDerivative"||exactTool.kind==="localIntegral"||exactTool.kind==="localUnit")&&!derivativeScope(turn.threadId)||selectExactTool(turn.message)!==exactTool||turn.providerRevision!==exactTool.revision)throw Error(label+" request stopped. No provider was used.");
+                if(!currentClockScope(turn.threadId)||(exactTool.kind==="localDerivative"||exactTool.kind==="localIntegral"||exactTool.kind==="localUnit"||exactTool.kind==="localSystem"||exactTool.kind==="localMatrix"||exactTool.kind==="localStats"||exactTool.kind==="localProbability")&&!derivativeScope(turn.threadId)||selectExactTool(turn.message)!==exactTool||turn.providerRevision!==exactTool.revision)throw Error(label+" request stopped. No provider was used.");
                 // Authenticated deterministic route. No provider revision,
                 // sharing envelope or temporary history is transmitted.
                 const response=await workspaceFetch(exactTool.endpoint,{
@@ -3912,6 +4083,27 @@ form.addEventListener("submit", async (event) => {
     if(window.localIntegralIntent?.(rawMessage)&&(localIntegralDraft(rawMessage)!=="integrate"||input.disabled||input.readOnly)){
         showTurnStatus("Use one bounded typed polynomial in an ordinary chat, without files or quotes. Nothing uploaded or sent to a model; your draft is retained.",true);return;
     }
+    const system=systemDecision(rawMessage);
+    if(system.intent&&(localSystemDraft(rawMessage)!=="solve"||input.disabled||input.readOnly)){
+        showSystemRefusal(system);return;
+    }
+    const matrix=matrixDecision(rawMessage);
+    if(matrix.intent&&(localMatrixDraft(rawMessage)!=="solve"||input.disabled||input.readOnly)){
+        showMatrixRefusal(matrix);return;
+    }
+    const stats=statsDecision(rawMessage);
+    if(stats.intent&&(localStatsDraft(rawMessage)!=="solve"||input.disabled||input.readOnly)){
+        showStatsRefusal(stats);return;
+    }
+    const probability=probabilityDecision(rawMessage);
+    if(probability.intent&&(localProbabilityDraft(rawMessage)!=="solve"||input.disabled||input.readOnly)){
+        showProbabilityRefusal(probability);return;
+    }
+    const polynomialPlot=localPolynomialPlotDraft(rawMessage);
+    if(polynomialPlot){
+        try{if(polynomialPlot!=="unavailable"&&window.routePolynomialPlot?.(rawMessage,files)===true)return;}catch{}
+        showTurnStatus("Private polynomial plot unavailable. Reload before using it. No file or chat sent; your draft is retained.",true);return;
+    }
     if(window.routeDeviceSpeechFile?.(rawMessage,files))return;
     if(window.routeDeviceTextDocx?.(rawMessage,files))return;
     if(window.routeDevicePptxCell?.(rawMessage,files))return;
@@ -3955,7 +4147,7 @@ form.addEventListener("submit", async (event) => {
         if(!currentClockScope()||input.disabled||input.readOnly||readingFiles||composing){
             showTurnStatus(exactTool.label+" is available in an ordinary typed chat. No provider was used.",true);return;
         }
-        const turn={id:crypto.randomUUID(),message:rawMessage,attachments:[],files:[],localClock:exactTool.kind==="localClock",localMath:exactTool.kind==="localMath",localDerivative:exactTool.kind==="localDerivative",localIntegral:exactTool.kind==="localIntegral",localUnit:exactTool.kind==="localUnit"};
+        const turn={id:crypto.randomUUID(),message:rawMessage,attachments:[],files:[],localClock:exactTool.kind==="localClock",localMath:exactTool.kind==="localMath",localDerivative:exactTool.kind==="localDerivative",localIntegral:exactTool.kind==="localIntegral",localUnit:exactTool.kind==="localUnit",localSystem:exactTool.kind==="localSystem",localMatrix:exactTool.kind==="localMatrix",localStats:exactTool.kind==="localStats",localProbability:exactTool.kind==="localProbability"};
         if(submitTextTurn(turn)){
             rememberSendRecovery(turn,rawMessage);
             window.clearPlanSelection?.();window.clearSentDraft?.();

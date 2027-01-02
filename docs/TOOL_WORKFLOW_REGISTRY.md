@@ -111,6 +111,41 @@ Derivative extension verification: [`test_polynomial_derivative.py`](../tests/te
 
 Integral extension verification: [`test_polynomial_integral.py`](../tests/test_polynomial_integral.py), [`browser_polynomial_integral.py`](../tests/browser_polynomial_integral.py), all five receipt aliases checked before replay/commit; prior derivative, algebra and clock IDs/paths remain unchanged. The installed local SymPy1.14 oracle is optional test evidence using trusted coefficients only; no runtime dependency. Planner and separate-task capability projections are intentionally unchanged. Exact current modern CI/browser and hosted release verification are prerequisites, not inferred from local tests.
 
+### Exact simultaneous equations extension
+
+The sixth ordinary typed deterministic capability is `local.linear_system` at `/api/math-system`, with independent `system:` receipt namespace. One explicit bounded two-variable linear system, exact Fraction solution and both-original-equations verification. The existing five endpoints/IDs remain unchanged and all seven receipt aliases are fenced before replay and commit; this does not add any planner, separate-task, Sky Dive preview or TOD capability. Independent trusted coefficient matrix oracle and real scoped ordinary-chat verification: [full linear system workflow](LINEAR_SYSTEM.md). No new runtime dependency, model or external lookup.
+
 ### Private local TOD calculator-only call
 
 A separate explicitly consented foreground local account pilot reuses only clock and algebra's exact parsers and bounded computation, not an ordinary registry scope, model reply, task planner or generic voice authorization. Final selected TinyASR text only (no audio) → ephemeral owner/session/generation/call receipt → actual paired private saved call text → final non-computing receipt/scope fence → visible text. No hosted, provider, recap, auto task or TTS fallback. See [workflow, provenance and limits](LOCAL_TOD_CALCULATOR.md). Existing ordinary/mixed-model call remains separate.
+
+
+### Exact matrix determinant and inverse
+
+The seventh ordinary typed capability `local.matrix_operations` at
+`/api/math-matrix` uses the distinct internal `matrix:` receipt.
+One literal 2×2/3×3 rational matrix, determinant or inverse only.
+[Exact arithmetic, scope and verification](MATRIX_MATH.md).
+All existing seven other receipt kinds are checked for collisions, and
+Sky Dive, local TOD, the inert planner and delegated tasks retain their
+original, separately authorized projections.
+
+
+### Exact typed descriptive statistics
+
+The eighth ordinary typed capability `local.descriptive_statistics`
+at `/api/math-statistics` uses a distinct `stats:` receipt.
+One bounded literal numeric list, exact Fraction measures; separate explicitly
+named population/sample variance and rational or exact radical standard deviations.
+[Scope and verification](DESCRIPTIVE_STATS.md). Prior namespaces and all
+separate Sky, TOD, planner and task projections remain unchanged.
+
+
+### Exact combinations, permutations and one binomial probability
+
+The ninth ordinary typed capability `local.combinatorial_probability`
+at `/api/math-probability` uses distinct `probability:` receipt.
+Finite literal n/r/k/p only, exact count and one point probability,
+independent integer/recurrence and Bernoulli convolution checks.
+[Scope and tests](COMBINATORIAL_PROBABILITY.md). No new task, planner,
+Sky, TOD or agent permission; prior receipt kinds retained.

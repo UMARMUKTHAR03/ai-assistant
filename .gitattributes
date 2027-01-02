@@ -87,3 +87,7 @@ web/table_join_worker.js -text
 
 # Exact generated-only private ZIP worker bytes.
 web/zip_pack_worker.js -text
+
+# Exact immutable source-only polynomial plot bundle
+web/polynomial_plot_core.js -text
+web/polynomial_plot_worker.js -text

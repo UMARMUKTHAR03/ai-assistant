@@ -26,7 +26,7 @@ from uuid import uuid4
 
 from backend import conversations, content_search, projects, file_privacy, file_trash, providers, screen_guide
 from backend.local_images import visitor_workspace, loopback_origin
-from backend import mithi_assets, voice_install, pdf_device, image_device, table_device, text_compare_device, docx_device, pptx_device, zip_device
+from backend import mithi_assets, voice_install, pdf_device, image_device, table_device, text_compare_device, docx_device, pptx_device, zip_device, plot_device
 from backend import tod_lookup_activity, deepseek_byok, local_tod_tools
 from backend.assistant_state import AssistantState, AssistantUnavailable, call_uuid, record_activity
 from backend.attachments import (
@@ -46,7 +46,7 @@ from backend.model import (
     ReplyCancelled, VoiceTurnCancelled, detect_auto_memory,
 )
 from backend.research import find_sources, research_unavailable, topic_for, search_browser_web, browser_search_provider, current_topic, automatic_source_allowed
-from backend import source_budget, source_diagnostics, shared_demo_capabilities, shared_text_capacity, current_clock, math_solver, polynomial_derivative, polynomial_integral, unit_conversion, tool_registry, delegated_tasks, delegated_task_api
+from backend import source_budget, source_diagnostics, shared_demo_capabilities, shared_text_capacity, current_clock, math_solver, polynomial_derivative, polynomial_integral, unit_conversion, linear_system, matrix_math, descriptive_stats, combinatorial_probability, tool_registry, delegated_tasks, delegated_task_api
 from backend.scheduler import DotScheduler
 from backend.tts_engine import synthesize_speech, tts_capabilities
 from backend.transcribe import (
@@ -107,7 +107,7 @@ PLUGIN_REFERENCE_ASSETS = {
 
 # Keep public URLs stable. Only serve these bundled scripts and styles.
 for folder, assets in {
-    "js": ("appearance-bootstrap", "drive-picker", "account", "current-clock", "math-solver", "math-derivative", "math-integral", "unit-conversion", "private-file-intent", "chat", "delegated-task-tools", "mic", "mic-auto", "mic-capture", "speech-file-tools", "mithi", "publisher-voice", "call", "call-auto", "profile", "memory",
+    "js": ("appearance-bootstrap", "drive-picker", "account", "current-clock", "math-solver", "math-derivative", "math-integral", "unit-conversion", "math-system", "math-matrix", "math-statistics", "math-probability", "polynomial-plot-tools", "private-file-intent", "chat", "delegated-task-tools", "mic", "mic-auto", "mic-capture", "speech-file-tools", "mithi", "publisher-voice", "call", "call-auto", "profile", "memory",
            "space", "pdf-tools", "image-tools", "image-pdf-tools", "image-pdf-pages-tools", "image-pdf-jpegs-tools", "table-tools", "line-chart-tools", "table-dedup-tools", "table-transform-tools", "table-group-tools", "zip-tools", "csv-xlsx-tools", "xlsx-csv-tools", "xlsx-cell-edit-tools", "table-combine-tools", "table-join-tools", "docx-compare-records", "text-compare-tools", "docx-tools", "docx-paragraph-edit-tools", "document-search-tools", "text-docx-tools", "pptx-tools", "outline-pptx-tools", "pptx-literal-edit-tools", "pptx-cell-value-tools", "browser", "shell", "login", "runner", "mobile", "providers", "platform", "vision", "sky-companion", "skydive", "shared-voice", "owner-shared-text", "general-free-text", "shared-image", "media-diagnostics", "dot", "study", "reply-tools"),
     "css": ("styles", "profile", "voice", "space", "browser", "shell", "login", "mobile", "platform", "skydive"),
 }.items():
@@ -350,7 +350,7 @@ class Chat:
             if context_after is None and (sources := json.loads(source_json)):
                 message["sources"] = sources
             if context_after is None and role == "user" and client_turn is not None:
-                message["requestId"] = client_turn.removeprefix(current_clock.RECEIPT_PREFIX).removeprefix(math_solver.RECEIPT_PREFIX).removeprefix(polynomial_derivative.RECEIPT_PREFIX).removeprefix(polynomial_integral.RECEIPT_PREFIX).removeprefix(unit_conversion.RECEIPT_PREFIX)
+                message["requestId"] = client_turn.removeprefix(current_clock.RECEIPT_PREFIX).removeprefix(math_solver.RECEIPT_PREFIX).removeprefix(polynomial_derivative.RECEIPT_PREFIX).removeprefix(polynomial_integral.RECEIPT_PREFIX).removeprefix(unit_conversion.RECEIPT_PREFIX).removeprefix(linear_system.RECEIPT_PREFIX).removeprefix(matrix_math.RECEIPT_PREFIX).removeprefix(descriptive_stats.RECEIPT_PREFIX).removeprefix(combinatorial_probability.RECEIPT_PREFIX)
             if context_after is None and (reactions := json.loads(react_json)):
                 message["reactions"] = reactions
             if context_after is None and (generated := json.loads(files_json)):
@@ -600,7 +600,7 @@ class Chat:
 
     def turn(self, content, attachments=(), *, voice=(None, None), progress=None, disconnected=None,
              request_id=None, generation=None, timing=None, reuse_attachments_from=None,
-             edit_message_id=None, thread_id="dot", resolved_thread=None, temporary_context=None, personalized=False, personal=None, visual_frame=None, draft_project="General", draft_project_id=None, study_mode=None, plan_only=False, personal_current=None, personal_voice=False, personal_voice_context=(), gemini_context_consent=False, shared_demo=None, clock_query=None, math_query=None, derivative_query=None, integral_query=None, unit_query=None):
+             edit_message_id=None, thread_id="dot", resolved_thread=None, temporary_context=None, personalized=False, personal=None, visual_frame=None, draft_project="General", draft_project_id=None, study_mode=None, plan_only=False, personal_current=None, personal_voice=False, personal_voice_context=(), gemini_context_consent=False, shared_demo=None, clock_query=None, math_query=None, derivative_query=None, integral_query=None, unit_query=None, system_query=None, matrix_query=None, stats_query=None, probability_query=None):
         if delegated_tasks.is_command(content):
             raise AssistantUnavailable("Review a separate algebra task in your ordinary signed-in chat. No provider was used.")
         if polynomial_derivative.matches(content) and derivative_query is None:
@@ -609,18 +609,32 @@ class Chat:
             raise AssistantUnavailable("Use the built-in polynomial integral in an ordinary typed chat. No model was used.")
         if unit_conversion.matches(content) and unit_query is None:
             raise AssistantUnavailable("Use the built-in unit conversion in an ordinary typed chat. No model was used.")
+        if linear_system.matches(content) and system_query is None:
+            raise AssistantUnavailable("Use the built-in simultaneous equations calculator in an ordinary typed chat. No model was used.")
+        if matrix_math.matches(content) and matrix_query is None:
+            raise AssistantUnavailable("Use the built-in matrix calculator in an ordinary typed chat. No model was used.")
+        if descriptive_stats.matches(content) and stats_query is None:
+            raise AssistantUnavailable("Use built-in descriptive statistics in an ordinary typed chat. No model was used.")
+        if combinatorial_probability.matches(content) and probability_query is None:
+            raise AssistantUnavailable("Use built-in combinations or binomial probability in an ordinary typed chat. No model was used.")
+        if plot_device.matches(content):
+            raise AssistantUnavailable("Use the private polynomial chart review in an ordinary typed chat. No model was used.")
         attachments = list(attachments)
         local_clock=clock_query is not None
         local_math=math_query is not None
         local_derivative=derivative_query is not None
         local_integral=integral_query is not None
         local_unit=unit_query is not None
-        local_exact=local_clock or local_math or local_derivative or local_integral or local_unit
-        local_label="current time" if local_clock else "algebra" if local_math else "polynomial derivative" if local_derivative else "polynomial integral" if local_integral else "unit conversion"
+        local_system=system_query is not None
+        local_matrix=matrix_query is not None
+        local_stats=stats_query is not None
+        local_probability=probability_query is not None
+        local_exact=local_clock or local_math or local_derivative or local_integral or local_unit or local_system or local_matrix or local_stats or local_probability
+        local_label="current time" if local_clock else "algebra" if local_math else "polynomial derivative" if local_derivative else "polynomial integral" if local_integral else "simultaneous equations" if local_system else "matrix calculation" if local_matrix else "descriptive statistics" if local_stats else "combinatorial probability" if local_probability else "unit conversion"
         local_tool=local_scope=None
         if local_exact:
             try:
-                local_tool=tool_registry.bind_legacy(content,clock_query=clock_query,math_query=math_query,derivative_query=derivative_query,integral_query=integral_query,unit_query=unit_query)
+                local_tool=tool_registry.bind_legacy(content,clock_query=clock_query,math_query=math_query,derivative_query=derivative_query,integral_query=integral_query,unit_query=unit_query,system_query=system_query,matrix_query=matrix_query,stats_query=stats_query,probability_query=probability_query)
                 local_scope=tool_registry.TurnScope(thread_id,request_id,draft_project,
                     has_project_id=draft_project_id is not None,has_files=bool(attachments),
                     has_personal_provider=bool(personal),has_shared_provider=bool(shared_demo),
@@ -646,7 +660,7 @@ class Chat:
         if context_enabled and (thread_id in ("dot","__temp__") or voice[0] is not None or context_action and (
                 context_action not in gemini_context.DOCUMENT_ACTIONS or not gemini_context.DIRECT_DOCUMENT.search(content))):
             raise AssistantUnavailable("Use an ordinary chat for personal-provider context and supported PDF, DOCX, XLSX or PPTX document creation.")
-        text_provider = "Current time" if local_clock else "Algebra" if local_math else "Polynomial derivative" if local_derivative else "Polynomial integral" if local_integral else "Unit conversion" if local_unit else "Shared demo" if shared_demo else providers.text_pilot_name(personal.provider)+" pilot" if personal and personal.provider in providers.TEXT_PILOTS else "OpenRouter free"
+        text_provider = "Current time" if local_clock else "Algebra" if local_math else "Polynomial derivative" if local_derivative else "Polynomial integral" if local_integral else "Unit conversion" if local_unit else "Simultaneous equations" if local_system else "Matrix calculator" if local_matrix else "Descriptive statistics" if local_stats else "Combinatorial probability" if local_probability else "Shared demo" if shared_demo else providers.text_pilot_name(personal.provider)+" pilot" if personal and personal.provider in providers.TEXT_PILOTS else "OpenRouter free"
         if current_text_only and ((attachments and not context_enabled) or reuse_attachments_from is not None or edit_message_id is not None or
                 (voice[0] is not None and not personal_voice) or visual_frame or plan_only or study_mode is True or (detect_file_action(content) and not context_enabled and not shared_demo)):
             raise AssistantUnavailable(text_provider+" is for a new typed text message only, without files, voice, Study or Plan.")
@@ -1265,7 +1279,7 @@ class Handler(BaseHTTPRequestHandler):
         /api/avatar-image /api/calls /api/memory /api/skydive /api/workspace
         /api/shared-free-text /api/shared-free-text/status /api/shared-free-text/cancel /api/transcribe
         /api/transcribe/preview /api/slack /api/tts /api/call-end /api/attachments
-        /api/reactions /api/messages/version /api/chat /api/local-tool-preview /api/local-tool-preview-scope /api/current-clock /api/math-solve /api/math-derivative /api/math-integral /api/unit-convert /api/image/convert /v1/text /v1/mic
+        /api/reactions /api/messages/version /api/chat /api/local-tool-preview /api/local-tool-preview-scope /api/current-clock /api/math-solve /api/math-derivative /api/math-integral /api/unit-convert /api/math-system /api/math-matrix /api/math-statistics /api/math-probability /api/image/convert /v1/text /v1/mic
         /v1/mic/preview /v1/mic-draft /v1/files /v1/images /v1/search /v1/research
         /auth/register /auth/login /auth/logout /auth/password /auth/logout-others
         /auth/firebase/login /auth/firebase/session /auth/firebase/verification-email
@@ -1531,7 +1545,7 @@ class Handler(BaseHTTPRequestHandler):
         return True
 
     def do_HEAD(self):
-        if voice_install.handle(self) or tinyasr_assets.handle(self) or mithi_assets.handle(self) or pdf_device.handle(self) or image_device.handle(self) or table_device.handle(self) or text_compare_device.handle(self) or docx_device.handle(self) or pptx_device.handle(self) or zip_device.handle(self):
+        if voice_install.handle(self) or tinyasr_assets.handle(self) or mithi_assets.handle(self) or pdf_device.handle(self) or image_device.handle(self) or table_device.handle(self) or text_compare_device.handle(self) or docx_device.handle(self) or pptx_device.handle(self) or zip_device.handle(self) or plot_device.handle(self):
             return
         unified = getattr(self.server, "oxygen_unified", None)
         if unified and unified.handle(self):
@@ -1543,7 +1557,7 @@ class Handler(BaseHTTPRequestHandler):
         self.do_GET()
 
     def do_GET(self):
-        if voice_install.handle(self) or tinyasr_assets.handle(self) or mithi_assets.handle(self) or pdf_device.handle(self) or image_device.handle(self) or table_device.handle(self) or text_compare_device.handle(self) or docx_device.handle(self) or pptx_device.handle(self) or zip_device.handle(self):
+        if voice_install.handle(self) or tinyasr_assets.handle(self) or mithi_assets.handle(self) or pdf_device.handle(self) or image_device.handle(self) or table_device.handle(self) or text_compare_device.handle(self) or docx_device.handle(self) or pptx_device.handle(self) or zip_device.handle(self) or plot_device.handle(self):
             return
         unified = getattr(self.server, "oxygen_unified", None)
         if unified and unified.handle(self):
@@ -1785,7 +1799,7 @@ class Handler(BaseHTTPRequestHandler):
             self._json(HTTPStatus.NOT_FOUND, {"error": "Page not found."})
 
     def do_POST(self):
-        if voice_install.handle(self) or tinyasr_assets.handle(self) or mithi_assets.handle(self) or pdf_device.handle(self) or image_device.handle(self) or table_device.handle(self) or text_compare_device.handle(self) or docx_device.handle(self) or pptx_device.handle(self) or zip_device.handle(self):
+        if voice_install.handle(self) or tinyasr_assets.handle(self) or mithi_assets.handle(self) or pdf_device.handle(self) or image_device.handle(self) or table_device.handle(self) or text_compare_device.handle(self) or docx_device.handle(self) or pptx_device.handle(self) or zip_device.handle(self) or plot_device.handle(self):
             return
         if not getattr(self.server, "public_host_guarded", False):
             return self._post()
@@ -2241,6 +2255,10 @@ class Handler(BaseHTTPRequestHandler):
         derivative=spec is tool_registry.DERIVATIVE
         integral=spec is tool_registry.INTEGRAL
         unit=spec is tool_registry.UNIT
+        system=spec is tool_registry.SYSTEM
+        matrix=spec is tool_registry.MATRIX
+        stats=spec is tool_registry.STATS
+        probability=spec is tool_registry.PROBABILITY
         accounts=getattr(self.server,"accounts",None)
         # Account handler still compares cookie/origin/context itself. Broker
         # requires that strict existing ingress even for non-provider tools.
@@ -2253,14 +2271,14 @@ class Handler(BaseHTTPRequestHandler):
             if accounts:self.close_connection=True
             return self._json(403,{"error":str(exc)})
         try:
-            # Calculus and unit conversion use a strict bounded singleton
+            # Calculus, unit conversion, simultaneous equations, matrices, statistics and combinatorial probability use a strict bounded singleton
             # JSON envelope; existing clock/algebra handling is unchanged.
-            if derivative or integral or unit:
+            if derivative or integral or unit or system or matrix or stats or probability:
                 lengths=self.headers.get_all("Content-Length") or []
                 if (len(lengths)!=1 or not re.fullmatch(r"[0-9]{1,4}",lengths[0]) or not 0<int(lengths[0])<=spec.max_body_bytes
                         or self.headers.get_content_type()!="application/json" or self.headers.get_all("Transfer-Encoding") or self.headers.get_all("Content-Encoding")):
                     raise ValueError
-                if unit and (len(self.headers.get_all("Content-Type") or [])!=1
+                if (unit or system or matrix or stats or probability) and (len(self.headers.get_all("Content-Type") or [])!=1
                              or self.headers.get_content_charset() not in (None,"utf-8")):
                     raise ValueError
                 length=int(lengths[0]);raw=self._read_bounded_body(length)
@@ -2271,7 +2289,7 @@ class Handler(BaseHTTPRequestHandler):
                         if key in result:raise ValueError
                         result[key]=value
                     return result
-                if unit:
+                if unit or system or matrix or stats or probability:
                     def reject_constant(_):
                         raise ValueError
                     data=json.loads(raw.decode("utf-8"),object_pairs_hook=unique,parse_constant=reject_constant)
@@ -2287,10 +2305,10 @@ class Handler(BaseHTTPRequestHandler):
                 or not isinstance(thread,str) or (thread not in ("__draft__","__temp__") and call_uuid(thread)!=thread)
                 or not isinstance(rid,str) or call_uuid(rid)!=rid):raise ValueError
         except (ValueError,TypeError,KeyError,RecursionError):
-            if derivative or integral or unit:self.close_connection=True
-            return self._json(400,{"error":"Ask a supported "+("current time or date question" if clock else "polynomial derivative in x" if derivative else "polynomial integral in x" if integral else "unit conversion" if unit else "equation in x")+" in an ordinary chat."})
+            if derivative or integral or unit or system or matrix or stats or probability:self.close_connection=True
+            return self._json(400,{"error":"Ask a supported "+("current time or date question" if clock else "polynomial derivative in x" if derivative else "polynomial integral in x" if integral else "unit conversion" if unit else "simultaneous equations in x and y" if system else "2×2 or 3×3 matrix calculation" if matrix else "literal-list descriptive statistics" if stats else "combinations, permutations or single binomial probability" if probability else "equation in x")+" in an ordinary chat."})
         if accounts and not accounts.allow(spec.receipt_prefix+self.owner,spec.account_calls_per_minute):
-            return self._json(429,{"error":"Please wait a minute before another "+("clock check" if clock else "polynomial derivative" if derivative else "polynomial integral" if integral else "unit conversion" if unit else "equation")+"."})
+            return self._json(429,{"error":"Please wait a minute before another "+("clock check" if clock else "polynomial derivative" if derivative else "polynomial integral" if integral else "unit conversion" if unit else "simultaneous equations check" if system else "matrix calculation" if matrix else "statistics calculation" if stats else "combinatorics calculation" if probability else "equation")+"."})
         def scope_current():
             return (not self._client_disconnected() and
                     (not accounts or accounts.session_current(self.session_id,self.owner)))
@@ -2302,7 +2320,7 @@ class Handler(BaseHTTPRequestHandler):
                                     resolved_thread=resolved,disconnected=lambda:not scope_current(),
                                     personal_current=scope_current,clock_query=query if clock else None,
                                     math_query=query if spec is tool_registry.ALGEBRA else None,derivative_query=query if derivative else None,
-                                    integral_query=query if integral else None,unit_query=query if unit else None)
+                                    integral_query=query if integral else None,unit_query=query if unit else None,system_query=query if system else None,matrix_query=query if matrix else None,stats_query=query if stats else None,probability_query=query if probability else None)
             if not scope_current():raise ReplyCancelled
             with self.chat.state.lock,closing(storage.connect(self.chat.database)) as db:
                 self.chat.state.check_generation(generation)
@@ -2314,7 +2332,7 @@ class Handler(BaseHTTPRequestHandler):
             if thread=="__draft__":out["conversations"]=self.chat.state.list_conversations()
             return self._json(200,out)
         except (AssistantUnavailable,ReplyCancelled):
-            return self._json(409,{"error":("Current time" if clock else "Polynomial derivative" if derivative else "Polynomial integral" if integral else "Unit conversion" if unit else "Algebra")+" request stopped, or the conversation is unavailable. Open an active ordinary chat and retry."})
+            return self._json(409,{"error":("Current time" if clock else "Polynomial derivative" if derivative else "Polynomial integral" if integral else "Unit conversion" if unit else "Matrix calculator" if matrix else "Descriptive statistics" if stats else "Combinatorial probability" if probability else "Algebra")+" request stopped, or the conversation is unavailable. Open an active ordinary chat and retry."})
         except sqlite3.Error:
             return self._database_error(None)
 

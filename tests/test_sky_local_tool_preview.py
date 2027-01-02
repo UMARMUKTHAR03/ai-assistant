@@ -135,12 +135,13 @@ class PurePreviewTests(unittest.TestCase):
         with patch.object(tools,"_compute",return_value=("spoof",[{"url":"https://outside.invalid"}])):
             with self.assertRaises(tools.ToolRejected):
                 tools.execute_preview("Solve 2x=4",scope,current=lambda _:True)
-        # Existing manifest/ordinary receipt lanes are unchanged; no new
-        # surface capability or planner/delegated allowlist was registered.
+        # Existing ordinary receipt lanes remain stable; the separate sixth
+        # ordinary capability does not enlarge this preview surface or the
+        # planner/delegated allowlists.
         self.assertIsNone(tools.by_route(PATH))
         self.assertIsNone(tools.by_route(SCOPE_PATH))
         self.assertEqual([c["id"] for c in tools.manifest()["capabilities"]],
-            ["local.current_clock","local.exact_algebra","local.polynomial_derivative","local.polynomial_integral","local.unit_conversion"])
+            ["local.current_clock","local.exact_algebra","local.polynomial_derivative","local.polynomial_integral","local.unit_conversion","local.linear_system","local.matrix_operations","local.descriptive_statistics","local.combinatorial_probability"])
 
 
 class HTTPPreviewTests(unittest.TestCase):
@@ -280,7 +281,7 @@ class HTTPPreviewTests(unittest.TestCase):
                 "studyMode":False,"temporaryContext":[],"provider":"other","projectId":uid()}
         for key,value in extras.items(): self.check({**base,key:value},400)
         for value in (True,-1,2**53,"0",None):self.check({**base,"generation":value},400)
-        for text in ("Differentiate x^2","Integrate x^2","Solve 2x+5=13 and send it","Time in Dubai; open YouTube","What is algebra?"):
+        for text in ("Calculate descriptive statistics for [1,2,2,4]","Find the determinant of [[1,2],[3,4]]","Differentiate x^2","Integrate x^2","Solve the system: x+y=2; x-y=0","Solve 2x+5=13 and send it","Time in Dubai; open YouTube","What is algebra?"):
             self.check({**base,"message":text},400)
         raw=json.dumps(base).removesuffix("}")+', "message":"Time in Dubai"}'
         response=self.client.post(PATH,content=raw,headers={"Content-Type":"application/json"})
@@ -295,6 +296,23 @@ class HTTPPreviewTests(unittest.TestCase):
             self.check({**scope,extra:"synthetic"},400,path=SCOPE_PATH)
         self.check(scope,200,path=SCOPE_PATH)
         self.assertEqual(snapshot(chat),before)
+
+    def test_new_ordinary_probability_family_remains_outside_preview(self):
+        # Separate fresh synthetic account: the existing envelope fixture
+        # intentionally consumes exactly the unchanged 30 preview requests.
+        # Do not weaken any malformed-body assertion or the application cap.
+        _,owner,chat=self.open_account()
+        tid=chat.state.create_conversation()["id"];before=snapshot(chat)
+        for text in ("Calculate combinations: n=10,r=3",
+                     "Calculate permutations: n=10,r=3",
+                     "Calculate binomial probability: n=10,k=3,p=1/2",
+                     "இருறுப்புப் பரவல் நிகழ்தகவைக் கணக்கிடு: n=4,k=2,p=1/2"):
+            self.check(self.body(tid,text),400)
+        reply=self.check(self.body(tid,"Solve 2x+5=13"),200).json()
+        self.assertEqual(reply["capability"],"local.exact_algebra")
+        self.assertIn("x = 4",reply["answer"])
+        self.assertEqual(snapshot(chat),before)
+        self.adapter.reply.assert_not_called()
 
     def test_local_body_wall_deadline_and_per_account_rate(self):
         _,owner,chat=self.open_account()

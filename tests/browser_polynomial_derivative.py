@@ -37,7 +37,7 @@ def exercise(browser,origin,width,height,touch,*,local=False,model_ready=False):
         r=ctx.request.post(origin+'/auth/register',headers={'Origin':origin},data={'name':'Synthetic derivative fixture','email':secrets.token_hex(8)+'@example.test','password':secrets.token_urlsafe(20)});assert r.ok,r.text()
     p=ctx.new_page();p.on('pageerror',lambda e:errors.append(str(e)));p.goto(origin,wait_until='domcontentloaded');p.wait_for_function('()=>workspaceStatusResolved&&!input.disabled');assert p.evaluate('()=>chatReady') is model_ready
     field=p.locator('#message');send=p.get_by_role('button',name='Send message',exact=True);tap=lambda x:x.tap() if touch else x.click()
-    assert p.evaluate('()=>exactToolRegistry.map(t=>[t.id,t.endpoint])')==[['local.current_clock','/api/current-clock'],['local.exact_algebra','/api/math-solve'],['local.polynomial_derivative','/api/math-derivative'],['local.polynomial_integral','/api/math-integral'],['local.unit_conversion','/api/unit-convert']]
+    assert p.evaluate('()=>exactToolRegistry.map(t=>[t.id,t.endpoint])')==[['local.current_clock','/api/current-clock'],['local.exact_algebra','/api/math-solve'],['local.polynomial_derivative','/api/math-derivative'],['local.polynomial_integral','/api/math-integral'],['local.unit_conversion','/api/unit-convert'],['local.linear_system','/api/math-system'],['local.matrix_operations','/api/math-matrix'],['local.descriptive_statistics','/api/math-statistics'],['local.combinatorial_probability','/api/math-probability']]
     for message in ORDINARY:
         field.fill(message);assert p.evaluate('()=>selectExactTool(input.value)===undefined');expect(send).not_to_have_attribute('aria-describedby',RECIPIENT)
         if not model_ready:expect(send).to_be_disabled()
