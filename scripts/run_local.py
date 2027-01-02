@@ -17,8 +17,8 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 sys.dont_write_bytecode = True
 sys.path.insert(0, str(ROOT))
-from backend.local_ollama_profile import (GIB, available_ram_bytes, capabilities,
-                                         parse_tags, remote_metadata, safe_candidates)
+from backend.local_ollama_profile import GIB, available_ram_bytes, parse_tags, safe_candidates
+from backend.local_ollama_pins import PINS, pinned_catalog, pinned_show
 
 # Conservative, rounded-up size estimates; actual installed metadata is checked.
 ESTIMATED_SIZES = {f'qwen3:{tag}': int(size * GIB) for tag, size in (
@@ -109,13 +109,13 @@ def require_free_port(port):
             raise RuntimeError(f'Local port {port} occupied. Choose --port or stop its app.') from error
 
 
-def ollama_json(port, path, payload=None):
-    conn = http.client.HTTPConnection('127.0.0.1', port, timeout=3)
+def ollama_json(port, path, payload=None, *, timeout=3, byte_limit=1048576):
+    conn = http.client.HTTPConnection('127.0.0.1', port, timeout=timeout)
     try:
         conn.request('POST' if payload else 'GET', path, body=json.dumps(payload) if payload else None,
                      headers={'Content-Type':'application/json'} if payload else {})
-        response = conn.getresponse(); raw = response.read(1048577)
-        if response.status != 200 or len(raw) > 1048576: raise RuntimeError('Local Ollama metadata unavailable.')
+        response = conn.getresponse(); raw = response.read(byte_limit + 1)
+        if response.status != 200 or len(raw) > byte_limit: raise RuntimeError('Local Ollama response unavailable.')
         return json.loads(raw)
     finally: conn.close()
 
@@ -131,26 +131,55 @@ def wait_for_ollama(process, port):
 
 
 def verify_chat_model(port, model, ram):
-    catalog = parse_tags(ollama_json(port, '/api/tags'))
+    catalog = pinned_catalog(ollama_json(port, '/api/tags'))
     if model not in catalog or model not in dict(safe_candidates({model:catalog.get(model)}, ram)):
-        raise RuntimeError('Installed model not present or does not fit available memory.')
+        raise RuntimeError('Installed model identity, size, or available memory did not match the reviewed local profile.')
     detail = ollama_json(port, '/api/show', {'model':model})
-    if not isinstance(detail,dict) or remote_metadata(detail) or not set(capabilities(detail)) & {'completion','chat'}:
+    if not pinned_show(detail):
         raise RuntimeError('Installed model is not a verified local chat model.')
 
 
 def select_installed_chat_model(port, ram):
     """Select only an already-installed, verified, conservatively fitting local model."""
-    catalog = parse_tags(ollama_json(port, '/api/tags'))
+    catalog = pinned_catalog(ollama_json(port, '/api/tags'))
     for name, _size in safe_candidates(catalog, ram):
         try:
             detail = ollama_json(port, '/api/show', {'model':name})
         except (OSError, ValueError, RuntimeError, TypeError, http.client.HTTPException):
             continue
-        if (isinstance(detail, dict) and not remote_metadata(detail)
-                and set(capabilities(detail)) & {'completion','chat'}):
+        if pinned_show(detail):
             return name
-    raise RuntimeError('No installed, verified local chat model fits available RAM. Run normal setup online or free memory; nothing downloaded.')
+    raise RuntimeError('No installed, publisher-pinned local chat model fits the RAM/runtime checks; nothing downloaded.')
+
+
+# Synthetic QA only: two ordinary context-recall conversations, never input from a user.
+CHAT_FIXTURES = (
+    ('en', 'My box has a blue lid.', 'Noted.', 'What colour is the lid? Answer with just the colour.', 'blue'),
+    ('ta', 'என் பெட்டியின் நிறம் நீலம்.', 'சரி.', 'பெட்டியின் நிறம் என்ன? நிறத்தை மட்டும் சொல்லுங்கள்.', 'நீலம்'),
+)
+
+
+def probe_managed_chat(port, model):
+    """Probe only the dedicated no-cloud child started by the prepared launcher."""
+    for language, fact, ack, question, expected in CHAT_FIXTURES:
+        messages = [dict(role=role, content=content) for role, content in
+                    [('user', fact), ('assistant', ack), ('user', question)]]
+        # Re-check catalog identity before each request. RAM was checked before
+        # startup; an already-loaded model may have reduced available RAM.
+        if model not in pinned_catalog(ollama_json(port, '/api/tags')):
+            raise RuntimeError('Prepared model identity changed. No further prompt sent.')
+        response = ollama_json(port, '/api/chat',
+            dict(model=model, messages=messages, stream=False, think=False, keep_alive=0,
+                 options=dict(num_ctx=512, num_predict=24, temperature=0)),
+            timeout=45, byte_limit=8192)
+        msg = response.get('message') if isinstance(response, dict) else None
+        content = msg.get('content') if isinstance(msg, dict) else None
+        if (not isinstance(content, str) or msg.get('role') != 'assistant'
+                or response.get('model') != model or response.get('done') is not True
+                or response.get('done_reason') != 'stop' or msg.get('tool_calls')
+                or content.strip().casefold() != expected):
+            raise RuntimeError(f'{language} synthetic recall did not match; no fallback or retry.')
+        print(f'{language}: exact synthetic recall passed.', flush=True)
 
 
 def checked_run(command, *, env, timeout=None):
@@ -190,6 +219,8 @@ def plan():
     model=choose_model(ram,max(0,disk-PROJECT_HEADROOM) if same_disk else disk)
     return {'model':model,'available_ram_gib':round(ram/GIB,2) if ram else None,
             'model_disk_gib':round(disk/GIB,2),'project_disk_gib':round(proj/GIB,2),
+            'expected_manifest_sha256':PINS[model][0] if model else None,
+            'expected_manifest_bytes':PINS[model][1] if model else None,
             'estimated_weight_gib':round(ESTIMATED_SIZES[model]/GIB,2) if model else None,
             'project_disk_ok':proj>=PROJECT_HEADROOM,'python_supported':sys.version_info[:2]==(3,12),
             'ollama_installed':bool(shutil.which('ollama')),'native_platform':sys.platform.startswith(('win','linux'))}
@@ -223,12 +254,15 @@ def main(argv=None):
     p.add_argument('--yes',action='store_true',help='Approve project/model downloads; no system install')
     p.add_argument('--no-downloads','--offline-ready',dest='no_downloads',action='store_true',
                    help='Prepared local setup only: refuse downloads, choose a verified installed chat model')
+    p.add_argument('--probe-local-chat', action='store_true', help='Prepared no-download setup only: run fixed English/Tamil chat checks, then stop')
     p.add_argument('--port',type=int,default=8000)
     args=p.parse_args(argv)
+    if args.probe_local_chat and (not args.no_downloads or args.plan):
+        p.error('--probe-local-chat requires --no-downloads and cannot be combined with --plan')
     if not 1024<=args.port<=65535: p.error('--port must be between 1024 and 65535')
     report=plan(); print(json.dumps(report,indent=2),flush=True)
     if args.plan: return 0
-    if os.getenv('RENDER') or os.getenv('OXYGEN_UNIFIED_ENTRY'):
+    if os.getenv('BOT_HOSTED') == '1' or os.getenv('RENDER') or os.getenv('OXYGEN_UNIFIED_ENTRY'):
         raise RuntimeError('Use only in a private local clone, not hosted deployment.')
     if not report['native_platform']: raise RuntimeError('Native Windows/Linux only; see Docker Compose for macOS.')
     if not report['python_supported'] or not report['ollama_installed']:
@@ -271,7 +305,11 @@ def main(argv=None):
         elif model not in parse_tags(ollama_json(port,'/api/tags')):
             if not ask_setup(consent): print('Model download declined; no app started.'); return 2
             checked_run([executable,'pull',model],env=env,timeout=7200)
-        verify_chat_model(port,model,available_ram_bytes()); preflight_speech(python,model,whisper,env)
+        verify_chat_model(port,model,available_ram_bytes())
+        if args.probe_local_chat:
+            probe_managed_chat(port,model)
+            return 0
+        preflight_speech(python,model,whisper,env)
         print(f'Local model: {model}. Open http://127.0.0.1:{args.port}/; Ctrl+C stops.',flush=True)
         checked_run([python,ROOT/'app.py','--accounts','--host','127.0.0.1','--port',args.port,
                      '--model',model,'--whisper-model',whisper],env=env)

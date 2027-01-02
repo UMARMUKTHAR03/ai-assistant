@@ -1,0 +1,79 @@
+name: Manual local Qwen3 qualification
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: chattpg-native-model-qualification
+  cancel-in-progress: false
+
+jobs:
+  local-qwen3-qualification:
+    if: github.repository == 'UMARMUKTHAR03/ai-assistant' && github.ref == 'refs/heads/main' && github.event.repository.private == false && github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with:
+          fetch-depth: 1
+          persist-credentials: false
+      - name: Qualify one pinned local model in a restricted disposable Linux runner
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          [[ "$RUNNER_ENVIRONMENT" == github-hosted && "$RUNNER_OS" == Linux && "$RUNNER_ARCH" == X64 ]]
+          [[ "$GITHUB_RUN_ID" =~ ^[0-9]+$ && "$GITHUB_RUN_ATTEMPT" =~ ^[0-9]+$ ]]
+          work="$(mktemp -d "$RUNNER_TEMP/chattpg-local-qa-XXXXXXXX")"
+          unit="chattpg-local-qa-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}.service"
+          preflight_unit="chattpg-local-preflight-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}.service"
+          unit_started=0
+          cleanup() {
+            sudo -n /usr/bin/systemctl stop "$preflight_unit" >/dev/null 2>&1 || true
+            if [[ "$unit_started" == 1 ]]; then
+              sudo -n /usr/bin/systemctl stop "$unit" >/dev/null 2>&1 || true
+            fi
+            if [[ -d "$work" && "$work" == "$RUNNER_TEMP"/chattpg-local-qa-* ]]; then
+              /usr/bin/python3 -I -B -c 'import pathlib,shutil,sys; p=pathlib.Path(sys.argv[1]); assert p.is_dir() and not p.is_symlink(); shutil.rmtree(p)' "$work"
+            fi
+          }
+          trap cleanup EXIT
+          trap 'exit 130' INT
+          trap 'exit 143' TERM
+          script="$GITHUB_WORKSPACE/scripts/qualify_local_qwen3.py"
+          uid="$(id -u)"; gid="$(id -g)"
+          [[ "$uid" != 0 ]]
+          # Only these public workflow routing values enter the preparation and
+          # test processes; checkout credentials / ambient keys are not inherited.
+          ci_env=("PATH=/usr/bin:/bin" "HOME=$work" "LANG=C.UTF-8"
+                  "GITHUB_REPOSITORY=$GITHUB_REPOSITORY" "GITHUB_REF=$GITHUB_REF"
+                  "GITHUB_EVENT_NAME=$GITHUB_EVENT_NAME" "RUNNER_ENVIRONMENT=$RUNNER_ENVIRONMENT"
+                  "RUNNER_OS=$RUNNER_OS" "RUNNER_TEMP=$RUNNER_TEMP")
+          # The local runner administrator is used solely to construct a
+          # transient restricted service, never to run inference as root.
+          # Refuse before acquisition if the sandbox mechanism is unavailable.
+          /usr/bin/test -x /usr/bin/systemd-run
+          sudo -n /usr/bin/systemd-run --quiet --wait --pipe --collect --unit="$preflight_unit" \
+            --uid="$uid" --gid="$gid" --property=PrivateNetwork=yes \
+            --property=NoNewPrivileges=yes --property=PrivateDevices=yes \
+            --property=CapabilityBoundingSet= --property=MemoryMax=8589934592 \
+            --property=MemorySwapMax=0 --property=CPUQuota=400% --property=TasksMax=64 \
+            --property=RuntimeMaxSec=20s --property=TimeoutStopSec=5s \
+            --property=KillMode=control-group --property=ProtectSystem=strict --property=ProtectHome=read-only \
+            --property=PrivateTmp=yes --property="ReadWritePaths=$work" \
+            /usr/bin/env -i "${ci_env[@]}" /usr/bin/python3 -I -B "$script" guard "$work" </dev/null
+          # Absolute preparation deadline; exact archive and five verified
+          # blobs only, no pip, install script, model tag pull, cache or upload.
+          /usr/bin/timeout --kill-after=5s 420s /usr/bin/env -i "${ci_env[@]}" \
+            /usr/bin/python3 -I -B "$script" prepare "$work"
+          unit_started=1
+          /usr/bin/timeout --kill-after=5s 220s sudo -n /usr/bin/systemd-run \
+            --quiet --wait --pipe --collect --unit="$unit" --uid="$uid" --gid="$gid" \
+            --property=PrivateNetwork=yes --property=NoNewPrivileges=yes --property=PrivateDevices=yes \
+            --property=CapabilityBoundingSet= --property=MemoryMax=8589934592 --property=MemorySwapMax=0 \
+            --property=CPUQuota=400% --property=TasksMax=64 --property=RuntimeMaxSec=205s \
+            --property=TimeoutStopSec=5s --property=KillMode=control-group --property=ProtectSystem=strict \
+            --property=ProtectHome=read-only --property=PrivateTmp=yes --property="ReadWritePaths=$work" \
+            /usr/bin/env -i "${ci_env[@]}" /usr/bin/python3 -I -B "$script" infer "$work" </dev/null

@@ -13,6 +13,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 from backend import local_images
+from backend.local_ollama_pins import pinned_catalog
 
 LOOPBACK_HOSTS = ('127.0.0.1', '::1', 'localhost')
 
@@ -30,10 +31,9 @@ def ollama_tag(model, host, port):
         raw = response.read(262145)
         if len(raw) > 262144:
             return False, 'Ollama model list exceeds the inspection limit.'
-        rows = json.loads(raw)['models']
-        if isinstance(rows, list) and any(isinstance(row, dict) and row.get('name') == model for row in rows):
-            return True, 'Local model listed; no prompt submitted.'
-        return False, 'Requested local model is not installed.'
+        if model in pinned_catalog(json.loads(raw)):
+            return True, 'Installed catalog manifest digest and byte count match; no prompt submitted.'
+        return False, 'No unique matching reviewed local manifest. This does not establish model readiness.'
     except (OSError, ValueError, TypeError, KeyError, OverflowError, http.client.HTTPException):
         return False, 'Could not read the local Ollama model list.'
     finally:

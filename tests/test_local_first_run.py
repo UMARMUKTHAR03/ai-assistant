@@ -11,6 +11,15 @@ from pathlib import Path
 from unittest.mock import Mock, patch
 from scripts import run_local as first
 
+def pinned_row(model):
+    digest, size = first.PINS[model]
+    return dict(name=model, model=model, digest=digest, size=size)
+
+
+def show(**kwargs):
+    return dict(capabilities=['completion'], details=dict(format='gguf',family='qwen3',quantization_level='Q4_K_M'), **kwargs)
+
+
 class LocalFirstRun(unittest.TestCase):
     def test_hardware(self):
         g=first.GIB
@@ -84,23 +93,20 @@ class LocalFirstRun(unittest.TestCase):
             self.assertEqual(list(Path(folder).iterdir()),[])
 
     def test_reject_remote_or_unfit_metadata(self):
-        good={'models':[{'name':'qwen3:4b','size':2*first.GIB}]}
-        with patch.object(first,'ollama_json',side_effect=[good,{'capabilities':['completion']}]): first.verify_chat_model(12345,'qwen3:4b',24*first.GIB)
-        with patch.object(first,'ollama_json',side_effect=[good,{'capabilities':['completion'],'remote_host':'cloud.invalid'}]):
+        good={'models':[pinned_row('qwen3:4b')]}
+        with patch.object(first,'ollama_json',side_effect=[good,show()]): first.verify_chat_model(12345,'qwen3:4b',24*first.GIB)
+        with patch.object(first,'ollama_json',side_effect=[good,show(remote_host='cloud.invalid')]):
             with self.assertRaisesRegex(RuntimeError,'verified local'): first.verify_chat_model(12345,'qwen3:4b',24*first.GIB)
         with patch.object(first,'ollama_json',return_value=good):
             with self.assertRaisesRegex(RuntimeError,'memory'): first.verify_chat_model(12345,'qwen3:4b',4*first.GIB)
 
     def test_installed_offline_model_selection(self):
         tags={'models': [
-            {'name':'qwen3:8b','size':5*first.GIB},
-            {'name':'qwen3:4b','size':2*first.GIB},
-            {'name':'qwen3:1.7b','size':first.GIB},
+            pinned_row('qwen3:8b'), pinned_row('qwen3:4b'), pinned_row('qwen3:1.7b'),
             {'name':'qwen3:1.7b-cloud','size':100},
         ]}
         with patch.object(first,'ollama_json',side_effect=[tags,
-                  {'capabilities':['completion'],'details':{'remote_host':'provider.invalid'}},
-                  {'capabilities':['completion']}]) as request:
+                  show(remote_host='provider.invalid'), show()]) as request:
             self.assertEqual(first.select_installed_chat_model(12345,24*first.GIB),'qwen3:4b')
             self.assertEqual(request.call_args_list[-1].args,(12345,'/api/show',{'model':'qwen3:4b'}))
         with patch.object(first,'ollama_json',side_effect=[{'models':[]}]) as request:

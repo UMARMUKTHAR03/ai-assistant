@@ -155,7 +155,7 @@ class LocalModeTests(unittest.TestCase):
             self.assertIn('unavailable',[r['state'] for r in ready.inspect(opts,{'BOT_OLLAMA_HOST':'remote.invalid'})])
         with patch.object(ready.http.client,'HTTPConnection') as conn:
             response=conn.return_value.getresponse.return_value
-            response.status=200; response.read.return_value=b'{"models":[{"name":"qwen3:1.7b"}]}'
+            response.status=200; response.read.return_value=b'{"models":[{"name":"qwen3:1.7b","digest":"8f68893c685c3ddff2aa3fffce2aa60a30bb2da65ca488b61fff134a4d1730e7","size":1359293444}]}'
             self.assertTrue(ready.ollama_tag('qwen3:1.7b','127.0.0.1','11434')[0])
             conn.return_value.request.assert_called_once_with('GET','/api/tags')
             response.status=302
