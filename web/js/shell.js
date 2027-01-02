@@ -134,6 +134,8 @@
             window.noteTableJoinLocalFiles?.(e.clipboardData.files);
             window.noteImagePdfLocalFiles?.(e.clipboardData.files);
             window.noteCsvXlsxLocalFiles?.(e.clipboardData.files);
+            window.noteXlsxCsvLocalFiles?.(e.clipboardData.files);
+            window.noteXlsxCellLocalFiles?.(e.clipboardData.files);
             window.noteSpeechFileLocalFiles?.(e.clipboardData.files);
             window.noteTextDocxLocalFiles?.(e.clipboardData.files);
             window.noteLineChartLocalFiles?.(e.clipboardData.files);
@@ -162,6 +164,8 @@
         window.noteTableJoinLocalFiles?.(e.dataTransfer.files);
         window.noteImagePdfLocalFiles?.(e.dataTransfer.files);
         window.noteCsvXlsxLocalFiles?.(e.dataTransfer.files);
+        window.noteXlsxCsvLocalFiles?.(e.dataTransfer.files);
+        window.noteXlsxCellLocalFiles?.(e.dataTransfer.files);
         window.noteSpeechFileLocalFiles?.(e.dataTransfer.files);
         window.noteTextDocxLocalFiles?.(e.dataTransfer.files);
         window.noteLineChartLocalFiles?.(e.dataTransfer.files);

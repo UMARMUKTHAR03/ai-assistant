@@ -882,7 +882,7 @@ function syncSharedDemoNotice(){
     const imagePdfHint=imagePdf==="create"?"Create PDF on this device. No model or upload.":imagePdf==="missing"?"Choose local PNG, JPEG or WebP images. No model needed.":imagePdf==="refuse"?"Choose supported local images for private PDF creation. Nothing uploaded.":"";
     const imagePdfHintChanged=imagePdfRecipientDesc.textContent!==imagePdfHint||imagePdfRecipientDesc.hidden===Boolean(imagePdfHint);
     if(imagePdfHintChanged){imagePdfRecipientDesc.textContent=imagePdfHint;imagePdfRecipientDesc.hidden=!imagePdfHint;}
-    const csvXlsxHint=csvXlsx==="convert"?"Create text-only XLSX on this device. No model or upload.":csvXlsx==="missing"?"Choose one local CSV or TSV. No model needed.":csvXlsx==="refuse"?"Choose one supported local table for private XLSX conversion. Nothing uploaded.":"";
+    const csvXlsxHint=csvXlsx==="sheet-cell"?"Review a private Excel cell copy on this device. No model or upload.":csvXlsx==="sheet-cell-missing"?"Choose one local XLSX to edit an existing inline text cell. No model needed.":csvXlsx==="sheet-cell-refuse"?"Use one exact Excel Set cell or Clear cell command and one local XLSX. Nothing uploaded.":csvXlsx==="sheet-csv"?"Review a selected Excel worksheet CSV on this device. No model or upload.":csvXlsx==="sheet-csv-missing"?"Choose one local XLSX for worksheet CSV export. No model needed.":csvXlsx==="sheet-csv-refuse"?"Choose one genuine supported local XLSX. Nothing uploaded.":csvXlsx==="convert"?"Create text-only XLSX on this device. No model or upload.":csvXlsx==="missing"?"Choose one local CSV or TSV. No model needed.":csvXlsx==="refuse"?"Choose one supported local table for private XLSX conversion. Nothing uploaded.":"";
     const csvXlsxHintChanged=csvXlsxRecipientDesc.textContent!==csvXlsxHint||csvXlsxRecipientDesc.hidden===Boolean(csvXlsxHint);
     if(csvXlsxHintChanged){csvXlsxRecipientDesc.textContent=csvXlsxHint;csvXlsxRecipientDesc.hidden=!csvXlsxHint;}
     const speechFileHint=speechFile==="transcribe"?"Transcribe WAV on this device. No chat model or audio upload.":speechFile==="missing"?"Choose one local PCM WAV recording. No chat model needed.":speechFile==="setup"?"Choose TinyASR and a language in Voice settings. Nothing uploaded.":speechFile==="refuse"?"Choose one supported local PCM WAV. Nothing uploaded.":"";
@@ -1109,7 +1109,7 @@ function localTableTransformDraft(message=input.value){return window.tableTransf
 function localZipDraft(message=input.value){return window.zipDeviceDraftRoute?.(composerCommand(message),selectedFiles)||null;}
 function localDocxParagraphEditDraft(message=input.value){return window.docxParagraphEditDraftRoute?.(composerCommand(message),selectedFiles)||null;}
 function localTextDocxDraft(message=input.value){return window.textDocxDraftRoute?.(composerCommand(message),selectedFiles)||null;}
-function localCsvXlsxDraft(message=input.value){return window.csvXlsxDraftRoute?.(composerCommand(message),selectedFiles)||null;}
+function localCsvXlsxDraft(message=input.value){return window.xlsxCellDraftRoute?.(composerCommand(message),selectedFiles)||window.xlsxCsvDraftRoute?.(composerCommand(message),selectedFiles)||window.csvXlsxDraftRoute?.(composerCommand(message),selectedFiles)||null;}
 function localCombineDraft(message=input.value){return window.tableJoinDraftRoute?.(composerCommand(message),selectedFiles)||window.tableCombineDraftRoute?.(composerCommand(message),selectedFiles)||null;}
 function localTableDraft(message=input.value){
     return currentClockScope()&&activeThreadId!=="__temp__"&&window.tableDeviceAllowed?.()&&selectedFiles.length===1&&window.tableDeviceMatches?.(composerCommand(message),selectedFiles[0].name)&&!activeReplyQuote&&!readingFiles&&!composing&&!handleCallText&&!capture&&!activeCall;
@@ -3745,6 +3745,8 @@ attachmentPicker.addEventListener("change", () => {
     window.noteTableJoinLocalFiles?.(chosen);
     window.noteImagePdfLocalFiles?.(chosen);
     window.noteCsvXlsxLocalFiles?.(chosen);
+    window.noteXlsxCsvLocalFiles?.(chosen);
+    window.noteXlsxCellLocalFiles?.(chosen);
     window.noteSpeechFileLocalFiles?.(chosen);
     window.noteTextDocxLocalFiles?.(chosen);
     window.noteLineChartLocalFiles?.(chosen);
@@ -3908,6 +3910,8 @@ form.addEventListener("submit", async (event) => {
     if(window.routeDeviceImagePdf?.(rawMessage,files))return;
     if(window.routeDeviceImageEdit?.(rawMessage,files))return;
     if(window.routeDevicePdf?.(rawMessage,files))return;
+    if(window.routeDeviceXlsxCell?.(rawMessage,files))return;
+    if(window.routeDeviceXlsxCsv?.(rawMessage,files))return;
     if(window.routeDeviceCsvXlsx?.(rawMessage,files))return;
     if(window.routeDeviceLineChart?.(rawMessage,files))return;
     if(window.routeDeviceTableDedup?.(rawMessage,files))return;

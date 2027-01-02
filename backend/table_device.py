@@ -70,7 +70,19 @@ JOIN_PINS={JOIN_WORKER:(10483,'a8da08478877938f3d683fb38cf17097ae655d5f80734bf22
 JOIN_URL=PREFIX+'join-48873280d85a.js'
 JOIN_BUNDLE_BYTES=30597
 JOIN_BUNDLE_SHA='48873280d85aa15ce9a840b234b83f2b225e759b03d4b506e2a75668294bfd23'
+# Closed direct selected-sheet CSV copy; old workbook analysis/creation unchanged.
+XLSX_CSV_WORKER=ROOT/'web/xlsx_csv_worker.js'
+XLSX_CSV_PINS={XLSX_CSV_WORKER:(5949,'d84fdbfb232e1833e4a1a0008aa7ea70561c036013bdae6dd2e6170072f6b12c')}
+XLSX_CSV_URL=PREFIX+'xlsx-csv-2.0.1-567d46133fae.js'
+XLSX_CSV_BUNDLE_BYTES=87669
+XLSX_CSV_BUNDLE_SHA='567d46133fae1f2defd2460f8e20c017a2da48f8fe33c271452bc07177b3a627'
 
+# One exact private visible inline-string cell edit-copy; all prior pins unchanged.
+XLSX_CELL_WORKER=ROOT/'web/xlsx_cell_edit_worker.js'
+XLSX_CELL_PINS={XLSX_CELL_WORKER:(15091,'e62a7196bdd3365c51bd4cbb2531f6cdffc0a8e3225aa5a0181f11bab102a412')}
+XLSX_CELL_URL=PREFIX+'xlsx-cell-edit-2.0.1-173dd929c8bb.js'
+XLSX_CELL_BUNDLE_BYTES=96811
+XLSX_CELL_BUNDLE_SHA='173dd929c8bb3069e8e0ff802ac14a7ce6a89af31f9f49256abf7a79b0ce14c5'
 
 
 def snapshot(path,pins=None):
@@ -100,7 +112,7 @@ def handle(h):
             candidate='http://'+host[0]
             if h.headers.get_all('Origin') in (None,[candidate]) and h.headers.get_all('Sec-Fetch-Site') in (None,['same-origin'],['none']):origin=candidate
     if not origin:_respond(h,403,b'Open ChatTPG at its own address.');return True
-    if h.path not in (URL,PREFIX+'LICENSE',XLSX_URL,SAX_LICENSE,COMBINE_URL,CONVERT_URL,LINE_URL,DEDUP_URL,TRANSFORM_URL,CALCULATED_URL,JOIN_URL):
+    if h.path not in (URL,PREFIX+'LICENSE',XLSX_URL,SAX_LICENSE,COMBINE_URL,CONVERT_URL,LINE_URL,DEDUP_URL,TRANSFORM_URL,CALCULATED_URL,JOIN_URL,XLSX_CSV_URL,XLSX_CELL_URL):
         _respond(h,404,b'On-device table tool unavailable.');return True
     try:
         license=snapshot(VENDOR/'LICENSE')
@@ -112,6 +124,24 @@ def handle(h):
                   +snapshot(VENDOR/'papaparse.min.js')+b'\n;\n'+snapshot(CONVERT_WORKER,CONVERT_PINS))
             if len(body)!=CONVERT_BUNDLE_BYTES or hashlib.sha256(body).hexdigest()!=CONVERT_BUNDLE_SHA:
                 raise ValueError('Workbook conversion bundle integrity mismatch.')
+            mime='text/javascript; charset=utf-8'
+        elif h.path==XLSX_CSV_URL:
+            sax_license=snapshot(SAX_VENDOR/'LICENSE.md',XLSX_PINS)
+            body=(b'/*\n'+sax_license+b'\n*/\nconst DeviceSaxParser=(()=>{const exports={};\n'
+                  +snapshot(SAX_VENDOR/'index.min.js',XLSX_PINS)+b'\n;return exports.parser;})();\n'
+                  +snapshot(XLSX_WORKER,XLSX_PINS)+b'\n;\n/*\n'+license+b'\n*/\n'
+                  +snapshot(VENDOR/'papaparse.min.js')+b'\n;\n'+snapshot(XLSX_CSV_WORKER,XLSX_CSV_PINS))
+            if len(body)!=XLSX_CSV_BUNDLE_BYTES or hashlib.sha256(body).hexdigest()!=XLSX_CSV_BUNDLE_SHA:
+                raise ValueError('Selected-sheet CSV bundle integrity mismatch.')
+            mime='text/javascript; charset=utf-8'
+        elif h.path==XLSX_CELL_URL:
+            sax_license=snapshot(SAX_VENDOR/'LICENSE.md',XLSX_PINS)
+            body=(b'/*\n'+sax_license+b'\n*/\nconst DeviceSaxParser=(()=>{const exports={};\n'
+                  +snapshot(SAX_VENDOR/'index.min.js',XLSX_PINS)+b'\n;return exports.parser;})();\n'
+                  +snapshot(XLSX_WORKER,XLSX_PINS)+b'\n;\n/*\n'+license+b'\n*/\n'
+                  +snapshot(VENDOR/'papaparse.min.js')+b'\n;\n'+snapshot(XLSX_CELL_WORKER,XLSX_CELL_PINS))
+            if len(body)!=XLSX_CELL_BUNDLE_BYTES or hashlib.sha256(body).hexdigest()!=XLSX_CELL_BUNDLE_SHA:
+                raise ValueError('Inline-string XLSX edit bundle integrity mismatch.')
             mime='text/javascript; charset=utf-8'
         elif h.path==LINE_URL:
             body=b'/*\n'+license+b'\n*/\n'+snapshot(VENDOR/'papaparse.min.js')+b'\n;\n'+snapshot(LINE_WORKER,LINE_PINS)

@@ -35,6 +35,8 @@ web/image_pdf_worker.js -text
 web/table_device_worker.js -text
 web/table_combine_worker.js -text
 web/csv_xlsx_worker.js -text
+web/xlsx_csv_worker.js -text
+web/xlsx_cell_edit_worker.js -text
 web/vendor/papaparse-5.7.2/papaparse.min.js -text
 web/vendor/papaparse-5.7.2/LICENSE -text
 
