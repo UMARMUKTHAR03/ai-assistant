@@ -16,14 +16,22 @@ from app import Chat,ThreadingHTTPServer
 from backend import pdf_device as pd
 from backend.accounts import Accounts
 from backend.transcribe import TranscriptionJobs,TestTranscriptionAdapter
-from tests.browser_workspace_entry import Quiet
+from tests.browser_pdf_device import RecordedQuiet
 from tests.browser_current_clock import Adapter
 from tests.browser_document_search_device import DEVICE,MISSING,REFUSE,file,install_observer
 from tests.test_document_search_device import EN,TA
 from tests.test_pdf_literal_search import QUERY,PAGES,generated_pdf,unicode_pdf,pdf_result
 
 
-def exercise(browser,origin,w,h,touch,engine,ready):
+class RecordedResponseQuiet(RecordedQuiet):
+    def send_response(self,code,message=None):
+        if self.command=='GET' and self.path.startswith(pd.PREFIX):
+            self.server.pdf_asset_responses.append((self.path,code))
+        return super().send_response(code,message)
+
+
+def exercise(browser,origin,w,h,touch,engine,ready,srv):
+    srv.pdf_asset_requests=[];srv.pdf_asset_responses=[]
     c=browser.new_context(viewport={'width':w,'height':h},has_touch=touch,is_mobile=touch,service_workers='block',accept_downloads=True)
     outside=[];sent=[];errors=[];alerts=[];downloads=[];assets=[];held=[];delay=[False]
     def guard(route):
@@ -37,7 +45,7 @@ def exercise(browser,origin,w,h,touch,engine,ready):
     r=c.request.post(origin+'/auth/register',headers={'Origin':origin},data={'name':'Synthetic PDF citation fixture','email':secrets.token_hex(8)+'@example.test','password':secrets.token_urlsafe(20)});assert r.ok,r.text()
     p=c.new_page();p.on('pageerror',lambda e:errors.append(str(e)));p.on('dialog',lambda d:(alerts.append(d.message),d.dismiss()));p.on('download',lambda d:downloads.append(d.suggested_filename));install_observer(p)
     p.goto(origin,wait_until='domcontentloaded');p.wait_for_function('()=>workspaceStatusResolved&&!input.disabled&&documentSearchAllowed()');assert p.evaluate('()=>chatReady') is ready
-    assert not assets,'PDF worker assets before explicit request'
+    assert not assets and not srv.pdf_asset_requests and not srv.pdf_asset_responses,'PDF worker assets before explicit request'
     tap=(lambda l:l.tap()) if touch else (lambda l:l.click());d=p.get_by_role('dialog',name='Find exact text on device',exact=True)
     field=p.locator('#message');pick=p.locator('#attachments');send=p.get_by_role('button',name='Send message',exact=True);hint=p.locator('#document-search-recipient-description')
     choose=d.get_by_label('Choose local document',exact=True);status=d.get_by_role('status');start=d.get_by_role('button',name='Search document',exact=True);verified=d.get_by_text('Verified literal search',exact=True)
@@ -74,11 +82,11 @@ def exercise(browser,origin,w,h,touch,engine,ready):
         field.fill(command);expect(hint).to_be_hidden()
         if ready:expect(send).to_be_enabled()
         else:expect(send).to_be_disabled()
-    pick.set_input_files(file('contract.pdf',raw));before=len(assets)
+    pick.set_input_files(file('contract.pdf',raw));before=len(assets);server_before=len(srv.pdf_asset_requests);responses_before=len(srv.pdf_asset_responses)
     for command in near:
         field.fill(command);expect(hint).to_have_text(REFUSE);expect(send).to_be_enabled();tap(send);expect(p.locator('#turn-status')).to_contain_text('No file or chat sent');expect(d).to_have_count(0);assert field.input_value()==command
         digest=p.evaluate('async()=>{const b=await selectedFiles[0].arrayBuffer();return Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256",b)),x=>x.toString(16).padStart(2,"0")).join("")}')
-        assert digest==hashlib.sha256(raw).hexdigest() and len(assets)==before and not sent and not outside
+        assert digest==hashlib.sha256(raw).hexdigest() and len(assets)==before and len(srv.pdf_asset_requests)==server_before and len(srv.pdf_asset_responses)==responses_before and not sent and not outside
     for command in ('What is the cancellation fee in this PDF?','Summarize the attached PDF','Find "news" on the web','Find restaurants nearby'):
         field.fill(command);expect(hint).to_be_hidden()
         if ready:expect(send).to_be_enabled()
@@ -127,8 +135,18 @@ def exercise(browser,origin,w,h,touch,engine,ready):
             r=other.request.post(origin+'/auth/register',headers={'Origin':origin},data={'name':'Other synthetic owner','email':secrets.token_hex(8)+'@example.test','password':secrets.token_urlsafe(20)});assert r.ok,r.text();c.add_cookies(other.cookies());p.evaluate('()=>searchReadNative.call(heldSearchRead.reader,heldSearchRead.file)');expect(d).to_have_count(0,timeout=20000);assert p.evaluate('()=>pdfRaceVisible===0')
         finally:p.evaluate('()=>{FileReader.prototype.readAsArrayBuffer=searchReadNative;delete window.searchReadNative;}');other.close()
     assert not outside and not sent and not errors and not alerts and not downloads,(outside,sent,errors,alerts,downloads)
-    assert {pd.SEARCH_NAME,'pdf.min.mjs','pdf.worker.min.mjs','resources.bin'}<=set(assets),assets
-    assert set(assets)<={pd.SEARCH_NAME,'extract-worker.mjs','pdf.min.mjs','pdf.worker.min.mjs','resources.bin'},assets
+    # Native nested module-worker requests need not emit Playwright context
+    # route events (engine-dependent). Require all exact actual server GETs,
+    # including the nested parser, from this freshly observed context. Keep
+    # route-level outside/POST and fixed-asset allowlist guards separately.
+    expected_assets={pd.SEARCH_NAME,'pdf.min.mjs','pdf.worker.min.mjs','resources.bin'}
+    if w==1363:expected_assets.add('extract-worker.mjs')
+    server_assets={path[len(pd.PREFIX):] for path in srv.pdf_asset_requests}
+    assert server_assets==expected_assets,server_assets
+    server_responses={(path[len(pd.PREFIX):],code) for path,code in srv.pdf_asset_responses}
+    assert server_responses=={(name,200) for name in expected_assets},server_responses
+    assert len(srv.pdf_asset_requests)==len(srv.pdf_asset_responses)
+    assert set(assets)<=expected_assets,assets
     assert p.evaluate('()=>searchWorkers.created===searchWorkers.terminated');c.close();print(f'PASS {engine} {"ready" if ready else "keyless"} {w}: actual PDF.js page indices/counts/UTF16 offsets, old label budgets, no synthesized labels/OCR, complete refusal, account/session/Temp, zero upload/provider/external.',flush=True)
 
 
@@ -143,11 +161,11 @@ def main():
             try:
                 for ready in (False,True):
                     if ready and (engine!='chromium' or 1363 not in widths):continue
-                    adapter=Adapter(ready);srv=ThreadingHTTPServer(('127.0.0.1',0),partial(Quiet,chat=None,transcriber=TranscriptionJobs(TestTranscriptionAdapter())));srv.accounts=Accounts(Path(tmp)/(engine+('-ready' if ready else '-keyless')),lambda path:Chat(path,adapter));srv.local_personal_keys=False
+                    adapter=Adapter(ready);srv=ThreadingHTTPServer(('127.0.0.1',0),partial(RecordedResponseQuiet,chat=None,transcriber=TranscriptionJobs(TestTranscriptionAdapter())));srv.accounts=Accounts(Path(tmp)/(engine+('-ready' if ready else '-keyless')),lambda path:Chat(path,adapter));srv.local_personal_keys=False
                     origin=f'http://127.0.0.1:{srv.server_port}';Thread(target=srv.serve_forever,daemon=True).start()
                     try:
                         for w,h,touch in ([(1363,936,False)] if ready else [(1363,936,False),(390,844,True),(320,640,True)]):
-                            if w in widths:exercise(browser,origin,w,h,touch,engine,ready)
+                            if w in widths:exercise(browser,origin,w,h,touch,engine,ready,srv)
                         assert not adapter.calls
                     finally:srv.shutdown();srv.server_close()
             finally:browser.close()
