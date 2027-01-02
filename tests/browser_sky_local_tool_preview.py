@@ -165,11 +165,49 @@ def exercise(browser,server,origin,width,*,model_ready=False):
     full=sky.get_by_role("textbox",name="Ask Skydive",exact=True)
     screen=sky.get_by_role("button",name="Screen",exact=True)
     expect(screen).to_have_count(1)
+    # A modern WebKit mobile run reached the native NotAllowedError before
+    # the synthetic gate was released. The init-script chooser itself only
+    # returns a held promise, never that error. Reinstall the precise
+    # synthetic device boundary in this committed page world and prove its
+    # identity BEFORE a genuine click. No real device permission fallback.
+    assert p.evaluate("""()=>{
+        const devices=navigator.mediaDevices;
+        if(!devices||!window.fx||fx.screenCalls!==0||fx.grants.length!==0)return false;
+        const chooser=opts=>{
+            fx.screenCalls++;
+            if(opts?.video!==true||opts.audio!==false)throw Error('unexpected synthetic screen options');
+            fx.previewDisplayOptions={video:opts.video,audio:opts.audio};
+            return new Promise(resolve=>fx.grants.push(()=>{
+                const stream=new MediaStream(),track={stops:0,stop(){this.stops++;}};
+                stream.getTracks=stream.getVideoTracks=()=>[track];
+                fx.streams.push(track);fx.previewStream=stream;resolve(stream);
+            }));
+        };
+        const denyMic=()=>{throw Error('real microphone access disallowed');};
+        Object.defineProperty(devices,'getDisplayMedia',{configurable:true,value:chooser});
+        Object.defineProperty(devices,'getUserMedia',{configurable:true,value:denyMic});
+        // Bind the exact fixture instance for this document; if a browser
+        // cannot establish this identity, fail before touching its chooser.
+        Object.defineProperty(navigator,'mediaDevices',{configurable:true,value:devices});
+        fx.previewDevices=devices;fx.previewChooser=chooser;fx.previewDenyMic=denyMic;
+        const play=HTMLMediaElement.prototype.play;
+        HTMLMediaElement.prototype.play=function(){
+            if(fx.previewStream&&this.srcObject===fx.previewStream)return Promise.resolve();
+            return play.call(this);
+        };
+        return navigator.mediaDevices===devices&&navigator.mediaDevices.getDisplayMedia===chooser&&
+            navigator.mediaDevices.getUserMedia===denyMic;
+    }"""), "Synthetic display/microphone boundary could not be installed"
+    assert p.evaluate("""()=>navigator.mediaDevices===fx.previewDevices&&
+        navigator.mediaDevices.getDisplayMedia===fx.previewChooser&&navigator.mediaDevices.getUserMedia===fx.previewDenyMic""")
     (screen.tap if touch else screen.click)()
     expect(result).to_contain_text("Waiting for your browser")
+    assert p.evaluate("""()=>fx.screenCalls===1&&fx.grants.length===1&&fx.streams.length===0&&
+        fx.previewDisplayOptions?.video===true&&fx.previewDisplayOptions.audio===false""")
     ask(full,"Solve 2x=8");expect(result).to_contain_text("Clear the source first");assert len(posts)==before
     p.evaluate("()=>fx.grants.shift()()")
     expect(sky.locator(".sky-stage")).to_be_visible()
+    assert p.evaluate("()=>fx.grants.length===0&&fx.streams.length===1&&fx.streams[0].stops===0")
     ask(full,"Time in Dubai");expect(result).to_contain_text("Clear the source first")
     assert sky.locator(".sky-stage").is_visible() and len(posts)==before
     # Fixture-only pixel producer: the selected-frame review path uses an
@@ -199,6 +237,7 @@ def exercise(browser,server,origin,width,*,model_ready=False):
     p.evaluate("()=>window.prefs.skySpeech=true")
     sky.get_by_role("button",name="Clear picture",exact=True).click()
     expect(sky.locator(".sky-stage")).to_be_hidden()
+    assert p.evaluate("()=>fx.screenCalls===1&&fx.grants.length===0&&fx.streams.length===1&&fx.streams[0].stops===1")
     p.evaluate("()=>oxygenVisual.VisualSource.prototype.snapshot=fx.snapshot")
     # Existing genuine user-visible native companion review is separate.
     companion=sky.get_by_role("button",name="Windows companion",exact=True)
