@@ -51,3 +51,6 @@ web/pptx_device_worker.js -text
 
 # Fixed generated-only text DOCX worker bytes.
 web/text_docx_worker.js -text
+
+# Fixed ordered line-chart parser bytes.
+web/table_line_worker.js -text

@@ -125,6 +125,7 @@
             window.noteCsvXlsxLocalFiles?.(e.clipboardData.files);
             window.noteSpeechFileLocalFiles?.(e.clipboardData.files);
             window.noteTextDocxLocalFiles?.(e.clipboardData.files);
+            window.noteLineChartLocalFiles?.(e.clipboardData.files);
             addFiles(e.clipboardData.files);
         }
     });
@@ -145,6 +146,7 @@
         window.noteCsvXlsxLocalFiles?.(e.dataTransfer.files);
         window.noteSpeechFileLocalFiles?.(e.dataTransfer.files);
         window.noteTextDocxLocalFiles?.(e.dataTransfer.files);
+        window.noteLineChartLocalFiles?.(e.dataTransfer.files);
         addFiles(e.dataTransfer.files);
     });
 

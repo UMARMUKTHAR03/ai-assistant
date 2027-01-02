@@ -48,6 +48,8 @@ jobs:
         run: python -m tests.browser_image_keyless_routing
       - name: Verify private source-backed CSV/TSV analysis in Chromium and WebKit
         run: python -m tests.browser_table_device
+      - name: Verify private ordered CSV/TSV line charts in Chromium and WebKit
+        run: python -m tests.browser_table_line_device
       - name: Verify private two-table literal combination in Chromium and WebKit
         run: python -m tests.browser_table_combine_device
       - name: Verify private CSV or TSV to literal-text XLSX in Chromium and WebKit

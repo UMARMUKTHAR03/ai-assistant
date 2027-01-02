@@ -159,6 +159,15 @@ def run_case(browser,width,height):
                 with page.expect_download() as event:word.get_by_role('button',name='Download DOCX',exact=True).click()
                 verify_document(Path(event.value.path()).read_bytes(),TXT_LINES);word.get_by_role('button',name='Cancel',exact=True).click();expect(word).to_have_count(0);page.evaluate('()=>clearAttachments()')
                 assert len(posts)==before and not payloads and not personal and not source_calls and page.evaluate('!profile?.onlineResearch&&window.sharedDemoSelected()')
+                # Explicit ordered line chart remains keyless/private even
+                # with a selected shared provider; its quota and consent untouched.
+                from tests.browser_table_line_device import CSV as CHART_CSV, EN as CHART_COMMAND, file as chart_file, download_chart
+                before=len(posts);page.locator('#attachments').set_input_files(chart_file('private.csv',CHART_CSV));page.locator('#message').fill(CHART_COMMAND)
+                expect(page.locator('#send')).to_have_accessible_description('Create ordered line chart on this device. No model or upload.');page.locator('#send').click()
+                chart=page.get_by_role('dialog',name='Create line chart on device',exact=True);expect(chart.get_by_text('Verified ordered line chart',exact=True)).to_be_visible(timeout=30000)
+                download_chart(page,chart,lambda x:x.click(),CHART_CSV)
+                chart.get_by_role('button',name='Cancel',exact=True).click();expect(chart).to_have_count(0);page.evaluate('()=>clearAttachments()')
+                assert len(posts)==before and not payloads and not personal and not source_calls and page.evaluate('!profile?.onlineResearch&&window.sharedDemoSelected()')
                 page.locator('#message').fill('Main first')
                 expect(page.locator('.shared-main-notice')).to_have_count(0)
                 expect(page.locator('#send')).to_have_accessible_description(re.compile('Groq.*public sources.*No|Groq.*public sources.*no chat history',re.I))

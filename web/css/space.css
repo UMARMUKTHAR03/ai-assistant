@@ -406,3 +406,7 @@
 .text-docx-preview {min-width:0;max-width:100%;overflow-wrap:anywhere;display:grid;gap:.4rem}
 .text-docx-preview>div {min-width:0;border:1px solid var(--line);border-radius:.35rem;padding:.35rem .5rem}
 .text-docx-preview pre {min-width:0;max-width:100%;margin:.15rem 0;overflow-wrap:anywhere;white-space:pre-wrap;unicode-bidi:isolate}
+
+.line-chart-dialog {box-sizing:border-box}
+.line-chart-dialog :is(p,small,strong) {overflow-wrap:anywhere;unicode-bidi:isolate}
+.line-chart-dialog img {display:block;width:100%;height:auto;max-width:100%;margin:.5rem auto;border-radius:.25rem}

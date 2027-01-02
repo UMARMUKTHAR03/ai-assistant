@@ -36,6 +36,13 @@ CONVERT_URL=PREFIX+'csv-xlsx-2.0.1-dc96c5f3b8d5.js'
 CONVERT_BUNDLE_BYTES=94821
 CONVERT_BUNDLE_SHA='dc96c5f3b8d56eb78c2d6f5ad578fc72a73811b2c323faa9013d08c22a7a5d3d'
 
+# Separate ordered line-chart worker. No prior immutable response changes.
+LINE_WORKER=ROOT/'web/table_line_worker.js'
+LINE_PINS={LINE_WORKER:(8164,'8bd3e93ed9839fbb7554d5892a54a0f3415d932654c02a95c60b0452fc4f5c75')}
+LINE_URL=PREFIX+'line-01e9a905b6e9.js'
+LINE_BUNDLE_BYTES=28278
+LINE_BUNDLE_SHA='01e9a905b6e9dd13b9859d5fe6a996cda7bcea67ee9c399ed0c2133a49eac1c1'
+
 
 def snapshot(path,pins=None):
     size,digest=(PINS if pins is None else pins)[path]
@@ -64,7 +71,7 @@ def handle(h):
             candidate='http://'+host[0]
             if h.headers.get_all('Origin') in (None,[candidate]) and h.headers.get_all('Sec-Fetch-Site') in (None,['same-origin'],['none']):origin=candidate
     if not origin:_respond(h,403,b'Open ChatTPG at its own address.');return True
-    if h.path not in (URL,PREFIX+'LICENSE',XLSX_URL,SAX_LICENSE,COMBINE_URL,CONVERT_URL):
+    if h.path not in (URL,PREFIX+'LICENSE',XLSX_URL,SAX_LICENSE,COMBINE_URL,CONVERT_URL,LINE_URL):
         _respond(h,404,b'On-device table tool unavailable.');return True
     try:
         license=snapshot(VENDOR/'LICENSE')
@@ -76,6 +83,11 @@ def handle(h):
                   +snapshot(VENDOR/'papaparse.min.js')+b'\n;\n'+snapshot(CONVERT_WORKER,CONVERT_PINS))
             if len(body)!=CONVERT_BUNDLE_BYTES or hashlib.sha256(body).hexdigest()!=CONVERT_BUNDLE_SHA:
                 raise ValueError('Workbook conversion bundle integrity mismatch.')
+            mime='text/javascript; charset=utf-8'
+        elif h.path==LINE_URL:
+            body=b'/*\n'+license+b'\n*/\n'+snapshot(VENDOR/'papaparse.min.js')+b'\n;\n'+snapshot(LINE_WORKER,LINE_PINS)
+            if len(body)!=LINE_BUNDLE_BYTES or hashlib.sha256(body).hexdigest()!=LINE_BUNDLE_SHA:
+                raise ValueError('Line chart bundle integrity mismatch.')
             mime='text/javascript; charset=utf-8'
         elif h.path==COMBINE_URL:
             body=b'/*\n'+license+b'\n*/\n'+snapshot(VENDOR/'papaparse.min.js')+b'\n;\n'+snapshot(COMBINE_WORKER,COMBINE_PINS)
