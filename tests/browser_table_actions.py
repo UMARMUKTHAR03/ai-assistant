@@ -46,7 +46,11 @@ def run():
                 p.wait_for_function("() => (window.account && !document.querySelector('#message').disabled)")
                 p.locator("#message").fill("Show a fixture table")
                 p.locator("#send").click()
-                card=p.locator(".md-table-card").last
+                # The streamed preview can contain a complete table while the
+                # draft is still being saved. Promotion closes its dialog, so
+                # exercise controls on the confirmed saved reply, not preview.
+                p.wait_for_function("table=>savedRouteId(activeThreadId)&&!pendingTextTurns.size&&visibleMessages.some(m=>m.role==='assistant'&&m.content===table)",arg=TABLE)
+                card=p.locator(".message.assistant[data-saved-message-id] .md-table-card").last
                 expect(card.locator("table tr")).to_have_count(4)
                 expect(card.locator("table img")).to_have_count(0)
                 copy=card.get_by_role("button",name="Copy table",exact=True)

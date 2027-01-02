@@ -33,11 +33,51 @@ class PageQuiet(Quiet):
 def observe(p):
     p.add_init_script("window.pageNativeExpected="+json.dumps({"compose":PDF_URL,"pages":PAGES_URL})+";"+r"""(()=>{
       const Real=window.Worker;window.pageWorkers={created:0,terminated:0,new:0};window.pageResult=null;window.composeResult=null;
-      // Observation only. No native worker/local blob exception is added.
-      let nativeSerial=0;const nativeActive=new Map(),nativeTrace=[],explicitURLs=new Set();
+      // Test-only browser observation of the exact generated fixture inputs.
+      // The production worker still performs its own native decode and all
+      // verification; no production route or permission changes.
+      let nativeSerial=0,expectedCompose=[];
+      const nativeActive=new Map(),nativeTrace=[],explicitURLs=new Set(),nativeReads=new Map(),knownPDFs=[];
       function trace(v){if(nativeTrace.length<160)nativeTrace.push(v);}
+      const sameBytes=(buffer,expected)=>buffer instanceof ArrayBuffer&&buffer.byteLength===expected.length&&new Uint8Array(buffer).every((v,i)=>v===expected[i]);
+      window.pageNativeComposeInputs=rows=>{
+        if(!Array.isArray(rows)||rows.length<1||rows.length>4||rows.some(row=>!Array.isArray(row)||row.length<12||row.length>65536))throw Error("Fixture input shape");
+        expectedCompose=rows.map(row=>Uint8Array.from(row));
+      };
+      window.pageNativeRememberPDF=({bytes,pages})=>{
+        if(!Array.isArray(bytes)||bytes.length<22||bytes.length>262144||!Number.isInteger(pages)||pages<1||pages>4||knownPDFs.length>=2)throw Error("Fixture PDF shape");
+        knownPDFs.push({bytes:Uint8Array.from(bytes),pages});
+      };
+      function nativeCap(kind,m){
+        if(m?.id!==1)return 0;
+        if(kind==="compose"){
+          if(m.action!=="compose"||Object.keys(m).sort().join(",")!=="action,buffers,id,types"||
+             !Array.isArray(m.buffers)||!Array.isArray(m.types)||!expectedCompose.length||
+             m.buffers.length!==expectedCompose.length||m.types.length!==expectedCompose.length||
+             !m.types.every(t=>t==="png")||!m.buffers.every((buffer,i)=>sameBytes(buffer,expectedCompose[i])))return 0;
+          return expectedCompose.length;
+        }
+        if(kind==="pages"){
+          if(!["proof","edit"].includes(m.action)||Object.keys(m).sort().join(",")!=="action,buffer,id,operation")return 0;
+          const source=knownPDFs.find(v=>sameBytes(m.buffer,v.bytes));
+          return source?.pages||0;
+        }
+        return 0;
+      }
       window.pageNativeDiagnostic=url=>({explicitPageURL:explicitURLs.has(url),
         active:[...nativeActive.values()],trace:nativeTrace.slice(-24)});
+      window.pageNativeSummary=()=>nativeTrace.filter(v=>v.event==="post").map(({id,kind,action,nativeCap})=>({id,kind,action,nativeCap}));
+      window.pageNativeAllow=url=>{
+        // URL shape and same exact requesting frame/type/engine are also
+        // required by the Python guard before this test-only reservation.
+        if(typeof url!=="string"||!url.startsWith("blob:"+location.origin+"/")||
+           !/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(url.slice(("blob:"+location.origin+"/").length))||
+           explicitURLs.has(url)||nativeActive.size!==1)return null;
+        const v=[...nativeActive.values()][0],seen=nativeReads.get(v.id);
+        if(!seen||!v.nativeCap||v.nativeCap>4||seen.size>=v.nativeCap||seen.has(url))return null;
+        seen.add(url);v.nativeReads=seen.size;
+        return {id:v.id,kind:v.kind,action:v.action,read:v.nativeReads,cap:v.nativeCap};
+      };
 
       window.Worker=class extends Real{constructor(...a){super(...a);const u=String(a[0]);this.page=u.includes('/image-device/')&&(u.includes('/pages-')||u.includes('/compose-'));
        if(this.page){this.nativeId=++nativeSerial;
@@ -46,7 +86,7 @@ def observe(p):
          trace({event:"worker",id:this.nativeId,kind:this.nativeKind});
          pageWorkers.created++;if(u.includes('/pages-'))pageWorkers.new++;this.addEventListener('message',e=>{
          const v=e.data;trace({event:"result",id:this.nativeId,worker:this.nativeKind,ok:v?.ok===true,code:typeof v?.code==="string"?v.code.slice(0,32):null});
-         nativeActive.delete(this.nativeId);
+         nativeActive.delete(this.nativeId);nativeReads.delete(this.nativeId);
 
          if(e.data?.ok===true&&e.data.kind==='composed')composeResult=e.data;
          if(e.data?.ok===true&&e.data.kind==='image-pdf-pages-proof'&&window.pageTamper==='proof'){window.pageTamper=null;e.data.outputSha256='a'.repeat(64);}
@@ -58,10 +98,12 @@ def observe(p):
        });}}
        postMessage(...args){if(this.page){
          const m=args[0],v={id:this.nativeId,kind:this.nativeKind,action:["compose","proof","edit","extract"].includes(m?.action)?m.action:"other",
-           images:Array.isArray(m?.buffers)?m.buffers.length:null,sourceBytes:Array.isArray(m?.buffers)?m.buffers.map(x=>x?.byteLength):m?.buffer?.byteLength??null};
-         nativeActive.set(this.nativeId,v);trace({event:"post",...v});
+           images:Array.isArray(m?.buffers)?m.buffers.length:null,sourceBytes:Array.isArray(m?.buffers)?m.buffers.map(x=>x?.byteLength):m?.buffer?.byteLength??null,
+           nativeCap:this.nativePosted?0:nativeCap(this.nativeKind,m),nativeReads:0};
+         this.nativePosted=true;
+         nativeActive.set(this.nativeId,v);nativeReads.set(this.nativeId,new Set());trace({event:"post",...v});
        }return super.postMessage(...args);}
-       terminate(){if(this.page){trace({event:"terminate",id:this.nativeId,worker:this.nativeKind});nativeActive.delete(this.nativeId);this.page=false;pageWorkers.terminated++;}return super.terminate();}};
+       terminate(){if(this.page){trace({event:"terminate",id:this.nativeId,worker:this.nativeKind});nativeActive.delete(this.nativeId);nativeReads.delete(this.nativeId);this.page=false;pageWorkers.terminated++;}return super.terminate();}};
       const make=URL.createObjectURL,revoke=URL.revokeObjectURL,issued=new Map();window.pageBlobs=new Set();
       URL.createObjectURL=function(blob){
         const url=Reflect.apply(make,this,arguments),candidates=[];explicitURLs.add(url);
@@ -81,15 +123,29 @@ def observe(p):
 def exercise(browser,server,origin,w,ready):
     touch=w<=390
     c=browser.new_context(viewport={"width":w,"height":844 if touch else 936},has_touch=touch,is_mobile=touch,service_workers="block",accept_downloads=True)
-    outside=[];sent=[];errors=[];downloads=[];ordinary=[];nativeRejects=[];allow=[False];held=[];delay=[False];asset_start=len(server.page_http);assets=[]
+    outside=[];sent=[];errors=[];downloads=[];ordinary=[];nativeRejects=[];nativeAllowed=[];allow=[False];held=[];delay=[False];asset_start=len(server.page_http);assets=[]
     def guard(route):
         req=route.request;url=req.url
         if req.method=="GET" and re.fullmatch(re.escape("blob:"+origin+"/")+r"[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}",url):
             try:valid=not req.is_navigation_request() and req.frame.evaluate("url=>window.pageVerifiedBlob?.(url)",url) is True
             except Exception:valid=False
             if valid:return route.continue_()
-            # Same original fail-closed route. Record classification only,
-            # never the raw URL, source content, cookie or account identity.
+            # Actual modern WebKit diagnostic proves native createImageBitmap
+            # uses a same-page same-origin UUID blob xhr before the exact
+            # pinned worker can finish. Only the byte-matched synthetic
+            # worker job's bounded native reads may continue. This is not
+            # an HTTP/network exception or a weakened page-output digest.
+            if browser.browser_type.name=="webkit" and req.resource_type=="xhr" and not req.is_navigation_request():
+                try:
+                    native=req.frame.evaluate("url=>window.pageNativeAllow?.(url)",url) if req.frame==p.main_frame else None
+                except Exception:native=None
+                if (isinstance(native,dict) and set(native)=={"id","kind","action","read","cap"} and
+                    native["kind"] in {"compose","pages"} and type(native["id"]) is int and native["id"]>0 and type(native["read"]) is int and type(native["cap"]) is int and
+                    1<=native["read"]<=native["cap"]<=4 and
+                    (native["action"]=="compose" if native["kind"]=="compose" else native["action"] in {"proof","edit"})):
+                    nativeAllowed.append(native);return route.continue_()
+            # Unknown local blobs still abort. Record classification only,
+            # never raw URL, source content, cookie or account identity.
             diagnostic={"scheme":"blob","sameOriginUuid":True,"method":req.method,"resourceType":req.resource_type,"navigation":req.is_navigation_request(),"verifiedPageDigest":False}
             try:diagnostic["frameIsPage"]=req.frame==p.main_frame
             except Exception:diagnostic["frameIsPage"]=None
@@ -126,7 +182,7 @@ def exercise(browser,server,origin,w,ready):
             try:trace=p.evaluate("()=>window.pageNativeDiagnostic?.(null)")
             except Exception:trace=None
             raise AssertionError("Actual native image result did not become visible: "+json.dumps(
-                {"phase":phase,"rejectedLocal":nativeRejects,"worker":trace,"outsideCount":len(outside),"sentCount":len(sent),"pageErrorCount":len(errors)},
+                {"phase":phase,"rejectedLocal":nativeRejects,"admittedNative":nativeAllowed[-24:],"worker":trace,"outsideCount":len(outside),"sentCount":len(sent),"pageErrorCount":len(errors)},
                 ensure_ascii=True)) from exc
     def fits():assert modal.evaluate("d=>{const r=d.getBoundingClientRect();return r.left>=-1&&r.right<=innerWidth+1&&d.scrollWidth<=d.clientWidth+2}")
     def clear():p.evaluate("()=>{clearAttachments();input.value='';input.dispatchEvent(new Event('input',{bubbles:true}));}")
@@ -136,11 +192,14 @@ def exercise(browser,server,origin,w,ready):
     # actual native encoder, not a mocked page object or hand-built input.
     field.fill("Convert these images to PDF");expect(send).to_be_enabled();tap(send)
     compose=p.get_by_role("dialog",name="Create PDF from images on device",exact=True);expect(compose).to_be_visible()
-    compose.get_by_label("Choose local images",exact=True).set_input_files(photos())
+    chosen_photos=photos()
+    p.evaluate("rows=>window.pageNativeComposeInputs(rows)",[list(row["buffer"]) for row in chosen_photos])
+    compose.get_by_label("Choose local images",exact=True).set_input_files(chosen_photos)
     tap(compose.get_by_role("button",name="Create PDF",exact=True));native_visible(compose.get_by_text("Verified image-only PDF",exact=True),45000,"existing-source-compose")
     with p.expect_download(timeout=25000) as got:tap(compose.get_by_role("button",name="Download PDF",exact=True))
     assert got.value.suggested_filename=="images.pdf";RAW=got.value.path().read_bytes();source_images=images(RAW)
     assert len(source_images)==3 and [(v[3],v[4]) for v in source_images]==[(80,60),(32,64),(50,50)]
+    p.evaluate("v=>window.pageNativeRememberPDF(v)",{"bytes":list(RAW),"pages":len(source_images)})
     tap(compose.get_by_role("button",name="Cancel",exact=True));expect(compose).to_have_count(0);p.wait_for_function("()=>pageWorkers.created===pageWorkers.terminated&&pageBlobs.size===0",timeout=10000);clear()
     def begin(q,source=None):
         field.fill(q)
@@ -232,6 +291,25 @@ def exercise(browser,server,origin,w,ready):
     assert workspace.delegated_tasks.status(task["threadId"])["state"]=="queued"
     assert not outside and not sent and not errors and len(downloads)==expected_downloads and len(ordinary)==int(ready),(outside,sent,errors,downloads,ordinary)
     assert all(code==200 for code in server.page_http[asset_start:])
+    # Chromium observed no native blob requests; modern WebKit's exact
+    # Compose diagnostic did. Each admitted event is already constrained by
+    # the per-job source count; the actual output/refusal assertions above
+    # remain authoritative for both engines.
+    if browser.browser_type.name=="webkit":
+        assert any(v["kind"]=="compose" for v in nativeAllowed),nativeAllowed
+    else:assert not nativeAllowed,nativeAllowed
+    posts=p.evaluate("()=>window.pageNativeSummary()")
+    assert any(v["kind"]=="compose" and v["action"]=="compose" and 1<=v["nativeCap"]<=4 for v in posts),posts
+    assert all(any(v["kind"]=="pages" and v["action"]==a and 1<=v["nativeCap"]<=4 for v in posts) for a in ("proof","edit")),posts
+    assert any(v["kind"]=="pages" and v["nativeCap"]==0 for v in posts),posts
+    by_job={}
+    for v in nativeAllowed:
+        assert type(v["id"]) is int and 1<=v["read"]<=v["cap"]<=4
+        assert [post for post in posts if post["id"]==v["id"]]==[{"id":v["id"],"kind":v["kind"],"action":v["action"],"nativeCap":v["cap"]}],(posts,v)
+        seen=by_job.setdefault(v["id"],[])
+        assert v["read"]==len(seen)+1 and (not seen or v["cap"]==seen[0]["cap"])
+        seen.append(v)
+    print(f"Native local observer {browser.browser_type.name}: {len(nativeAllowed)} browser-local xhr GETs across {len(by_job)} exact synthetic jobs",flush=True)
     c.close();print(f"PASS {browser.browser_type.name} {w} ready={ready}: real existing native image-PDF creation → native canonical recognition → exact physical page selection, unchanged JPEGs/A4 geometry, review/source/account/Cancel/pending/refusal, no provider/upload",flush=True)
 def main():
     widths={int(x) for x in os.getenv("IMAGE_PDF_PAGES_WIDTHS","1363,390,320").split(",")}
