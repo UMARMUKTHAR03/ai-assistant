@@ -77,8 +77,13 @@ def own_blob_uuid(raw, origin):
 
 
 
-def verified_local_wav(request, origin, known_sha):
-    if (request.method != "GET" or request.resource_type != "media"
+def verified_local_wav(request, origin, known_sha, engine):
+    # Actual WebKit27.2 reports the three exact generated zero-PCM local
+    # native-player blob GETs as "other", not "media". No other engine
+    # accepts that label; all UUID/origin/frame/digest gates remain required.
+    local_media_type = request.resource_type == "media" or (
+        engine == "webkit" and request.resource_type == "other")
+    if (request.method != "GET" or not local_media_type
             or request.is_navigation_request() or not own_blob_uuid(request.url, origin)):
         return False
     try:
@@ -137,7 +142,7 @@ def exercise(browser,server,origin,width):
     def guard(route):
         r=route.request;u=r.url
         if not u.startswith(origin+"/"):
-            if verified_local_wav(r,origin,known_sha):
+            if verified_local_wav(r,origin,known_sha,browser.browser_type.name):
                 observed_local_wavs.append(u)
                 return route.continue_()
             outside_raw.append(u)
