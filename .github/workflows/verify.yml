@@ -77,6 +77,22 @@ jobs:
         run: python -m tests.browser_table_group_device
       - name: Verify private exact calculated-column addition in Chromium and WebKit
         run: python -m tests.browser_table_calculated_device
+
+  backend-workspace-spreadsheets:
+    name: Verify signed-in spreadsheet conversions, joins and edits
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup-verification
+        with:
+          provenance-name: backend-dependency-provenance-workspace-spreadsheets
+      - name: Prepare pinned PDF assets and WebKit for isolated workspace fixtures
+        run: |
+          python scripts/prepare_pdf_device.py
+          python -m playwright install --with-deps webkit
       - name: Verify private-file refusal fallback and ordinary routing in Chromium and WebKit
         run: python -m tests.browser_private_file_refusal
       - name: Verify private two-table literal combination in Chromium and WebKit
@@ -121,6 +137,22 @@ jobs:
         run: python -m tests.browser_docx_device
       - name: Verify private DOCX paragraph edit copies in Chromium and WebKit
         run: python -m tests.browser_docx_paragraph_edit_device
+
+  backend-workspace-document-edits:
+    name: Verify signed-in Word and PowerPoint edits
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup-verification
+        with:
+          provenance-name: backend-dependency-provenance-workspace-document-edits
+      - name: Prepare pinned PDF assets and WebKit for isolated workspace fixtures
+        run: |
+          python scripts/prepare_pdf_device.py
+          python -m playwright install --with-deps webkit
       - name: Verify private styled Word paragraph and table literal edit copy
         run: python -m tests.browser_docx_literal_edit_device
       - name: Verify private Word direct bold and italic run formatting
@@ -216,6 +248,22 @@ jobs:
           OXYGEN_TEST_ENGINE=webkit OXYGEN_TEST_THEME=dark python -m tests.browser_mobile_composer_viewport
           OXYGEN_TEST_ENGINE=webkit OXYGEN_TEST_THEME=light python -m tests.browser_mobile_composer_viewport
           python -m tests.browser_workspace_entry
+
+  backend-workspace-navigation:
+    name: Verify signed-in navigation, providers, Space and Settings
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup-verification
+        with:
+          provenance-name: backend-dependency-provenance-workspace-navigation
+      - name: Prepare pinned PDF assets and WebKit for isolated workspace fixtures
+        run: |
+          python scripts/prepare_pdf_device.py
+          python -m playwright install --with-deps webkit
       - name: Check signed-in navigation, providers, Space, Settings and TOD entry
         run: |
           python -m tests.browser_native_navigation
@@ -389,7 +437,7 @@ jobs:
     name: backend
     runs-on: ubuntu-latest
     timeout-minutes: 5
-    needs: [backend-unit, backend-workspace-media, backend-workspace-tables, backend-workspace-documents, backend-workspace-local-tools, backend-workspace-continuity, backend-voice-sky, backend-auth, backend-guest-provider]
+    needs: [backend-unit, backend-workspace-media, backend-workspace-tables, backend-workspace-spreadsheets, backend-workspace-documents, backend-workspace-document-edits, backend-workspace-local-tools, backend-workspace-continuity, backend-workspace-navigation, backend-voice-sky, backend-auth, backend-guest-provider]
     if: ${{ always() }}
     steps:
       - name: Require every verification shard to succeed
@@ -398,16 +446,19 @@ jobs:
           UNIT: ${{ needs['backend-unit'].result }}
           WORKSPACE_MEDIA: ${{ needs['backend-workspace-media'].result }}
           WORKSPACE_TABLES: ${{ needs['backend-workspace-tables'].result }}
+          WORKSPACE_SPREADSHEETS: ${{ needs['backend-workspace-spreadsheets'].result }}
           WORKSPACE_DOCUMENTS: ${{ needs['backend-workspace-documents'].result }}
+          WORKSPACE_DOCUMENT_EDITS: ${{ needs['backend-workspace-document-edits'].result }}
           WORKSPACE_LOCAL_TOOLS: ${{ needs['backend-workspace-local-tools'].result }}
           WORKSPACE_CONTINUITY: ${{ needs['backend-workspace-continuity'].result }}
+          WORKSPACE_NAVIGATION: ${{ needs['backend-workspace-navigation'].result }}
           VOICE_SKY: ${{ needs['backend-voice-sky'].result }}
           AUTH: ${{ needs['backend-auth'].result }}
           GUEST_PROVIDER: ${{ needs['backend-guest-provider'].result }}
         run: |
           set -euo pipefail
           failed=0
-          for shard in UNIT WORKSPACE_MEDIA WORKSPACE_TABLES WORKSPACE_DOCUMENTS WORKSPACE_LOCAL_TOOLS WORKSPACE_CONTINUITY VOICE_SKY AUTH GUEST_PROVIDER; do
+          for shard in UNIT WORKSPACE_MEDIA WORKSPACE_TABLES WORKSPACE_SPREADSHEETS WORKSPACE_DOCUMENTS WORKSPACE_DOCUMENT_EDITS WORKSPACE_LOCAL_TOOLS WORKSPACE_CONTINUITY WORKSPACE_NAVIGATION VOICE_SKY AUTH GUEST_PROVIDER; do
             result="${!shard}"
             printf '%s: %s\n' "$shard" "$result"
             if [ "$result" != success ]; then failed=1; fi

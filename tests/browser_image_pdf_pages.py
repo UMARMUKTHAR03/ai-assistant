@@ -11,7 +11,7 @@ from playwright.sync_api import sync_playwright,expect
 from app import Chat,ThreadingHTTPServer
 from backend.accounts import Accounts,digest
 from backend.transcribe import TestTranscriptionAdapter,TranscriptionJobs
-from backend.image_device import PAGES_URL
+from backend.image_device import PDF_URL,PAGES_URL
 from tests.browser_workspace_entry import Quiet
 from tests.browser_current_clock import Adapter
 from tests.test_sky_local_tool_preview import pending_task
@@ -31,10 +31,23 @@ class PageQuiet(Quiet):
         if self.command=="GET" and self.path==PAGES_URL:self.server.page_http.append(int(code))
         return super().send_response(code,message)
 def observe(p):
-    p.add_init_script(r"""(()=>{
+    p.add_init_script("window.pageNativeExpected="+json.dumps({"compose":PDF_URL,"pages":PAGES_URL})+";"+r"""(()=>{
       const Real=window.Worker;window.pageWorkers={created:0,terminated:0,new:0};window.pageResult=null;window.composeResult=null;
+      // Observation only. No native worker/local blob exception is added.
+      let nativeSerial=0;const nativeActive=new Map(),nativeTrace=[],explicitURLs=new Set();
+      function trace(v){if(nativeTrace.length<160)nativeTrace.push(v);}
+      window.pageNativeDiagnostic=url=>({explicitPageURL:explicitURLs.has(url),
+        active:[...nativeActive.values()],trace:nativeTrace.slice(-24)});
+
       window.Worker=class extends Real{constructor(...a){super(...a);const u=String(a[0]);this.page=u.includes('/image-device/')&&(u.includes('/pages-')||u.includes('/compose-'));
-       if(this.page){pageWorkers.created++;if(u.includes('/pages-'))pageWorkers.new++;this.addEventListener('message',e=>{
+       if(this.page){this.nativeId=++nativeSerial;
+         const parsed=new URL(u,location.href);
+         this.nativeKind=Object.entries(window.pageNativeExpected).find(([k,path])=>parsed.origin===location.origin&&parsed.pathname===path&&!parsed.search&&!parsed.hash)?.[0]||"unknown";
+         trace({event:"worker",id:this.nativeId,kind:this.nativeKind});
+         pageWorkers.created++;if(u.includes('/pages-'))pageWorkers.new++;this.addEventListener('message',e=>{
+         const v=e.data;trace({event:"result",id:this.nativeId,worker:this.nativeKind,ok:v?.ok===true,code:typeof v?.code==="string"?v.code.slice(0,32):null});
+         nativeActive.delete(this.nativeId);
+
          if(e.data?.ok===true&&e.data.kind==='composed')composeResult=e.data;
          if(e.data?.ok===true&&e.data.kind==='image-pdf-pages-proof'&&window.pageTamper==='proof'){window.pageTamper=null;e.data.outputSha256='a'.repeat(64);}
          if(e.data?.ok===true&&e.data.kind==='image-pdf-pages-edit'){
@@ -43,10 +56,15 @@ def observe(p):
            else if(window.pageTamper==='bytes'){window.pageTamper=null;new Uint8Array(pageResult.output)[pageResult.pages[0].offset+30]^=1;}
          }
        });}}
-       terminate(){if(this.page){this.page=false;pageWorkers.terminated++;}return super.terminate();}};
+       postMessage(...args){if(this.page){
+         const m=args[0],v={id:this.nativeId,kind:this.nativeKind,action:["compose","proof","edit","extract"].includes(m?.action)?m.action:"other",
+           images:Array.isArray(m?.buffers)?m.buffers.length:null,sourceBytes:Array.isArray(m?.buffers)?m.buffers.map(x=>x?.byteLength):m?.buffer?.byteLength??null};
+         nativeActive.set(this.nativeId,v);trace({event:"post",...v});
+       }return super.postMessage(...args);}
+       terminate(){if(this.page){trace({event:"terminate",id:this.nativeId,worker:this.nativeKind});nativeActive.delete(this.nativeId);this.page=false;pageWorkers.terminated++;}return super.terminate();}};
       const make=URL.createObjectURL,revoke=URL.revokeObjectURL,issued=new Map();window.pageBlobs=new Set();
       URL.createObjectURL=function(blob){
-        const url=Reflect.apply(make,this,arguments),candidates=[];
+        const url=Reflect.apply(make,this,arguments),candidates=[];explicitURLs.add(url);
         for(const data of [composeResult,pageResult])if(data){
           if(blob instanceof Blob&&blob.type==='application/pdf'&&blob.size===(data.size??data.outputSize))candidates.push(data.sha256??data.outputSha256);
           if(blob instanceof Blob&&blob.type==='image/jpeg')for(const r of data.pages)if(blob.size===r.length)candidates.push(r.imageSha256);
@@ -63,13 +81,21 @@ def observe(p):
 def exercise(browser,server,origin,w,ready):
     touch=w<=390
     c=browser.new_context(viewport={"width":w,"height":844 if touch else 936},has_touch=touch,is_mobile=touch,service_workers="block",accept_downloads=True)
-    outside=[];sent=[];errors=[];downloads=[];ordinary=[];allow=[False];held=[];delay=[False];asset_start=len(server.page_http);assets=[]
+    outside=[];sent=[];errors=[];downloads=[];ordinary=[];nativeRejects=[];allow=[False];held=[];delay=[False];asset_start=len(server.page_http);assets=[]
     def guard(route):
         req=route.request;url=req.url
         if req.method=="GET" and re.fullmatch(re.escape("blob:"+origin+"/")+r"[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}",url):
             try:valid=not req.is_navigation_request() and req.frame.evaluate("url=>window.pageVerifiedBlob?.(url)",url) is True
             except Exception:valid=False
             if valid:return route.continue_()
+            # Same original fail-closed route. Record classification only,
+            # never the raw URL, source content, cookie or account identity.
+            diagnostic={"scheme":"blob","sameOriginUuid":True,"method":req.method,"resourceType":req.resource_type,"navigation":req.is_navigation_request(),"verifiedPageDigest":False}
+            try:diagnostic["frameIsPage"]=req.frame==p.main_frame
+            except Exception:diagnostic["frameIsPage"]=None
+            try:diagnostic["native"]=p.evaluate("url=>window.pageNativeDiagnostic?.(url)",url)
+            except Exception:diagnostic["native"]=None
+            if len(nativeRejects)<32:nativeRejects.append(diagnostic)
             outside.append("unverified local blob");return route.abort()
         if not url.startswith(origin+"/"):outside.append("outside");return route.abort()
         if req.method=="POST":
@@ -94,6 +120,14 @@ def exercise(browser,server,origin,w,ready):
     download=modal.get_by_role("button",name="Download selected-page PDF",exact=True,include_hidden=True)
     verified=modal.get_by_text("Verified image PDF page copy",exact=True);status=modal.get_by_role("status")
     tap=lambda loc:loc.tap() if touch else loc.click()
+    def native_visible(locator,timeout,phase):
+        try:expect(locator).to_be_visible(timeout=timeout)
+        except AssertionError as exc:
+            try:trace=p.evaluate("()=>window.pageNativeDiagnostic?.(null)")
+            except Exception:trace=None
+            raise AssertionError("Actual native image result did not become visible: "+json.dumps(
+                {"phase":phase,"rejectedLocal":nativeRejects,"worker":trace,"outsideCount":len(outside),"sentCount":len(sent),"pageErrorCount":len(errors)},
+                ensure_ascii=True)) from exc
     def fits():assert modal.evaluate("d=>{const r=d.getBoundingClientRect();return r.left>=-1&&r.right<=innerWidth+1&&d.scrollWidth<=d.clientWidth+2}")
     def clear():p.evaluate("()=>{clearAttachments();input.value='';input.dispatchEvent(new Event('input',{bubbles:true}));}")
     def close():
@@ -103,7 +137,7 @@ def exercise(browser,server,origin,w,ready):
     field.fill("Convert these images to PDF");expect(send).to_be_enabled();tap(send)
     compose=p.get_by_role("dialog",name="Create PDF from images on device",exact=True);expect(compose).to_be_visible()
     compose.get_by_label("Choose local images",exact=True).set_input_files(photos())
-    tap(compose.get_by_role("button",name="Create PDF",exact=True));expect(compose.get_by_text("Verified image-only PDF",exact=True)).to_be_visible(timeout=45000)
+    tap(compose.get_by_role("button",name="Create PDF",exact=True));native_visible(compose.get_by_text("Verified image-only PDF",exact=True),45000,"existing-source-compose")
     with p.expect_download(timeout=25000) as got:tap(compose.get_by_role("button",name="Download PDF",exact=True))
     assert got.value.suggested_filename=="images.pdf";RAW=got.value.path().read_bytes();source_images=images(RAW)
     assert len(source_images)==3 and [(v[3],v[4]) for v in source_images]==[(80,60),(32,64),(50,50)]
@@ -114,7 +148,7 @@ def exercise(browser,server,origin,w,ready):
         expect(hint).to_have_text(MISSING if source is None else DEVICE);expect(send).to_be_enabled();expect(send).to_have_attribute("aria-describedby","pdf-recipient-description")
         expect(fallback).to_be_hidden();tap(send);expect(modal).to_be_visible();expect(field).to_have_value(q);fits()
     def run(count):
-        tap(start);expect(verified).to_be_visible(timeout=30000);expect(download).to_be_enabled();fits()
+        tap(start);native_visible(verified,30000,"pages-verified-output");expect(download).to_be_enabled();fits()
         assert modal.locator(".image-pdf-page img").count()==count
         assert modal.evaluate("d=>[...d.querySelectorAll('.image-pdf-page img')].every(i=>i.complete&&i.naturalWidth>0&&i.naturalHeight>0)")
     def actual(raw,operation):
