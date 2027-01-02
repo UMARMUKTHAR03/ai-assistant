@@ -142,6 +142,8 @@
             window.noteTableDedupLocalFiles?.(e.clipboardData.files);
             window.noteTableTransformLocalFiles?.(e.clipboardData.files);
             window.noteOutlinePptxLocalFiles?.(e.clipboardData.files);
+            window.notePptxLiteralLocalFiles?.(e.clipboardData.files);
+            window.notePptxCellLocalFiles?.(e.clipboardData.files);
             window.noteDocumentSearchLocalFiles?.(e.clipboardData.files);
             window.noteZipLocalFiles?.(e.clipboardData.files);
             window.noteDocxParagraphEditLocalFiles?.(e.clipboardData.files);
@@ -172,6 +174,8 @@
         window.noteTableDedupLocalFiles?.(e.dataTransfer.files);
         window.noteTableTransformLocalFiles?.(e.dataTransfer.files);
         window.noteOutlinePptxLocalFiles?.(e.dataTransfer.files);
+        window.notePptxLiteralLocalFiles?.(e.dataTransfer.files);
+        window.notePptxCellLocalFiles?.(e.dataTransfer.files);
         window.noteDocumentSearchLocalFiles?.(e.dataTransfer.files);
         window.noteZipLocalFiles?.(e.dataTransfer.files);
         window.noteDocxParagraphEditLocalFiles?.(e.dataTransfer.files);

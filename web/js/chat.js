@@ -900,7 +900,7 @@ function syncSharedDemoNotice(){
     const tableTransformHint=tableTransform==="transform"?"Transform the local table on this device. No model or upload.":tableTransform==="missing"?"Choose one local CSV or TSV. No model needed.":tableTransform==="refuse"?"Use one exact supported table transformation. Nothing uploaded.":"";
     const tableTransformHintChanged=tableTransformRecipientDesc.textContent!==tableTransformHint||tableTransformRecipientDesc.hidden===Boolean(tableTransformHint);
     if(tableTransformHintChanged){tableTransformRecipientDesc.textContent=tableTransformHint;tableTransformRecipientDesc.hidden=!tableTransformHint;}
-    const outlinePptxHint=outlinePptx==="convert"?"Create editable outline PPTX on this device. No model or upload.":outlinePptx==="missing"?"Choose one local TXT or Markdown outline. No model needed.":outlinePptx==="refuse"?"Use the exact outline-to-PowerPoint command and one supported local text file. Nothing uploaded.":"";
+    const outlinePptxHint=outlinePptx==="pptx-cell"?"Review a private PowerPoint table cell copy on this device. No model or upload.":outlinePptx==="pptx-cell-missing"?"Choose one local PPTX to fill or clear a simple table cell. No model needed.":outlinePptx==="pptx-cell-refuse"?"Use one exact PowerPoint table Set cell or Clear cell command and one local PPTX. Nothing uploaded.":outlinePptx==="pptx-literal"?"Review a private PowerPoint text copy on this device. No model or upload.":outlinePptx==="pptx-literal-missing"?"Choose one local PPTX for an addressed literal text edit. No model needed.":outlinePptx==="pptx-literal-refuse"?"Use one exact addressed PowerPoint literal Replace command and one local PPTX. Nothing uploaded.":outlinePptx==="convert"?"Create editable outline PPTX on this device. No model or upload.":outlinePptx==="missing"?"Choose one local TXT or Markdown outline. No model needed.":outlinePptx==="refuse"?"Use the exact outline-to-PowerPoint command and one supported local text file. Nothing uploaded.":"";
     const outlinePptxHintChanged=outlinePptxRecipientDesc.textContent!==outlinePptxHint||outlinePptxRecipientDesc.hidden===Boolean(outlinePptxHint);
     if(outlinePptxHintChanged){outlinePptxRecipientDesc.textContent=outlinePptxHint;outlinePptxRecipientDesc.hidden=!outlinePptxHint;}
     const documentSearchHint=documentSearch==="search"?"Find exact text on this device. No model or upload.":documentSearch==="missing"?"Choose one local TXT, Markdown, DOCX or PDF. No model needed.":documentSearch==="refuse"?"Use the exact quoted document-search command and one supported local file. Nothing uploaded.":"";
@@ -1102,7 +1102,7 @@ function localUnitDraft(message=input.value){
 function localImagePdfDraft(message=input.value){return window.imagePdfDraftRoute?.(composerCommand(message),selectedFiles)||null;}
 function localSpeechFileDraft(message=input.value){return window.speechFileDraftRoute?.(composerCommand(message),selectedFiles)||null;}
 function localDocumentSearchDraft(message=input.value){return window.documentSearchDraftRoute?.(composerCommand(message),selectedFiles)||null;}
-function localOutlinePptxDraft(message=input.value){return window.outlinePptxDraftRoute?.(composerCommand(message),selectedFiles)||null;}
+function localOutlinePptxDraft(message=input.value){return window.pptxCellDraftRoute?.(composerCommand(message),selectedFiles)||window.pptxLiteralDraftRoute?.(composerCommand(message),selectedFiles)||window.outlinePptxDraftRoute?.(composerCommand(message),selectedFiles)||null;}
 function localLineChartDraft(message=input.value){return window.lineChartDraftRoute?.(composerCommand(message),selectedFiles)||null;}
 function localTableDedupDraft(message=input.value){return window.tableDedupDraftRoute?.(composerCommand(message),selectedFiles)||null;}
 function localTableTransformDraft(message=input.value){return window.tableTransformDraftRoute?.(composerCommand(message),selectedFiles)||null;}
@@ -3753,6 +3753,8 @@ attachmentPicker.addEventListener("change", () => {
     window.noteTableDedupLocalFiles?.(chosen);
     window.noteTableTransformLocalFiles?.(chosen);
     window.noteOutlinePptxLocalFiles?.(chosen);
+    window.notePptxLiteralLocalFiles?.(chosen);
+    window.notePptxCellLocalFiles?.(chosen);
     window.noteDocumentSearchLocalFiles?.(chosen);
     window.noteZipLocalFiles?.(chosen);
     window.noteDocxParagraphEditLocalFiles?.(chosen);
@@ -3905,6 +3907,8 @@ form.addEventListener("submit", async (event) => {
     }
     if(window.routeDeviceSpeechFile?.(rawMessage,files))return;
     if(window.routeDeviceTextDocx?.(rawMessage,files))return;
+    if(window.routeDevicePptxCell?.(rawMessage,files))return;
+    if(window.routeDevicePptxLiteral?.(rawMessage,files))return;
     if(window.routeDeviceOutlinePptx?.(rawMessage,files))return;
     if(window.routeDeviceDocumentSearch?.(rawMessage,files))return;
     if(window.routeDeviceImagePdf?.(rawMessage,files))return;

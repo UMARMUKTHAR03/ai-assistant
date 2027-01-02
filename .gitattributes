@@ -63,6 +63,8 @@ web/table_line_worker.js -text
 
 # Fixed generated-only outline PPTX worker bytes.
 web/outline_pptx_worker.js -text
+web/pptx_literal_edit_worker.js -text
+web/pptx_cell_value_worker.js -text
 
 # Exact private literal document-search worker bytes.
 web/document_search_worker.js -text

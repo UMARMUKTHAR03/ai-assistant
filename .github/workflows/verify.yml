@@ -127,6 +127,10 @@ jobs:
         run: python -m tests.browser_outline_pptx_device
       - name: Verify private PPTX slide text review in Chromium and WebKit
         run: python -m tests.browser_pptx_device
+      - name: Verify private existing addressed PowerPoint literal text edit-copy
+        run: python -m tests.browser_pptx_literal_edit
+      - name: Verify private existing simple PowerPoint table cell fill and clear
+        run: python -m tests.browser_pptx_cell_value
 
   backend-workspace-local-tools:
     name: Verify signed-in local task, TOD, math and Sky Dive tools
