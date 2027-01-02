@@ -317,6 +317,33 @@ class Accounts:
                 h.close_connection=True
                 h._json(403,{"error":"Use your original sign-in method to manage this connection or account security."})
                 return False
+        if path in ("/api/local-tool-preview", "/api/local-tool-preview-scope"):
+            if h.command != "POST" or h.path != path:
+                h.close_connection = True
+                h._json(404, {"error": "Not found."})
+                return False
+            # All existing cookie, origin, verified/native and Auth0 checks
+            # above remain mandatory. This read-only lane needs no provider
+            # selection, connection lookup/revocation, or new workspace.
+            if (context is None or len(context) != 1 or len(h.headers.get_all("Cookie", [])) != 1
+                    or fetch_sites not in ([], ["same-origin"])
+                    or any(h.headers.get_all(name) for name in (
+                        "X-Oxygen-Provider", "X-Oxygen-Audio-STT", "X-Oxygen-Audio-TTS"))):
+                h.close_connection = True
+                h._json(403, {"error": "Open the signed-in workspace to use a private read-only preview."})
+                return False
+            if not self.allow(uid, 100):
+                h.close_connection = True
+                h._json(429, {"error": "Too many requests. Try again in a minute."})
+                return False
+            with self.lock:
+                workspace = self.workspaces.get(uid)
+            if workspace is None:
+                h.close_connection = True
+                h._json(409, {"error": "Open an active saved ordinary chat before using a read-only preview."})
+                return False
+            h.session_id, h.owner, h.chat = digest(token), uid, workspace
+            return True
         oauth = getattr(h.server, "hosted_oauth", None)
         # The provider test cohort is limited to verified email principals
         # already provisioned in the current unified Firebase registry.

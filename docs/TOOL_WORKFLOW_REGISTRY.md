@@ -28,7 +28,61 @@ flowchart LR
 
 The server reconstructs eligibility independently of browser state or proposed arguments. The trusted handler checks exact request shape (only `message`, `threadId`, `requestId`, `generation`), existing cookie/origin/current workspace context; accountless mode remains loopback-only. The turn constructs actual scope flags (project, files, provider, voice/camera, Plan/Study, edit/reuse, personalization and history) rather than accepting flags supplied by a planner. Existing DB checks before execution/replay and at commit still authenticate the owned active thread and invalidate lock/archive/study/scope changes; the broker also checks actual session/generation/disconnection before and after the bounded pure computation and verifies the returned typed result. Only the fixed IANA citation record for clock is accepted, with UTC checked timestamp; algebra, derivative and integral carry no citations. Result type and size are constrained. No external call is performed to the citation URL. Tool inputs are text ≤180 characters, request body ≤2,048 bytes, per-account existing 30 calls/minute per tool, result ≤8,192 answer characters with ≤1 bounded fixed source; underlying parser/term/city and integer-size limits remain. Existing frontend network timeout and cancellation remain; pure algorithms have already bounded operations, not a new general execution runtime. Errors are honest and never invoke an ordinary model as fallback.
 
-Existing ordinary model, clock and algebra namespaces remain byte-compatible for UUID replay, and derivative and integral each have a separate internal namespace; same committed receipt returns original history, mismatched route-kind/edited/locked/cross-owner receipts fail. Concurrent mixed-kind DB collision checks retained. The exact receipt queries use a fixed registered tuple of ordinary, clock, math, derivative and integral namespaces; both replay and guarded commit check every competing kind. Adding another durable tool still requires a reviewed receipt/query compatibility update, not arbitrary capability discovery. Temporary results do not persist as before. In an ordinary model-ready chat, unrelated natural-language/prompt, arithmetic punctuation and file route behavior remains on its existing path; it is not covertly submitted to this registry. Both dispatch and preflight use same closed client registry and existing trim normalization; eligible image/PDF/table/Word/PPTX/comparison routes remain earlier; the derivative and integral explicitly refuse unsupported file/quote/voice/task context before any provider or upload. The inert proposal planner continues to project only the original clock and algebra IDs, and separate durable tasks still support only their original linear algebra scope. Other existing permissions unchanged by this slice: TOD, Sky Dive, files, connectors, public research consent, scheduler, explicit BYOK and shared model, no new automatic actuation.
+Existing ordinary model, clock and algebra namespaces remain byte-compatible for UUID replay, and derivative and integral each have a separate internal namespace; same committed receipt returns original history, mismatched route-kind/edited/locked/cross-owner receipts fail. Concurrent mixed-kind DB collision checks retained. The exact receipt queries use a fixed registered tuple of ordinary, clock, math, derivative and integral namespaces; both replay and guarded commit check every competing kind. Adding another durable tool still requires a reviewed receipt/query compatibility update, not arbitrary capability discovery. Temporary results do not persist as before. In an ordinary model-ready chat, unrelated natural-language/prompt, arithmetic punctuation and file route behavior remains on its existing path; it is not covertly submitted to this registry. Both dispatch and preflight use same closed client registry and existing trim normalization; eligible image/PDF/table/Word/PPTX/comparison routes remain earlier; the derivative and integral explicitly refuse unsupported file/quote/voice/task context before any provider or upload. The inert proposal planner continues to project only the original clock and algebra IDs, and separate durable tasks still support only their original linear algebra scope. Other existing permissions unchanged: TOD, files, connectors, public research consent, scheduler, explicit BYOK and shared model, no new automatic actuation. Sky Dive has only the separately scoped read-only preview described below.
+
+### Sky Dive read-only preview
+
+A separate, nonpersisting **typed source-free preview** uses only the
+original clock and algebra parsers and the same internal closed pure
+calculation/output validation. The ordinary registry metadata,
+endpoint/receipt namespaces, permissions, planner projection and delegated
+task allowlist are unchanged. No capability ID or arguments are supplied by
+the client. A genuine unchanged typed Sky Dive submit uses same-origin
+`POST /api/local-tool-preview` with precisely `message`, saved UUID
+`threadId`, and `generation`. The server independently parses the
+original text against exactly two allowlisted grammars; no arbitrary
+execution, visual/media, speech, new task, model/provider or history path.
+
+The existing signed-in cookie/origin/identity/security gates remain
+authoritative; preview ingress does not select a provider or create a
+workspace. The already-open owner workspace must contain that active
+saved ordinary General conversation; reject accountless, new draft,
+Temporary, TOD, project, locked/archived/Study, assistant paused and
+pending separate tasks. A read-only eligibility check and actual current
+session/generation/disconnection checks run before and after calculation.
+The final non-computing `POST /api/local-tool-preview-scope` accepts only
+`threadId` and `generation`, authenticates the actual owner/session/context
+and rechecks exact saved-thread eligibility, and returns just `ok`,
+`threadId` and `generation`. Both endpoint fences check the actual session
+before the last short state/generation/eligibility read, never after it.
+Neither accepts a caller-supplied tool kind or reads history. The exact JSON
+singleton body is at most 2048 bytes, calculation text at most 180
+characters, separate 30 calculations/minute and 30 scope checks/minute
+per account (existing general account rate still applies), 5s body-read
+and 8s processing eligibility deadline. Output/source rules are the
+existing bounded pure tools. Infrastructure
+or database timeouts may still preclude an answer; nothing retries or
+changes recipient. This new route does not construct `Chat.turn` or an
+ordinary turn/receipt, and it does not claim a new general registry surface.
+
+The Sky Dive client requires actual trusted typed input and submit gesture,
+no file/quote/frame/call/voice/browser/native review, source/saved scope
+eligibility, matching local draft and account/thread/view/generation
+throughout, abort/deadline, and one final fresh actual scoped acknowledgement
+before literal text disclosure, with exact same thread/gen and no further
+await. This does not claim atomicity across browser and server after the
+response. Explicit existing visual-source questions remain on their reviewed
+frame path; clearly compound local question plus another action refuses
+instead of submitting a frame. Neither `show()` nor `speak()` is used for
+the new read-only result. No
+server chat-history/task mutation or model fallback; existing ordinary,
+visual, fixed-action and reviewed media journeys remain separate.
+Tests: [pure/HTTP](../tests/test_sky_local_tool_preview.py),
+[actual browser workflow](../tests/browser_sky_local_tool_preview.py) and
+existing [shared model browser fixture](../tests/browser_shared_main_chat.py).
+Fresh matching Chromium/WebKit and hosted verification are required before
+live; physical mobile and broad multilingual/voice/Sky planning are not
+inferred from these bounded tests.
 
 ### Language and model candidacy (explicitly limited)
 

@@ -197,6 +197,22 @@ call cannot switch to TinyASR; use the configured engine or local dictation.
 Sky Dive never performs an action based solely on speech; review and existing
 controls are still required. No automatic paid or alternate provider fallback.
 
+In a signed-in **saved ordinary General chat**, type a supported current-time
+or algebra question directly into Sky Dive (for example `Time in Abu Dhabi`,
+`சென்னையில் இப்போ என்ன நேரம்?`, `Solve 2x+5=13`). It uses the same bounded
+built-in ChatTPG server calculator as ordinary chat, with pinned IANA timezone
+data for clock results, even when no chat model is ready. The literal
+read-only result is **not saved** and is never read aloud automatically. No
+file, frame, microphone, conversation history, task or provider is submitted;
+only the typed question and authenticated saved-chat scope reach ChatTPG.
+The final no-computation scope check verifies that the same chat remains
+eligible before displaying the result.
+Use a saved unlocked General chat with no pending task, source, call or
+other active review; clear the source and retype if necessary. This pilot
+does not add live Internet search, other tools, spoken/TOD execution,
+guest/Temporary access or general computer control. [Workflow and
+limits](docs/SKYDIVE.md#typed-read-only-clock-and-algebra-preview).
+
 ### Private local speech file review (PCM WAV)
 
 In an ordinary signed-in **General** chat, attach one real local `.wav` and

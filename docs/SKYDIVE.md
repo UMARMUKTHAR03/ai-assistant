@@ -12,6 +12,56 @@ ChatTPG implements a browser screen guide and a separate local desktop helper. O
 
 The screen marker is an ChatTPG guidance overlay; it is not autonomous control of an external desktop app.
 
+## Typed read-only clock and algebra preview
+
+In a signed-in **saved, active ordinary General chat**, open the existing
+compact Sky Dive text composer (or its explicit visual-tools surface with
+no visual source). Type one supported English or Tamil local command and
+press Enter/Send yourself. For example:
+
+- `Time in Abu Dhabi` or `சென்னையில் இப்போ என்ன நேரம்?`
+- `Current time in Dubai and Chennai`
+- `Solve 2x+5=13` or `தீர்க்கவும்: 3x+2=14`
+
+The app automatically chooses the built-in clock or exact real-domain
+algebra calculator, with the same existing parsing and arithmetic as the
+ordinary typed tool. There is no new tool menu, model/key requirement or
+provider fallback. The Sky Dive box shows a literal read-only answer or
+honest clarification, including the pinned IANA 2026f data provenance
+for a successful clock conversion; it is not an external Internet lookup.
+This is calculation on the ChatTPG app server, not a general device-local
+LLM or an offline hosted-site promise.
+
+No chat message, receipt, schedule, task, file, frame, audio, source
+history, memory action, speech playback or new provider permission is
+created by this preview. Both editable drafts remain unchanged. Only the
+typed question plus its saved conversation ID and generation are sent to
+the authenticated same-origin calculation endpoint. A second bounded
+scope-only check carries only that conversation ID and generation, no text
+or second computation. Existing sign-in validation and
+separate media/context permissions remain mandatory. A voice-derived or
+programmatically substituted draft cannot enter this typed pilot; clear
+a voice draft and type a new question. An explicit unsupported compound or
+active frame/call/review is refused without a frame upload or hidden
+provider request; unrelated existing visual and fixed reviewed actions,
+including an explicit clock question about an actually selected screenshot
+or frame, remain on their established reviewed paths. A clearly compound
+local question plus another action is not converted into a visual upload.
+
+The source-free preview only allows an already opened, signed-in, saved
+ordinary General chat. Guest, accountless, unsaved draft, Temporary, TOD,
+project, locked, archived, Study, paused and pending-task scopes do not
+qualify. Changes to account, session, workspace view/thread/generation,
+draft, active media/review, or Stop retire pending output. The final
+scope-only request revalidates the actual session first and then the exact
+current saved-chat eligibility/generation immediately before its bounded
+acknowledgement; generic session success alone is insufficient. The
+calculation endpoint independently checks the same owner/session and
+saved-thread metadata before and after calculation. No fake ordinary turn
+or receipt, client-selected capability or model output can authorize it.
+This is not an atomic cross-database or browser-after-response guarantee:
+a later revocation can always retire the next operation. See [broker workflow and bounds](TOOL_WORKFLOW_REGISTRY.md#sky-dive-read-only-preview).
+
 ## In a voice call
 
 In a Dot call, open Options and choose a camera or a screen. Check the local preview. ChatTPG sends one still frame with each spoken question while sharing is on. For a question about current news, weather or another live source, **Stop sharing** first. A shared frame switches that turn to visual guidance. The model cannot continuously watch a video or hear its soundtrack from these frames.

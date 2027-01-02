@@ -298,19 +298,8 @@ def _validate_output(spec, answer, sources):
     return ToolResult(answer, tuple(validated))
 
 
-def execute(request, scope, *, current: Callable[[], bool]):
-    """Execute one registered pure, bounded tool only. Reject stale result.
-
-    `current` is a server-owned session/generation/cancellation predicate.
-    The caller also holds the existing owner DB/thread and commit fences. The
-    v1 algorithms already have strict input/operation bounds; no subprocess,
-    arbitrary evaluator, provider, callable from user, or generic HTTP dispatch.
-    """
-    authorize(request, scope)
-    if not callable(current):
-        raise ToolRejected("Invalid deterministic execution scope.")
-    if current() is not True:
-        raise ToolCancelled
+def _compute(request):
+    # Only prepared and authorized internal callers reach this closed dispatch.
     if request.capability is CLOCK:
         output=current_clock.clock_answer(request.legacy_query())
         if type(output) is not tuple or len(output) != 2:
@@ -324,6 +313,67 @@ def execute(request, scope, *, current: Callable[[], bool]):
         answer, sources = polynomial_integral.solve(request.arguments), []
     else:
         raise ToolRejected("Unknown deterministic capability.")
+    return answer, sources
+
+
+def execute(request, scope, *, current: Callable[[], bool]):
+    """Execute one registered pure, bounded tool only. Reject stale result.
+
+    `current` is a server-owned session/generation/cancellation predicate.
+    The caller also holds the existing owner DB/thread and commit fences. The
+    v1 algorithms already have strict input/operation bounds; no subprocess,
+    arbitrary evaluator, provider, callable from user, or generic HTTP dispatch.
+    """
+    authorize(request, scope)
+    if not callable(current):
+        raise ToolRejected("Invalid deterministic execution scope.")
+    if current() is not True:
+        raise ToolCancelled
+    answer, sources = _compute(request)
     if current() is not True:
         raise ToolCancelled
     return _validate_output(request.capability, answer, sources)
+
+
+@dataclass(frozen=True)
+class PreviewScope:
+    # Nonpersisting saved General conversation, not a Chat.turn receipt or a
+    # client-selected capability. The authenticated handler checks the real
+    # owner DB, current session, generation, pending task and conversation.
+    thread_id: str
+    generation: int
+
+
+def prepare_preview(message):
+    """Exactly one original-text clock/algebra parser; no client tool selector."""
+    if type(message) is not str or not 1 <= len(message) <= 180 or message.strip() != message:
+        raise ToolRejected("Use a supported typed clock or algebra question.")
+    choices = []
+    for spec in (CLOCK, ALGEBRA):
+        try:
+            choices.append(prepare(spec, message))
+        except ToolRejected:
+            pass
+    if len(choices) != 1:
+        raise ToolRejected("Use one supported typed clock or algebra question.")
+    return choices[0]
+
+
+def execute_preview(message, scope, *, current):
+    """Only the explicitly allowlisted, nonpersisting preview surface.
+
+    This does not construct an ordinary turn, receipt, or task, and does not
+    authorize a general registry/planner operation on another surface.
+    """
+    if (type(scope) is not PreviewScope or type(scope.thread_id) is not str
+            or not _UUID.fullmatch(scope.thread_id) or type(scope.generation) is not int
+            or not 0 <= scope.generation <= (1 << 53) - 1 or not callable(current)):
+        raise ToolRejected("Choose an active saved ordinary chat.")
+    request = prepare_preview(message)
+    if current(scope) is not True:
+        raise ToolCancelled
+    answer, sources = _compute(request)
+    result = _validate_output(request.capability, answer, sources)
+    if current(scope) is not True:
+        raise ToolCancelled
+    return request.capability, result

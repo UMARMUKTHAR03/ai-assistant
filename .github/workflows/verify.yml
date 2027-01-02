@@ -121,6 +121,10 @@ jobs:
         run: python -m tests.browser_polynomial_derivative
       - name: Verify exact indefinite polynomial integral in ordinary chat in Chromium and WebKit
         run: python -m tests.browser_polynomial_integral
+      - name: Verify typed source-free Sky Dive clock and algebra preview in Chromium and WebKit
+        run: |
+          python -m tests.browser_sky_local_tool_preview
+          SKY_PREVIEW_ENGINE=webkit SKY_PREVIEW_WIDTHS=390 python -m tests.browser_sky_local_tool_preview
       - name: Check expired workspace session and replacement-cookie isolation
         run: |
           python -m tests.browser_workspace_session

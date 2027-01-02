@@ -1257,7 +1257,7 @@ class Handler(BaseHTTPRequestHandler):
         /api/avatar-image /api/calls /api/memory /api/skydive /api/workspace
         /api/shared-free-text /api/shared-free-text/status /api/shared-free-text/cancel /api/transcribe
         /api/transcribe/preview /api/slack /api/tts /api/call-end /api/attachments
-        /api/reactions /api/messages/version /api/chat /api/current-clock /api/math-solve /api/math-derivative /api/math-integral /api/image/convert /v1/text /v1/mic
+        /api/reactions /api/messages/version /api/chat /api/local-tool-preview /api/local-tool-preview-scope /api/current-clock /api/math-solve /api/math-derivative /api/math-integral /api/image/convert /v1/text /v1/mic
         /v1/mic/preview /v1/mic-draft /v1/files /v1/images /v1/search /v1/research
         /auth/register /auth/login /auth/logout /auth/password /auth/logout-others
         /auth/firebase/login /auth/firebase/session /auth/firebase/verification-email
@@ -1789,7 +1789,9 @@ class Handler(BaseHTTPRequestHandler):
         size = int(lengths[0]) if lengths else 0
         path = self.path.partition("?")[0]
         limit = 2 * 1024 * 1024  # 60s raw mono PCM or >1 MiB base64 file + JSON.
-        if path == "/api/image/convert":
+        if path in ("/api/local-tool-preview", "/api/local-tool-preview-scope"):
+            limit = 2048
+        elif path == "/api/image/convert":
             from backend.local_image_tools import MAX_INPUT_BYTES
             limit = MAX_INPUT_BYTES
         elif path == "/api/attachments":
@@ -1817,6 +1819,8 @@ class Handler(BaseHTTPRequestHandler):
             return
         if not self._is_local():
             return
+        if self.path in ("/api/local-tool-preview", "/api/local-tool-preview-scope"):
+            return self._local_tool_preview(verify_only=self.path == "/api/local-tool-preview-scope")
         local_capability=tool_registry.by_route(self.path)
         if local_capability is not None:
             return self._exact_chat(spec=local_capability)
@@ -2105,6 +2109,111 @@ class Handler(BaseHTTPRequestHandler):
         self._typed_reply(message, attachments, request_id, generation, stream=stream, reuse_from=reuse_from,
                           edit_message_id=edit_message_id, thread_id=thread_id,
                           study_mode=study_mode, plan_only=plan_only, personalized=payload.get("personalized") is True, draft_project=payload.get("draftProject", "General"), draft_project_id=payload.get("draftProjectId"), gemini_context_consent=context_consent)
+
+    def _local_tool_preview(self, *, verify_only):
+        """Read-only clock/algebra preview or final non-computing scope check."""
+        self.close_connection = True
+        accounts = getattr(self.server, "accounts", None)
+        # Keep the existing Account middleware cookie/origin checks; no
+        # accountless/local bypass, provider revision or alternate context.
+        if (not accounts or not getattr(self, "owner", None) or not getattr(self, "session_id", None)
+                or len(self.headers.get_all("X-Oxygen-Workspace-Context", [])) != 1
+                or len(self.headers.get_all("Cookie", [])) != 1
+                or len(self.headers.get_all("Origin", [])) != 1
+                or self.headers.get_all("Sec-Fetch-Site") not in (None, ["same-origin"])
+                or any(self.headers.get_all(name) for name in (
+                    "X-Oxygen-Provider", "X-Oxygen-Audio-STT", "X-Oxygen-Audio-TTS"))):
+            return self._json(403, {"error": "Open the signed-in workspace to use a private read-only preview."})
+        rate_scope = "local-tool-preview-scope:" if verify_only else "local-tool-preview:"
+        if not accounts.allow(rate_scope + self.owner, 30):
+            return self._json(429, {"error": "Please wait a minute before another read-only preview."})
+        deadline = perf_counter() + 8
+        try:
+            lengths = self.headers.get_all("Content-Length") or []
+            if (len(lengths) != 1 or not re.fullmatch(r"[0-9]{1,4}", lengths[0])
+                    or not 0 < int(lengths[0]) <= 2048
+                    or self.headers.get_all("Content-Type") != ["application/json"]
+                    or self.headers.get_all("Transfer-Encoding") or self.headers.get_all("Content-Encoding")):
+                raise ValueError
+            # Bound body reception even for a non-hosted account server. No
+            # partial/duplicate JSON keys, trailing bytes or non-UTF8 encoding.
+            length = int(lengths[0])
+            raw = bytearray()
+            previous_timeout = self.connection.gettimeout()
+            try:
+                body_deadline = min(deadline, perf_counter() + 5)
+                while len(raw) < length:
+                    remaining = body_deadline - perf_counter()
+                    if remaining <= 0:
+                        raise ValueError
+                    self.connection.settimeout(remaining)
+                    chunk = self.rfile.read1(length - len(raw))
+                    if not chunk:
+                        raise ValueError
+                    raw.extend(chunk)
+            finally:
+                self.connection.settimeout(previous_timeout)
+            def unique(pairs):
+                result = {}
+                for key, value in pairs:
+                    if key in result:
+                        raise ValueError
+                    result[key] = value
+                return result
+            def invalid_constant(_):
+                raise ValueError
+            data = json.loads(raw.decode("utf-8"), object_pairs_hook=unique, parse_constant=invalid_constant)
+            required = {"threadId", "generation"} if verify_only else {"message", "threadId", "generation"}
+            if type(data) is not dict or set(data) != required:
+                raise ValueError
+            message, thread, generation = data.get("message"), data["threadId"], data["generation"]
+            if (type(thread) is not str or call_uuid(thread) != thread
+                    or type(generation) is not int or not 0 <= generation <= (1 << 53) - 1):
+                raise ValueError
+            scope = tool_registry.PreviewScope(thread, generation)
+        except (ValueError, TypeError, RecursionError, OSError):
+            return self._json(400, {"error": "Use one supported typed clock or algebra question in a saved ordinary chat."})
+
+        def current(expected):
+            if (expected != scope or perf_counter() >= deadline or self._client_disconnected()
+                    or not accounts.session_current(self.session_id, self.owner)):
+                return False
+            state = self.chat.state
+            remaining = deadline - perf_counter()
+            if remaining <= 0 or not state.lock.acquire(timeout=remaining):
+                return False
+            try:
+                state.check_generation(generation)
+                # Read only eligibility metadata; never read conversation text
+                # or call history, touch task receipts, or construct a turn.
+                with closing(storage.connect(self.chat.database)) as db:
+                    row = db.execute("SELECT paused FROM assistant_profile WHERE id=1").fetchone()
+                    eligible = bool(row and row[0] == 0 and db.execute(
+                        "SELECT 1 FROM conversations WHERE id=? AND mode='chat' AND space='General' AND locked=0 AND archived=0 AND study=0",
+                        (thread,)).fetchone() and not delegated_tasks.pending(db, thread))
+                # The potentially delayed actual session lookup is ABOVE this
+                # final state fence, never after it. A lock/reboot that wins
+                # during that lookup cannot return stale eligibility.
+                state.check_generation(generation)
+                return bool(eligible and perf_counter() < deadline and not self._client_disconnected())
+            finally:
+                state.lock.release()
+
+        try:
+            if verify_only:
+                # No second computation, message, tool selector or receipt.
+                if current(scope) is not True:
+                    raise tool_registry.ToolCancelled
+                return self._json(200, {"ok": True, "threadId": thread, "generation": generation})
+            capability, result = tool_registry.execute_preview(message, scope, current=current)
+            return self._json(200, {"answer": result.answer, "sources": result.message_sources(),
+                                    "capability": capability.id, "threadId": thread, "generation": generation})
+        except tool_registry.ToolRejected:
+            return self._json(400, {"error": "Use one supported typed clock or algebra question in a saved ordinary chat."})
+        except (tool_registry.ToolCancelled, AssistantUnavailable):
+            return self._json(409, {"error": "Read-only preview stopped, or the saved ordinary chat is unavailable."})
+        except sqlite3.Error:
+            return self._database_error(None)
 
     def _exact_chat(self, *, spec):
         """Authenticated deterministic typed chat; never consult a provider."""

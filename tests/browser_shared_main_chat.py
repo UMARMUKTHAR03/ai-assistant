@@ -82,6 +82,22 @@ def run_case(browser,width,height):
                 ready(page,"document.body.innerText.includes('LHS = 13, RHS = 13') && !pendingTextTurns.size")
                 expect(page.get_by_role('dialog',name='Free demo',exact=True)).to_have_count(0)
                 assert posts[-1]==origin+'/api/math-solve' and not payloads and not personal and not source_calls and page.evaluate('!profile?.onlineResearch')
+                # Sky Dive reuses those same pure tools without selecting a
+                # shared model or creating an ordinary message/receipt.
+                prior_messages=page.evaluate("()=>visibleMessages.map(x=>[x.role,x.content])")
+                page.locator('#message').fill('Keep shared-model draft')
+                old_sky_speech=page.evaluate("()=>window.prefs.skySpeech")
+                page.evaluate("()=>{window.prefs.skySpeech=true;window.openSkydive();}")
+                sky=page.locator('#skydive');control=sky.get_by_role('textbox',name='Control computer',exact=True)
+                expect(control).to_be_visible()
+                control.fill('Solve 3x+2=14');control.press('Enter')
+                expect(sky.locator('.sky-result')).to_contain_text('x = 4')
+                expect(sky.locator('.sky-result')).to_contain_text('not saved')
+                assert posts[-2:]==[origin+'/api/local-tool-preview',origin+'/api/local-tool-preview-scope'] and not payloads and not personal and not source_calls
+                assert page.evaluate("()=>window.sharedDemoSelected()&&!profile?.onlineResearch")
+                assert page.evaluate("()=>visibleMessages.map(x=>[x.role,x.content])")==prior_messages
+                expect(page.locator('#message')).to_have_value('Keep shared-model draft')
+                page.evaluate("value=>{window.closeSkydive();window.prefs.skySpeech=value;}",old_sky_speech)
                 # The new deterministic derivative is not a shared model turn.
                 page.locator('#message').fill('Differentiate 3x^4 - 2x^2 + 5x - 7')
                 expect(page.locator('#send')).to_have_accessible_description('Built-in polynomial derivative calculator. No model or external Internet lookup.')

@@ -162,6 +162,10 @@
         returnFocus,
         escapeTime = 0, mediaEpoch = 0,
         lastTarget = null, handoff = null, browserArm = null, browserArmTimer = null, sharedSpeechConsent = null, personalSpeechConsent = null, submitGesture = null;
+    // Only a real text input event and its exact unchanged submit gesture
+    // can enter the new no-source preview. A voice/native/programmatic draft
+    // is not a typed tool command. Clear a voice draft before typing a new one.
+    let typedDraft = null, voiceDraft = false, previewWork = null, previewShown = false, mediaOpening = null;
     const DIRECT_BROWSER_MS = 180_000, DIRECT_BROWSER_MAX = 5;
     const DIRECT_SITES = new Map([
         ["open youtube",["YouTube","https://www.youtube.com/"]],
@@ -319,6 +323,11 @@
         s.tinyController.abort();s.tinyEngine?.cancel();s.tinyEngine=null;
     }
     function cancel() {
+        if (previewWork) {
+            clearInterval(previewWork.timer);
+            previewWork = null;
+        }
+        previewShown = false;
         window.cancelSharedVoiceScope?.("sky");
         reviewedCommand = null;
         discardPicker();
@@ -348,6 +357,7 @@
         mediaEpoch++;
         cancel();
         source.stop();
+        typedDraft = null; voiceDraft = false; mediaOpening = null;
         field.value = "";
         lastAction = null;
         result.textContent = status;
@@ -509,10 +519,11 @@
     }
     function mode(value) {
         if (perform !== value) {
+            typedDraft = null;
             disarmBrowser();
             sharedSpeechConsent = personalSpeechConsent = null;
         }
-        if (perform !== value && (recording || speechWork || reviewedCommand || lastAction)) {
+        if (perform !== value && (recording || speechWork || reviewedCommand || lastAction || previewWork)) {
             cancel(); lastAction = null;
             result.textContent = "Mode changed. Recording or action canceled.";
         }
@@ -564,7 +575,9 @@
         const epoch = ++mediaEpoch;
         lastAction = null;
         cancel();
+        typedDraft = null;
         const opening = source.open(kind, file, { keepScreenFocus: kind === "screen" });
+        const reservation = mediaOpening = {version: source.version};
         result.textContent = kind === "screen" || kind === "camera"
             ? "Waiting for your browser’s sharing permission. Nothing is sent."
             : "Opening your local picture or video. Nothing is sent.";
@@ -576,6 +589,8 @@
                 : "Local preview only. Select and review a frame before sending." ;
         } catch (e) {
             if (epoch === mediaEpoch && !host.hidden) result.textContent = e.message;
+        } finally {
+            if (mediaOpening === reservation) mediaOpening = null;
         }
     }
     function openDesktopCompanion(transferred = "") {
@@ -675,6 +690,7 @@
     function openSharedDraft() {
         if (host.hidden || source.mode || activeCall || capture || window.sharedVoiceBusy?.()) return;
         cancel();
+        typedDraft = null; voiceDraft = true;
         lastAction = null;
         const before = field.value, epoch = mediaEpoch, mini = host.classList.contains("mini"), actionMode = perform;
         window.openSharedVoice?.({scope:"sky", seconds:20,
@@ -1015,6 +1031,7 @@
         }
         if (!tiny && !sharedSpeech && !personalSTT && !allowTranscription()) return;
         cancel(); lastAction = null;
+        typedDraft = null; voiceDraft = true;
         const session = (recording = {
             chunks: [], frames: 0, ready: false, voiced: 0, lastVoice: 0, heardSpeech: false, noise: 0.0025,
             compact, oneAction, perform, sourceMode: source.mode, account: window.account, baseDraft: field.value,
@@ -1323,11 +1340,146 @@
             field.focus({preventScroll:true});
         }));
     }
-    field.addEventListener("input",()=>{
+    field.addEventListener("input",event=>{
+        if (event.isTrusted && !field.value) voiceDraft = false;
+        typedDraft = event.isTrusted && !voiceDraft && !recording && !speechWork && !source.mode ? field.value : null;
+        if (previewShown) { previewShown = false; result.replaceChildren(); }
         if (!reviewedCommand && !lastAction && !recording && !speechWork && !active) return;
         cancel(); lastAction = null;
         result.textContent="Draft changed. Recording or action canceled. Send it to review the new action.";
     });
+    // Existing ordinary-chat classifiers are hints, not authority. The new
+    // endpoint independently parses the original text and requires exactly
+    // one allowlisted capability. Compound near matches only refuse here;
+    // they can never invoke another action, visual upload or hidden readout.
+    function localPreviewIntent(question) {
+        const only = value => {
+            const selected = [window.currentClockIntent?.(value) === true && "local.current_clock",
+                window.localMathIntent?.(value) === true && "local.exact_algebra"].filter(Boolean);
+            return selected.length === 1 ? selected[0] : selected.length ? "refuse" : null;
+        };
+        const parts = question.split(/;|[\r\n]|(?:,?\s+(?:and then|then|and|மற்றும்|பிறகு)\s+)/iu);
+        const actionParts = question.split(/;|[\r\n]|(?:,?\s+(?:and then|then|and|மற்றும்|பிறகு)\s+)|,\s*|\s*&\s*|[.?!]\s+/iu);
+        const imperative = value => /^(?:(?:open|search|send|upload|delete|create|change|click|launch|record|show|solve|find|calculate|translate)\b|(?:திற|தேடு|அனுப்பு|நீக்கு|காட்டு|தீர்க்கவும்|கணக்கிடு)(?:\s|:|$))/iu.test(value);
+        // Refusal only: two DISTINCT explicit action/known-command parts.
+        // Commas in locations, decimal points and two-city clock questions
+        // do not themselves imply a compound; ordinary narrative stays old.
+        if (actionParts.some((part,i) => only(part.trim()) &&
+            actionParts.some((other,j) => j!==i && imperative(other.trim())))) return "refuse";
+        const exact = only(question);
+        // The existing clock parser treats an arbitrary alphabetic location
+        // as a clarification. A single explicitly referenced actual visual
+        // source is instead the user's existing reviewed frame question.
+        if (exact==="local.current_clock" && source.mode && parts.length===1 &&
+            (/\b(?:in|on|at) (?:(?:this|the|my)(?: (?:selected|shared|current))?|selected|shared|current) (?:screen(?:shot)?|screen shot|frame|image|picture|photo|video|camera)(?: right now| now| today)?[ .?!]*$/iu.test(question) ||
+             /^(?:(?:this|the|my)(?: (?:selected|shared|current))?|selected|shared|current) (?:screen(?:shot)?|screen shot|frame|image|picture|photo|video|camera) (?:time now|current time|local time|date today|current date|local date)[ .?!]*$/iu.test(question) ||
+             /^(?:(?:இப்ப|இப்போ|இப்போது|இப்பொழுது|தற்போது|இன்று)\s+)?(?:இந்த|தேர்ந்தெடுத்த|பகிர்ந்த)\s+(?:படத்தில்|புகைப்படத்தில்|திரையில்|ஸ்கிரீன்ஷாட்டில்|வீடியோவில்|ஃப்ரேமில்)\s+/u.test(question))) return null;
+        if (exact) return exact;
+        return parts.length > 1 && only(parts[0].trim()) ? "refuse" : null;
+    }
+    function localPreviewAllowed(controller = null) {
+        // The keyed Study control itself is unavailable with no model; its
+        // preflight cannot stand in for actual saved-thread eligibility.
+        const eligible = meta => meta?.id === activeThreadId && meta.mode === "chat" && meta.space === "General" &&
+            meta.locked === false && meta.archived === false && meta.studyMode === false &&
+            (!meta.delegatedTask || ["completed","failed","cancelled"].includes(meta.delegatedTask.state));
+        const listed = threadListData.find(item => item.id === activeThreadId);
+        const routed = routeConversationMeta?.id === activeThreadId ? routeConversationMeta : null;
+        return Boolean(sameScope(scopedAccount()) && !document.hidden && !host.hidden &&
+            savedRouteId(activeThreadId) && /^[0-9a-f-]{36}$/.test(activeThreadId) &&
+            eligible(routed || listed) && (!listed || eligible(listed)) && !window.studyChanging?.() &&
+            currentClockScope() && currentWorkspaceRoute()[0] === "chat" && workMode === "chat" && !$(".chat").hidden &&
+            !selectedFiles.length && !activeReplyQuote && !readingFiles && !composing &&
+            !activeCall && !pendingCallSetup && !handleCallText && !capture && !activeSendingTurn() &&
+            !window.sharedVoiceBusy?.() && !window.providerMutationBusy?.() &&
+            !recording && !speechWork && !tinyOwner && !source.mode && !selectedFrame &&
+            !source.url && !source.video.srcObject && !(mediaOpening && mediaOpening.version === source.version) &&
+            !pendingPicker && !browserArm && !handoff && !reviewedCommand && !lastAction &&
+            !browserOpen && !window.chatTPGDocumentCompanion?.active?.() && !$("dialog[open]") &&
+            (!active || active === controller));
+    }
+    async function localPreview(question, capability, trusted) {
+        // Check outstanding media/review/voice before cancel() could erase
+        // their evidence. Unlike a visual question, this never sends a frame.
+        if (capability === "refuse") {
+            result.textContent = "Use one supported clock or algebra question at a time. Nothing was sent.";
+            return;
+        }
+        if (!localPreviewAllowed()) {
+            result.textContent = "Open an active saved ordinary General chat with no pending task, source, call or action review. Clear the source first. Draft kept; nothing was sent.";
+            return;
+        }
+        if (!trusted || typedDraft !== field.value || voiceDraft) {
+            result.textContent = "Type a new clock or algebra question and press Enter or Send yourself. Nothing was sent.";
+            return;
+        }
+        cancel();
+        const snap = {...scopedAccount(),thread:activeThreadId,epoch:threadEpoch,view:workspaceViewEpoch,
+            generation:assistantGeneration,media:mediaEpoch,sourceVersion:source.version,
+            draft:field.value,chatDraft:input.value,mini:host.classList.contains("mini"),mode:perform};
+        const controller = active = new AbortController();
+        const work = previewWork = {controller,timer:null};
+        const current = () => active === controller && previewWork === work && !controller.signal.aborted &&
+            sameScope(snap) && localPreviewAllowed(controller) && snap.thread === activeThreadId &&
+            snap.epoch === threadEpoch && snap.view === workspaceViewEpoch && snap.generation === assistantGeneration &&
+            snap.media === mediaEpoch && snap.sourceVersion === source.version &&
+            snap.draft === field.value && snap.chatDraft === input.value &&
+            snap.mini === host.classList.contains("mini") && snap.mode === perform;
+        const label = capability === "local.current_clock" ? "Built-in clock" : "Built-in algebra";
+        result.textContent = label + " · Read-only preview. No model, file or audio; not saved.";
+        sendButton.disabled = true;
+        sendButton.setAttribute("aria-busy","true");
+        work.timer = setInterval(() => {
+            if (current()) return;
+            if (previewWork !== work) return;
+            cancel();
+            if (!host.hidden && sameScope(snap) && snap.thread === activeThreadId)
+                result.textContent = "Read-only preview stopped. Draft kept.";
+        },100);
+        try {
+            const data = await boundedDictationRequest("/api/local-tool-preview", {
+                method:"POST",cache:"no-store",headers:{"Content-Type":"application/json"},
+                body:JSON.stringify({message:question,threadId:snap.thread,generation:snap.generation})
+            },8000,controller.signal,"Read-only preview timed out.");
+            if (!current()) return;
+            if (!data || typeof data !== "object" || Object.keys(data).sort().join(",") !== "answer,capability,generation,sources,threadId" ||
+                data.capability !== capability || data.threadId !== snap.thread || data.generation !== snap.generation ||
+                typeof data.answer !== "string" || !data.answer || [...data.answer].length > 8192 ||
+                !Array.isArray(data.sources) || data.sources.length > (capability === "local.current_clock" ? 1 : 0) ||
+                data.sources.some(item => !item || Object.keys(item).sort().join(",") !== "dateType,publisher,retrieved,title,url" ||
+                    item.publisher !== "IANA" || item.title !== "IANA time zone database 2026f" ||
+                    item.url !== "https://www.iana.org/time-zones/releases/2026f" || item.dateType !== "retrieved" ||
+                    typeof item.retrieved !== "string" || item.retrieved.length > 64 || !Number.isFinite(Date.parse(item.retrieved))))
+                throw Error("Invalid read-only preview.");
+            // A generic session boolean cannot prove that the saved chat
+            // remained eligible while the calculation response was delayed.
+            // Fresh same-origin owner/session + exact saved metadata check;
+            // no second tool execution, content/history read or receipt.
+            const verified = await boundedDictationRequest("/api/local-tool-preview-scope",{
+                method:"POST",cache:"no-store",headers:{"Content-Type":"application/json"},
+                body:JSON.stringify({threadId:snap.thread,generation:snap.generation})
+            },5000,controller.signal,"Workspace preview scope could not be confirmed.");
+            if (!current()) return;
+            if (!verified || Object.keys(verified).sort().join(",")!=="generation,ok,threadId" ||
+                verified.ok!==true || verified.threadId!==snap.thread || verified.generation!==snap.generation)
+                throw Error("Workspace preview scope could not be confirmed.");
+            result.textContent = label + " · Read-only preview (not saved)\n\n" + data.answer +
+                (data.sources.length ? "\n\nSource: " + data.sources[0].title + " · " + data.sources[0].url : "");
+            previewShown = true;
+            // Deliberately no show()/speak(), frame history, provider, task,
+            // composer mutation or follow-up action. This is literal text.
+        } catch (error) {
+            if (current()) result.textContent = "Read-only preview unavailable or stopped. Draft kept. No model fallback.";
+        } finally {
+            clearInterval(work.timer);
+            if (previewWork === work) {
+                if (!current() && !host.hidden && sameScope(snap) && snap.thread === activeThreadId)
+                    result.textContent = "Read-only preview stopped. Draft kept.";
+                previewWork = null; active = null;
+                sendButton.disabled = false; sendButton.removeAttribute("aria-busy");
+            }
+        }
+    }
     async function local(question, trusted = false) {
         const fixed=fixedCommand(question) || contextualCommand(question);
         if(fixed?.info){lastAction=null;show(fixed.info);return;}
@@ -1491,6 +1643,8 @@
             performance.now()-gesture.at<1000;
         const question = field.value.trim();
         if (!question || host.hidden || workspaceSessionBlocked || document.hidden) return;
+        const previewIntent = localPreviewIntent(question);
+        if (previewIntent) { await localPreview(question,previewIntent,trusted); return; }
         if (activeCall) {
             result.textContent = "Draft kept. End the active call to review a Sky Dive action.";
             return;

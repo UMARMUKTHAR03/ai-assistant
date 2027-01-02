@@ -245,5 +245,5 @@
         d.addEventListener("close",()=>{if(session===s) stop();},{once:true});
     }
     window.addEventListener("pagehide",stop);
-    window.chatTPGDocumentCompanion=Object.freeze({open,stop,isDocumentRequest:text=>typeof text==="string" && text.length<=160 && Boolean(launchProposal(text) || typedProposal(text,"Notepad"))});
+    window.chatTPGDocumentCompanion=Object.freeze({open,stop,active:()=>Boolean(session),isDocumentRequest:text=>typeof text==="string" && text.length<=160 && Boolean(launchProposal(text) || typedProposal(text,"Notepad"))});
 })();
