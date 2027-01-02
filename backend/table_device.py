@@ -84,6 +84,14 @@ XLSX_CELL_URL=PREFIX+'xlsx-cell-edit-2.0.1-173dd929c8bb.js'
 XLSX_CELL_BUNDLE_BYTES=96811
 XLSX_CELL_BUNDLE_SHA='173dd929c8bb3069e8e0ff802ac14a7ce6a89af31f9f49256abf7a79b0ce14c5'
 
+# Separate complete exact grouped table summary. Every older tool pin is unchanged.
+GROUP_WORKER=ROOT/'web/table_group_worker.js'
+GROUP_PINS={GROUP_WORKER:(11311,'fd64495b134b0aee679e524278c7fdfbc60ca29cfff28489fa48b4945012037f')}
+GROUP_URL=PREFIX+'group-bf7ce197c862.js'
+GROUP_BUNDLE_BYTES=31425
+GROUP_BUNDLE_SHA='bf7ce197c8627064bc1816685d6c4c3694d1719ea7f6192bf6e1191eec59f435'
+
+
 
 def snapshot(path,pins=None):
     size,digest=(PINS if pins is None else pins)[path]
@@ -112,7 +120,7 @@ def handle(h):
             candidate='http://'+host[0]
             if h.headers.get_all('Origin') in (None,[candidate]) and h.headers.get_all('Sec-Fetch-Site') in (None,['same-origin'],['none']):origin=candidate
     if not origin:_respond(h,403,b'Open ChatTPG at its own address.');return True
-    if h.path not in (URL,PREFIX+'LICENSE',XLSX_URL,SAX_LICENSE,COMBINE_URL,CONVERT_URL,LINE_URL,DEDUP_URL,TRANSFORM_URL,CALCULATED_URL,JOIN_URL,XLSX_CSV_URL,XLSX_CELL_URL):
+    if h.path not in (URL,PREFIX+'LICENSE',XLSX_URL,SAX_LICENSE,COMBINE_URL,CONVERT_URL,LINE_URL,DEDUP_URL,TRANSFORM_URL,CALCULATED_URL,JOIN_URL,XLSX_CSV_URL,XLSX_CELL_URL,GROUP_URL):
         _respond(h,404,b'On-device table tool unavailable.');return True
     try:
         license=snapshot(VENDOR/'LICENSE')
@@ -162,6 +170,11 @@ def handle(h):
             body=b'/*\n'+license+b'\n*/\n'+snapshot(VENDOR/'papaparse.min.js')+b'\n;\n'+snapshot(CALCULATED_WORKER,CALCULATED_PINS)
             if len(body)!=CALCULATED_BUNDLE_BYTES or hashlib.sha256(body).hexdigest()!=CALCULATED_BUNDLE_SHA:
                 raise ValueError('Calculated-column bundle integrity mismatch.')
+            mime='text/javascript; charset=utf-8'
+        elif h.path==GROUP_URL:
+            body=b'/*\n'+license+b'\n*/\n'+snapshot(VENDOR/'papaparse.min.js')+b'\n;\n'+snapshot(GROUP_WORKER,GROUP_PINS)
+            if len(body)!=GROUP_BUNDLE_BYTES or hashlib.sha256(body).hexdigest()!=GROUP_BUNDLE_SHA:
+                raise ValueError('Grouped table summary bundle integrity mismatch.')
             mime='text/javascript; charset=utf-8'
         elif h.path==JOIN_URL:
             body=b'/*\n'+license+b'\n*/\n'+snapshot(VENDOR/'papaparse.min.js')+b'\n;\n'+snapshot(JOIN_WORKER,JOIN_PINS)

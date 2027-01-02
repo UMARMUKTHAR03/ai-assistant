@@ -17,6 +17,23 @@ PDF_SUFFIX_SHA='1657078dea407c9ec50dc45c6bca1bbf6a30bca6ad769544365b906f6aa68a99
 PDF_SUFFIX_BYTES=9320
 PDF_URL=PREFIX+'compose-1657078dea40.js'
 
+# Separate exact canonical image-PDF page selection. Old editor and writer pins unchanged.
+PAGES_SUFFIX=ROOT/'web/image_pdf_pages_worker.js'
+PAGES_SUFFIX_BYTES=12143
+PAGES_SUFFIX_SHA='8cd9cfd21a66500003bc71329f21b4d4fc2c032147cf1907bfd93699abdb51f5'
+PAGES_BUNDLE_BYTES=25092
+PAGES_BUNDLE_SHA='fa160215967732f7cce6dd88cf00161cce3bc06cc9ebdfbeb608513e0fbf1605'
+PAGES_URL=PREFIX+'pages-fa1602159677.js'
+
+# Separate exact embedded JPEG copy. Old editor/composition/page-selection pins unchanged.
+JPEGS_SUFFIX=ROOT/'web/image_pdf_jpegs_worker.js'
+JPEGS_SUFFIX_BYTES=11978
+JPEGS_SUFFIX_SHA='bbeb20709429c7013e64136742f61a2c2b211c75dcd1b56ab0fe65a406c1b08c'
+JPEGS_BUNDLE_BYTES=24927
+JPEGS_BUNDLE_SHA='9e41ca3ef18e999cb18d9cf43178566065f2b210cb596498387e3306012612fa'
+JPEGS_URL=PREFIX+'jpegs-9e41ca3ef18e.js'
+
+
 
 def handle(h):
     path=h.path.partition('?')[0]
@@ -35,7 +52,7 @@ def handle(h):
             candidate='http://'+host[0]
             if h.headers.get_all('Origin') in (None,[candidate]) and h.headers.get_all('Sec-Fetch-Site') in (None,['same-origin'],['none']):origin=candidate
     if not origin:_respond(h,403,b'Open ChatTPG at its own address.');return True
-    if h.path not in (URL,PDF_URL):_respond(h,404,b'On-device image tool unavailable.');return True
+    if h.path not in (URL,PDF_URL,PAGES_URL,JPEGS_URL):_respond(h,404,b'On-device image tool unavailable.');return True
     try:
         opened,identity=_open_asset(WORKER,WORKER_BYTES)
         with opened as f:
@@ -47,6 +64,20 @@ def handle(h):
                 suffix=f.read(PDF_SUFFIX_BYTES+1)
                 if len(suffix)!=PDF_SUFFIX_BYTES or hashlib.sha256(suffix).hexdigest()!=PDF_SUFFIX_SHA or _identity(os.fstat(f.fileno()))!=identity:raise ValueError('PDF composition worker integrity mismatch.')
             body+=b'\n;\n'+suffix
+        elif h.path==PAGES_URL:
+            opened,identity=_open_asset(PAGES_SUFFIX,PAGES_SUFFIX_BYTES)
+            with opened as f:
+                suffix=f.read(PAGES_SUFFIX_BYTES+1)
+                if len(suffix)!=PAGES_SUFFIX_BYTES or hashlib.sha256(suffix).hexdigest()!=PAGES_SUFFIX_SHA or _identity(os.fstat(f.fileno()))!=identity:raise ValueError('Image-PDF page worker integrity mismatch.')
+            body+=b'\n;\n'+suffix
+            if len(body)!=PAGES_BUNDLE_BYTES or hashlib.sha256(body).hexdigest()!=PAGES_BUNDLE_SHA:raise ValueError('Image-PDF page bundle integrity mismatch.')
+        elif h.path==JPEGS_URL:
+            opened,identity=_open_asset(JPEGS_SUFFIX,JPEGS_SUFFIX_BYTES)
+            with opened as f:
+                suffix=f.read(JPEGS_SUFFIX_BYTES+1)
+                if len(suffix)!=JPEGS_SUFFIX_BYTES or hashlib.sha256(suffix).hexdigest()!=JPEGS_SUFFIX_SHA or _identity(os.fstat(f.fileno()))!=identity:raise ValueError('Image-PDF JPEG worker integrity mismatch.')
+            body+=b'\n;\n'+suffix
+            if len(body)!=JPEGS_BUNDLE_BYTES or hashlib.sha256(body).hexdigest()!=JPEGS_BUNDLE_SHA:raise ValueError('Image-PDF JPEG bundle integrity mismatch.')
         _respond(h,200,body,content_type='text/javascript; charset=utf-8',
                  policy=DENY_POLICY+"; script-src 'none'; worker-src 'none'; connect-src 'none'",
                  immutable=True)

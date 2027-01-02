@@ -133,6 +133,8 @@
             window.noteTableCombineLocalFiles?.(e.clipboardData.files);
             window.noteTableJoinLocalFiles?.(e.clipboardData.files);
             window.noteImagePdfLocalFiles?.(e.clipboardData.files);
+            window.noteImagePdfPagesLocalFiles?.(e.clipboardData.files);
+            window.noteImagePdfJpegsLocalFiles?.(e.clipboardData.files);
             window.noteCsvXlsxLocalFiles?.(e.clipboardData.files);
             window.noteXlsxCsvLocalFiles?.(e.clipboardData.files);
             window.noteXlsxCellLocalFiles?.(e.clipboardData.files);
@@ -141,6 +143,7 @@
             window.noteLineChartLocalFiles?.(e.clipboardData.files);
             window.noteTableDedupLocalFiles?.(e.clipboardData.files);
             window.noteTableTransformLocalFiles?.(e.clipboardData.files);
+            window.noteTableGroupLocalFiles?.(e.clipboardData.files);
             window.noteOutlinePptxLocalFiles?.(e.clipboardData.files);
             window.notePptxLiteralLocalFiles?.(e.clipboardData.files);
             window.notePptxCellLocalFiles?.(e.clipboardData.files);
@@ -165,6 +168,8 @@
         window.noteTableCombineLocalFiles?.(e.dataTransfer.files);
         window.noteTableJoinLocalFiles?.(e.dataTransfer.files);
         window.noteImagePdfLocalFiles?.(e.dataTransfer.files);
+        window.noteImagePdfPagesLocalFiles?.(e.dataTransfer.files);
+        window.noteImagePdfJpegsLocalFiles?.(e.dataTransfer.files);
         window.noteCsvXlsxLocalFiles?.(e.dataTransfer.files);
         window.noteXlsxCsvLocalFiles?.(e.dataTransfer.files);
         window.noteXlsxCellLocalFiles?.(e.dataTransfer.files);
@@ -173,6 +178,7 @@
         window.noteLineChartLocalFiles?.(e.dataTransfer.files);
         window.noteTableDedupLocalFiles?.(e.dataTransfer.files);
         window.noteTableTransformLocalFiles?.(e.dataTransfer.files);
+        window.noteTableGroupLocalFiles?.(e.dataTransfer.files);
         window.noteOutlinePptxLocalFiles?.(e.dataTransfer.files);
         window.notePptxLiteralLocalFiles?.(e.dataTransfer.files);
         window.notePptxCellLocalFiles?.(e.dataTransfer.files);

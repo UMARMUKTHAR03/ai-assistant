@@ -98,6 +98,16 @@ const tamilOrdinary=/(?:எப்படி|என்ன|ஏன்|எத்த�
 function tamil(t){
     return tamilSource.test(t)&&tamilAction.test(t)&&!tamilOrdinary.test(t)&&!/\b(?:github|gitlab|drive|dropbox|onedrive|website|python|javascript)\b/i.test(t);
 }
+// One explicit grouped-table wrapper may remain private even if its
+// optional controller script is unavailable. This is refusal-only and
+// has no access to the source bytes, provider, or any executable action.
+function groupSummaryRequest(raw,names=[]){
+    if(typeof raw!=="string"||!Array.isArray(names)||!names.length||names.length>8||raw.length>LIMIT)return false;
+    const t=mask(raw).trim().replace(/^please +/i,"").replace(/\s+/gu," ");
+    const list=Q+"(?: *, *"+Q+")?";
+    return new RegExp("^group this (?:csv|tsv) by "+list+" and summarize "+Q+" *[.!]?$","i").test(t)||
+        new RegExp("^இந்த (?:csv|tsv) கோப்பை "+list+" அடிப்படையில் குழுவாக்கி "+Q+" மதிப்பை தொகுத்து கணக்கிடு[.!]?$","iu").test(t);
+}
 function mustHold(raw,names=[]){
     if(typeof raw!=="string"||!raw.length)return false;
     // Fixed prefix only, including overlong malformed commands with an
@@ -105,7 +115,7 @@ function mustHold(raw,names=[]){
     // interpreted. Quoted content is masked before any clause splitting.
     const bounded=raw.slice(0,LIMIT),selected=roles(names),t=mask(bounded).trim();
     if(!t)return false;
-    if(english(t,selected)||tamil(t))return true;
+    if(groupSummaryRequest(raw,names)||english(t,selected)||tamil(t))return true;
     const parts=t.split(/[\n\r;]+|(?:,\s*|\s*&\s*|[.!?]\s+)(?=(?:then\s+)?(?:please\s+)?[a-z\u0b80-\u0bff])|\s+(?:and then|then)\s+/iu);
     const boundedParts=parts.slice(0,CLAUSES).map(p=>p.trim().replace(/^then\s+/i,""));
     // A remote qualifier in a later *action* must not veto a preceding
@@ -121,4 +131,5 @@ function mustHold(raw,names=[]){
     return false;
 }
 Object.defineProperty(window,"privateFileMustHold",{value:mustHold,writable:false,configurable:false});
+Object.defineProperty(window,"privateFileGroupSummaryRequest",{value:groupSummaryRequest,writable:false,configurable:false});
 })();

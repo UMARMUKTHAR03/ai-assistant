@@ -865,7 +865,7 @@ function syncSharedDemoNotice(){
         !csvXlsx&&!speechFile&&!textDocx&&!lineChart&&!tableDedup&&!tableTransform&&!outlinePptx&&!documentSearch&&!zip&&!docxParagraphEdit&&
         privateFileFallback(composerCommand(),selectedFiles);
     const privateFileHold=Boolean(privateFileDecision);
-    const privateFileHint=privateFileDecision==="unavailable"?"File safety check unavailable. Reload before sending selected files. Nothing uploaded or sent to a model.":"This local file action is not supported. Nothing uploaded or sent to a model.";
+    const privateFileHint=privateFileDecision==="group-unavailable"?"Group summary unavailable. Reload before preparing this local table. Nothing uploaded or sent to a model.":privateFileDecision==="unavailable"?"File safety check unavailable. Reload before sending selected files. Nothing uploaded or sent to a model.":"This local file action is not supported. Nothing uploaded or sent to a model.";
     const privateFileHintChanged=privateFileRecipientDesc.hidden===privateFileHold||privateFileRecipientDesc.textContent!==privateFileHint;
     if(privateFileHintChanged){privateFileRecipientDesc.hidden=!privateFileHold;privateFileRecipientDesc.textContent=privateFileHint;}
 
@@ -873,7 +873,7 @@ function syncSharedDemoNotice(){
     const imageHint=image==="edit"?"On-device image edit. No model or upload.":image==="missing"?"Choose one PNG, JPEG or WebP image. No model needed.":image==="refuse"?"This edit needs a supported on-device image operation. Nothing uploaded.":"";
     const imageHintChanged=imageRecipientDesc.textContent!==imageHint||imageRecipientDesc.hidden===Boolean(imageHint);
     if(imageHintChanged){imageRecipientDesc.textContent=imageHint;imageRecipientDesc.hidden=!imageHint;}
-    const pdfHint=pdf==="read"?"On-device PDF text extraction. No model or upload.":pdf==="missing"?"Choose one PDF. No model needed.":pdf==="refuse"?"Choose one supported PDF for private extraction. Nothing uploaded.":"";
+    const pdfHint=pdf==="image-jpegs"?"Review original embedded JPEGs on this device. No model or upload.":pdf==="image-jpegs-missing"?"Choose one local supported image PDF to export JPEGs. No model needed.":pdf==="image-jpegs-refuse"?"Use one exact embedded JPEG Export command. Nothing uploaded.":pdf==="image-pages"?"Review selected supported image PDF pages on this device. No model or upload.":pdf==="image-pages-missing"?"Choose one local supported image PDF. No model needed.":pdf==="image-pages-refuse"?"Use one exact supported image PDF page Extract or Reorder command. Nothing uploaded.":pdf==="read"?"On-device PDF text extraction. No model or upload.":pdf==="missing"?"Choose one PDF. No model needed.":pdf==="refuse"?"Choose one supported PDF for private extraction. Nothing uploaded.":"";
     const pdfHintChanged=pdfRecipientDesc.textContent!==pdfHint||pdfRecipientDesc.hidden===Boolean(pdfHint);
     if(pdfHintChanged){pdfRecipientDesc.textContent=pdfHint;pdfRecipientDesc.hidden=!pdfHint;}
     const combineHint=combine==="join"?"On-device unique-key table join. No model or upload.":combine==="join-missing"?"Choose two local CSV or two TSV files for a unique-key join. No model needed.":combine==="join-refuse"?"Use one exact left or inner join with a quoted key and two same-format tables. Nothing uploaded.":combine==="combine"?"On-device table combination. No model or upload.":combine==="missing"?"Choose two CSV or two TSV files. No model needed.":combine==="refuse"?"Choose two distinct same-format tables. Nothing uploaded.":"";
@@ -897,7 +897,7 @@ function syncSharedDemoNotice(){
     const tableDedupHint=tableDedup==="dedup"?"Review exact duplicate rows on this device. No model or upload.":tableDedup==="missing"?"Choose one local CSV or TSV. No model needed.":tableDedup==="refuse"?"Use the exact duplicate-row command and one supported local table. Nothing uploaded.":"";
     const tableDedupHintChanged=tableDedupRecipientDesc.textContent!==tableDedupHint||tableDedupRecipientDesc.hidden===Boolean(tableDedupHint);
     if(tableDedupHintChanged){tableDedupRecipientDesc.textContent=tableDedupHint;tableDedupRecipientDesc.hidden=!tableDedupHint;}
-    const tableTransformHint=tableTransform==="transform"?"Transform the local table on this device. No model or upload.":tableTransform==="missing"?"Choose one local CSV or TSV. No model needed.":tableTransform==="refuse"?"Use one exact supported table transformation. Nothing uploaded.":"";
+    const tableTransformHint=tableTransform==="group-summary"?"Review the complete grouped table on this device. No model or upload.":tableTransform==="group-missing"?"Choose one local CSV or TSV for a grouped report. No model needed.":tableTransform==="group-refuse"?"Use one exact private group-summary command. Nothing uploaded.":tableTransform==="transform"?"Transform the local table on this device. No model or upload.":tableTransform==="missing"?"Choose one local CSV or TSV. No model needed.":tableTransform==="refuse"?"Use one exact supported table transformation. Nothing uploaded.":"";
     const tableTransformHintChanged=tableTransformRecipientDesc.textContent!==tableTransformHint||tableTransformRecipientDesc.hidden===Boolean(tableTransformHint);
     if(tableTransformHintChanged){tableTransformRecipientDesc.textContent=tableTransformHint;tableTransformRecipientDesc.hidden=!tableTransformHint;}
     const outlinePptxHint=outlinePptx==="pptx-cell"?"Review a private PowerPoint table cell copy on this device. No model or upload.":outlinePptx==="pptx-cell-missing"?"Choose one local PPTX to fill or clear a simple table cell. No model needed.":outlinePptx==="pptx-cell-refuse"?"Use one exact PowerPoint table Set cell or Clear cell command and one local PPTX. Nothing uploaded.":outlinePptx==="pptx-literal"?"Review a private PowerPoint text copy on this device. No model or upload.":outlinePptx==="pptx-literal-missing"?"Choose one local PPTX for an addressed literal text edit. No model needed.":outlinePptx==="pptx-literal-refuse"?"Use one exact addressed PowerPoint literal Replace command and one local PPTX. Nothing uploaded.":outlinePptx==="convert"?"Create editable outline PPTX on this device. No model or upload.":outlinePptx==="missing"?"Choose one local TXT or Markdown outline. No model needed.":outlinePptx==="refuse"?"Use the exact outline-to-PowerPoint command and one supported local text file. Nothing uploaded.":"";
@@ -1105,7 +1105,10 @@ function localDocumentSearchDraft(message=input.value){return window.documentSea
 function localOutlinePptxDraft(message=input.value){return window.pptxCellDraftRoute?.(composerCommand(message),selectedFiles)||window.pptxLiteralDraftRoute?.(composerCommand(message),selectedFiles)||window.outlinePptxDraftRoute?.(composerCommand(message),selectedFiles)||null;}
 function localLineChartDraft(message=input.value){return window.lineChartDraftRoute?.(composerCommand(message),selectedFiles)||null;}
 function localTableDedupDraft(message=input.value){return window.tableDedupDraftRoute?.(composerCommand(message),selectedFiles)||null;}
-function localTableTransformDraft(message=input.value){return window.tableTransformDraftRoute?.(composerCommand(message),selectedFiles)||null;}
+function groupControllerAvailable(){
+    return typeof window.tableGroupDraftRoute==="function"&&typeof window.routeDeviceTableGroup==="function";
+}
+function localTableTransformDraft(message=input.value){return (groupControllerAvailable()&&window.tableGroupDraftRoute(composerCommand(message),selectedFiles))||window.tableTransformDraftRoute?.(composerCommand(message),selectedFiles)||null;}
 function localZipDraft(message=input.value){return window.zipDeviceDraftRoute?.(composerCommand(message),selectedFiles)||null;}
 function localDocxParagraphEditDraft(message=input.value){return window.docxParagraphEditDraftRoute?.(composerCommand(message),selectedFiles)||null;}
 function localTextDocxDraft(message=input.value){return window.textDocxDraftRoute?.(composerCommand(message),selectedFiles)||null;}
@@ -1124,7 +1127,7 @@ function localPptxDraft(message=input.value){
     return window.pptxDeviceAllowed?.()&&window.pptxDeviceIntent?.(composerCommand(message))&&selectedFiles.length===1&&window.pptxDeviceLocal?.(selectedFiles[0]);
 }
 function localPdfDraft(message=input.value){
-    return window.pdfDeviceDraftRoute?.(composerCommand(message),selectedFiles)||null;
+    return window.imagePdfJpegsDraftRoute?.(composerCommand(message),selectedFiles)||window.imagePdfPagesDraftRoute?.(composerCommand(message),selectedFiles)||window.pdfDeviceDraftRoute?.(composerCommand(message),selectedFiles)||null;
 }
 function localImageDraft(message=input.value){
     // Use the same outer-whitespace normalization as the form submit path.
@@ -1179,8 +1182,9 @@ function privateFileFallback(raw,files){
         if(selected&&unitDecision(raw)===null)return unavailable();
         const classify=window.privateFileMustHold;
         if(typeof classify!=="function")return unavailable();
-        const hold=classify(raw,selected?files.slice(0,8).map(f=>f?.name):[]);
+        const names=selected?files.slice(0,8).map(f=>f?.name):[],hold=classify(raw,names);
         if(typeof hold!=="boolean")return unavailable();
+        if(hold&&selected&&!groupControllerAvailable()&&window.privateFileGroupSummaryRequest?.(raw,names)===true)return "group-unavailable";
         return hold?"hold":null;
     }catch{return unavailable();}
 }
@@ -3744,6 +3748,8 @@ attachmentPicker.addEventListener("change", () => {
     window.noteTableCombineLocalFiles?.(chosen);
     window.noteTableJoinLocalFiles?.(chosen);
     window.noteImagePdfLocalFiles?.(chosen);
+    window.noteImagePdfPagesLocalFiles?.(chosen);
+    window.noteImagePdfJpegsLocalFiles?.(chosen);
     window.noteCsvXlsxLocalFiles?.(chosen);
     window.noteXlsxCsvLocalFiles?.(chosen);
     window.noteXlsxCellLocalFiles?.(chosen);
@@ -3752,6 +3758,7 @@ attachmentPicker.addEventListener("change", () => {
     window.noteLineChartLocalFiles?.(chosen);
     window.noteTableDedupLocalFiles?.(chosen);
     window.noteTableTransformLocalFiles?.(chosen);
+    window.noteTableGroupLocalFiles?.(chosen);
     window.noteOutlinePptxLocalFiles?.(chosen);
     window.notePptxLiteralLocalFiles?.(chosen);
     window.notePptxCellLocalFiles?.(chosen);
@@ -3913,12 +3920,15 @@ form.addEventListener("submit", async (event) => {
     if(window.routeDeviceDocumentSearch?.(rawMessage,files))return;
     if(window.routeDeviceImagePdf?.(rawMessage,files))return;
     if(window.routeDeviceImageEdit?.(rawMessage,files))return;
+    if(window.routeDeviceImagePdfJpegs?.(rawMessage,files))return;
+    if(window.routeDeviceImagePdfPages?.(rawMessage,files))return;
     if(window.routeDevicePdf?.(rawMessage,files))return;
     if(window.routeDeviceXlsxCell?.(rawMessage,files))return;
     if(window.routeDeviceXlsxCsv?.(rawMessage,files))return;
     if(window.routeDeviceCsvXlsx?.(rawMessage,files))return;
     if(window.routeDeviceLineChart?.(rawMessage,files))return;
     if(window.routeDeviceTableDedup?.(rawMessage,files))return;
+    if(groupControllerAvailable()&&window.routeDeviceTableGroup(rawMessage,files))return;
     if(window.routeDeviceTableTransform?.(rawMessage,files))return;
     if(window.routeDeviceTableJoin?.(rawMessage,files))return;
     if(window.routeDeviceTableCombine?.(rawMessage,files))return;
@@ -3958,7 +3968,8 @@ form.addEventListener("submit", async (event) => {
     // creating a task, or executing another tool. Keep the original draft.
     const privateFileDecision=privateFileFallback(rawMessage,files);
     if(privateFileDecision){
-        showTurnStatus(privateFileDecision==="unavailable"?
+        showTurnStatus(privateFileDecision==="group-unavailable"?
+            "Group summary unavailable. Reload before preparing this local table. No file or chat sent; your draft and files are retained.":privateFileDecision==="unavailable"?
             "File safety check unavailable. Reload before sending selected files. No file or chat sent; your draft and files are retained.":
             "This local file action is not supported by the private tools. No file or chat sent; your draft and files are retained.",true);
         return;

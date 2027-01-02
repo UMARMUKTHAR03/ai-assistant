@@ -1,0 +1,232 @@
+"""Actual native canonical image-PDF embedded JPEG exports, original bytes."""
+import hashlib,json,os,re,secrets,io
+from PIL import Image
+from pypdf import PdfWriter
+from functools import partial
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from threading import Thread
+from time import monotonic
+from playwright.sync_api import sync_playwright,expect
+from app import Chat,ThreadingHTTPServer
+from backend.accounts import Accounts,digest
+from backend.transcribe import TestTranscriptionAdapter,TranscriptionJobs
+from backend.image_device import JPEGS_URL
+from tests.browser_workspace_entry import Quiet
+from tests.browser_current_clock import Adapter
+from tests.test_sky_local_tool_preview import pending_task
+from tests.test_image_pdf_jpegs import EN,TA,ALL,ONE,op,verify,images,make_pdf
+DEVICE="Review original embedded JPEGs on this device. No model or upload."
+MISSING="Choose one local supported image PDF to export JPEGs. No model needed."
+REFUSE="Use one exact embedded JPEG Export command. Nothing uploaded."
+MIME="application/pdf"
+def file(name,raw):return {"name":name,"mimeType":MIME,"buffer":raw}
+def photos():
+    out=[]
+    for i,(size,color) in enumerate([((80,60),"red"),((32,64),"green"),((50,50),"blue")]):
+        b=io.BytesIO();Image.new("RGB",size,color).save(b,"PNG");out.append({"name":f"page-{i+1}.png","mimeType":"image/png","buffer":b.getvalue()})
+    return out
+class PageQuiet(Quiet):
+    def send_response(self,code,message=None):
+        if self.command=="GET" and self.path==JPEGS_URL:self.server.page_http.append(int(code))
+        return super().send_response(code,message)
+def observe(p):
+    p.add_init_script(r"""(()=>{
+      const Real=window.Worker;window.pageWorkers={created:0,terminated:0,new:0};window.pageResult=null;window.composeResult=null;
+      window.Worker=class extends Real{constructor(...a){super(...a);const u=String(a[0]);this.page=u.includes('/image-device/')&&(u.includes('/jpegs-')||u.includes('/compose-'));
+       if(this.page){pageWorkers.created++;if(u.includes('/jpegs-'))pageWorkers.new++;this.addEventListener('message',e=>{
+         if(e.data?.ok===true&&e.data.kind==='composed')composeResult=e.data;
+         if(e.data?.ok===true&&e.data.kind==='image-pdf-jpegs-proof'&&window.pageTamper==='proof'){window.pageTamper=null;e.data.sourceSha256='a'.repeat(64);}
+         if(e.data?.ok===true&&e.data.kind==='image-pdf-jpegs-extract'){
+           pageResult=e.data;
+           if(window.pageTamper==='order'){window.pageTamper=null;pageResult.pages[0].index=2;}
+           else if(window.pageTamper==='bytes'){window.pageTamper=null;new Uint8Array(pageResult.outputs[0])[30]^=1;}
+         }
+       });}}
+       terminate(){if(this.page){this.page=false;pageWorkers.terminated++;}return super.terminate();}};
+      const make=URL.createObjectURL,revoke=URL.revokeObjectURL,issued=new Map();window.pageBlobs=new Set();
+      URL.createObjectURL=function(blob){
+        const url=Reflect.apply(make,this,arguments),candidates=[];
+        for(const data of [composeResult,pageResult])if(data){
+          if(blob instanceof Blob&&blob.type==='application/pdf'&&blob.size===(data.size??data.outputSize))candidates.push(data.sha256??data.outputSha256);
+          if(blob instanceof Blob&&blob.type==='image/jpeg')for(const r of data.pages)if(blob.size===r.length)candidates.push(r.imageSha256);
+        }
+        if(candidates.length){
+          pageBlobs.add(url);
+          issued.set(url,blob.arrayBuffer().then(b=>crypto.subtle.digest('SHA-256',b)).then(h=>candidates.includes(Array.from(new Uint8Array(h),x=>x.toString(16).padStart(2,'0')).join(''))).catch(()=>false));
+        }
+        return url;
+      };
+      URL.revokeObjectURL=u=>{pageBlobs.delete(u);return revoke.call(URL,u);};
+      window.pageVerifiedBlob=async url=>{if(!issued.has(url))return false;let tm;try{return await Promise.race([issued.get(url),new Promise(r=>tm=setTimeout(()=>r(false),2000))]);}finally{clearTimeout(tm);}};
+    })()""")
+def exercise(browser,server,origin,w,ready):
+    touch=w<=390
+    c=browser.new_context(viewport={"width":w,"height":844 if touch else 936},has_touch=touch,is_mobile=touch,service_workers="block",accept_downloads=True)
+    outside=[];sent=[];errors=[];downloads=[];ordinary=[];allow=[False];held=[];delay=[False];asset_start=len(server.page_http);assets=[]
+    def guard(route):
+        req=route.request;url=req.url
+        if req.method=="GET" and re.fullmatch(re.escape("blob:"+origin+"/")+r"[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}",url):
+            try:valid=not req.is_navigation_request() and req.frame.evaluate("url=>window.pageVerifiedBlob?.(url)",url) is True
+            except Exception:valid=False
+            if valid:return route.continue_()
+            outside.append("unverified local blob");return route.abort()
+        if not url.startswith(origin+"/"):outside.append("outside");return route.abort()
+        if req.method=="POST":
+            if url.endswith("/api/workspace") and req.post_data_json.get("action") in {"list","favorite-state"}:pass
+            elif ready and allow[0] and url.endswith("/api/attachments"):
+                allow[0]=False;ordinary.append("ordinary attachment initiation");return route.fulfill(status=403,content_type="application/json",body=json.dumps({"error":"Synthetic ordinary attachment blocked before transmission."}))
+            else:sent.append(url.removeprefix(origin));return route.abort()
+        if req.method=="GET" and url.endswith(JPEGS_URL):assets.append(url)
+        if req.method=="GET" and url.endswith("/api/session") and delay[0]:delay[0]=False;held.append(route);return
+        return route.continue_()
+    c.route("**/*",guard)
+    prior={o for o,_ in server.accounts.workspaces_snapshot()}
+    r=c.request.post(origin+"/auth/register",headers={"Origin":origin},data={"name":"Synthetic canonical image PDF fixture","email":secrets.token_hex(8)+"@example.test","password":secrets.token_urlsafe(20)});assert r.ok
+    p=c.new_page();p.on("pageerror",lambda e:errors.append(str(e)));p.on("download",lambda d:downloads.append(d.suggested_filename));observe(p)
+    p.goto(origin,wait_until="domcontentloaded");p.wait_for_function("()=>workspaceStatusResolved&&!input.disabled&&typeof imagePdfJpegsDraftRoute==='function'&&imagePdfAllowed()")
+    assert p.evaluate("()=>chatReady") is ready
+    [(owner,workspace)]=[(o,x) for o,x in server.accounts.workspaces_snapshot() if o not in prior]
+    field=p.locator("#message");attach=p.locator("#attachments");send=p.get_by_role("button",name="Send message",exact=True)
+    hint=p.locator("#pdf-recipient-description");fallback=p.locator("#private-file-refusal-description")
+    modal=p.get_by_role("dialog",name="Export embedded JPEGs on device",exact=True)
+    chooser=modal.get_by_label("Choose local image PDF",exact=True);start=modal.get_by_role("button",name="Prepare embedded JPEGs",exact=True)
+    download=modal.get_by_role("button",name=re.compile(r"^Download page [1-4] JPEG$"),include_hidden=True)
+    verified=modal.get_by_text("Verified embedded JPEGs",exact=True);status=modal.get_by_role("status")
+    tap=lambda loc:loc.tap() if touch else loc.click()
+    def fits():assert modal.evaluate("d=>{const r=d.getBoundingClientRect();return r.left>=-1&&r.right<=innerWidth+1&&d.scrollWidth<=d.clientWidth+2}")
+    def clear():p.evaluate("()=>{clearAttachments();input.value='';input.dispatchEvent(new Event('input',{bubbles:true}));}")
+    def close():
+        tap(modal.get_by_role("button",name="Cancel",exact=True));expect(modal).to_have_count(0,timeout=10000);p.wait_for_function("()=>pageWorkers.created===pageWorkers.terminated&&pageBlobs.size===0",timeout=10000)
+    # Generate the source using the actual existing normal image-PDF UI and
+    # actual native encoder, not a mocked page object or hand-built input.
+    def make_source(count):
+        field.fill("Convert this image to PDF" if count==1 else "Convert these images to PDF");expect(send).to_be_enabled();tap(send)
+        compose=p.get_by_role("dialog",name="Create PDF from images on device",exact=True);expect(compose).to_be_visible()
+        compose.get_by_label("Choose local images",exact=True).set_input_files(photos()[:count])
+        tap(compose.get_by_role("button",name="Create PDF",exact=True));expect(compose.get_by_text("Verified image-only PDF",exact=True)).to_be_visible(timeout=45000)
+        with p.expect_download(timeout=25000) as got:tap(compose.get_by_role("button",name="Download PDF",exact=True))
+        assert got.value.suggested_filename=="images.pdf";raw=got.value.path().read_bytes();source_images=images(raw)
+        assert len(source_images)==count and [(v[3],v[4]) for v in source_images]==[(80,60),(32,64),(50,50)][:count]
+        tap(compose.get_by_role("button",name="Cancel",exact=True));expect(compose).to_have_count(0);p.wait_for_function("()=>pageWorkers.created===pageWorkers.terminated&&pageBlobs.size===0",timeout=10000);clear()
+        return raw
+    RAW=make_source(3)
+    def begin(q,source=None):
+        field.fill(q)
+        if source is not None:attach.set_input_files(file("source.pdf",source))
+        expect(hint).to_have_text(MISSING if source is None else DEVICE);expect(send).to_be_enabled();expect(send).to_have_attribute("aria-describedby","pdf-recipient-description")
+        expect(fallback).to_be_hidden();tap(send);expect(modal).to_be_visible();expect(field).to_have_value(q);fits()
+    def run(count):
+        n=len(downloads);tap(start);expect(verified).to_be_visible(timeout=30000);expect(download).to_have_count(count);fits()
+        assert all(b.is_enabled() for b in download.all()) and len(downloads)==n
+        assert modal.locator(".image-pdf-page img").count()==count
+        assert modal.evaluate("d=>[...d.querySelectorAll('.image-pdf-page img')].every(i=>i.complete&&i.naturalWidth>0&&i.naturalHeight>0)")
+    def actual(raw,operation):
+        v=p.evaluate("()=>({...pageResult,outputs:undefined})")
+        assert v["operation"]==operation and [r["index"] for r in v["pages"]]==operation["pages"]
+        assert v["sourceSha256"] in modal.inner_text() and all(pg["imageSha256"] in modal.inner_text() for pg in v["pages"])
+        assert not modal.locator("iframe,object,embed,script").count()
+        assert [b.inner_text() for b in download.all()]==[f"Download page {n} JPEG" for n in operation["pages"]]
+        copies=[]
+        for n in operation["pages"]:
+            b=modal.get_by_role("button",name=f"Download page {n} JPEG",exact=True)
+            expect(b).to_be_enabled();count=len(downloads)
+            with p.expect_download(timeout=25000) as got:tap(b)
+            d=got.value;assert d.suggested_filename==f"image-pdf-page-{n}.jpg";copies.append(d.path().read_bytes())
+            expect(status).to_contain_text("Original and chat draft unchanged");assert len(downloads)==count+1
+        verify(raw,operation,v,copies)
+    def original(raw=RAW):
+        if p.evaluate("()=>selectedFiles.length"):
+            assert p.evaluate("async()=>Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',await selectedFiles[0].arrayBuffer())),x=>x.toString(16).padStart(2,'0')).join('')")==hashlib.sha256(raw).hexdigest()
+    if ready:p.evaluate("()=>{storeSharedMode({account:modeAccount(),revision:modeRevision()});syncSharedDemoNotice();syncSendButton()}")
+    q=TA if touch else EN;begin(q,RAW);run(2);actual(RAW,op());original();expect(field).to_have_value(q);close();clear()
+    if ready:p.evaluate("()=>{storeSharedMode(null);syncSharedDemoNotice();syncSendButton()}")
+    begin(ALL);chooser.set_input_files(file("source.pdf",RAW));run(3);actual(RAW,op((3,1,2)));close();assert p.evaluate("()=>selectedFiles.length")==0;clear()
+    if w==390:
+        for path in ("paste","drop"):
+            p.evaluate("""([path,raw])=>{const dt=new DataTransfer();dt.items.add(new File([new Uint8Array(raw)],'source.pdf',{type:'application/pdf'}));const e=new Event(path,{bubbles:true,cancelable:true});Object.defineProperty(e,path==='drop'?'dataTransfer':'clipboardData',{value:dt});(path==='drop'?chatRootEl:input).dispatchEvent(e);}""",[path,list(RAW)])
+            field.fill(EN);expect(hint).to_have_text(DEVICE);tap(send);expect(modal).to_be_visible();run(2);actual(RAW,op());original();close();clear()
+    single=make_source(1);begin(ONE,single);run(1);actual(single,op((1,)));original(single);close();clear()
+    expected_downloads=12 if w==390 else 8 # includes two original actual native creations
+    assert len(downloads)==expected_downloads and all(code==200 for code in server.page_http[asset_start:]) and server.page_http[asset_start:]
+    ordinary_pdf=io.BytesIO();writer=PdfWriter();writer.add_blank_page(width=612,height=792);writer.write(ordinary_pdf)
+    for raw in (ordinary_pdf.getvalue(),RAW+b"\n",RAW.replace(b"/Count 3",b"/Count 2",1)):
+        begin(EN);chooser.set_input_files(file("different.pdf",raw));tap(start);expect(status).to_contain_text("does not match the exact supported",timeout=25000);expect(verified).to_be_hidden();expect(download).to_have_count(0);close();clear()
+    for q in ("Export JPEGs from pages 4, 1 of this image PDF","Export JPEG from page 4 of this image PDF"):
+        begin(q,RAW);tap(start);expect(status).to_contain_text("Choose unique existing physical page numbers",timeout=25000);expect(verified).to_be_hidden();expect(download).to_have_count(0);original();close();clear()
+    attach.set_input_files(file("source.pdf",RAW))
+    p.evaluate("""()=>{window.pageReads=0;window.pageRestore=[];for(const [obj,keys] of [[FileReader.prototype,['readAsArrayBuffer','readAsText','readAsDataURL']],[Blob.prototype,['arrayBuffer','text','stream']]])for(const k of keys){const old=obj[k];if(typeof old!=='function')continue;pageRestore.push(()=>obj[k]=old);obj[k]=function(...args){if(this instanceof File||args[0] instanceof File)pageReads++;return old.apply(this,args);};}}""")
+    created=p.evaluate("()=>pageWorkers.created")
+    for q in ("Export JPEGs from pages 1, 1 of this image PDF","Export JPEGs from pages 9 of this image PDF"):
+        field.fill(q);expect(hint).to_have_text(REFUSE);tap(send);expect(p.locator("#turn-status")).to_contain_text("No file or chat sent");expect(modal).to_have_count(0);expect(field).to_have_value(q)
+    assert p.evaluate("()=>pageWorkers.created")==created and p.evaluate("()=>pageReads")==0 and not sent
+    p.evaluate("()=>pageRestore.forEach(fn=>fn())");original()
+    q="What is in this PDF?";field.fill(q);expect(hint).to_be_hidden();expect(fallback).to_be_hidden()
+    if ready:
+        allow[0]=True;tap(send);expect(p.locator("#turn-status")).to_contain_text("Synthetic ordinary attachment blocked");p.wait_for_function("()=>!readingFiles&&!input.readOnly");assert len(ordinary)==1 and not allow[0];original()
+    else:expect(send).to_be_disabled()
+    clear()
+    p.evaluate("()=>{selectedFiles=[new File(['fixture'],'saved.pdf')];renderAttachments();syncSendButton()}")
+    field.fill(EN);expect(hint).to_have_text(REFUSE);tap(send);expect(modal).to_have_count(0);clear()
+    if ready:
+        attach.set_input_files(file("wrong.csv",b"H\n1"));field.fill(EN);expect(hint).to_have_text(REFUSE);tap(send);expect(modal).to_have_count(0);clear()
+        for bad in ("proof","order","bytes"):
+            begin(EN);chooser.set_input_files(file("source.pdf",RAW));p.evaluate("x=>window.pageTamper=x",bad);tap(start)
+            expect(status).to_contain_text({"proof":"Invalid original PDF proof","order":"proof mismatch","bytes":"integrity mismatch"}[bad],timeout=30000);expect(verified).to_be_hidden();expect(download).to_have_count(0);close();clear()
+        begin(EN);chooser.set_input_files(file("changed.pdf",RAW));run(2)
+        p.evaluate("""()=>{window.pageNative=FileReader.prototype.readAsArrayBuffer;FileReader.prototype.readAsArrayBuffer=function(f){return pageNative.call(this,f.name==='changed.pdf'?new Blob([new Uint8Array(f.size)]):f);}}""")
+        tap(download.first);expect(status).to_contain_text("selected PDF changed");expect(verified).to_be_hidden();p.evaluate("()=>FileReader.prototype.readAsArrayBuffer=pageNative");close();clear()
+    assert len(downloads)==expected_downloads
+    # Hold the third source read after actual preview image decoding;
+    # there must be no visible review and all URLs are revoked on Cancel.
+    begin(EN);chooser.set_input_files(file("held.pdf",RAW))
+    p.evaluate("""()=>{window.pageNative=FileReader.prototype.readAsArrayBuffer;let n=0;FileReader.prototype.readAsArrayBuffer=function(f){if(f.name==='held.pdf'&&++n===3){window.pageHeld={reader:this,file:f};return;}return pageNative.call(this,f);};}""")
+    tap(start);p.wait_for_function("()=>!!window.pageHeld");expect(verified).to_be_hidden();assert p.evaluate("()=>pageBlobs.size")>=2;close()
+    p.evaluate("()=>{FileReader.prototype.readAsArrayBuffer=pageNative;try{pageNative.call(pageHeld.reader,pageHeld.file)}catch{}delete window.pageHeld}")
+    assert len(downloads)==expected_downloads;clear()
+    p.evaluate("()=>switchThread('__temp__')");p.wait_for_function("()=>activeThreadId==='__temp__'")
+    p.evaluate("q=>{input.value=q;form.dispatchEvent(new Event('submit',{bubbles:true,cancelable:true}))}",EN);expect(modal).to_have_count(0)
+    p.evaluate("()=>switchThread('__draft__')");p.wait_for_function("()=>activeThreadId==='__draft__'&&!input.disabled");clear()
+    token=next(x["value"] for x in c.cookies() if x["name"]=="bot_session");task=pending_task(workspace,owner,digest(token))
+    p.evaluate("id=>switchThread(id)",task["threadId"]);p.wait_for_function("()=>delegatedTaskPending()")
+    created=p.evaluate("()=>pageWorkers.created");p.evaluate("q=>{input.disabled=false;input.value=q;form.dispatchEvent(new Event('submit',{bubbles:true,cancelable:true}));syncLockState()}",EN)
+    expect(p.locator("#turn-status")).to_contain_text("Wait for the separate task");expect(modal).to_have_count(0);assert p.evaluate("()=>pageWorkers.created")==created
+    p.evaluate("()=>switchThread('__draft__')");p.wait_for_function("()=>imagePdfAllowed()");clear()
+    begin(EN);chooser.set_input_files(file("account.pdf",RAW))
+    p.evaluate("""()=>{const row=[...document.querySelectorAll('.image-pdf-jpegs-dialog > section')].find(x=>x.querySelector('strong')?.textContent==='Verified embedded JPEGs'),hidden=Object.getOwnPropertyDescriptor(HTMLElement.prototype,'hidden');window.pageReveals=0;
+      Object.defineProperty(row,'hidden',{get(){return hidden.get.call(this)},set(v){if(v===false)pageReveals++;return hidden.set.call(this,v)}});
+      const read=FileReader.prototype.readAsArrayBuffer;window.pageNative=read;let n=0;FileReader.prototype.readAsArrayBuffer=function(f){if(f.name==='account.pdf'&&++n===3){window.pageHeld={reader:this,file:f};return;}return read.call(this,f);};}""")
+    tap(start);p.wait_for_function("()=>!!window.pageHeld");expect(verified).to_be_hidden();assert p.evaluate("()=>pageBlobs.size")>=2;delay[0]=True;p.evaluate("()=>pageNative.call(pageHeld.reader,pageHeld.file)")
+    until=monotonic()+10
+    while not held and monotonic()<until:p.wait_for_timeout(20)
+    assert len(held)==1
+    other=browser.new_context()
+    try:
+        r=other.request.post(origin+"/auth/register",headers={"Origin":origin},data={"name":"Replacement fixture","email":secrets.token_hex(8)+"@example.test","password":secrets.token_urlsafe(20)});assert r.ok
+        c.add_cookies(other.cookies());held.pop().continue_();expect(modal).to_have_count(0,timeout=20000);assert p.evaluate("()=>pageReveals===0")
+    finally:other.close()
+    p.wait_for_function("()=>pageWorkers.created===pageWorkers.terminated&&pageBlobs.size===0",timeout=10000)
+    assert workspace.delegated_tasks.status(task["threadId"])["state"]=="queued"
+    assert not outside and not sent and not errors and len(downloads)==expected_downloads and len(ordinary)==int(ready),(outside,sent,errors,downloads,ordinary)
+    assert all(code==200 for code in server.page_http[asset_start:])
+    c.close();print(f"PASS {browser.browser_type.name} {w} ready={ready}: real existing native image-PDF creation → native canonical recognition → exact selected embedded original JPEGs, review/source/account/Cancel/pending/refusal, no provider/upload",flush=True)
+def main():
+    widths={int(x) for x in os.getenv("IMAGE_PDF_JPEGS_WIDTHS","1363,390,320").split(",")}
+    with TemporaryDirectory() as tmp,sync_playwright() as pw:
+        for engine in os.getenv("IMAGE_PDF_JPEGS_ENGINE","chromium,webkit").split(","):
+            args={"headless":True};custom=os.getenv("OXYGEN_TEST_"+engine.upper())
+            if custom:args["executable_path"]=custom
+            if engine=="chromium":args["args"]=["--disable-background-networking"]
+            browser=getattr(pw,engine).launch(**args)
+            try:
+                for ready in (False,True):
+                    if ready and 390 not in widths:continue
+                    srv=ThreadingHTTPServer(("127.0.0.1",0),partial(PageQuiet,chat=None,transcriber=TranscriptionJobs(TestTranscriptionAdapter())))
+                    srv.accounts=Accounts(Path(tmp)/(engine+("-ready" if ready else "-keyless")),lambda path:Chat(path,Adapter(ready)));srv.local_personal_keys=False;srv.page_http=[]
+                    origin=f"http://127.0.0.1:{srv.server_port}";Thread(target=srv.serve_forever,daemon=True).start()
+                    try:
+                        for w in ([390] if ready else [1363,390,320]):
+                            if w in widths:exercise(browser,srv,origin,w,ready)
+                    finally:srv.shutdown();srv.server_close()
+            finally:browser.close()
+if __name__=="__main__":main()
