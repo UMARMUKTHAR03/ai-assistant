@@ -14,6 +14,7 @@ from tests.browser_current_clock import Adapter
 from tests.browser_workspace_entry import Quiet
 from tests.test_sky_local_tool_preview import pending_task
 from tests.test_table_transform_device import HEADER,ROWS,encoded,verify,oracle,filt,missing,sort,columns,rename
+from tests.test_table_calculated_device import verify as verify_calculated,oracle as calculated_oracle
 
 # Larger than 10 rows to exercise both complete page maps.
 GRID=ROWS+[["008","Alice","Sales","0.25","line\nsecond"],["009","Alice","Sales","0.25"," "],
@@ -51,6 +52,10 @@ def install_observer(page):
                         const i=transformResult.droppedRows[0]-2;
                         transformResult.sourceRows[i][0]='999'; // controlled omitted-cell fixture
                     }
+                    if(window.transformTamperDerived && transformResult.derivedColumn){
+                        window.transformTamperDerived=false;
+                        transformResult.derivedColumn.rightSourceColumn=999; // controlled provenance fixture
+                    }
                 }});
             }}
             terminate(){if(this.transform){this.transform=false;transformWorkers.terminated++;}return super.terminate();}
@@ -77,13 +82,19 @@ def install_observer(page):
 def verify_review(page,modal,raw,fmt,op,tap,download=True):
     expect(modal.get_by_text("Verified table transformation",exact=True)).to_be_visible(timeout=30000)
     observed=page.evaluate("()=>({data:{...transformResult,output:undefined},output:Array.from(new Uint8Array(transformResult.output))})")
-    v=observed["data"];out=bytes(observed["output"]);ri,ci=verify(raw,fmt,op,v,out)
-    header,rows,_,_,output_header,grid=oracle(raw,fmt,op)
+    v=observed["data"];out=bytes(observed["output"]);calculated=op["kind"]=="calculate"
+    ri,ci=(verify_calculated if calculated else verify)(raw,fmt,op,v,out)
+    header,rows,_,_,output_header,grid=(calculated_oracle if calculated else oracle)(raw,fmt,op)
     assert v["source"]["sha256"] in modal.inner_text() and v["outputSha256"] in modal.inner_text()
     tables=modal.locator(".table-dedup-scroll");assert tables.count()==5
     def cells(table,i):return [json.loads(x) for x in table.locator("tbody tr").nth(i).locator("td").all_text_contents()]
     dest={c:i for i,c in enumerate(ci)}
-    assert [cells(tables.nth(0),i) for i in range(len(header))]==[[str(i+1),h,str(dest[i]+1) if i in dest else "Omitted",output_header[dest[i]] if i in dest else ""] for i,h in enumerate(header)]
+    expected_columns=[[str(i+1),h,str(dest[i]+1) if i in dest else "Omitted",output_header[dest[i]] if i in dest else ""] for i,h in enumerate(header)]
+    if calculated:
+        formula=json.dumps(op["left"],ensure_ascii=False)+(" plus " if op["operator"]=="add" else " minus ")+json.dumps(op["right"],ensure_ascii=False)
+        expected_columns.append(["Calculated (new)",formula,str(len(output_header)),op["name"]])
+        assert "No original column replaced." in modal.inner_text() and "One new calculated column" in modal.inner_text()
+    assert [cells(tables.nth(0),i) for i in range(tables.nth(0).locator("tbody tr").count())]==expected_columns
     assert cells(tables.nth(1),0)==list(map(str,v["emptyBefore"]))
     assert cells(tables.nth(2),0)==list(map(str,v["emptyAfter"]))
     rowdest={r:i+2 for i,r in enumerate(ri)}
@@ -104,7 +115,7 @@ def verify_review(page,modal,raw,fmt,op,tap,download=True):
     if download:
         with page.expect_download() as got:tap(modal.get_by_role("button",name="Download reviewed table",exact=True))
         d=got.value;assert d.suggested_filename==f"transformed-table.{fmt}",d.suggested_filename
-        b=d.path().read_bytes();assert b==out;verify(raw,fmt,op,v,b)
+        b=d.path().read_bytes();assert b==out;(verify_calculated if calculated else verify)(raw,fmt,op,v,b)
     return v
 
 def exercise(browser,server,origin,w,ready=False):

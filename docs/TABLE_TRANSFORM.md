@@ -6,7 +6,7 @@ download. No API key, provider, model, additional tool-mode selection,
 source upload, original mutation, task execution, file added to chat or
 automatic send. A missing source opens the private picker only. Existing
 deduplication, table combination, statistics, charts and XLSX conversion
-remain separate; no new general agent, computed column or XLSX edits.
+remain separate; one explicitly named calculated column is supported below. No general agent, formula engine or XLSX edits.
 
 ## Supported explicit requests (one operation per request)
 
@@ -23,6 +23,7 @@ CSV or TSV matching the actual one file.
 | Stable sort | Sort this CSV by "Amount" ascending as number | Explicit ascending/descending, "as text" or "as number". |
 | Projection | Keep columns "Department", "ID", "Name" in this CSV | Preserve requested ordered unique exact headings. |
 | Rename | Rename column "Old" to "New" in this CSV | One exact heading renamed to a nonblank safe unique name; no data change. |
+| Calculated column | Add calculated column "Net" as "Income" minus "Expense" in this CSV | Append one new exact numeric value column; use "plus" for addition. All source columns and order unchanged. |
 
 Tamil examples use the same exact quoted operands:
 
@@ -31,6 +32,7 @@ Tamil examples use the same exact quoted operands:
 - இந்த CSV கோப்பை "Name" அடிப்படையில் உரையாக ஏறுவரிசையில் வரிசைப்படுத்து (or எண்ணாக, இறங்குவரிசையில்)
 - இந்த CSV கோப்பில் "ID", "Name", "Department" என்ற நெடுவரிசைகளை மட்டும் வை
 - இந்த CSV கோப்பில் "Old" நெடுவரிசையின் பெயரை "New" என மாற்று
+- இந்த CSV கோப்பில் "நிகர" என்ற புதிய நெடுவரிசையை "Income" கழித்தல் "Expense" என கணக்கிட்டு சேர் (or கூட்டல்)
 
 This is a closed English/Tamil grammar, not multilingual semantic intent
 understanding. One bounded command (≤1,024 code points /4 KiB UTF-8; literals
@@ -49,6 +51,20 @@ value match the strict signed decimal grammar, ≤12 whole and ≤6 fractional
 digits, with no whitespace, NA, blank, exponent or leading zeros (other than
 zero itself). Compare exact signed micro-unit BigInts, not floats. A numeric
 sort with any invalid targeted value refuses; it never drops or coerces data.
+A calculated column uses only the same two named exact decimal operand
+columns, addition or subtraction, and a new nonblank unique heading.
+Every operand is validated; a missing/noncanonical value or a result
+outside 12 whole / 6 fractional digits refuses the whole copy. No
+rounding, missing-as-zero, formula expression, multiplication, arbitrary
+constant, or overwrite. New values use canonical plain decimal text
+(no redundant trailing fractional zero or negative zero); original cell
+strings retain their original signs, decimal zeros and whitespace.
+Same source operand twice is literal and supported. The output must also
+fit the original 40-column/10,000-cell and byte/review caps; a header-only
+input adds only the requested header. The appended column's source
+operands and new output position are explicitly reviewed; row and
+original-column maps remain exact, with zero omissions.
+
 Other cell values, including literal leading-zero IDs, Unicode, whitespace,
 quotes and multiline text, remain unchanged. Header-only/zero-match result
 can be verified and downloaded.
@@ -69,7 +85,7 @@ values retained. No apostrophe escape, formula engine or silent mutation.
 The exact existing pinned MIT Papa Parse 5.7.2 and full notice are reused
 in a new separately hash-verified classic worker with connect-src 'none',
 worker-src 'none', no imports or dynamic execution. Prior immutable
-worker bundles unchanged. One bounded 15-second worker operation. Output
+worker bundles unchanged. The original five-operation immutable worker remains byte-exact; the calculation-only sibling reuses that strict parser, serializer and full notice with a separate fixed integrity-pinned URL. One bounded 15-second worker operation. Output
 and full review each ≤1 MiB; overflow refuses, never a clipped review.
 Canonical UTF-8 BOM, all fields quoted and double-escaped, same delimiter,
 CRLF records, final newline, original filename unchanged and separate
@@ -106,3 +122,5 @@ while another saved ordinary chat and the completed task chat can each
 explicitly review/download the same verified copy without new messages.
 A synthetic shared-provider selection latch verifies recipient priority;
 this is not an external provider, quota, or shared-conversation test.
+
+Calculated-column tests: tests/test_table_calculated_device.py independently verifies exact Python Decimal/CSV values, limits and the closed worker/independent UI reconstruction; tests/browser_table_calculated_device.py verifies actual EN/Tamil plus/minus copies, complete appended-column provenance, refusal/integrity/account/cancellation and no private upload. The shared task coexistence fixture covers the new operation without changing earlier assertions.

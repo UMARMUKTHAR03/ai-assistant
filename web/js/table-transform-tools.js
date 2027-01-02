@@ -1,8 +1,8 @@
-/* Private five exact CSV/TSV transformations and complete review.
+/* Private exact CSV/TSV transformations, one calculated column and complete review.
    No upload, model, formula evaluation, saved source, or automatic send. */
 (()=>{
 "use strict";
-const URL_PATH="/table-device/5.7.2-690405964804-d2009fd09efa/transform-c7ed050f3511.js",CAP=524288,OUTPUT=1048576,REVIEW=1048576,SOURCE_MS=10000,JOB_MS=15000;
+const URL_PATH="/table-device/5.7.2-690405964804-d2009fd09efa/transform-c7ed050f3511.js",CALC_URL="/table-device/5.7.2-690405964804-d2009fd09efa/transform-calculated-b9378fad1855.js",CAP=524288,OUTPUT=1048576,REVIEW=1048576,SOURCE_MS=10000,JOB_MS=15000;
 const space=document.querySelector("#space-view"),chat=document.querySelector(".chat"),localSelections=new WeakSet();
 let active=null;
 const safeName=name=>typeof name==="string"&&name.length>0&&name.length<=160&&!/[\\/:\x00-\x1f\x7f-\x9f]/u.test(name);
@@ -31,7 +31,31 @@ function intent(raw,files){
     // rows/columns. Refusal-only near forms never become executable grammar.
     const tamilAction=/(?:வரிசை(?:களை|யை)\s+(?:மட்டும்\s+)?(?:வை|நீக்கு)|நெடுவரிசை(?:களை|யை)\s+(?:மட்டும்\s+)?(?:வை|நீக்கு)|வரிசைப்படுத்து|நெடுவரிசையின்\s+பெயரை[\s\S]{0,320}மாற்று)/u.test(lower);
     const tamil=tamilSource&&tamilAction&&!/எப்படி|எத்தனை/u.test(contextText);
-    const candidate=lead&&!other&&(explicit||selected&&(localRef||tableLead))||tamil;
+    // Explicit derived-column near forms are refusal-only. A typed
+    // supported calculation is the only new executable grammar; ordinary
+    // how-to, stats and unrelated application/database actions unchanged.
+    const calcLead=/^(?:please\s+)?(?:add|append|create|generate|insert|make|calculate|compute|replace|update|set)\s+(?:(?:a|the|one|new|calculated|computed|derived|formula|calculation|existing)\s+){0,3}columns?\b/i.test(t)||
+        /^(?:please\s+)?(?:add|append|create|generate|insert|calculate|compute)\s*"(?:[^"\\]|\\.)*"\s+columns?\b/i.test(t)||
+        /^(?:please\s+)?(?:add|append|create|generate|insert|make|calculate|compute)\s+(?:(?:a|the|new)\s+){0,2}(?:calculated|computed|derived|formula)\s+fields?\b/i.test(t);
+    // A family-level refusal recognizes explicit local calculated-column
+    // imperatives even if adjectives/operand order are not the executable
+    // grammar. Inspect only unquoted words; a quoted format name is retained
+    // solely for a clear source qualifier. Ordinary objects win unless the
+    // request itself specifically references a local file/table format.
+    const calcReference=t.replace(/"(?:[^"\\]|\\.)*"/g,token=>/^"(?:csv|tsv|xlsx|excel|table|spreadsheet|dataset)"$/i.test(token)?token:'""');
+    const calcExplicit=/\b(?:this|my|selected|attached|the\s+attached)\s+(?:(?:attached|selected)\s+)?["“]?(?:csv|tsv|xlsx|excel|table|spreadsheet|dataset)\b/i.test(calcReference);
+    const calcFile=/\b(?:this|my|selected|attached|the\s+attached)\s+(?:(?:attached|selected)\s+)?["“]?(?:csv|tsv|xlsx|excel|spreadsheet|dataset)\b/i.test(calcReference);
+    const calcOther=!calcFile&&(other||
+        /\b(?:to|into|in|on|from|of|for)\s+(?:(?:a|an|my|this|the|selected|attached)\s+)?(?:sql\s+database|database|website|web\s*page|powerpoint|presentation|slide(?:\s+deck)?|word document|contacts|calendar|email)\b/i.test(contextText));
+    const calcPrimaryArtifact=/^(?:please\s+)?(?:add|create|generate|make)\s+(?:(?:a|the|new)\s+)?(?:(?:line|bar|pie|scatter)\s+)?(?:chart|graph|plot|report|summary)\b/i.test(contextText);
+    const calcFamily=calcExplicit&&!calcPrimaryArtifact&&
+        /^(?:please\s+)?(?:add|append|create|generate|insert|make|calculate|compute|derive|replace|update|set)\b/i.test(contextText)&&
+        /\b(?:columns?|fields?)\b/i.test(contextText)&&/\b(?:new|calculated|computed|derived|formula|calculation|total|sum|difference|net|plus|minus|addition|subtraction)\b/i.test(contextText);
+    const tamilCalcSource=tamilSource||/^இந்த\s+["“]?(?:xlsx|excel)["”]?\s+கோப்ப(?:ில்|ை)(?:\s|$)/u.test(lower);
+    const tamilCalcFamily=/நெடுவரிசை/u.test(contextText)&&/(?:புதிய|கணக்கிடப்பட்ட|கூட்டி|கூட்டல்|கழித்து|கழித்தல்|மொத்தம்|வித்தியாசம்|வேறுபாடு|கணக்கிடு|கணக்கிட்டு)/u.test(contextText)&&
+        /(?:சேர்|உருவாக்கு|கணக்கிடு|கணக்கிட்டு)/u.test(contextText);
+    const tamilCalc=tamilCalcSource&&(/(?:புதிய\s+(?:கணக்கிடப்பட்ட\s+)?|கணக்கிடப்பட்ட\s+)நெடுவரிசை(?:யை)?[\s\S]{0,1024}(?:சேர்|உருவாக்கு|கணக்கிடு)/u.test(lower)||tamilCalcFamily)&&!/எப்படி|எத்தனை/u.test(contextText);
+    const candidate=lead&&!other&&(explicit||selected&&(localRef||tableLead))||tamil||(calcLead&&(calcExplicit||selected)||calcFamily)&&!calcOther||tamilCalc;
     if(!candidate)return null;
     if(t.length>2048||[...t].length>1024||new TextEncoder().encode(t).byteLength>4096||/[\x00-\x1f\x7f-\x9f]/u.test(t))return {invalid:true};
     const vals=[];let wrapper;
@@ -50,6 +74,10 @@ function intent(raw,files){
         type=m[1];op={kind:"columns",columns:vals};
     }else if((m=/^rename column \x01 to \x01 in this (csv|tsv)$/.exec(wrapper))){
         type=m[1];op={kind:"rename",column:vals[0],name:vals[1]};
+    }else if((m=/^add calculated column \x01 as \x01 (plus|minus) \x01 in this (csv|tsv)$/.exec(wrapper))){
+        type=m[2];op={kind:"calculate",name:vals[0],left:vals[1],right:vals[2],operator:m[1]==="plus"?"add":"subtract"};
+    }else if((m=/^இந்த (csv|tsv) கோப்பில் \x01 என்ற புதிய நெடுவரிசையை \x01 (கூட்டல்|கழித்தல்) \x01 என கணக்கிட்டு சேர்$/u.exec(wrapper))){
+        type=m[1];op={kind:"calculate",name:vals[0],left:vals[1],right:vals[2],operator:m[2]==="கூட்டல்"?"add":"subtract"};
     }else if((m=/^இந்த (csv|tsv) கோப்பில் \x01 என்பது \x01 க்கு (சமமான|சமமில்லாத) வரிசைகளை மட்டும் வை$/u.exec(wrapper))){
         type=m[1];op={kind:"filter",column:vals[0],value:vals[1],comparison:m[2]==="சமமான"?"eq":"neq"};
     }else if((m=/^இந்த (csv|tsv) கோப்பில் \x01 (காலியாக உள்ள|காலியாக இல்லாத) வரிசைகளை மட்டும் வை$/u.exec(wrapper))){
@@ -106,6 +134,7 @@ function operationOK(op){
     if(op.kind==="missing")return keys(op,"kind,column,comparison")&&commandHeading(op.column)&&["empty","nonempty"].includes(op.comparison);
     if(op.kind==="sort")return keys(op,"kind,column,direction,mode")&&commandHeading(op.column)&&["asc","desc"].includes(op.direction)&&["text","number"].includes(op.mode);
     if(op.kind==="columns")return keys(op,"kind,columns")&&Array.isArray(op.columns)&&int(op.columns.length,1,40)&&new Set(op.columns).size===op.columns.length&&op.columns.every(commandHeading);
+    if(op.kind==="calculate")return keys(op,"kind,name,left,right,operator")&&commandHeading(op.name)&&commandHeading(op.left)&&commandHeading(op.right)&&["add","subtract"].includes(op.operator);
     return op.kind==="rename"&&keys(op,"kind,column,name")&&commandHeading(op.column)&&commandHeading(op.name);
 }
 function sameOperation(a,b){
@@ -117,6 +146,7 @@ function operationLabel(op){
     if(op.kind==="missing")return "Keep rows where "+literal(op.column)+(op.comparison==="empty"?" is exactly empty":" is not empty");
     if(op.kind==="sort")return "Stable "+op.direction.toUpperCase()+" sort by "+literal(op.column)+" as "+op.mode;
     if(op.kind==="columns")return "Keep columns in this order: "+op.columns.map(literal).join(", ");
+    if(op.kind==="calculate")return "Append calculated column "+literal(op.name)+" = "+literal(op.left)+(op.operator==="add"?" plus ":" minus ")+literal(op.right);
     return "Rename "+literal(op.column)+" to "+literal(op.name);
 }
 // Independent main-thread oracle: direct Unicode scalar offsets (not the
@@ -138,7 +168,14 @@ function checkMaps(v,op){
         allRows=Array.from({length:n},(_,i)=>i+2),allCols=Array.from({length:header.length},(_,i)=>i);
     let rows=allRows.slice(),cols=allCols.slice(),resultHeader=header.slice();
     const index=name=>{const i=header.indexOf(name);if(i===-1)throw Error("Unknown heading.");return i;};
-    if(op.kind==="columns"){cols=op.columns.map(index);resultHeader=cols.map(i=>header[i]);}
+    if(op.kind==="calculate"){
+        if(header.includes(op.name)||header.length>=40||(n+1)*(header.length+1)>10000)return false;
+        const left=index(op.left),right=index(op.right),derived=v.derivedColumn;
+        if(!keys(derived,"name,operator,leftSourceColumn,rightSourceColumn,outputColumn")||derived.name!==op.name||
+           derived.operator!==op.operator||derived.leftSourceColumn!==left+1||derived.rightSourceColumn!==right+1||
+           derived.outputColumn!==header.length+1)return false;
+        resultHeader.push(op.name);
+    }else if(op.kind==="columns"){cols=op.columns.map(index);resultHeader=cols.map(i=>header[i]);}
     else if(op.kind==="rename"){const c=index(op.column);if(header.some((h,i)=>i!==c&&h===op.name))throw Error("Rename collision.");resultHeader[c]=op.name;}
     else{
         const c=index(op.column);
@@ -156,11 +193,29 @@ function checkMaps(v,op){
     return eq(v.rowMap,rows)&&eq(v.colMap,cols)&&eq(v.outputHeader,resultHeader)&&
         eq(v.droppedRows,allRows.filter(i=>!keepRows.has(i)))&&eq(v.droppedColumns,allCols.filter(i=>!keepCols.has(i)));
 }
-function outputRows(v){return v.rowMap.map(i=>v.colMap.map(c=>v.sourceRows[i-2][c]));}
+// Independent signed micro-unit canonical formatter: integer digit-string
+// split, rather than worker division/remainder. No rounding or overflow.
+function calculatedNumber(a,b,operator){
+    const x=fixedDecimal(a),y=fixedDecimal(b),n=operator==="add"?x+y:x-y;
+    if(n===0n)return "0";
+    const digits=(n<0n?-n:n).toString().padStart(7,"0"),whole=digits.slice(0,-6),frac=digits.slice(-6).replace(/0+$/,"");
+    if(whole.length>12)throw Error("Calculated result exceeds the exact decimal limit.");
+    return (n<0n?"-":"")+whole+(frac?"."+frac:"");
+}
+function outputRows(v){
+    const rows=v.rowMap.map(i=>v.colMap.map(c=>v.sourceRows[i-2][c]));
+    if(v.operation.kind==="calculate"){
+        const left=v.header.indexOf(v.operation.left),right=v.header.indexOf(v.operation.right);
+        if(left<0||right<0)throw Error("Unknown calculated source heading.");
+        rows.forEach((row,i)=>{const src=v.sourceRows[v.rowMap[i]-2];row.push(calculatedNumber(src[left],src[right],v.operation.operator));});
+    }
+    return rows;
+}
 function emptyCounts(cols,rows){return Array.from({length:cols},(_,i)=>rows.reduce((n,row)=>n+(row[i]===""?1:0),0));}
 function resultOK(v,snap,hash,op){
-    if(!keys(v,"version,kind,verified,format,operation,source,header,sourceRows,sourceCells,rowMap,colMap,outputHeader,droppedRows,droppedColumns,emptyBefore,emptyAfter,outputSize,outputSha256,bom,lineEnding,finalNewline,output")||
-        v.version!==1||v.kind!=="transformed"||v.verified!==true||v.format!==snap.type||!sameOperation(v.operation,op)||
+    const calculated=op?.kind==="calculate";
+    if(!keys(v,"version,kind,verified,format,operation,source,header,sourceRows,sourceCells,rowMap,colMap,outputHeader,droppedRows,droppedColumns,emptyBefore,emptyAfter,outputSize,outputSha256,bom,lineEnding,finalNewline,output"+(calculated?",derivedColumn":""))||
+        v.version!==(calculated?2:1)||v.kind!=="transformed"||v.verified!==true||v.format!==snap.type||!sameOperation(v.operation,op)||
         !validSHA(v.outputSha256)||v.bom!==true||v.lineEnding!=="CRLF"||v.finalNewline!==true||!(v.output instanceof ArrayBuffer)||!int(v.outputSize,1,OUTPUT)||v.output.byteLength!==v.outputSize)return false;
     const source=v.source;
     if(!keys(source,"size,sha256,rows,bom,lineEnding,finalNewline")||source.size!==snap.size||source.sha256!==hash||!int(source.rows,0,500)||
@@ -235,8 +290,9 @@ function open(fixed=null,requested="csv",operation){
     const controller=new AbortController(),d=el("dialog",null,document.body);active=d;d.className="ws-dialog table-device-dialog table-dedup-dialog table-transform-dialog";d.setAttribute("aria-label","Transform table on device");
     let busy=false,closed=false,pending=null,worker=null,revision=0,reviewed=null,blobURL=null,revokeTimer=0;
     const heading=el("header",null,d);el("strong","Transform table on device",heading);button("×",heading,()=>d.close()).setAttribute("aria-label","Close");
-    el("p",operationLabel(operation)+". Exact supported operation only: no trim, case folding, coercion, normalization, locale/date inference, formula computation, or automatic save/send. Original and draft remain unchanged.",d);
+    el("p",operationLabel(operation)+". Exact supported operation only: no trim, case folding, coercion, normalization, locale/date inference, spreadsheet formula evaluation, or automatic save/send. Original and draft remain unchanged.",d);
     el("small","UTF-8 CSV/TSV only, 512 KiB input, up to 500 data rows (header-only allowed), 40 columns, 10,000 cells including header, 2,000 UTF-16 units per field (160 per header). Formula-like text even in dropped rows/columns, leading control whitespace, malformed/mixed record endings and blank physical records refused. Output and complete literal review each up to 1 MiB. Canonical UTF-8 BOM, all cells quoted, CRLF records and final newline. Spreadsheet import may auto-format literal text; choose Text columns if needed.",d);
+    if(operation.kind==="calculate")el("small","Only one appended calculated value column: exact plus or minus of two named columns, 12 whole / 6 fractional decimal digits. Every operand must be a valid decimal; overflow or an existing new heading refuses the entire copy. Canonical new values omit redundant trailing decimal zeros; existing values and order remain literal. No spreadsheet formulas or rounding.",d);
     const source=el("div",fixed?"Selected local source: "+literal(fixed.name)+" · "+fixed.size+" bytes":null,d);
     let picker=null;
     if(!fixed){
@@ -310,7 +366,7 @@ function open(fixed=null,requested="csv",operation){
     async function verifyOutput(data,snap){requireSame(snap);const value=await hash(data.output);requireSame(snap);if(value!==data.outputSha256)throw Error("Generated copy integrity mismatch.");}
     function job(type,buffer){
         return new Promise((resolve,reject)=>{
-            worker=new Worker(URL_PATH);let done=false;
+            worker=new Worker(operation.kind==="calculate"?CALC_URL:URL_PATH);let done=false;
             const timer=setTimeout(()=>finish(Error("Table transformation exceeded its time limit.")),JOB_MS);
             function finish(error,data){if(done){if(data)wipe(data.output);return;}done=true;clearTimeout(timer);pending=null;if(worker){worker.terminate();worker=null;}error?reject(error):resolve(data);}
             pending=error=>finish(error);worker.onerror=()=>finish(Error("Verified local transformation worker unavailable."));worker.onmessageerror=()=>finish(Error("Invalid worker response."));
@@ -324,16 +380,23 @@ function open(fixed=null,requested="csv",operation){
         const r={data,snap,sha256};reviewed=r;
         const destinations=new Map(data.rowMap.map((record,i)=>[record,i+2]));
         summary.textContent=operationLabel(operation)+". "+data.source.rows+" original rows × "+data.header.length+" columns → "+
-            data.rowMap.length+" output rows × "+data.colMap.length+" columns. "+data.droppedRows.length+" rows and "+data.droppedColumns.length+
-            " columns omitted; "+data.outputSize+" bytes. Exact mapped values and order verified.";
+            data.rowMap.length+" output rows × "+data.outputHeader.length+" columns. "+data.droppedRows.length+" rows and "+data.droppedColumns.length+
+            " columns omitted; "+data.outputSize+" bytes. Exact mapped values and order verified."+
+            (operation.kind==="calculate"?" One new calculated column; all original values and order retained.":"");
         el("p","Source: "+literal(snap.name)+" · "+data.source.size+" bytes · SHA-256 "+data.source.sha256,details);
         el("small",(data.source.bom?"BOM":"no BOM")+" · "+data.source.lineEnding+" · "+(data.source.finalNewline?"final newline":"no final newline"),details);
         el("p","Output SHA-256: "+data.outputSha256+" · UTF-8 BOM · CRLF · all cells quoted · final newline",details);
         el("strong","Complete column mapping (columns numbered from 1)",preview);
         const colToOutput=new Map(data.colMap.map((c,i)=>[c,i]));
-        appendTable(preview,["Source column","Source heading","Output column","Output heading"],data.header.map((h,i)=>{
+        const columnRows=data.header.map((h,i)=>{
             const target=colToOutput.get(i);return [String(i+1),h,target===undefined?"Omitted":String(target+1),target===undefined?"":data.outputHeader[target]];
-        }));
+        });
+        if(operation.kind==="calculate"){
+            const dc=data.derivedColumn;
+            columnRows.push(["Calculated (new)",literal(operation.left)+(operation.operator==="add"?" plus ":" minus ")+literal(operation.right),String(dc.outputColumn),dc.name]);
+            el("p","New calculated output column "+dc.outputColumn+" from exact source columns "+dc.leftSourceColumn+" and "+dc.rightSourceColumn+". No original column replaced.",preview);
+        }
+        appendTable(preview,["Source column","Source heading","Output column","Output heading"],columnRows);
         el("strong","Exact empty-string counts before (source headings)",preview);
         appendTable(preview,data.header,[data.emptyBefore.map(String)]);
         el("strong","Exact empty-string counts after (output headings)",preview);

@@ -566,9 +566,9 @@ No extra dependency, model, API key, CDN, or local document upload. Saved source
 
 
 
-### Private exact CSV/TSV filter, sort, select and rename family
+### Private exact CSV/TSV filter, sort, select, rename and calculated column family
 
-In ordinary signed-in General chat, choose one local CSV/TSV and type one exact command, e.g. `Keep rows where "Department" equals "Sales" in this CSV`, `Keep rows where "Email" is empty in this TSV`, `Sort this CSV by "Amount" ascending as number`, `Keep columns "ID", "Name" in this CSV`, or `Rename column "Old" to "New" in this CSV`. Exact Tamil wrappers are supported too. Private literal transformation review opens automatically without a model/key/extra tool mode; a missing source opens the local picker only. Full original/output row and column mappings, exact literal values, counts and SHA-256 verified; explicit download creates a separate canonical copy. No upload, formula, model, inferred cleaning, XLSX transform, auto-send or overwrite. [Exact commands, limits, privacy and actual verification](docs/TABLE_TRANSFORM.md).
+In ordinary signed-in General chat, choose one local CSV/TSV and type one exact command, e.g. `Keep rows where "Department" equals "Sales" in this CSV`, `Keep rows where "Email" is empty in this TSV`, `Sort this CSV by "Amount" ascending as number`, `Keep columns "ID", "Name" in this CSV`, `Rename column "Old" to "New" in this CSV`, or `Add calculated column "Net" as "Income" minus "Expense" in this CSV`. Exact Tamil wrappers are supported too. Private literal transformation review opens automatically without a model/key/extra tool mode; a missing source opens the local picker only. Full original/output row and column mappings, exact literal values, counts and SHA-256 verified; explicit download creates a separate canonical copy. One new calculated column may add or subtract two strict exact numeric columns, preserving all original strings; no spreadsheet formula engine, upload, model, inferred cleaning, XLSX transform, auto-send or overwrite. [Exact commands, limits, privacy and actual verification](docs/TABLE_TRANSFORM.md).
 
 ### Private local TOD calculator call (bounded pilot)
 

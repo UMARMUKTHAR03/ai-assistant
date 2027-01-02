@@ -69,3 +69,6 @@ web/table_dedup_worker.js -text
 
 # Exact private table transformation worker bytes.
 web/table_transform_worker.js -text
+
+# Exact private calculated-column worker bytes.
+web/table_calculated_worker.js -text

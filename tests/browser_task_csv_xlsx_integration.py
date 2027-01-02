@@ -29,6 +29,8 @@ from backend.pdf_device import SEARCH_NAME as PDF_SEARCH_WORKER
 from tests.browser_table_dedup_device import CSV as DEDUP_CSV, EN as DEDUP_COMMAND, file as dedup_file, install_observer as install_dedup_observer, verify_review as verify_dedup_review
 from tests.browser_table_transform_device import CSV as TRANSFORM_CSV, EN as TRANSFORM_COMMAND, file as transform_file, install_observer as install_transform_observer, verify_review as verify_transform_review
 from tests.test_table_transform_device import filt as transform_filter
+from tests.test_table_calculated_device import CSV as CALCULATED_CSV, EN_SUB as CALCULATED_COMMAND, calculate
+from backend.table_device import CALCULATED_URL
 
 
 
@@ -37,7 +39,7 @@ def exercise(browser, server, origin, engine):
                               has_touch=True, is_mobile=True, service_workers="block",
                               accept_downloads=True)
     outside, forbidden, posts, errors, workers = [], [], [], [], []
-    word_workers=[];chart_workers=[];outline_workers=[];search_workers=[];pdf_search_workers=[];dedup_workers=[];transform_workers=[]
+    word_workers=[];chart_workers=[];outline_workers=[];search_workers=[];pdf_search_workers=[];dedup_workers=[];transform_workers=[];calculated_workers=[]
     pdf_search_source=generated_pdf(PDF_SEARCH_PAGES)
     def guard(route):
         r = route.request
@@ -62,6 +64,7 @@ def exercise(browser, server, origin, engine):
         if r.url.endswith("/"+PDF_SEARCH_WORKER):pdf_search_workers.append("bundle")
         if "/dedup-" in r.url and r.url.endswith(".js") and "/table-device/" in r.url:dedup_workers.append("bundle")
         if "/transform-" in r.url and r.url.endswith(".js") and "/table-device/" in r.url:transform_workers.append("bundle")
+        if r.url==origin+CALCULATED_URL:calculated_workers.append("bundle")
         return route.continue_()
     ctx.route("**/*", guard)
     registration = ctx.request.post(origin + "/auth/register", headers={"Origin": origin},
@@ -221,6 +224,18 @@ def exercise(browser, server, origin, engine):
         expect(page.locator("#turn-status")).to_contain_text("Wait for the separate task or cancel it first")
         expect(page.get_by_role("dialog",name="Transform table on device")).to_have_count(0);expect(field).to_be_disabled()
         assert before_transform==(len(posts),len(transform_workers))
+        before_calc=(len(posts),len(calculated_workers));page.evaluate("()=>{input.disabled=false;}")
+        page.locator("#attachments").set_input_files(transform_file("calculated.csv",CALCULATED_CSV));assert page.evaluate("()=>selectedFiles.length===0")
+        assert page.evaluate("""command=>{input.value=command;
+            const f=new File(['Income,Expense\\n1,2'],'calculated.csv',{type:'text/csv'}),tr=new DataTransfer();tr.items.add(f);
+            const paste=new Event('paste',{bubbles:true,cancelable:true});Object.defineProperty(paste,'clipboardData',{value:tr});input.dispatchEvent(paste);
+            const drop=new Event('drop',{bubbles:true,cancelable:true});Object.defineProperty(drop,'dataTransfer',{value:tr});chatRootEl.dispatchEvent(drop);
+            const denied=!tableTransformAllowed()&&selectedFiles.length===0&&routeDeviceTableTransform(command,[f])===true;
+            form.dispatchEvent(new Event('submit',{bubbles:true,cancelable:true}));syncLockState();return denied;
+        }""",CALCULATED_COMMAND)
+        expect(page.locator("#turn-status")).to_contain_text("Wait for the separate task or cancel it first")
+        expect(page.get_by_role("dialog",name="Transform table on device")).to_have_count(0);expect(field).to_be_disabled()
+        assert before_calc==(len(posts),len(calculated_workers))
     assert_pending("queued", "Queued")
     card.get_by_role("button", name="Pause task").tap()
     assert_pending("paused", "Task paused")
@@ -295,6 +310,15 @@ def exercise(browser, server, origin, engine):
         page.wait_for_function("()=>transformWorkers.created===transformWorkers.terminated")
         assert len(posts)==before_transform;page.evaluate("()=>clearAttachments()");field.fill("")
 
+        before_calc=len(posts);field.fill(CALCULATED_COMMAND);page.locator("#attachments").set_input_files(transform_file("calculated.csv",CALCULATED_CSV))
+        expect(send).to_have_attribute("aria-describedby","table-transform-recipient-description");expect(send).to_be_enabled();send.tap()
+        calc=page.get_by_role("dialog",name="Transform table on device",exact=True)
+        result=verify_transform_review(page,calc,CALCULATED_CSV,"csv",calculate("Net",operator="subtract"),lambda x:x.tap())
+        assert result["derivedColumn"]["name"]=="Net" and not result["droppedRows"] and not result["droppedColumns"]
+        calc.get_by_role("button",name="Cancel",exact=True).tap();expect(calc).to_have_count(0)
+        page.wait_for_function("()=>transformWorkers.created===transformWorkers.terminated")
+        assert len(posts)==before_calc;page.evaluate("()=>clearAttachments()");field.fill("")
+
     # A distinct ordinary saved chat for the same owner remains usable while
     # the first task is paused. Fixture creates the thread, real UI opens it.
     other = workspace.state.create_conversation("Synthetic unrelated ordinary chat")["id"]
@@ -329,10 +353,10 @@ def exercise(browser, server, origin, engine):
     # ordinary chat messages or duplicating the completed task result.
     convert()
     assert page.evaluate("()=>visibleMessages.length===2&&visibleMessages.filter(m=>m.role==='assistant'&&m.content.includes('x = 4')).length===1")
-    assert len(workers) >= 2 and len(word_workers)>=2 and len(chart_workers)>=2 and len(outline_workers)>=2 and len(search_workers)>=2 and len(pdf_search_workers)>=2 and len(dedup_workers)>=2 and len(transform_workers)>=2 and not outside and not forbidden and not errors, (workers, outside, forbidden, errors)
+    assert len(workers) >= 2 and len(word_workers)>=2 and len(chart_workers)>=2 and len(outline_workers)>=2 and len(search_workers)>=2 and len(pdf_search_workers)>=2 and len(dedup_workers)>=2 and len(transform_workers)>=4 and len(calculated_workers)>=2 and not outside and not forbidden and not errors, (workers, outside, forbidden, errors)
     assert workspace.delegated_tasks.status(tid)["state"] == "completed"
     ctx.close()
-    print(f"PASS {engine} 390: pending queued/paused all-submit and XLSX deny, task prefix precedence, other saved chat private exact XLSX, terminal task XLSX + unique x=4; private Word, ordered line-chart, outline PPTX TXT/PDF literal search, dedup and table transform deny/other/terminal also verified; zero provider/upload/external.", flush=True)
+    print(f"PASS {engine} 390: pending queued/paused all-submit and XLSX deny, task prefix precedence, other saved chat private exact XLSX, terminal task XLSX + unique x=4; private Word, ordered line-chart, outline PPTX TXT/PDF literal search, dedup, table transform and calculated column deny/other/terminal also verified; zero provider/upload/external.", flush=True)
 
 
 def main():

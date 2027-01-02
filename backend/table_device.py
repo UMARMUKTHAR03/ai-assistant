@@ -57,6 +57,15 @@ TRANSFORM_URL=PREFIX+'transform-c7ed050f3511.js'
 TRANSFORM_BUNDLE_BYTES=33024
 TRANSFORM_BUNDLE_SHA='c7ed050f3511abff961fc06de4e5f6562e4d848b0cc4f49c70dd0304e334af61'
 
+# Separate calculation-only version preserves the exact deployed first-five
+# transform asset for older clients; same reviewed parser and full notice.
+CALCULATED_WORKER=ROOT/'web/table_calculated_worker.js'
+CALCULATED_PINS={CALCULATED_WORKER:(11628,'0cf2270aa80e3856231914dc4626c2f45012330255e11b3bb2aee5f2b1f1f4b2')}
+CALCULATED_URL=PREFIX+'transform-calculated-b9378fad1855.js'
+CALCULATED_BUNDLE_BYTES=31742
+CALCULATED_BUNDLE_SHA='b9378fad18556edc3f7d97c722f04690fcc75736199a66f2e3cc93d821dd8d61'
+
+
 
 def snapshot(path,pins=None):
     size,digest=(PINS if pins is None else pins)[path]
@@ -85,7 +94,7 @@ def handle(h):
             candidate='http://'+host[0]
             if h.headers.get_all('Origin') in (None,[candidate]) and h.headers.get_all('Sec-Fetch-Site') in (None,['same-origin'],['none']):origin=candidate
     if not origin:_respond(h,403,b'Open ChatTPG at its own address.');return True
-    if h.path not in (URL,PREFIX+'LICENSE',XLSX_URL,SAX_LICENSE,COMBINE_URL,CONVERT_URL,LINE_URL,DEDUP_URL,TRANSFORM_URL):
+    if h.path not in (URL,PREFIX+'LICENSE',XLSX_URL,SAX_LICENSE,COMBINE_URL,CONVERT_URL,LINE_URL,DEDUP_URL,TRANSFORM_URL,CALCULATED_URL):
         _respond(h,404,b'On-device table tool unavailable.');return True
     try:
         license=snapshot(VENDOR/'LICENSE')
@@ -112,6 +121,11 @@ def handle(h):
             body=b'/*\n'+license+b'\n*/\n'+snapshot(VENDOR/'papaparse.min.js')+b'\n;\n'+snapshot(TRANSFORM_WORKER,TRANSFORM_PINS)
             if len(body)!=TRANSFORM_BUNDLE_BYTES or hashlib.sha256(body).hexdigest()!=TRANSFORM_BUNDLE_SHA:
                 raise ValueError('Table transformation bundle integrity mismatch.')
+            mime='text/javascript; charset=utf-8'
+        elif h.path==CALCULATED_URL:
+            body=b'/*\n'+license+b'\n*/\n'+snapshot(VENDOR/'papaparse.min.js')+b'\n;\n'+snapshot(CALCULATED_WORKER,CALCULATED_PINS)
+            if len(body)!=CALCULATED_BUNDLE_BYTES or hashlib.sha256(body).hexdigest()!=CALCULATED_BUNDLE_SHA:
+                raise ValueError('Calculated-column bundle integrity mismatch.')
             mime='text/javascript; charset=utf-8'
         elif h.path==COMBINE_URL:
             body=b'/*\n'+license+b'\n*/\n'+snapshot(VENDOR/'papaparse.min.js')+b'\n;\n'+snapshot(COMBINE_WORKER,COMBINE_PINS)
