@@ -132,6 +132,7 @@ def exercise(browser,origin,viewport=(1363,936)):
             if 'sharedTurns' in value:
                 assert req.headers.get('x-oxygen-workspace-context')
                 assert value['voice']==len(value['sharedTurns']) and value['typed']==0 and value['completedVoiceTurns']==[]
+                assert 'handoffVoiceTurns' not in value
                 assert all(set(t)=={'turn','transcript','reply','receipt'} and t['receipt']=='a'*64 and t['transcript']=='Synthetic first speech' for t in value['sharedTurns'])
                 history.append(value)
                 return r.fulfill(json={'calls':[]})

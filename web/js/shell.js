@@ -72,6 +72,16 @@
         resizeComposer();
     };
     window.activeDraftStored=()=>activeThreadId!=="__temp__"&&!projectDraftBlocked()&&draftValue(activeThreadId,window.draftProjectId)===input.value;
+    // A call handoff must never overwrite the existing General new-chat
+    // draft, including unreadable or malformed browser storage.
+    window.generalTaskDraftEmpty=()=>{
+        if(!window.account||!workspaceSessionContext||workspaceSessionBlocked||
+            window.account.sessionContext!==workspaceSessionContext)return false;
+        try{
+            const raw=localStorage.getItem(key("draft:__draft__"));
+            return raw===null||JSON.parse(raw)==="";
+        }catch{return false;}
+    };
     window.clearSentDraft = () => {
         if (activeThreadId !== "__temp__") save(draftKey(activeThreadId,window.draftProjectId), "");
     };

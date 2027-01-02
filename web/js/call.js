@@ -137,6 +137,10 @@ const transcriptMessagesEl = document.querySelector("#transcript-messages");
 const transcriptClose = document.querySelector("#transcript-close");
 const transcriptExpand = document.querySelector("#transcript-expand");
 let transcriptSession = null;
+let transcriptRevision = 0;
+let transcriptHandoffCheck = null;
+let taskHandoffReview = null;
+let taskHandoffTransfer = null;
 const liveTranscriptButton = document.createElement("button");
 liveTranscriptButton.type = "button";
 liveTranscriptButton.id = "live-transcript";
@@ -373,12 +377,189 @@ liveTranscriptButton.addEventListener("click", () => {
     }
 });
 
-function transcriptLine({role, content, createdAt, sources = []}) {
+// The handoff copies only an explicitly reviewed saved user utterance into
+// the existing ordinary task draft. It grants no voice/task execution right.
+const taskHandoffOwner=()=>window.account?.storageKey||window.account?.email||"";
+function transcriptScope(session) {
+    return {session,revision:transcriptRevision,account:window.account,owner:taskHandoffOwner(),
+        context:workspaceSessionContext,generation:assistantGeneration,thread:activeThreadId,
+        epoch:threadEpoch,view:workspaceViewEpoch};
+}
+function sameHandoffOwner(s) {
+    return Boolean(s.account&&s.owner&&s.context&&s.account===window.account&&s.owner===taskHandoffOwner()&&
+        s.context===workspaceSessionContext&&s.context===window.account?.sessionContext&&
+        s.generation===assistantGeneration&&!workspaceSessionBlocked&&!document.hidden);
+}
+function transcriptScopeCurrent(s) {
+    return s.revision===transcriptRevision&&s.account===window.account&&s.owner===taskHandoffOwner()&&
+        s.context===workspaceSessionContext&&s.generation===assistantGeneration&&s.thread===activeThreadId&&
+        s.epoch===threadEpoch&&s.view===workspaceViewEpoch&&!chatSurface.hidden&&!workspaceSessionBlocked&&
+        transcriptOpen&&transcriptSession===s.session;
+}
+function handoffIdle() {
+    return workspaceStatusResolved&&workspaceModelPendingEpoch===null&&!workspaceThreadHistoryBlocked()&&
+        !assistantPaused&&!activeCall&&!pendingCallSetup&&!capture&&!handleCallText&&!pendingReply&&
+        !activeSendingTurn()&&!pendingTextTurns.size&&!readingFiles&&!composing&&!input.disabled&&!input.readOnly&&
+        !window.providerMutationBusy?.()&&!window.delegatedTaskPending?.();
+}
+function handoffSourceCurrent(s) {
+    return s.thread==="dot"&&sameHandoffOwner(s)&&transcriptScopeCurrent(s)&&handoffIdle();
+}
+function handoffDraftSafe() {
+    return !selectedFiles.length&&!activeReplyQuote&&window.activeDraftStored?.()===true&&
+        window.generalTaskDraftEmpty?.()===true;
+}
+function handoffTurn(turn) {
+    return turn?.role==="user"&&turn.taskHandoff===true&&!turn.interrupted&&
+        Number.isSafeInteger(turn.id)&&turn.id>0&&typeof turn.content==="string"&&
+        [...turn.content].length<=180&&Boolean(turn.content.trim())&&!/\p{C}/u.test(turn.content);
+}
+function handoffTranscriptMatches(data,s) {
+    return data?.session===s.session&&data.ended===true&&data.threadId==="dot"&&
+        data.generation===s.generation&&Array.isArray(data.messages);
+}
+function exactHandoffUtterance(data,s,exact) {
+    const fresh=handoffTranscriptMatches(data,s)?data.messages.filter(m=>m.id===exact.id):[];
+    return fresh.length===1&&handoffTurn(fresh[0])&&fresh[0].content===exact.content;
+}
+function retireTranscriptHandoffCheck() {
+    if(transcriptHandoffCheck){transcriptHandoffCheck.abort();transcriptHandoffCheck=null;}
+}
+async function handoffGet(path,signal) {
+    const controller=new AbortController(),stop=()=>controller.abort();
+    signal.addEventListener("abort",stop,{once:true});if(signal.aborted)stop();
+    const timer=setTimeout(stop,8000);
+    try{
+        const response=await workspaceFetch(path,{method:"GET",cache:"no-store",mode:"same-origin",
+            credentials:"same-origin",redirect:"error",signal:controller.signal});
+        if(!response.ok)throw Error("The current saved call or workspace could not be confirmed.");
+        const data=await response.json();
+        if(controller.signal.aborted)throw Error("The saved call check stopped or timed out.");
+        return data;
+    }finally{clearTimeout(timer);signal.removeEventListener("abort",stop);}
+}
+function closeTaskHandoffReview() {
+    const r=taskHandoffReview;
+    if(!r)return;
+    taskHandoffReview=null;r.controller.abort();r.dialog.close();r.dialog.remove();
+}
+function taskHandoffDestinationCurrent(t) {
+    const s=t.scope;
+    return sameHandoffOwner(s)&&activeThreadId==="__draft__"&&threadEpoch===t.epoch&&
+        (t.view===null||workspaceViewEpoch===t.view)&&!chatSurface.hidden&&
+        currentWorkspaceRoute()[0]==="chat"&&!window.draftProjectId&&
+        (!window.draftProject||window.draftProject==="General")&&handoffIdle();
+}
+function retireTaskHandoffTransfer() {
+    if(taskHandoffTransfer&&!taskHandoffDestinationCurrent(taskHandoffTransfer)){
+        taskHandoffTransfer.controller.abort();taskHandoffTransfer=null;
+    }
+}
+function taskHandoffEmptyDestination() {
+    return input.value===""&&!selectedFiles.length&&!activeReplyQuote&&
+        window.generalTaskDraftEmpty?.()===true&&window.delegatedTaskAllowed?.()===true;
+}
+function reviewTaskHandoff(s,turn,event) {
+    if(!event.isTrusted||taskHandoffReview||taskHandoffTransfer||!handoffSourceCurrent(s)||!handoffTurn(turn))return;
+    const d=document.createElement("dialog");d.className="delegated-task-dialog";
+    d.setAttribute("aria-label","Review saved call task draft");d.id="tod-task-handoff-review";
+    const node=(tag,text)=>{const el=document.createElement(tag);if(text!==undefined)el.textContent=text;return el;};
+    const exact=Object.freeze({id:turn.id,content:turn.content});
+    const heading=node("h2","Review saved call task draft");
+    const original=node("p",exact.content);original.className="delegated-task-exact";
+    const explanation=node("p","Copy only the edited request into a new ordinary General chat draft. The supported separate task is one exact linear integer equation in x. Review and create it there. Nothing is sent or started here.");
+    const label=node("label","Edit the task request");
+    const draft=node("input");draft.type="text";draft.maxLength=240;
+    draft.value=window.delegatedTaskMatches?.(exact.content)?exact.content:"Create a separate task: "+exact.content;
+    label.append(draft);
+    const status=node("p");status.setAttribute("role","status");
+    const cancel=node("button","Cancel");cancel.type="button";
+    const copy=node("button","Copy to ordinary task draft");copy.type="button";copy.className="confirm";
+    d.append(heading,node("p","Saved words you selected:"),original,explanation,label,status,cancel,copy);
+    document.body.append(d);
+    const r={dialog:d,scope:s,exact,controller:new AbortController(),busy:false};
+    taskHandoffReview=r;
+    d.addEventListener("close",()=>{
+        if(taskHandoffReview===r){taskHandoffReview=null;r.controller.abort();}
+        draft.value="";original.textContent="";d.remove();
+    },{once:true});
+    cancel.addEventListener("click",closeTaskHandoffReview);
+    d.showModal();
+    copy.addEventListener("click",async click=>{
+        if(!click.isTrusted||taskHandoffReview!==r||r.busy)return;
+        if(!handoffSourceCurrent(s)){closeTaskHandoffReview();return;}
+        const edited=draft.value,text=edited.trim();
+        if(!text||text.length>240||/\p{C}/u.test(text)||!window.delegatedTaskMatches?.(text)){
+            status.textContent="Enter a bounded separate algebra task beginning with Create a separate task: or தனி பணி உருவாக்கு:. Nothing copied.";return;
+        }
+        if(!handoffDraftSafe()){
+            status.textContent="Finish or preserve the current draft, files and quote, and clear the existing ordinary new-chat draft yourself before copying. Nothing was overwritten.";return;
+        }
+        r.busy=true;copy.disabled=draft.disabled=true;
+        status.textContent="Checking the selected saved utterance…";
+        try{
+            const saved=await handoffGet("/api/calls/"+encodeURIComponent(s.session),r.controller.signal);
+            if(taskHandoffReview!==r||!handoffSourceCurrent(s))return;
+            if(!exactHandoffUtterance(saved,s,exact)||draft.value!==edited||!handoffDraftSafe()){
+                status.textContent="The saved utterance or draft changed. Nothing copied. Review again.";return;
+            }
+            // The real route preserves the current stored text draft and
+            // loads the existing ordinary draft. Never clear its contents.
+            // Keep this one explicit operation, not a task or send receipt.
+            taskHandoffReview=null;d.close();d.remove();
+            const t={scope:s,controller:r.controller,epoch:s.epoch+1,view:null};
+            taskHandoffTransfer=t;
+            try{
+                await switchThread("__draft__");
+                if(taskHandoffTransfer!==t||!taskHandoffDestinationCurrent(t))return;
+                t.view=workspaceViewEpoch;
+                if(!taskHandoffEmptyDestination()){
+                    showTurnStatus("The ordinary draft changed. Nothing copied or overwritten.",true);return;
+                }
+                // A same-owner deletion/lock or generation reset may occur
+                // during navigation. The last authenticated read must check
+                // the actual saved pair, not merely that a cookie is valid.
+                const finalSaved=await handoffGet("/api/calls/"+encodeURIComponent(s.session),t.controller.signal);
+                if(taskHandoffTransfer!==t||!taskHandoffDestinationCurrent(t))return;
+                if(!exactHandoffUtterance(finalSaved,s,exact)||!taskHandoffEmptyDestination()){
+                    showTurnStatus("The saved utterance or ordinary draft changed. Nothing copied or overwritten.",true);return;
+                }
+                // No await after the last saved-pair/session/draft check.
+                // This copies local text, not an atomic server task authorization.
+                input.value=text;input.dispatchEvent(new Event("input",{bubbles:true}));
+                showTurnStatus(window.activeDraftStored?.()===true
+                    ?"Reviewed text copied to this draft. Press Send to review a separate algebra task; nothing has been started."
+                    :"Reviewed text copied here only; browser draft storage is unavailable. Nothing has been started.",
+                    window.activeDraftStored?.()!==true);
+                input.focus();
+            }catch{
+                if(taskHandoffTransfer===t&&taskHandoffDestinationCurrent(t))
+                    showTurnStatus("The workspace could not be confirmed. Nothing copied or sent.",true);
+            }finally{
+                if(taskHandoffTransfer===t)taskHandoffTransfer=null;
+                t.controller.abort();
+            }
+        }catch{
+            if(taskHandoffReview===r&&handoffSourceCurrent(s))status.textContent="The saved utterance could not be confirmed. Nothing copied. Retry manually.";
+        }finally{
+            if(taskHandoffReview===r){r.busy=false;copy.disabled=draft.disabled=false;}
+        }
+    });
+}
+
+function transcriptLine({role, content, createdAt, sources = [], ...metadata},handoffScope=null) {
     const li = document.createElement("li");
     li.className = role;
     li.textContent = content;
     if (role === "user" && window.isReminder?.(content)) {
         li.append(prefButton("Review reminder", () => window.scheduleDot(content), "dot-review"));
+    }
+    const utterance={role,content,...metadata};
+    if(handoffScope&&typeof handoffScope==="object"&&handoffSourceCurrent(handoffScope)&&handoffTurn(utterance)){
+        const b=document.createElement("button");b.type="button";b.className="dot-review";
+        b.textContent="Review for separate algebra task";b.dataset.callTaskHandoff="";
+        b.addEventListener("click",event=>reviewTaskHandoff(handoffScope,utterance,event));
+        li.append(b);
     }
     for (const source of sources) {
         if (!isSafeUrl(source.url)) continue;
@@ -564,6 +745,9 @@ function undockCall(call, focus = false) {
     if (focus && !callPanel.hidden) document.querySelector("#call-title").focus({preventScroll:true});
 }
 function syncCallSurface() {
+    if(taskHandoffReview&&!handoffSourceCurrent(taskHandoffReview.scope))closeTaskHandoffReview();
+    for(const button of transcriptMessagesEl.querySelectorAll("[data-call-task-handoff]"))
+        button.hidden=Boolean(activeCall||capture||handleCallText||workspaceSessionBlocked);
     window.syncSharedTODEntry?.();
     const inTOD = todViewVisible();
     const visibleCall = callViewVisible(activeCall) ? activeCall : null;
@@ -695,9 +879,10 @@ downloadTranscript.addEventListener("click", () => {
 async function openCallTranscript(session) {
     if (chatSurface.hidden || workspaceSessionBlocked ||
         (activeCall?.id === session && !callViewVisible(activeCall))) return;
-    const ownerThread = activeThreadId;
-    const stillVisible = () => ownerThread === activeThreadId && !chatSurface.hidden &&
-        !workspaceSessionBlocked && transcriptOpen && transcriptSession === session;
+    closeTaskHandoffReview();retireTranscriptHandoffCheck();
+    ++transcriptRevision;
+    const scope=transcriptScope(session);
+    const stillVisible=()=>transcriptScopeCurrent(scope);
     downloadTranscript.hidden = true;
     browserOpen = false;
     profileOpen = false;
@@ -716,7 +901,7 @@ async function openCallTranscript(session) {
         transcriptMessagesEl.append(loading);
     }
     try {
-        const data = await request(`/api/calls/${encodeURIComponent(session)}`);
+        const data = await request(`/api/calls/${encodeURIComponent(session)}`,{cache:"no-store"});
         if (!transcriptMessagesEl || !stillVisible()) {
             return;
         }
@@ -728,7 +913,21 @@ async function openCallTranscript(session) {
             transcriptMessagesEl.replaceChildren(empty);
             return;
         }
-        transcriptMessagesEl.replaceChildren(...turns.map(transcriptLine));
+        let handoff=null;
+        if(handoffTranscriptMatches(data,scope)&&handoffSourceCurrent(scope)&&turns.some(handoffTurn)){
+            // The saved response could have completed before a different
+            // cookie replaced this document's session. Check once before
+            // showing the new eligible handoff controls; no idle polling.
+            const check=new AbortController();transcriptHandoffCheck=check;
+            try{
+                const current=await handoffGet("/api/session",check.signal);
+                if(!stillVisible())return;
+                if(transcriptHandoffCheck===check&&current?.ok===true&&handoffSourceCurrent(scope))handoff=scope;
+            }catch{if(!stillVisible())return;}
+            finally{if(transcriptHandoffCheck===check)transcriptHandoffCheck=null;check.abort();}
+        }
+        if(!stillVisible())return;
+        transcriptMessagesEl.replaceChildren(...turns.map(turn=>transcriptLine(turn,handoff)));
         downloadTranscript.hidden = false;
     } catch (error) {
         if (transcriptMessagesEl && stillVisible()) {
@@ -741,6 +940,7 @@ async function openCallTranscript(session) {
 }
 
 transcriptClose?.addEventListener("click", () => {
+    closeTaskHandoffReview();retireTranscriptHandoffCheck();++transcriptRevision;
     transcriptOpen = false;
     transcriptSession = null;
     syncCallSurface();
@@ -1865,6 +2065,8 @@ async function saveEndedCall(call, duration) {
                 session: call.id, generation, duration, voice: call.sharedTOD ? call.sharedTurns.length : call.completedVoiceTurns.length, typed: call.typedTurns,
                 completedVoiceTurns, threadId: call.threadId, interrupted:call.pendingSpeech,
                 ...(call.sharedTOD ? {sharedTurns:call.sharedTurns} : {}),
+                ...(!call.sharedTOD&&call.mode==="dot"&&call.completedVoiceTurns.length<=1000
+                    ? {handoffVoiceTurns:call.completedVoiceTurns} : {}),
             }),
         });
         if (callOwnerCurrent(call) && call.threadId === activeThreadId) {
@@ -2557,6 +2759,7 @@ callRetry.addEventListener("click", () => {
     }
 });
 function closeCallViewPanels() {
+    closeTaskHandoffReview();retireTranscriptHandoffCheck();++transcriptRevision;
     profileOpen = false;
     if (browserOpen) window.clearBrowserView?.();
     browserOpen = false;
@@ -2591,6 +2794,7 @@ function suspendTODCall(call) {
     syncDictationUI();
 }
 function syncCallContext() {
+    if(chatSurface.hidden||document.hidden)retireTaskHandoffTransfer();
     // A same-thread excursion through a non-chat view invalidates an
     // unconfirmed microphone setup, just like changing conversations.
     if ((chatSurface.hidden || document.hidden) && pendingCallSetup) clearCallSetup(pendingCallSetup);
@@ -2637,6 +2841,9 @@ function syncCallContext() {
     syncCallSurface();
 }
 document.addEventListener("visibilitychange", syncCallContext);
+document.addEventListener("visibilitychange",()=>{
+    if(document.hidden){closeTaskHandoffReview();retireTranscriptHandoffCheck();retireTaskHandoffTransfer();}
+});
 document.addEventListener("keydown", event => {
     if (!backgroundTOD(activeCall) || !event.altKey || !event.shiftKey ||
         event.ctrlKey || event.metaKey || event.repeat || event.isComposing) return;
@@ -2647,6 +2854,7 @@ document.addEventListener("keydown", event => {
     }
 });
 window.addEventListener("threadchange", () => {
+    closeTaskHandoffReview();retireTranscriptHandoffCheck();retireTaskHandoffTransfer();
     const call = activeCall;
     if (call && call.threadId !== activeThreadId && call.mode === "dot" && call.queuedText) {
         displacedCallDrafts.set(callDraftKey(call.threadId), call.queuedText);
@@ -2676,6 +2884,8 @@ callPanel.addEventListener("keydown", (event) => {
 // cancel against the new account. Retire only this old shared mode locally.
 window.addEventListener("storage",event=>{
     if(event.key!=="chattpg-workspace-changed")return;
+    closeTaskHandoffReview();retireTranscriptHandoffCheck();
+    if(taskHandoffTransfer){taskHandoffTransfer.controller.abort();taskHandoffTransfer=null;}
     endedAwayNotice=null;
     syncCallBadge();
     sharedTODConsent=null;
@@ -2684,6 +2894,8 @@ window.addEventListener("storage",event=>{
     if(activeCall?.sharedTOD || activeCall?.personalVoice)endCall(false,false,false);
 });
 window.addEventListener("pagehide", () => {
+    closeTaskHandoffReview();retireTranscriptHandoffCheck();
+    if(taskHandoffTransfer){taskHandoffTransfer.controller.abort();taskHandoffTransfer=null;}
     if(pendingCallSetup?.sharedId)clearCallSetup(pendingCallSetup);
     endCall(false); displacedCallDrafts.clear();
 });

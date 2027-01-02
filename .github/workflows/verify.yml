@@ -107,6 +107,10 @@ jobs:
           python -m playwright install --with-deps webkit
       - name: Verify reviewed separate algebra task and durable normal chat in Chromium
         run: python -m tests.browser_delegated_tasks
+      - name: Verify saved private TOD speech-to-reviewed-task draft in Chromium and WebKit
+        run: |
+          python -m tests.browser_tod_task_handoff
+          TOD_HANDOFF_ENGINE=webkit TOD_HANDOFF_WIDTHS=390 python -m tests.browser_tod_task_handoff
       - name: Verify disabled durable-task recovery-only UI with synthetic storage policy
         run: python -m tests.browser_delegated_task_recovery
       - name: Verify automatic keyless current time in ordinary chat

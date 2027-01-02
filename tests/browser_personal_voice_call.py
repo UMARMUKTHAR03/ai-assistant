@@ -86,6 +86,8 @@ def exercise(browser,origin,seed=None):
         if req.method=='POST' and path=='/api/call-end':
             d=req.post_data_json;history.append(d)
             assert d['threadId']==expected_thread[0] and d['completedVoiceTurns']==[] and 'sharedTurns' not in d
+            if d['threadId']=='dot':assert len(d['handoffVoiceTurns'])==d['voice']
+            else:assert 'handoffVoiceTurns' not in d
             return r.fulfill(json={'calls':[]})
         return r.continue_()
     ctx.route('**/*',route)

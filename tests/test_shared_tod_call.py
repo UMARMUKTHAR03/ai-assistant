@@ -71,6 +71,7 @@ class TODCallTests(unittest.TestCase):
         self.assertEqual(self.a.post(ROUTE+'end',headers=self.headers(sid)).status_code,200)
         record={'session':str(uuid.UUID(hex=sid)),'generation':0,'duration':17,'voice':1,'typed':0,
                 'threadId':'dot','completedVoiceTurns':[],
+                'handoffVoiceTurns':[str(uuid.UUID(hex=rid))], # malicious shared completion hint is not authority
                 'sharedTurns':[{'turn':rid,'transcript':body['transcript'],'reply':body['reply'],'receipt':body['receipt']}]}
         bogus={**record,'sharedTurns':[{**record['sharedTurns'][0],'reply':'Forged'}]}
         self.assertEqual(self.a.post('/api/call-end',json=bogus).status_code,400)
@@ -82,6 +83,7 @@ class TODCallTests(unittest.TestCase):
         self.assertEqual(self.a.post('/api/call-end',json=record).status_code,200)
         result=self.a.get('/api/calls/'+record['session']).json()['messages']
         self.assertEqual([(m['role'],m['content']) for m in result],[('user','Fixture private transcript'),('assistant','Fixture private reply')])
+        self.assertFalse(any(m.get('taskHandoff') for m in result))
         self.assertEqual(self.b.get('/api/calls/'+record['session']).json()['messages'],[])
         self.assertFalse(self.pilot.sessions)
         self.transport.tts.assert_not_called()
@@ -119,6 +121,7 @@ class TODCallTests(unittest.TestCase):
         self.assertEqual(self.b.get('/api/calls/'+record['session']).json()['messages'],[])
         result=self.a.get('/api/calls/'+record['session']).json()['messages']
         self.assertEqual([m['content'] for m in result],['Recognized speech','Hello from the shared call'])
+        self.assertFalse(any(m.get('taskHandoff') for m in result))
 
     def test_arabic_voice_server_binds_asr_not_mismatched_supported_hint(self):
         self.setup_call();self.pilot.owner_groq_tts_enabled=True

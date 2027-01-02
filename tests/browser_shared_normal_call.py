@@ -154,6 +154,8 @@ def run_case(browser,width,height):
                     if len(response.json().get('messages',[]))==2:break
                     page.wait_for_timeout(100)
                 assert [m['content'] for m in response.json()['messages']]==['Recognized voice','Hello from Qwen']
+                assert response.json()['ended'] is True and response.json()['threadId']==thread
+                assert not any(m.get('taskHandoff') for m in response.json()['messages'])
                 assert page.evaluate('activeThreadId')==thread
                 assert not any(url.endswith(('/api/transcribe','/api/tts','/api/chat')) for url in posts)
                 assert not outside and not errors,(outside,errors);ctx.close()

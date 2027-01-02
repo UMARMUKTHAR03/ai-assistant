@@ -2,6 +2,7 @@
 
 import json
 import sqlite3
+import unicodedata
 from backend import tod_lookup_activity, storage, projects, file_privacy, file_trash, space_drafts, space_pages, delegated_tasks
 from bisect import bisect_right
 from contextlib import closing
@@ -22,6 +23,8 @@ AVATARS = {
     "bot-blue", "bot-drop", "bot-fire", "bot-owl", "bot-hood", "bot-leaf", "bot-rack", "bot-tv", "bot-null",
 }
 MAX_RECAP_TURNS = 1000
+MAX_HANDOFF_TEXT = 180
+MAX_HANDOFF_TURNS = MAX_RECAP_TURNS
 MAX_INSTRUCTIONS = 35_000
 CONFIG_KEYS = {
     "ui_prefs",
@@ -104,7 +107,8 @@ class AssistantState:
                     typed_turns INTEGER NOT NULL,
                     recap TEXT,
                     recap_turns TEXT,
-                    thread_id TEXT NOT NULL DEFAULT 'dot'
+                    thread_id TEXT NOT NULL DEFAULT 'dot',
+                    task_handoff_turns TEXT
                 );
                 CREATE TABLE IF NOT EXISTS conversations (
                     id TEXT PRIMARY KEY,
@@ -156,6 +160,10 @@ class AssistantState:
                 connection.execute("ALTER TABLE call_ends ADD COLUMN recap_turns TEXT")
             if "thread_id" not in columns:
                 connection.execute("ALTER TABLE call_ends ADD COLUMN thread_id TEXT NOT NULL DEFAULT 'dot'")
+            if "task_handoff_turns" not in columns:
+                # Legacy private and shared rows have indistinguishable voice
+                # metadata. Never reclassify old history; NULL is ineligible.
+                connection.execute("ALTER TABLE call_ends ADD COLUMN task_handoff_turns TEXT")
             if "online_research" not in {row[1] for row in connection.execute("PRAGMA table_info(assistant_profile)")}:
                 connection.execute("ALTER TABLE assistant_profile ADD COLUMN online_research INTEGER NOT NULL DEFAULT 0")
             if "name_default_version" not in {row[1] for row in connection.execute("PRAGMA table_info(assistant_profile)")}:
@@ -635,21 +643,91 @@ class AssistantState:
         with self.lock, closing(storage.connect(self.database)) as connection:
             return self._call_cards(connection, thread_id=thread_id)
 
-    def call_transcript(self, session):
+    @staticmethod
+    def _handoff_hint(values, limit=MAX_HANDOFF_TURNS):
+        """Completion hints are never sufficient authority to select speech."""
+        if type(values) is not list or not 1 <= len(values) <= min(MAX_HANDOFF_TURNS, limit):
+            return ()
+        try:
+            if any(call_uuid(value) != value for value in values) or len(set(values)) != len(values):
+                return ()
+        except (ValueError, TypeError, AttributeError):
+            return ()
+        return tuple(values)
+
+    @staticmethod
+    def _handoff_tod(connection):
+        return bool(connection.execute("""SELECT 1 FROM conversations
+            WHERE id='dot' AND mode='dot' AND space='General'
+            AND locked=0 AND archived=0 AND study=0""").fetchone())
+
+    @staticmethod
+    def _handoff_pairs(rows, hints, interrupted=None):
+        """Return exact persisted user IDs, keyed by canonical completed turn.
+
+        The same algorithm checks the bounded private End snapshot and the
+        current saved transcript. One user then one assistant; duplicates,
+        blank/oversized/control text, attached/generated content, other
+        threads and interrupted turns are ineligible.
+        """
+        if not hints or len(rows) > 2 * MAX_HANDOFF_TURNS or any(row[4] != "dot" for row in rows):
+            return {}
+        grouped = {turn: [] for turn in hints if turn != interrupted}
+        for mid, role, content, turn, thread, attachments, files in rows:
+            if turn in grouped:
+                grouped[turn].append((mid, role, content, thread, attachments, files))
+        eligible = {}
+        for turn, pair in grouped.items():
+            if len(pair) != 2:
+                continue
+            user, assistant = pair
+            if (user[1] != "user" or assistant[1] != "assistant" or user[0] >= assistant[0]
+                    or user[3] != "dot" or assistant[3] != "dot"
+                    or user[4:] != ("[]", "[]") or assistant[4:] != ("[]", "[]")
+                    or not isinstance(user[2], str) or not 1 <= len(user[2]) <= MAX_HANDOFF_TEXT
+                    or not user[2].strip() or any(unicodedata.category(c)[0] == "C" for c in user[2])
+                    or not isinstance(assistant[2], str) or not assistant[2][:MAX_HANDOFF_TEXT].strip()):
+                continue
+            eligible[turn] = user[0]
+        return eligible
+
+    def call_transcript(self, session, *, allow_task_handoff=False):
         sid = call_uuid(session)
         with self.lock, closing(storage.connect(self.database)) as connection:
             row = connection.execute(
-                "SELECT duration, recap, interrupted FROM call_ends WHERE session = ?", (sid,)
+                "SELECT duration, recap, interrupted, thread_id, task_handoff_turns FROM call_ends WHERE session = ?", (sid,)
             ).fetchone()
+            stored = connection.execute(
+                """SELECT id, role, content, created_at, sources, voice_turn,
+                   thread_id, CASE WHEN attachments='[]' THEN '[]' ELSE '' END,
+                   CASE WHEN files='[]' THEN '[]' ELSE '' END FROM messages
+                   WHERE voice_session = ? ORDER BY id""", (sid,)
+            ).fetchall()
+            pending = json.loads(row[2]) if row and row[2] else None
+            eligible = {}
+            # Do not infer a private completed call from historical message
+            # shape; only the immutable server-intersected End marker allows
+            # the separate explicit review. Current persisted pairing and
+            # current TOD thread eligibility are checked again at read time.
+            if (allow_task_handoff is True and row and row[3] == "dot"
+                    and isinstance(row[4], str) and 0 < len(row[4]) <= 40 * MAX_HANDOFF_TURNS + 2
+                    and len(stored) <= 2 * MAX_HANDOFF_TURNS and self._handoff_tod(connection)):
+                try:
+                    hints = self._handoff_hint(json.loads(row[4]))
+                except (ValueError, TypeError, RecursionError):
+                    hints = ()
+                if hints:
+                    pairs = [(mid, role, content, turn, thread, attachments, files)
+                             for mid, role, content, _, _, turn, thread, attachments, files in stored]
+                    eligible = self._handoff_pairs(pairs, hints, pending["turn"] if pending else None)
+            user_ids = frozenset(eligible.values())
             turns = [
                 {"id": mid, "role": role, "content": content, "createdAt": stamp,
-                 **({"sources":json.loads(sources)} if sources and sources != "[]" else {})}
-                for mid, role, content, stamp, sources in connection.execute(
-                    "SELECT id, role, content, created_at, sources FROM messages WHERE voice_session = ? ORDER BY id", (sid,)
-                )
+                 **({"sources":json.loads(sources)} if sources and sources != "[]" else {}),
+                 **({"taskHandoff":True} if role == "user" and mid in user_ids else {})}
+                for mid, role, content, stamp, sources, _, _, _, _ in stored
             ]
-            if row and row[2]:
-                pending = json.loads(row[2])
+            if pending:
                 if not connection.execute("SELECT 1 FROM messages WHERE voice_session=? AND voice_turn=?",
                                           (sid, pending["turn"])).fetchone():
                     for role in ("user", "assistant"):
@@ -660,6 +738,9 @@ class AssistantState:
                 "session": sid,
                 "duration": row[0] if row else 0,
                 "recap": row[1] if row else None,
+                "ended": row is not None,
+                "threadId": row[3] if row else None,
+                "generation": self.generation,
                 "messages": turns,
             }
 
@@ -701,11 +782,31 @@ class AssistantState:
                     [(role,content,session,turn,thread_id,now)
                      for turn,user,assistant in verified_shared_turns
                      for role,content in (("user",user),("assistant",assistant))])
+            handoff = None
+            hints = self._handoff_hint(data.get("handoffVoiceTurns"), voice)
+            if (verified_shared_turns is None and thread_id == "dot" and hints
+                    and not connection.execute("SELECT 1 FROM call_ends WHERE session=?", (session,)).fetchone()
+                    and self._handoff_tod(connection)):
+                # Fetch at most 2*MAX+1 rows and at most bounded user text.
+                # For an assistant we only need a nonblank bounded prefix;
+                # the original assistant text is never copied to a task.
+                pair_rows = connection.execute("""SELECT id, role,
+                    CASE WHEN role='user' AND length(content)<=? THEN content
+                         WHEN role='assistant' THEN substr(content,1,?)
+                         ELSE NULL END,
+                    voice_turn, thread_id,
+                    CASE WHEN attachments='[]' THEN '[]' ELSE '' END,
+                    CASE WHEN files='[]' THEN '[]' ELSE '' END
+                    FROM messages WHERE voice_session=? ORDER BY id LIMIT ?""",
+                    (MAX_HANDOFF_TEXT, MAX_HANDOFF_TEXT, session, 2 * MAX_HANDOFF_TURNS + 1)).fetchall()
+                eligible = self._handoff_pairs(pair_rows, hints, json.loads(pending)["turn"] if pending else None)
+                if eligible:
+                    handoff = json.dumps(list(eligible), separators=(",", ":"))
             connection.execute(
                 """INSERT OR IGNORE INTO call_ends
-                   (session, after_messages, duration, voice_turns, typed_turns, recap_turns, thread_id, interrupted)
-                   VALUES (?, (SELECT COUNT(*) FROM messages WHERE thread_id = ?), ?, ?, ?, ?, ?, ?)""",
-                (session, thread_id, duration, voice, typed, json.dumps(turns) if turns else None, thread_id, pending),
+                   (session, after_messages, duration, voice_turns, typed_turns, recap_turns, thread_id, interrupted, task_handoff_turns)
+                   VALUES (?, (SELECT COUNT(*) FROM messages WHERE thread_id = ?), ?, ?, ?, ?, ?, ?, ?)""",
+                (session, thread_id, duration, voice, typed, json.dumps(turns) if turns else None, thread_id, pending, handoff),
             )
             if thread_id == "dot":
                 tod_lookup_activity.cancel(connection, session)

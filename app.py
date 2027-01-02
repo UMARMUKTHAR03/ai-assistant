@@ -1729,7 +1729,8 @@ class Handler(BaseHTTPRequestHandler):
         elif path_only.startswith("/api/calls/"):
             session_id = path_only[len("/api/calls/"):]
             try:
-                transcript = self.chat.state.call_transcript(session_id)
+                transcript = self.chat.state.call_transcript(
+                    session_id, allow_task_handoff=bool(getattr(self,"owner",None) and getattr(self,"session_id",None)))
             except ValueError:
                 self._json(HTTPStatus.BAD_REQUEST, {"error": "Invalid call session ID."})
             except sqlite3.Error as exc:
