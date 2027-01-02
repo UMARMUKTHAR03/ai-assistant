@@ -21,8 +21,8 @@ jobs:
       - run: for script in web/js/*.js; do node --check "$script"; done
       - run: docker compose config -q
 
-  backend-workspace:
-    name: Verify signed-in workspace
+  backend-workspace-media:
+    name: Verify signed-in PDF and image workspace
     runs-on: ubuntu-latest
     timeout-minutes: 40
     steps:
@@ -31,7 +31,7 @@ jobs:
           persist-credentials: false
       - uses: ./.github/actions/setup-verification
         with:
-          provenance-name: backend-dependency-provenance-workspace
+          provenance-name: backend-dependency-provenance-workspace-media
       - name: Verify private device PDF workflows in Chromium and WebKit
         run: |
           python scripts/prepare_pdf_device.py
@@ -43,12 +43,24 @@ jobs:
         run: python -m tests.browser_image_device
       - name: Verify private generated-only image to PDF in Chromium and WebKit
         run: python -m tests.browser_image_pdf_device
-      - name: Verify reviewed separate algebra task and durable normal chat in Chromium
-        run: python -m tests.browser_delegated_tasks
-      - name: Verify disabled durable-task recovery-only UI with synthetic storage policy
-        run: python -m tests.browser_delegated_task_recovery
       - name: Verify keyless automatic device image routing in Chromium and WebKit
         run: python -m tests.browser_image_keyless_routing
+
+  backend-workspace-documents:
+    name: Verify signed-in tables and documents
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup-verification
+        with:
+          provenance-name: backend-dependency-provenance-workspace-documents
+      - name: Prepare pinned PDF assets and WebKit for isolated workspace fixtures
+        run: |
+          python scripts/prepare_pdf_device.py
+          python -m playwright install --with-deps webkit
       - name: Verify private source-backed CSV/TSV analysis in Chromium and WebKit
         run: python -m tests.browser_table_device
       - name: Verify private ordered CSV/TSV line charts in Chromium and WebKit
@@ -77,10 +89,34 @@ jobs:
         run: python -m tests.browser_outline_pptx_device
       - name: Verify private PPTX slide text review in Chromium and WebKit
         run: python -m tests.browser_pptx_device
+
+  backend-workspace-continuity:
+    name: Verify signed-in workspace continuity and navigation
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup-verification
+        with:
+          provenance-name: backend-dependency-provenance-workspace-continuity
+      - name: Prepare pinned PDF assets and WebKit for isolated workspace fixtures
+        run: |
+          python scripts/prepare_pdf_device.py
+          python -m playwright install --with-deps webkit
+      - name: Verify reviewed separate algebra task and durable normal chat in Chromium
+        run: python -m tests.browser_delegated_tasks
+      - name: Verify disabled durable-task recovery-only UI with synthetic storage policy
+        run: python -m tests.browser_delegated_task_recovery
       - name: Verify automatic keyless current time in ordinary chat
         run: python -m tests.browser_current_clock
       - name: Verify automatic exact algebra in ordinary chat
         run: python -m tests.browser_math_solver
+      - name: Verify exact first polynomial derivative in ordinary chat in Chromium and WebKit
+        run: python -m tests.browser_polynomial_derivative
+      - name: Verify exact indefinite polynomial integral in ordinary chat in Chromium and WebKit
+        run: python -m tests.browser_polynomial_integral
       - name: Check expired workspace session and replacement-cookie isolation
         run: |
           python -m tests.browser_workspace_session
@@ -272,21 +308,23 @@ jobs:
     name: backend
     runs-on: ubuntu-latest
     timeout-minutes: 5
-    needs: [backend-unit, backend-workspace, backend-voice-sky, backend-auth, backend-guest-provider]
+    needs: [backend-unit, backend-workspace-media, backend-workspace-documents, backend-workspace-continuity, backend-voice-sky, backend-auth, backend-guest-provider]
     if: ${{ always() }}
     steps:
       - name: Require every verification shard to succeed
         shell: bash
         env:
           UNIT: ${{ needs['backend-unit'].result }}
-          WORKSPACE: ${{ needs['backend-workspace'].result }}
+          WORKSPACE_MEDIA: ${{ needs['backend-workspace-media'].result }}
+          WORKSPACE_DOCUMENTS: ${{ needs['backend-workspace-documents'].result }}
+          WORKSPACE_CONTINUITY: ${{ needs['backend-workspace-continuity'].result }}
           VOICE_SKY: ${{ needs['backend-voice-sky'].result }}
           AUTH: ${{ needs['backend-auth'].result }}
           GUEST_PROVIDER: ${{ needs['backend-guest-provider'].result }}
         run: |
           set -euo pipefail
           failed=0
-          for shard in UNIT WORKSPACE VOICE_SKY AUTH GUEST_PROVIDER; do
+          for shard in UNIT WORKSPACE_MEDIA WORKSPACE_DOCUMENTS WORKSPACE_CONTINUITY VOICE_SKY AUTH GUEST_PROVIDER; do
             result="${!shard}"
             printf '%s: %s\n' "$shard" "$result"
             if [ "$result" != success ]; then failed=1; fi

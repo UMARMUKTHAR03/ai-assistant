@@ -101,6 +101,19 @@ def exercise(browser, server, origin, engine):
         expect(send).to_be_disabled()
         assert workspace.delegated_tasks.status(tid)["state"] == state
         assert not page.evaluate("()=>currentClockScope()||csvXlsxAllowed()")
+        # A typed derivative and direct submit cannot evade this pending task.
+        before_derivative=len(posts)
+        assert page.evaluate("""()=>{input.disabled=false;input.value='Differentiate x^3';
+            const denied=submitTextTurn({id:crypto.randomUUID(),message:input.value,attachments:[],files:[]})===false;
+            form.dispatchEvent(new Event('submit',{bubbles:true,cancelable:true}));syncLockState();return denied;}""")
+        expect(page.locator("#turn-status")).to_contain_text("Wait for the separate task or cancel it first")
+        expect(field).to_be_disabled();assert len(posts)==before_derivative
+        # The independent integral route also cannot evade the task guard.
+        assert page.evaluate("""()=>{input.disabled=false;input.value='Integrate x^2';
+            const denied=submitTextTurn({id:crypto.randomUUID(),message:input.value,attachments:[],files:[]})===false;
+            form.dispatchEvent(new Event('submit',{bubbles:true,cancelable:true}));syncLockState();return denied;}""")
+        expect(page.locator("#turn-status")).to_contain_text("Wait for the separate task or cancel it first")
+        expect(field).to_be_disabled();assert len(posts)==before_derivative
         page.locator("#attach").tap()
         expect(page.locator("#csv-xlsx-file-tool")).to_be_hidden()
         page.evaluate("()=>setAttachmentMenu(false)")

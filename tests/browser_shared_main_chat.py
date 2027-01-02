@@ -82,6 +82,46 @@ def run_case(browser,width,height):
                 ready(page,"document.body.innerText.includes('LHS = 13, RHS = 13') && !pendingTextTurns.size")
                 expect(page.get_by_role('dialog',name='Free demo',exact=True)).to_have_count(0)
                 assert posts[-1]==origin+'/api/math-solve' and not payloads and not personal and not source_calls and page.evaluate('!profile?.onlineResearch')
+                # The new deterministic derivative is not a shared model turn.
+                page.locator('#message').fill('Differentiate 3x^4 - 2x^2 + 5x - 7')
+                expect(page.locator('#send')).to_have_accessible_description('Built-in polynomial derivative calculator. No model or external Internet lookup.')
+                page.locator('#send').click()
+                ready(page,"visibleMessages.at(-1)?.content.includes('12x^3 − 4x + 5') && !pendingTextTurns.size")
+                expect(page.get_by_role('dialog',name='Free demo',exact=True)).to_have_count(0)
+                assert posts[-1]==origin+'/api/math-derivative' and not payloads and not personal and not source_calls and page.evaluate('!profile?.onlineResearch&&window.sharedDemoSelected()')
+                page.locator('#message').fill('Integrate 3x^2 - 4x + 5')
+                expect(page.locator('#send')).to_have_accessible_description('Built-in polynomial integral calculator. No model or external Internet lookup.')
+                page.locator('#send').click()
+                ready(page,"visibleMessages.at(-1)?.content.includes('x^3 − 2x^2 + 5x + C') && !pendingTextTurns.size")
+                expect(page.get_by_role('dialog',name='Free demo',exact=True)).to_have_count(0)
+                assert posts[-1]==origin+'/api/math-integral' and not payloads and not personal and not source_calls and page.evaluate('!profile?.onlineResearch&&window.sharedDemoSelected()')
+                for invalid in ('Integrate x^2 dx','Integrate from 0 to 1 x^2','∫x^2 dx','Integrate θ^2'):
+                    page.locator('#message').fill(invalid);page.locator('#send').click()
+                    page.wait_for_function("m=>!pendingTextTurns.size&&visibleMessages.at(-2)?.content===m&&visibleMessages.at(-1)?.content.includes('No answer was guessed')",arg=invalid)
+                    expect(page.get_by_role('dialog',name='Free demo',exact=True)).to_have_count(0)
+                    assert posts[-1]==origin+'/api/math-integral' and not payloads and not personal and not source_calls
+                # Clearly mathematical unsupported Unicode forms stay in
+                # the local lane rather than silently consuming shared quota.
+                for invalid in ('Differentiate x⁹','Differentiate x⁻¹','Differentiate θ^2','Differentiate sin θ','Differentiate πx^2','Differentiate ½x^2','Differentiate x′','Differentiate ∂x/∂t','Differentiate K^2','Differentiate ſ^3'):
+                    page.locator('#message').fill(invalid);page.locator('#send').click()
+                    page.wait_for_function("m=>!pendingTextTurns.size&&visibleMessages.at(-2)?.content===m&&visibleMessages.at(-1)?.content.includes('No answer was guessed')",arg=invalid)
+                    expect(page.get_by_role('dialog',name='Free demo',exact=True)).to_have_count(0)
+                    assert posts[-1]==origin+'/api/math-derivative' and not payloads and not personal and not source_calls
+                # An explicit attached mathematical/file reference cannot
+                # fall through to the selected shared provider or upload.
+                page.locator('#attachments').set_input_files({'name':'local.txt','mimeType':'text/plain','buffer':b'synthetic derivative operand'});before=len(posts)
+                for invalid in ('Differentiate the attached polynomial','Differentiate this attached equation','Differentiate the selected expression','Differentiate the selected file','Differentiate this attachment','Integrate the attached polynomial','Integrate the selected file','Integrate this attachment','∫x^2 dx','Integrate xdx','Integrate xdy','Integrate x d x','Integrate x dθ','Integrate from a to b x^2','Integrate x from a to b','Integrate -x from 0 to 1','Integrate x over [0,1]','Integrate over 0 to 1','Integrate by u-substitution x^2'):
+                    page.locator('#message').fill(invalid);page.locator('#send').click();expect(page.locator('#turn-status')).to_contain_text('Nothing uploaded or sent to a model');expect(page.locator('#message')).to_have_value(invalid);assert len(posts)==before and not payloads and not personal
+                page.evaluate('()=>clearAttachments()');page.locator('#message').fill('')
+                # These are clear ordinary noun comparisons, not derivative
+                # commands. Original explicit shared recipient review remains.
+                before=len(posts)
+                for ordinary in ('Differentiate the function from the method','Differentiate function from method','Differentiate the attached image from the reference photo','Integrate GitHub with ChatTPG','Integrate the attached file into our app','Integrate the function from the method','Integrate from GitHub to ChatTPG','Integrate XDX with ChatTPG'):
+                    page.locator('#message').fill(ordinary);expect(page.locator('#send')).not_to_have_attribute('aria-describedby','derivative-recipient-description')
+                    expect(page.locator('#send')).not_to_have_attribute('aria-describedby','integral-recipient-description')
+                    expect(page.locator('#send')).to_have_accessible_description(re.compile('Groq.*public sources.*No|Groq.*public sources.*no chat history',re.I))
+                    page.locator('#send').click();choice=page.get_by_role('dialog',name='Free demo',exact=True);expect(choice).to_be_visible();choice.get_by_role('button',name='Cancel',exact=True).click();expect(choice).to_have_count(0);expect(page.locator('#message')).to_have_value(ordinary);assert len(posts)==before and not payloads and not personal
+                page.locator('#message').fill('')
                 # This selected Qwen demo is a provider, not a shared
                 # conversation. A local table combination consumes no quota,
                 # never shows provider consent and never sends selected bytes.
@@ -277,6 +317,12 @@ def run_case(browser,width,height):
                 page.locator('#message').fill('தீர்க்கவும்: x/2=7');page.locator('#send').click()
                 ready(page,"document.body.innerText.includes('LHS = 7, RHS = 7') && !pendingTextTurns.size")
                 assert posts[-1]==origin+'/api/math-solve' and len(payloads)==1 and not personal and page.evaluate('window.personalProvider.revision')==rev
+                page.locator('#message').fill('வகையிடு: (1/2)x^8 - x/2');page.locator('#send').click()
+                ready(page,"visibleMessages.at(-1)?.content.includes('4x^7 − 1/2') && !pendingTextTurns.size")
+                assert posts[-1]==origin+'/api/math-derivative' and len(payloads)==1 and not personal and page.evaluate('window.personalProvider.revision')==rev
+                page.locator('#message').fill('தொகையிடு: (1/2)x^8 - x/2');page.locator('#send').click()
+                ready(page,"visibleMessages.at(-1)?.content.includes('(1/18)x^9 − (1/4)x^2 + C') && !pendingTextTurns.size")
+                assert posts[-1]==origin+'/api/math-integral' and len(payloads)==1 and not personal and page.evaluate('window.personalProvider.revision')==rev
                 page.locator('#message').fill('Use retained key');page.locator('#send').click()
                 ready(page,"document.body.innerText.includes('Own fixture reply: Use retained key') && !pendingTextTurns.size")
                 reselected=[[{"role":"user","content":"Use retained key"}]]

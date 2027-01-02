@@ -1,6 +1,6 @@
 """Closed, provider-neutral deterministic tool broker, schema version 1.
 
-Only two existing read-only typed-chat tools are registered. No user/model
+Only the closed read-only typed-chat tools listed below are registered. No user/model
 supplied tool names, dynamic imports, arbitrary execution, network or new
 permissions. HTTP account/context checks and Chat's durable thread/generation
 checks remain authoritative; this broker additionally binds typed arguments,
@@ -12,7 +12,7 @@ from types import MappingProxyType
 from typing import Callable
 import re
 
-from backend import current_clock, math_solver
+from backend import current_clock, math_solver, polynomial_derivative, polynomial_integral
 
 _UUID = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}")
 SCHEMA_VERSION = 1
@@ -54,7 +54,7 @@ class Capability:
                 or type(self.endpoint) is not str or not re.fullmatch(r"/api/[a-z-]{1,32}", self.endpoint)
                 or type(self.receipt_prefix) is not str or not re.fullmatch(r"[a-z]{1,16}:", self.receipt_prefix)
                 or type(self.label) is not str or not 1 <= len(self.label) <= 40
-                or self.input_kind not in ("clock_query", "real_algebra_query")
+                or self.input_kind not in ("clock_query", "real_algebra_query", "polynomial_derivative_query", "polynomial_integral_query")
                 or self.output_kind not in ("answer_iana_or_no_source", "answer_no_source")
                 or type(self.language_codes) is not tuple or self.language_codes != ("en", "ta")
                 or self.surface != "ordinary_typed_general_chat" or self.recipient != "app_local_deterministic"
@@ -71,7 +71,11 @@ CLOCK = Capability("local.current_clock", "/api/current-clock", current_clock.RE
                    "Current time", "clock_query", "answer_iana_or_no_source")
 ALGEBRA = Capability("local.exact_algebra", "/api/math-solve", math_solver.RECEIPT_PREFIX,
                      "Algebra", "real_algebra_query", "answer_no_source")
-_CAPABILITIES = (CLOCK, ALGEBRA)
+DERIVATIVE = Capability("local.polynomial_derivative", "/api/math-derivative", polynomial_derivative.RECEIPT_PREFIX,
+                        "Polynomial derivative", "polynomial_derivative_query", "answer_no_source")
+INTEGRAL = Capability("local.polynomial_integral", "/api/math-integral", polynomial_integral.RECEIPT_PREFIX,
+                      "Polynomial integral", "polynomial_integral_query", "answer_no_source")
+_CAPABILITIES = (CLOCK, ALGEBRA, DERIVATIVE, INTEGRAL)
 _BY_ID = MappingProxyType({spec.id: spec for spec in _CAPABILITIES})
 _BY_ROUTE = MappingProxyType({spec.endpoint: spec for spec in _CAPABILITIES})
 if (len(_BY_ID) != len(_CAPABILITIES) or len(_BY_ROUTE) != len(_CAPABILITIES)
@@ -95,7 +99,7 @@ def _registered(spec):
 
 
 def receipt_keys(request_id):
-    # Durable provenance remains byte-identical to the prior three namespaces.
+    # Existing durable namespaces remain byte-identical; each new tool has its own.
     return (request_id, *(spec.receipt_prefix + request_id if request_id is not None else None
                           for spec in _CAPABILITIES))
 
@@ -110,7 +114,7 @@ class ClockArguments:
 class PreparedTool:
     capability: Capability
     message: str
-    arguments: ClockArguments | math_solver.Query
+    arguments: ClockArguments | math_solver.Query | polynomial_derivative.Query | polynomial_integral.Query
 
     def legacy_query(self):
         if self.capability is CLOCK:
@@ -135,29 +139,45 @@ def prepare(spec, message):
         if (type(arguments) is not math_solver.Query or type(arguments.tamil) is not bool
                 or type(arguments.expression) is not str or not 1 <= len(arguments.expression) <= 360):
             raise ToolRejected("Unsupported algebra request.")
+    elif spec is DERIVATIVE:
+        arguments = polynomial_derivative.parse(message)
+        if (type(arguments) is not polynomial_derivative.Query or type(arguments.tamil) is not bool
+                or type(arguments.expression) is not str or len(arguments.expression) > 360):
+            raise ToolRejected("Unsupported polynomial derivative request.")
+    elif spec is INTEGRAL:
+        arguments = polynomial_integral.parse(message)
+        if (type(arguments) is not polynomial_integral.Query or type(arguments.tamil) is not bool
+                or type(arguments.expression) is not str or len(arguments.expression) > 360):
+            raise ToolRejected("Unsupported polynomial integral request.")
     else:
         raise ToolRejected("Unknown deterministic capability.")
     return PreparedTool(spec, message, arguments)
 
 
-def bind_legacy(message, *, clock_query=None, math_query=None):
+def bind_legacy(message, *, clock_query=None, math_query=None, derivative_query=None, integral_query=None):
     """Internal compatibility with existing Chat.turn argument and replay tests.
 
     A caller cannot manufacture arguments different from the independently
     parsed original text. No route is inferred for ordinary model calls.
     """
-    if clock_query is not None and math_query is not None:
+    selected = [(spec, query) for spec, query in ((CLOCK,clock_query),(ALGEBRA,math_query),(DERIVATIVE,derivative_query),(INTEGRAL,integral_query)) if query is not None]
+    if len(selected)>1:
         raise ToolRejected("Choose one deterministic reply kind.")
-    if clock_query is None and math_query is None:
+    if not selected:
         return None
-    spec = CLOCK if clock_query is not None else ALGEBRA
+    spec, supplied = selected[0]
     request = prepare(spec, message)
-    supplied = clock_query if spec is CLOCK else math_query
     if spec is CLOCK and (type(supplied) is not tuple or len(supplied) != 2 or type(supplied[0]) is not bool
                           or type(supplied[1]) is not tuple or any(type(p) is not str for p in supplied[1])):
         raise ToolRejected("Invalid deterministic arguments.")
     elif spec is ALGEBRA and (type(supplied) is not math_solver.Query or type(supplied.tamil) is not bool
                               or type(supplied.expression) is not str):
+        raise ToolRejected("Invalid deterministic arguments.")
+    elif spec is DERIVATIVE and (type(supplied) is not polynomial_derivative.Query or type(supplied.tamil) is not bool
+                                 or type(supplied.expression) is not str):
+        raise ToolRejected("Invalid deterministic arguments.")
+    elif spec is INTEGRAL and (type(supplied) is not polynomial_integral.Query or type(supplied.tamil) is not bool
+                               or type(supplied.expression) is not str):
         raise ToolRejected("Invalid deterministic arguments.")
     if supplied != request.legacy_query():
         raise ToolRejected("Invalid deterministic arguments.")
@@ -221,6 +241,12 @@ def authorize(request, scope):
     if spec is ALGEBRA and (type(args) is not math_solver.Query or type(args.tamil) is not bool
                             or type(args.expression) is not str):
         raise ToolRejected("Invalid deterministic arguments.")
+    if spec is DERIVATIVE and (type(args) is not polynomial_derivative.Query or type(args.tamil) is not bool
+                               or type(args.expression) is not str):
+        raise ToolRejected("Invalid deterministic arguments.")
+    if spec is INTEGRAL and (type(args) is not polynomial_integral.Query or type(args.tamil) is not bool
+                             or type(args.expression) is not str):
+        raise ToolRejected("Invalid deterministic arguments.")
     if prepare(spec, request.message) != request:
         raise ToolRejected("Invalid deterministic arguments.")
 
@@ -246,8 +272,15 @@ class ToolResult:
 def _validate_output(spec, answer, sources):
     if type(answer) is not str or not 1 <= len(answer) <= spec.max_answer_chars or type(sources) is not list:
         raise ToolRejected("Invalid deterministic tool result.")
-    if (spec is ALGEBRA and sources) or len(sources) > 1:
+    if (spec is not CLOCK and sources) or len(sources) > 1:
         raise ToolRejected("Invalid deterministic tool sources.")
+    if spec in (DERIVATIVE, INTEGRAL):
+        try:
+            limit=polynomial_derivative.MAX_ANSWER_BYTES if spec is DERIVATIVE else polynomial_integral.MAX_ANSWER_BYTES
+            if len(answer.encode("utf-8")) > limit:
+                raise ToolRejected("Invalid deterministic tool result.")
+        except UnicodeError as exc:
+            raise ToolRejected("Invalid deterministic tool result.") from exc
     validated = []
     for row in sources:
         if (type(row) is not dict or set(row) != {"publisher", "title", "url", "retrieved", "dateType"}
@@ -285,6 +318,10 @@ def execute(request, scope, *, current: Callable[[], bool]):
         answer, sources = output
     elif request.capability is ALGEBRA:
         answer, sources = math_solver.solve(request.arguments), []
+    elif request.capability is DERIVATIVE:
+        answer, sources = polynomial_derivative.solve(request.arguments), []
+    elif request.capability is INTEGRAL:
+        answer, sources = polynomial_integral.solve(request.arguments), []
     else:
         raise ToolRejected("Unknown deterministic capability.")
     if current() is not True:

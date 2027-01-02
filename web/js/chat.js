@@ -360,6 +360,14 @@ mathRecipientDesc.id="math-recipient-description";
 mathRecipientDesc.className="sr-only";
 mathRecipientDesc.textContent="Built-in algebra calculator. No model or external Internet lookup.";
 form.append(mathRecipientDesc);
+const derivativeRecipientDesc=document.createElement("span");
+derivativeRecipientDesc.id="derivative-recipient-description";
+derivativeRecipientDesc.className="sr-only";
+form.append(derivativeRecipientDesc);
+const integralRecipientDesc=document.createElement("span");
+integralRecipientDesc.id="integral-recipient-description";
+integralRecipientDesc.className="sr-only";
+form.append(integralRecipientDesc);
 const tableRecipientDesc=document.createElement("span");
 tableRecipientDesc.id="table-recipient-description";
 tableRecipientDesc.className="sr-only";
@@ -457,6 +465,10 @@ function syncSharedDemoNotice(){
     const delegated=Boolean(window.delegatedTaskMatches?.(composerCommand())&&!activeSendingTurn());
     const clock=Boolean(currentClockDraft()&&!activeSendingTurn());
     const math=Boolean(localMathDraft()&&!activeSendingTurn());
+    const derivative=!activeSendingTurn()&&localDerivativeDraft();
+    const integral=!activeSendingTurn()&&localIntegralDraft();
+    integralRecipientDesc.textContent=integral==="refuse"?"Use one bounded typed polynomial in the ordinary chat. Nothing uploaded.":"Built-in polynomial integral calculator. No model or external Internet lookup.";
+    derivativeRecipientDesc.textContent=derivative==="refuse"?"Use one bounded typed polynomial in the ordinary chat. Nothing uploaded.":"Built-in polynomial derivative calculator. No model or external Internet lookup.";
     const table=Boolean(localTableDraft()&&!activeSendingTurn());
     const compare=Boolean(localCompareDraft()&&!activeSendingTurn());
     const docx=Boolean(localDocxDraft()&&!activeSendingTurn());
@@ -505,9 +517,11 @@ function syncSharedDemoNotice(){
     const documentSearchHint=documentSearch==="search"?"Find exact text on this device. No model or upload.":documentSearch==="missing"?"Choose one local TXT, Markdown, DOCX or PDF. No model needed.":documentSearch==="refuse"?"Use the exact quoted document-search command and one supported local file. Nothing uploaded.":"";
     const documentSearchHintChanged=documentSearchRecipientDesc.textContent!==documentSearchHint||documentSearchRecipientDesc.hidden===Boolean(documentSearchHint);
     if(documentSearchHintChanged){documentSearchRecipientDesc.textContent=documentSearchHint;documentSearchRecipientDesc.hidden=!documentSearchHint;}
-    const active=window.sharedDemoSelected()&&!activeSendingTurn()&&!clock&&!math&&!table&&!compare&&!docx&&!pptx&&!image&&!pdf&&!combine&&!imagePdf&&!csvXlsx&&!delegated&&!speechFile&&!textDocx&&!lineChart&&!tableDedup&&!outlinePptx&&!documentSearch;
+    const active=window.sharedDemoSelected()&&!activeSendingTurn()&&!clock&&!math&&!derivative&&!integral&&!table&&!compare&&!docx&&!pptx&&!image&&!pdf&&!combine&&!imagePdf&&!csvXlsx&&!delegated&&!speechFile&&!textDocx&&!lineChart&&!tableDedup&&!outlinePptx&&!documentSearch;
     clockRecipientDesc.hidden=!clock;
     mathRecipientDesc.hidden=!math;
+    derivativeRecipientDesc.hidden=!derivative;
+    integralRecipientDesc.hidden=!integral;
     tableRecipientDesc.hidden=!table;
     compareRecipientDesc.hidden=!compare;
     docxRecipientDesc.hidden=!docx;
@@ -525,6 +539,8 @@ function syncSharedDemoNotice(){
     else if(lineChart)send.setAttribute("aria-describedby",lineChartRecipientDesc.id);
     else if(tableDedup)send.setAttribute("aria-describedby",tableDedupRecipientDesc.id);
     else if(combine)send.setAttribute("aria-describedby",combineRecipientDesc.id);
+    else if(derivative)send.setAttribute("aria-describedby",derivativeRecipientDesc.id);
+    else if(integral)send.setAttribute("aria-describedby",integralRecipientDesc.id);
     else if(clock)send.setAttribute("aria-describedby",clockRecipientDesc.id);
     else if(math)send.setAttribute("aria-describedby",mathRecipientDesc.id);
     else if(table)send.setAttribute("aria-describedby",tableRecipientDesc.id);
@@ -532,7 +548,7 @@ function syncSharedDemoNotice(){
     else if(docx)send.setAttribute("aria-describedby",docxRecipientDesc.id);
     else if(pptx)send.setAttribute("aria-describedby",pptxRecipientDesc.id);
     else if(active)send.setAttribute("aria-describedby",sharedRecipientDesc.id);
-    else if([sharedRecipientDesc.id,clockRecipientDesc.id,mathRecipientDesc.id,tableRecipientDesc.id,compareRecipientDesc.id,docxRecipientDesc.id,pptxRecipientDesc.id,imageRecipientDesc.id,pdfRecipientDesc.id,combineRecipientDesc.id,imagePdfRecipientDesc.id,csvXlsxRecipientDesc.id,delegatedTaskRecipientDesc.id,speechFileRecipientDesc.id,textDocxRecipientDesc.id,lineChartRecipientDesc.id,tableDedupRecipientDesc.id,outlinePptxRecipientDesc.id,documentSearchRecipientDesc.id].includes(send.getAttribute("aria-describedby")))send.removeAttribute("aria-describedby");
+    else if([sharedRecipientDesc.id,clockRecipientDesc.id,mathRecipientDesc.id,derivativeRecipientDesc.id,integralRecipientDesc.id,tableRecipientDesc.id,compareRecipientDesc.id,docxRecipientDesc.id,pptxRecipientDesc.id,imageRecipientDesc.id,pdfRecipientDesc.id,combineRecipientDesc.id,imagePdfRecipientDesc.id,csvXlsxRecipientDesc.id,delegatedTaskRecipientDesc.id,speechFileRecipientDesc.id,textDocxRecipientDesc.id,lineChartRecipientDesc.id,tableDedupRecipientDesc.id,outlinePptxRecipientDesc.id,documentSearchRecipientDesc.id].includes(send.getAttribute("aria-describedby")))send.removeAttribute("aria-describedby");
     if(imageHintChanged||pdfHintChanged||combineHintChanged||imagePdfHintChanged||csvXlsxHintChanged||speechFileHintChanged||textDocxHintChanged||lineChartHintChanged||tableDedupHintChanged||outlinePptxHintChanged||documentSearchHintChanged)resizeComposer();
 }
 window.updateSharedDemoStatus=status=>{ensureSharedMode(status);window.sharedMain=status?.sharedMain||null;syncSharedDemoNotice();syncGeminiContextControl();window.syncSearch?.();};
@@ -591,6 +607,8 @@ geminiContextCheck.addEventListener("change",()=>{
 function pendingTextRetryLabel(turn) {
     if(turn.localClock)return "Retry current time";
     if(turn.localMath)return "Retry algebra";
+    if(turn.localDerivative)return "Retry polynomial derivative";
+    if(turn.localIntegral)return "Retry polynomial integral";
     return (turn.providerRevision || "") === textProviderRevision()
         ? "Retry" : "Retry with " + (window.sharedDemoSelected()?"Qwen":window.personalProvider?.model || "host model");
 }
@@ -610,6 +628,8 @@ function refreshPendingTextRetryLabels() {
 const exactToolRegistry=Object.freeze([
     Object.freeze({id:"local.current_clock",endpoint:"/api/current-clock",label:"Current time",kind:"localClock",revision:"local-clock",intent:message=>window.currentClockIntent?.(message)===true}),
     Object.freeze({id:"local.exact_algebra",endpoint:"/api/math-solve",label:"Algebra",kind:"localMath",revision:"local-math",intent:message=>window.localMathIntent?.(message)===true}),
+    Object.freeze({id:"local.polynomial_derivative",endpoint:"/api/math-derivative",label:"Polynomial derivative",kind:"localDerivative",revision:"local-derivative",intent:message=>window.localDerivativeIntent?.(message)===true}),
+    Object.freeze({id:"local.polynomial_integral",endpoint:"/api/math-integral",label:"Polynomial integral",kind:"localIntegral",revision:"local-integral",intent:message=>window.localIntegralIntent?.(message)===true}),
 ]);
 function selectExactTool(message){
     return exactToolRegistry.find(tool=>tool.intent(message));
@@ -637,6 +657,19 @@ function exactToolDraft(message=input.value){
 }
 function currentClockDraft(message=input.value){return exactToolDraft(message)?.kind==="localClock";}
 function localMathDraft(message=input.value){return exactToolDraft(message)?.kind==="localMath";}
+function derivativeScope(thread=activeThreadId){
+    return currentClockScope(thread)&&currentWorkspaceRoute()[0]==="chat"&&!document.querySelector(".chat")?.hidden;
+}
+function localDerivativeDraft(message=input.value){
+    const command=composerCommand(message);
+    if(!window.localDerivativeIntent?.(command))return null;
+    return window.localDerivativeBounded?.(command)&&derivativeScope()&&!selectedFiles.length&&!activeReplyQuote&&!readingFiles&&!composing&&!handleCallText&&!capture&&!activeCall?"derive":"refuse";
+}
+function localIntegralDraft(message=input.value){
+    const command=composerCommand(message);
+    if(!window.localIntegralIntent?.(command))return null;
+    return window.localIntegralBounded?.(command)&&derivativeScope()&&!selectedFiles.length&&!activeReplyQuote&&!readingFiles&&!composing&&!handleCallText&&!capture&&!activeCall?"integrate":"refuse";
+}
 function localImagePdfDraft(message=input.value){return window.imagePdfDraftRoute?.(composerCommand(message),selectedFiles)||null;}
 function localSpeechFileDraft(message=input.value){return window.speechFileDraftRoute?.(composerCommand(message),selectedFiles)||null;}
 function localDocumentSearchDraft(message=input.value){return window.documentSearchDraftRoute?.(composerCommand(message),selectedFiles)||null;}
@@ -686,7 +719,7 @@ function syncSendButton() {
         send.setAttribute("aria-label", "Send message");
         send.title = "Send message";
         sendIcon.setAttribute("href", "#icon-send");
-        send.disabled = (!chatReady&&!currentClockDraft()&&!localMathDraft()&&!localTableDraft()&&!localCompareDraft()&&!localDocxDraft()&&!localPptxDraft()&&!localImageDraft()&&!localPdfDraft()&&!localCombineDraft()&&!localImagePdfDraft()&&!localCsvXlsxDraft()&&!localSpeechFileDraft()&&!localTextDocxDraft()&&!localLineChartDraft()&&!localTableDedupDraft()&&!localOutlinePptxDraft()&&!localDocumentSearchDraft()&&!(window.delegatedTaskMatches?.(composerCommand())&&window.delegatedTaskAllowed?.())) || Boolean(window.delegatedTaskPending?.()) || workspaceThreadHistoryBlocked() || assistantPaused || readingFiles || inDictation || Boolean(window.providerMutationBusy?.());
+        send.disabled = (!chatReady&&!currentClockDraft()&&!localMathDraft()&&!localDerivativeDraft()&&!localIntegralDraft()&&!localTableDraft()&&!localCompareDraft()&&!localDocxDraft()&&!localPptxDraft()&&!localImageDraft()&&!localPdfDraft()&&!localCombineDraft()&&!localImagePdfDraft()&&!localCsvXlsxDraft()&&!localSpeechFileDraft()&&!localTextDocxDraft()&&!localLineChartDraft()&&!localTableDedupDraft()&&!localOutlinePptxDraft()&&!localDocumentSearchDraft()&&!(window.delegatedTaskMatches?.(composerCommand())&&window.delegatedTaskAllowed?.())) || Boolean(window.delegatedTaskPending?.()) || workspaceThreadHistoryBlocked() || assistantPaused || readingFiles || inDictation || Boolean(window.providerMutationBusy?.());
     }
 }
 
@@ -941,15 +974,21 @@ function queueReply(send, shouldSend = () => true, visible = () => true) {
 function submitTextTurn(turn) {
     const exactCandidate=!turn.attachments?.length&&!turn.files?.length&&!turn.reuseAttachmentsFrom&&!turn.editMessageId&&!turn.planOnly&&!window.studyForThisTurn?.()&&!handleCallText&&!activeCall&&!capture;
     const selected=exactCandidate&&selectExactTool(turn.message);
+    if(window.localDerivativeIntent?.(turn.message)&&(!exactCandidate||!window.localDerivativeBounded?.(turn.message)||!derivativeScope(turn.threadId??activeThreadId)||selectedFiles.length||activeReplyQuote||window.planForThisTurn?.())){
+        showTurnStatus("Use one bounded typed polynomial in an ordinary chat, without files or quotes. Nothing sent to a model.",true);return false;
+    }
+    if(window.localIntegralIntent?.(turn.message)&&(!exactCandidate||!window.localIntegralBounded?.(turn.message)||!derivativeScope(turn.threadId??activeThreadId)||selectedFiles.length||activeReplyQuote||window.planForThisTurn?.())){
+        showTurnStatus("Use one bounded typed polynomial in an ordinary chat, without files or quotes. Nothing sent to a model.",true);return false;
+    }
     const bound=turnExactTool(turn);
     if(bound||selected){
         const tool=bound||selected;
-        if(!selected||tool!==selected||turn.localClock&&turn.localMath||!currentClockScope(turn.threadId??activeThreadId)){
+        if(!selected||tool!==selected||[turn.localClock,turn.localMath,turn.localDerivative,turn.localIntegral].filter(Boolean).length>1||!currentClockScope(turn.threadId??activeThreadId)){
             showTurnStatus(tool.label+" is available in an ordinary typed chat. No provider was used.",true);return false;
         }
-        turn.localClock=tool.kind==="localClock";turn.localMath=tool.kind==="localMath";
+        turn.localClock=tool.kind==="localClock";turn.localMath=tool.kind==="localMath";turn.localDerivative=tool.kind==="localDerivative";turn.localIntegral=tool.kind==="localIntegral";
     }
-    const localExact=turn.localClock||turn.localMath;
+    const localExact=turn.localClock||turn.localMath||turn.localDerivative||turn.localIntegral;
     // Retry/edit controls also enter here; a disabled composer alone does not
     // protect a direct retry after an uncertain or unfinished model change.
     if(workspaceSessionBlocked||!workspaceStatusResolved||workspaceModelPendingEpoch!==null||(!chatReady&&!handleCallText&&!localExact)){
@@ -1060,7 +1099,7 @@ async function sendChatMessage(turn) {
             const exactTool=turnExactTool(turn);
             if(exactTool){
                 const label=exactTool.label;
-                if(!currentClockScope(turn.threadId)||selectExactTool(turn.message)!==exactTool||turn.providerRevision!==exactTool.revision)throw Error(label+" request stopped. No provider was used.");
+                if(!currentClockScope(turn.threadId)||(exactTool.kind==="localDerivative"||exactTool.kind==="localIntegral")&&!derivativeScope(turn.threadId)||selectExactTool(turn.message)!==exactTool||turn.providerRevision!==exactTool.revision)throw Error(label+" request stopped. No provider was used.");
                 // Authenticated deterministic route. No provider revision,
                 // sharing envelope or temporary history is transmitted.
                 const response=await workspaceFetch(exactTool.endpoint,{
@@ -3295,6 +3334,14 @@ form.addEventListener("submit", async (event) => {
     // currently selected chat model cannot receive files. Never run them
     // through provider consent, extraction or asset upload as a fallback.
     if(window.routeDelegatedTask?.(rawMessage,files))return;
+    // An explicit mathematical derivative must never fall through to file
+    // upload, provider sharing, voice or ordinary model execution on refusal.
+    if(window.localDerivativeIntent?.(rawMessage)&&(localDerivativeDraft(rawMessage)!=="derive"||input.disabled||input.readOnly)){
+        showTurnStatus("Use one bounded typed polynomial in an ordinary chat, without files or quotes. Nothing uploaded or sent to a model; your draft is retained.",true);return;
+    }
+    if(window.localIntegralIntent?.(rawMessage)&&(localIntegralDraft(rawMessage)!=="integrate"||input.disabled||input.readOnly)){
+        showTurnStatus("Use one bounded typed polynomial in an ordinary chat, without files or quotes. Nothing uploaded or sent to a model; your draft is retained.",true);return;
+    }
     if(window.routeDeviceSpeechFile?.(rawMessage,files))return;
     if(window.routeDeviceTextDocx?.(rawMessage,files))return;
     if(window.routeDeviceOutlinePptx?.(rawMessage,files))return;
@@ -3318,7 +3365,7 @@ form.addEventListener("submit", async (event) => {
         if(!currentClockScope()||input.disabled||input.readOnly||readingFiles||composing){
             showTurnStatus(exactTool.label+" is available in an ordinary typed chat. No provider was used.",true);return;
         }
-        const turn={id:crypto.randomUUID(),message:rawMessage,attachments:[],files:[],localClock:exactTool.kind==="localClock",localMath:exactTool.kind==="localMath"};
+        const turn={id:crypto.randomUUID(),message:rawMessage,attachments:[],files:[],localClock:exactTool.kind==="localClock",localMath:exactTool.kind==="localMath",localDerivative:exactTool.kind==="localDerivative",localIntegral:exactTool.kind==="localIntegral"};
         if(submitTextTurn(turn)){
             rememberSendRecovery(turn,rawMessage);
             window.clearPlanSelection?.();window.clearSentDraft?.();

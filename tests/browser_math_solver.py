@@ -62,13 +62,13 @@ def exercise(browser,origin,width,height,touch,*,local=False,model_ready=False):
     field=page.locator("#message");send=page.get_by_role("button",name="Send message",exact=True)
     # Same closed registry supplies preflight and dispatch. Representative
     # unsupported language wrappers remain ordinary text, not invented tool calls.
-    assert page.evaluate("()=>exactToolRegistry.map(t=>[t.id,t.endpoint])")==[["local.current_clock","/api/current-clock"],["local.exact_algebra","/api/math-solve"]]
+    assert page.evaluate("()=>exactToolRegistry.map(t=>[t.id,t.endpoint])")==[["local.current_clock","/api/current-clock"],["local.exact_algebra","/api/math-solve"],["local.polynomial_derivative","/api/math-derivative"],["local.polynomial_integral","/api/math-integral"]]
     for message in ('हल करें: 2x+4=12', 'حل المعادلة 2x+4=12', 'Résoudre 2x+4=12', '方程式を解く 2x+4=12'):
         field.fill(message)
         assert page.evaluate("()=>selectExactTool(input.value)===undefined")
         if model_ready:expect(send).to_be_enabled()
         else:expect(send).to_be_disabled()
-        assert send.get_attribute("aria-describedby") not in ("clock-recipient-description","math-recipient-description")
+        assert send.get_attribute("aria-describedby") not in ("clock-recipient-description","math-recipient-description","derivative-recipient-description","integral-recipient-description")
     for unrelated,expected in ORDINARY_CASES:
         field.fill(unrelated)
         if not model_ready:expect(send).to_be_disabled()
